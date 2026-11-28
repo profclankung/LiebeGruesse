@@ -105,6 +105,7 @@ local function progressOf(def, tier, v)
 end
 
 local function buildCard(parent)
+    -- flat card: dark fill, faint edge (unlocked: edge in the accent)
     local c = UI.Panel(parent, "panel", "borderDim")
     c.tile = UI.Panel(c, "input", "borderDim")
     c.tile:SetSize(44, 44)
@@ -141,6 +142,7 @@ local function fillCard(c, b, w)
     c.icon:SetVertexColor(Theme.Color(color))
     c.tile:SetBackdropBorderColor(Theme.Color(tier > 0 and color or "borderDim"))
     c:SetBackdropBorderColor(Theme.Color(tier > 0 and "bronzeDim" or "borderDim"))
+    c:SetBackdropColor(0, 0, 0, 0.18)
     c.name:SetText(ns.Highlight(Badges.Name(def), state.query or ""))
     c.tier:SetText(tier > 0 and Theme.HexColor(color, ns.Upper(Badges.TierName(tier))) or "")
     local u = Badges.Unlocked(def.id)
@@ -191,9 +193,12 @@ UI.AddPage("achievements", L.PAGE_ACHIEVEMENTS, 72, function(content, page)
     local view = CreateFrame("Frame", nil, holder)
     view:SetAllPoints()
     local tiles = {}
-    local TILE_H = 50
+    local TILE_H = 56
     for i, t in ipairs({ { "accent", L.ACH_UNLOCKED_N }, { "tier1", L.ACH_POINTS }, { "tier3", L.ACH_GOLD_PLUS }, { "tier8", L.ACH_BEST_TIER } }) do
-        local tile = UI.Panel(view, "panel", "borderDim")
+        local tile = CreateFrame("Frame", nil, view, "BackdropTemplate")
+        tile:SetBackdrop({ bgFile = Theme.WHITE, edgeFile = Theme.WHITE, edgeSize = 1 })
+        tile:SetBackdropColor(0, 0, 0, 0.18)
+        tile:SetBackdropBorderColor(1, 1, 1, 0.08)
         tile:SetHeight(TILE_H)
         tile.mark = UI.Fill(tile, t[1], "ARTWORK"); tile.mark:SetSize(16, 16)
         if tile.mark.SetRotation then tile.mark:SetRotation(math.rad(45)) end

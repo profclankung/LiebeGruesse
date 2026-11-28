@@ -5,11 +5,31 @@ local UI, Theme, L = ns.UI, ns.Theme, ns.L
 local WN = {}
 ns.WhatsNew = WN
 
--- tag of a commit line -> label and colour
+-- tag of a commit line -> badge label and theme colour role
 local TAGS = {
     feat = { "WN_NEW", "good" }, fix = { "WN_FIXED", "warn" }, change = { "WN_CHANGED", "accent" },
-    perf = { "WN_PERF", "textDim" }, style = { "WN_STYLE", "textDim" }, docs = { "WN_DOCS", "muted" },
+    perf = { "WN_PERF", "lapis" }, style = { "WN_STYLE", "tier7" }, docs = { "WN_DOCS", "muted" },
 }
+WN.TAGS = TAGS
+
+-- tag badge (New / Changed / Speed / Look …): the addon's badge look – dark
+-- fill, edge and text in the tag's colour. WN.PaintBadge sets tag and colour.
+WN.BADGE_W = 62
+function WN.Badge(parent)
+    local b = UI.Panel(parent, "input", "accent")
+    b:SetSize(WN.BADGE_W, 15)
+    b.text = UI.Text(b, 9, "accent", "CENTER", nil, true)
+    b.text:SetPoint("CENTER", 0, 0)
+    return b
+end
+function WN.PaintBadge(b, tag)
+    local role = TAGS[tag][2]
+    -- re-register the roles so a theme change keeps the tag colour
+    UI.Skin(b, "input", role)
+    b.text:SetTextColor(Theme.Color(role))
+    Theme.RegisterText(b.text, 9, role, nil, true)
+    b.text:SetText(ns.Upper(L[TAGS[tag][1]]))
+end
 
 local function parse(line)
     local tag, scope, rest = line:match("^(%a+)%(([^)]*)%):%s*(.*)$")
@@ -45,7 +65,7 @@ function WN.Area(scope)
     return AREAS[scope:lower()] or (scope:sub(1, 1):upper() .. scope:sub(2))
 end
 
-local W, MAX_H = 560, 560
+local W, MAX_H, BADGE_W = 560, 560, WN.BADGE_W
 local frame
 local function create()
     frame = UI.Panel(UIParent, "panel", "border")
@@ -61,7 +81,7 @@ local function create()
     _G.LiebeGruesseWhatsNew = frame
     tinsert(UISpecialFrames, "LiebeGruesseWhatsNew")
     -- header: logo, kicker, title with version badge
-    frame.glow = UI.VGradient(frame, { 0.090, 0.129, 0.192, 0.9 }, { 0.090, 0.129, 0.192, 0 }, "BORDER")
+    frame.glow = UI.VGradient(frame, { 1, 1, 1, 0.035 }, { 1, 1, 1, 0 }, "BORDER")
     frame.glow:SetPoint("TOPLEFT", 1, -1); frame.glow:SetPoint("TOPRIGHT", -1, -1); frame.glow:SetHeight(90)
     frame.logo = frame:CreateTexture(nil, "ARTWORK")
     frame.logo:SetTexture(ns.media .. "logo")
@@ -85,7 +105,8 @@ local function create()
     frame.scroll, frame.body = scroll, body
     frame.rows = {}
     -- footer: all changes (quiet) · close (accent)
-    frame.all = UI.Button(frame, L.WN_ALL, 140, 32, function() WN.Show(nil, true) end)
+    -- the whole changelog lives on the page "Patch notes"
+    frame.all = UI.Button(frame, L.WN_ALL, 140, 32, function() frame:Hide(); ns.Window.Show("patchnotes") end)
     frame.all:SetPoint("BOTTOMLEFT", 16, 16)
     UI.CloseX(frame)
     _G.LiebeGruesseWhatsNew = frame
@@ -106,6 +127,9 @@ local function row(i)
     r.dot:SetSize(6, 6)
     r.dot:SetPoint("TOPLEFT", 2, -6)
     if r.dot.SetRotation then r.dot:SetRotation(math.rad(45)) end
+    -- coloured tag badge (New / Changed / Speed / Look …) in front of the line
+    r.badge = WN.Badge(r)
+    r.badge:SetPoint("TOPLEFT", 0, -1)
     r.text = UI.Text(r, 14, "text")
     r.text:SetWordWrap(true)
     r.text:SetJustifyH("LEFT")
@@ -123,20 +147,27 @@ function WN.Layout()
         if several then
             n = n + 1
             local h = row(n)
-            h.dot:Hide()
+            h.dot:Hide(); h.badge:Hide()
             h.text:ClearAllPoints(); h.text:SetPoint("TOPLEFT", 0, 0); h.text:SetWidth(Wb)
             h.text:SetText(Theme.HexColor("bronze", "v" .. e.v) .. (e.d ~= "" and Theme.HexColor("muted", "   " .. e.d) or ""))
             h:ClearAllPoints(); h:SetPoint("TOPLEFT", frame.body, "TOPLEFT", 0, -y); h:SetSize(Wb, 20); h:Show()
             y = y + 24
         end
         for _, line in ipairs(e) do
-            local _, scope, rest = parse(line)
+            local tag, scope, rest = parse(line)
             n = n + 1
             local r = row(n)
-            r.dot:Show()
+            local indent = 18
+            if tag then
+                WN.PaintBadge(r.badge, tag)
+                r.badge:Show(); r.dot:Hide()
+                indent = BADGE_W + 10
+            else
+                r.badge:Hide(); r.dot:Show()
+            end
             r.text:ClearAllPoints()
-            r.text:SetPoint("TOPLEFT", 18, 0)
-            r.text:SetWidth(Wb - 18)
+            r.text:SetPoint("TOPLEFT", indent, 0)
+            r.text:SetWidth(Wb - indent)
             local area = WN.Area(scope)
             r.text:SetText((area and (area .. ": ") or "") .. rest:gsub("^%l", string.upper))
             local th = math.max(16, r.text:GetStringHeight() or 16)
@@ -212,6 +243,8 @@ ns.On("LG_READY", function()
     else
         return
     end
+    -- fix-only releases have no in-game lines: nothing new to show
+    if #WN.Since(since, 1) == 0 then return end
     WN.pending = true
     ns.After(6, function() ns.AfterCombat("whatsnew", function() WN.pending = nil; WN.Show(since) end) end)
 end)

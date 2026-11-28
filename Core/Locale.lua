@@ -1151,7 +1151,7 @@ for k, v in pairs(enUS19) do enUS[k] = v end
 -- test suite page (Settings › Test suite)
 local enUSTests = {
     PAGE_TESTS = "Test suite", HEAD_TESTS = "Try every feature alone – test data is never sent or saved. Switches show the tests that are running.",
-    TESTS_SEARCH = "Search tests …", TESTS_AREA_GENERAL = "General & diagnostics",
+    TESTS_SEARCH = "Search tests …", TESTS_AREA_GENERAL = "General & diagnostics", TESTS_TAB_GENERAL = "General",
     TESTS_RUN = "Run", TESTS_RUNNING = "running", TESTS_COUNT = "%d tests", TESTS_RUNNING_N = "%d running", TESTS_NONE_RUNNING = "No test running",
     TESTS_STOP_ALL = "Stop all tests", TESTS_STOP_ALL_TIP = "Switches off every test that is still running.", TESTS_STOPPED = "%d test(s) stopped.",
     TESTS_TIP_RUN = "Run: try it now.", TESTS_TIP_INPUT = "Needs input: Run puts the command into the chat box.",
@@ -1374,7 +1374,7 @@ local enUS23 = {
     BLESS_PRIO_MELEE = "Melee (warrior, rogue, feral)", BLESS_PRIO_MELEEMANA = "Melee with mana (retri, enhance)",
     BLESS_PRIO_HUNTERMELEE = "Hunter in melee (survival)", BLESS_PRIO_HUNTER = "Hunter (ranged)",
     BLESS_PRIO_CASTER = "Caster", BLESS_PRIO_HEALER = "Healer",
-    BLESS_PRIO_DEFAULT = "(default)",
+    BLESS_PRIO_DEFAULT = "(default)", BLESS_PRIO_NONE = "none", BLESS_PRIO_PLACE = "Place %d",
     BLESS_PRIO_SHARE = "Share…", BLESS_PRIO_SHARE_TIP = "Sends your priorities to the guild, your group, your target or a player – they see both orders and accept or decline.",
     BLESS_PRIO_RESET = "Reset to defaults", BLESS_PRIO_RESET_TIP = "Every row back to the built-in order.",
     BLESS_PRIO_ACCEPT_OPT = "Offers from other players", BLESS_PRIO_ACCEPT_OPT_TIP = "Shows priorities shared by guild or group members (after combat) – nothing changes until you accept.",
@@ -1390,5 +1390,16 @@ local enUS23 = {
     BLESS_PRIO_NO_CHANGES = "Same as yours.", BLESS_PRIO_CHANGES = "%d rows change.",
 }
 for k, v in pairs(enUS23) do enUS[k] = v end
+
+-- 1.0.94: new window look, page "Patch notes"
+local enUS24 = {
+    PAGE_PATCHNOTES = "Patch notes", HEAD_PATCHNOTES = "What's new in Liebe Grüße – every version, newest first.",
+    PN_HINT = "Click a version to open or close it", PN_VERSION = "Liebe Grüße %s", PN_LATEST = "Latest",
+    PN_SEARCH = "Search patch notes…",
+    PAGE_GENERAL = "General settings", NAV_UNLOCK = "Unlock mode",
+    NAV_UNLOCK_TIP = "Unlocks the movable elements (cooldown displays, blessing bar, quick actions …) – drag them, then click again to lock.",
+    SET_LOOK_DEFAULT = "New look", HEADER_SCALE = "Window scale",
+}
+for k, v in pairs(enUS24) do enUS[k] = v end
 
 for k, v in pairs(enUS) do L[k] = v end

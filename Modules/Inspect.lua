@@ -35,7 +35,7 @@ function Inspect.Request(unit, force)
         local newest = math.max(m and m.t or 0, m and m.insp and m.insp.t or 0)
         if ns.Now() - newest < FRESH then return false end
     end
-    pending = { unit = unit, key = key, guid = UnitGUID(unit), at = GetTime() }
+    pending = { unit = unit, key = key, guid = ns.Call(UnitGUID, unit), at = GetTime() }
     lastAsk = GetTime()
     ns.Call(NotifyInspect, unit)
     return true
@@ -45,7 +45,7 @@ local function finish(guid)
     if not pending or (guid and pending.guid and guid ~= pending.guid) then return end
     local unit, key = pending.unit, pending.key
     pending = nil
-    if not UnitExists(unit) or UnitGUID(unit) ~= guid then return end
+    if not UnitExists(unit) or not guid or ns.Call(UnitGUID, unit) ~= guid then return end
     local gear = ns.Profile.ReadGear(unit)
     if not next(gear) then return end
     local m = ns.Database.Member(key, true)
@@ -75,7 +75,8 @@ local function finish(guid)
     end)
 end
 
-ns.On("INSPECT_READY", function(_, guid) finish(guid) end)
+-- the GUID can be a secret value on newer clients: never compare it then
+ns.On("INSPECT_READY", function(_, guid) if not ns.IsSecret(guid) then finish(guid) end end)
 
 -- Opportunistic inspects: mouseover and target in groups
 local function opportunistic(unit)

@@ -9,7 +9,7 @@ local DEFAULTS = {
         toasts = true,
         tooltips = { unit = true, crafters = true },
         window = {},
-        theme = { preset = "ember", colors = {}, font = "Expressway", weight = "strong", fontScale = 0.95, windowScale = 1, windowAlpha = 1 },
+        theme = { preset = "tide", colors = {}, font = "Expressway", weight = "strong", fontScale = 0.95, windowScale = 1, windowAlpha = 1 },
         modules = { feed = true, community = true, council = true, cooldowns = true, professions = true,
             stats = true, councilOnlyMembers = false },
         craft = { answer = true, prefix = "!lg" },

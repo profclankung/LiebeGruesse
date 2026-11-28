@@ -86,33 +86,11 @@ function P.Wishes(kind, class)
     return out
 end
 
--- every order of one, two or three blessings, for the dropdowns
-local choices
-function P.Choices()
-    if choices then return choices end
-    choices = {}
-    local keys = {}
-    for _, b in ipairs(B.LIST) do keys[#keys + 1] = b.key end
-    local function walk(acc, used)
-        if #acc > 0 then choices[#choices + 1] = encode(acc) end
-        if #acc == #keys then return end
-        for _, k in ipairs(keys) do
-            if not used[k] then
-                used[k] = true
-                acc[#acc + 1] = k
-                walk(acc, used)
-                acc[#acc] = nil
-                used[k] = nil
-            end
-        end
-    end
-    walk({}, {})
-    table.sort(choices, function(a, b)
-        local na, nb = select(2, a:gsub(",", "")), select(2, b:gsub(",", ""))
-        if na ~= nb then return na > nb end
-        return a < b
-    end)
-    return choices
+-- big "›" between blessings: the chevron icon, tinted muted
+local function arrow()
+    local path, dim = Theme.IconFile("chevron-right", 16)
+    local r, g, b = Theme.Color("muted")
+    return ("|T%s:16:16:0:0:%d:%d:0:%d:0:%d:%d:%d:%d|t"):format(path, dim, dim, dim, dim, r * 255, g * 255, b * 255)
 end
 
 -- "[icon] Might › [icon] Kings"
@@ -121,16 +99,49 @@ function P.Text(list, short)
     for _, b in ipairs(list or {}) do
         parts[#parts + 1] = ("|T%s:14:14:0:0:64:64:5:59:5:59|t"):format(B.Icon(b)) .. (short and "" or (" " .. B.Name(b)))
     end
-    return table.concat(parts, short and " " or Theme.HexColor("muted", "  ›  "))
+    return table.concat(parts, short and " " or (" " .. arrow() .. " "))
 end
 
-function P.Items(key)
-    local def = encode(P.Default(key))
+-- one place of a row (1st, 2nd, 3rd …): each blessing; "–" from the 2nd on
+-- (removes that place)
+P.SLOTS = 3
+function P.SlotItems(key, i)
+    local def = P.Default(key)[i]
     local items = {}
-    for _, c in ipairs(P.Choices()) do
-        items[#items + 1] = { value = c, text = P.Text(P.Parse(c)) .. (c == def and Theme.HexColor("muted", "  " .. L.BLESS_PRIO_DEFAULT) or "") }
+    for _, b in ipairs(B.LIST) do
+        items[#items + 1] = { value = b.key, text = P.Text({ b.key }) .. (b.key == def and Theme.HexColor("muted", "  " .. L.BLESS_PRIO_DEFAULT) or "") }
     end
+    if i > 1 then items[#items + 1] = { value = "", text = Theme.HexColor("muted", "–  " .. L.BLESS_PRIO_NONE) } end
     return items
+end
+
+-- sets place i of a row; a blessing already at another place swaps with it
+function P.SetSlot(key, i, b)
+    local cur = {}
+    for n, k in ipairs(P.Get(key)) do cur[n] = k end
+    if b == "" or not b then
+        if i <= #cur then table.remove(cur, i) end
+    else
+        local j
+        for n, k in ipairs(cur) do if k == b then j = n end end
+        if j ~= i then
+            if i > #cur then
+                if j then table.remove(cur, j) end
+                cur[#cur + 1] = b
+            elseif j then
+                cur[i], cur[j] = cur[j], cur[i]
+            else
+                cur[i] = b
+            end
+        end
+    end
+    P.Set(key, encode(cur))
+end
+
+-- label of a place dropdown: the blessing icon only (the menu shows names)
+function P.SlotLabel(key, i)
+    local b = P.Get(key)[i]
+    return b and ("|T%s:16:16:0:0:64:64:5:59:5:59|t"):format(B.Icon(b)) or Theme.HexColor("muted", "–")
 end
 
 ---------------------------------------------------------------------------

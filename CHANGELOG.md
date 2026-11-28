@@ -2,6 +2,25 @@
 
 All notable changes to Liebe Grüße – Guild Tools. Newest first.
 
+## [1.0.94] – 2026-11-28
+
+- style(settings): settings pages in a new look – every section spans the full width with a small upper-case heading, rows sit in two columns on striped lines with a thin line between the halves, larger labels
+- style(ui): page tabs in a larger, bolder font
+- feat(window): new page Patch notes – every version as a folding card (newest open) with its date and counts, each change with its badge and area; search through all versions; a dot in the sidebar until you opened it
+- style(window): new window look – big page title with a line about the page, window buttons and sliders top right, footer with Reload UI on the left and Close on the right
+- style(window): sidebar reworked – Unlock mode, General settings and Patch notes at the top, below them the search and the page groups (heading in the accent colour, pages without icons), status and version at the bottom
+- style(ui): slim scrollbars everywhere – faint track, light thumb that can be dragged; a chevron below the sidebar list when more pages follow
+- style(settings): rows 50 px high on dark stripes, larger switches, sliders with a round knob and a value box, taller dropdowns; pages without tabs show their name as a tab
+- style(ui): cards without corner brackets, small upper-case card titles
+- feat(appearance): new colour theme Tide – teal on dark stone, the default for new installs
+- change(window): "Move elements" is now "Unlock mode" at the top of the sidebar
+- style(window): sidebar order – name and version at the top, below them the status bar (online, partner guild, new posts), then Unlock mode, General settings and Patch notes, the search and the page groups with their icons
+- style(ui): tables with dark stripes and a faint line under the header, a bit roomier rows
+- style(stats): Statistics and Achievements in the flat look – stat tiles with an accent icon and a big number, striped rows in the life sheet
+- style(ui): bronze ornaments, frames and lines follow the theme accent; popups lost their blue glow
+- fix(blessings): smart assign priority dropdowns showed "|…" instead of the blessing icon
+- fix(changelog): What's new badges use the addon's badge look (dark fill, coloured edge and text, theme colours) and keep their colour after a theme change
+
 ## [1.0.93] – 2026-11-28
 
 - fix(runs): My runs tab threw "attempt to index global 'mineList'" when clicking a run
@@ -13,6 +32,11 @@ All notable changes to Liebe Grüße – Guild Tools. Newest first.
 - feat(blessings): smart assign priorities in Blessings › Settings – one order per kind of player (tanks, melee, melee with mana, survival hunter, ranged hunter, caster, healer), best first, with reset to defaults
 - feat(blessings): share your priorities with the guild, your group, your target or a guild member from a list – the receiver sees offered and own orders side by side and accepts or declines (option "Offers from other players")
 - feat(tests): /lg test blessprio, /lg test runsinvalid
+- change(blessings): smart assign priorities are set place by place – one dropdown each for 1st › 2nd › 3rd blessing, a blessing picked twice swaps places
+- feat(tests): test suite has area tabs at the top (All, General, Blessings, …); a search looks through every area and shows the hits per tab
+- feat(changelog): coloured badges per line in What's new – New, Changed, Speed, Look
+- change(changelog): What's new lists features and changes only; bug fixes stay in the changelog file
+- fix(inspect): inspecting no longer throws "attempt to compare a secret string value" on newer clients
 
 ## [1.0.92] – 2026-11-28
 

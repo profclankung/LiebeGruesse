@@ -86,9 +86,32 @@ UI.AddPage("tests", L.PAGE_TESTS, 97.5, function(content, page)
 
     local form = UI.Form(content)
     form.noIndex = true   -- the global search finds the tests as commands
-    form.scroll:SetPoint("TOPLEFT", 0, -38)
+    form.scroll:SetPoint("TOPLEFT", 0, -76)
     form.scroll:SetPoint("BOTTOMRIGHT", -8, 0)
-    page.Search = function(text) return form:Filter(text) end
+    -- area tabs below the top row (built after the sections, see below);
+    -- a search looks through every area and counts the hits per tab
+    local area, query, bar = "all", nil, nil
+    Suite.areaCards = {}
+    page.Search = function(text)
+        query = (text or ""):lower():gsub("^%s+", ""):gsub("%s+$", "")
+        if query == "" then query = nil end
+        local r = form:Filter(text)
+        if bar then
+            local all = 0
+            for _, ac in ipairs(Suite.areaCards) do
+                local n = 0
+                if query then
+                    for _, row in ipairs(ac.section.rows) do
+                        if ns.SearchMatch(row.searchText or "", query) then n = n + 1 end
+                    end
+                end
+                all = all + n
+                bar:SetHits(ac.key, query and n or nil)
+            end
+            bar:SetHits("all", query and all or nil)
+        end
+        return r
+    end
     page.SearchEnter = function() form:JumpFirst() end
 
     -- sections in guide order ("start" = general & diagnostics first)
@@ -209,7 +232,25 @@ UI.AddPage("tests", L.PAGE_TESTS, 97.5, function(content, page)
         for _, c in ipairs(byArea[key]) do row(section, c) end
         -- cards may sit in two columns when the window is wide
         section.wide = nil
+        section.show = function() return query ~= nil or area == "all" or area == key end
+        Suite.areaCards[#Suite.areaCards + 1] = { key = key, section = section,
+            title = key == "start" and L.TESTS_TAB_GENERAL or e.name, icon = e.icon }
     end
+
+    -- tabs: All · one per area
+    local tabs = { { key = "all", title = L.HELP_AREA_ALL } }
+    for _, ac in ipairs(Suite.areaCards) do tabs[#tabs + 1] = { key = ac.key, title = ac.title, icon = ac.icon } end
+    bar = UI.SubTabs(content, tabs, function(key)
+        area = key
+        form:Layout()
+        form.scroll:SetVerticalScroll(0)
+    end)
+    bar:SetPoint("TOPLEFT", 0, -36)
+    bar:SetPoint("TOPRIGHT", content, "TOPRIGHT", -8, -36)
+    if bar.SetClipsChildren then bar:SetClipsChildren(true) end
+    bar:SetScript("OnSizeChanged", function(self, w) if w and w > 0 then self:Fit(w) end end)
+    bar:Select("all")
+    Suite.tabs = bar
 
     -- switches follow tests started elsewhere (chat, other pages)
     for _, event in ipairs({ "LG_BLESSINGS", "LG_COOLDOWNS", "LG_MOVERS", "LG_COUNCIL", "LG_COGUILD" }) do

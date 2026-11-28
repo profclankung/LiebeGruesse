@@ -10,7 +10,7 @@ local ROLE_LABELS = {
     { "good", "COLOR_GOOD" }, { "warn", "COLOR_WARN" }, { "bad", "COLOR_BAD" },
 }
 
-UI.AddPage("general", L.PAGE_GENERAL, 90, function(content, page)
+UI.AddPage("general", L.PAGE_GENERAL, 1, function(content, page)
     local settings = ns.Database.Settings()
     local form = UI.Form(content)
     page.Search = function(text) return form:Filter(text) end
@@ -27,7 +27,7 @@ UI.AddPage("general", L.PAGE_GENERAL, 90, function(content, page)
     s:Toggle(L.SETUP_AUTO, function() return ns.Setup.AutoEnabled() end,
         function(v) ns.Database.Settings().setupHint = v end, { tip = L.SETUP_AUTO_TIP })
     s:Buttons({ { L.SETUP_TITLE, function() ns.Setup.Show() end, width = 170, icon = "badge-check", tip = L.SETUP_BUTTON_TIP } })
-    s:Buttons({ { L.WN_OPEN, function() ns.WhatsNew.Show(nil, true) end, width = 170, icon = "scroll-text" },
+    s:Buttons({ { L.WN_OPEN, function() ns.Window.Show("patchnotes") end, width = 170, icon = "scroll-text" },
         { L.PAGE_MODULES, function() ns.Window.Show("modules") end, width = 150, icon = "badge-check", tip = L.SET_MODULES_MOVED },
         { L.TIPS_OPEN, function() ns.Window.Show("tooltips") end, width = 170, icon = "message-circle" } })
 
@@ -65,7 +65,7 @@ UI.AddPage("general", L.PAGE_GENERAL, 90, function(content, page)
 
     form:Layout()
     page.OnShow = function() form:Refresh() end
-end, { section = "settings", icon = "settings" })
+end, { section = "top", icon = "settings" })
 
 UI.AddPage("appearance", L.PAGE_APPEARANCE, 95, function(content, page)
     local theme = ns.Database.Settings().theme

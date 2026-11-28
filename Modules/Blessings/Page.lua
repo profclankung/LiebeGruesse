@@ -62,10 +62,46 @@ UI.AddPage("blessings", L.PAGE_BLESSINGS, 33, function(root, page)
         local Prios = ns.BlessPrios
         local prio = form:Section(L.BLESS_PRIO_SECTION, { grid = true })
         prio:Note(L.BLESS_PRIO_NOTE, { col = 0, height = 30 })
+        -- one dropdown per place (1st › 2nd › 3rd), set one after the other
+        local DW, GAP = 58, 22
         for _, r in ipairs(Prios.ROWS) do
-            prio:Dropdown(Prios.Label(r.key), function() return Prios.Items(r.key) end,
-                function() return table.concat(Prios.Get(r.key), ",") end,
-                function(v) Prios.Set(r.key, v) end, { width = 220, tip = L.BLESS_PRIO_ROW_TIP })
+            local key = r.key
+            -- icon-only label, names in the menu and the tooltip
+            local function dress(d, i)
+                d.menuWidth = 190
+                -- room for the 16 px icon (a narrower label would cut it to "|…")
+                d.label:ClearAllPoints()
+                d.label:SetPoint("LEFT", 9, 0)
+                d.label:SetPoint("RIGHT", -22, 0)
+                function d:Refresh() self.label:SetText(Prios.SlotLabel(key, i)) end
+                d:Refresh()
+                local enter = d:GetScript("OnEnter")
+                d:SetScript("OnEnter", function(self)
+                    enter(self)
+                    local b = Prios.Get(key)[i]
+                    UI.Tooltip(self, L.BLESS_PRIO_PLACE:format(i), { b and B.Name(b) or "–", L.BLESS_PRIO_ROW_TIP })
+                end)
+                d:HookScript("OnLeave", function() GameTooltip:Hide() end)
+                return d
+            end
+            local n = Prios.SLOTS
+            local last, row = prio:Dropdown(Prios.Label(key), function() return Prios.SlotItems(key, n) end,
+                function() return Prios.Get(key)[n] or "" end, function(v) Prios.SetSlot(key, n, v) end,
+                { width = DW, labelRight = n * DW + (n - 1) * GAP + 24, tip = L.BLESS_PRIO_ROW_TIP })
+            local slots = { dress(last, n) }
+            for i = n - 1, 1, -1 do
+                local d = dress(UI.Dropdown(row, DW, function() return Prios.SlotItems(key, i) end,
+                    function() return Prios.Get(key)[i] or "" end,
+                    function(v) Prios.SetSlot(key, i, v); form:Refresh() end), i)
+                d:SetPoint("RIGHT", slots[1], "LEFT", -GAP, 0)
+                local sep = UI.Icon(row, "chevron-right", 16, "muted")
+                sep:SetPoint("CENTER", slots[1], "LEFT", -GAP / 2, 0)
+                table.insert(slots, 1, d)
+            end
+            row.control = {
+                Refresh = function() for _, d in ipairs(slots) do d:Refresh() end end,
+                SetAlpha = function(_, a) for _, d in ipairs(slots) do d:SetAlpha(a) end end,
+            }
         end
         prio:Toggle(L.BLESS_PRIO_ACCEPT_OPT, function() return o().acceptPrios ~= false end, function(v) o().acceptPrios = v end,
             { tip = L.BLESS_PRIO_ACCEPT_OPT_TIP })

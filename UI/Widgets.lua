@@ -66,6 +66,27 @@ function UI.Float(frame, strata)
     return frame
 end
 
+-- Stat tile: icon in the accent colour and a small upper-case label on top,
+-- a big number below; flat dark fill with a faint edge.
+--   local t = UI.StatTile(parent, icon, label)   t.value:SetText("12")   t.cmp (right, optional text)
+function UI.StatTile(parent, icon, label)
+    local t = CreateFrame("Frame", nil, parent, "BackdropTemplate")
+    t:SetBackdrop(BACKDROP)
+    t:SetBackdropColor(0, 0, 0, 0.18)
+    t:SetBackdropBorderColor(1, 1, 1, 0.08)
+    t.icon = UI.Icon(t, icon or "star", 15, "accent")
+    t.icon:SetPoint("TOPLEFT", 14, -12)
+    t.label = UI.Text(t, 11, "muted", nil, nil, true)
+    t.label:SetPoint("LEFT", t.icon, "RIGHT", 8, 0)
+    t.label:SetPoint("RIGHT", t, "RIGHT", -10, 0)
+    t.label:SetText(ns.Upper(label or ""))
+    t.value = UI.Text(t, 24, "text", nil, nil, true)
+    t.value:SetPoint("BOTTOMLEFT", 14, 10)
+    t.cmp = UI.Text(t, 11, "accent", "RIGHT")
+    t.cmp:SetPoint("BOTTOMRIGHT", -12, 12)
+    return t
+end
+
 -- Inline icon for font strings: UI.Glyph("star", "gold", 14) -> "|T...|t"
 local GLYPH_PATH = "Interface\\AddOns\\LiebeGruesse\\Media\\Icons\\"
 function UI.Glyph(name, role, size)
@@ -109,8 +130,10 @@ function UI.VGradient(parent, top, bottom, layer)
     return t
 end
 
--- Bronze corner brackets: two 1px strokes per corner, drawn on top of a card
-function UI.Corners(parent, size, role, layer)
+-- Corner brackets (two 1px strokes per corner). The flat look (1.0.94) draws
+-- none; pass force = true for a frame that still wants them.
+function UI.Corners(parent, size, role, layer, force)
+    if not force then return {} end
     size, role = size or 7, role or "bronze"
     local corners = {}
     for _, spec in ipairs({ { "TOPLEFT", 1, -1 }, { "TOPRIGHT", -1, -1 }, { "BOTTOMLEFT", 1, 1 }, { "BOTTOMRIGHT", -1, 1 } }) do
@@ -127,16 +150,17 @@ function UI.Corners(parent, size, role, layer)
     return corners
 end
 
--- Engraved card title: bronze diamond, upper-case text and a thin rule to the
+-- Card title: small upper-case text in the muted colour and a thin rule to the
 -- right (up to rightAnchor when given). Returns the font string.
 function UI.CardTitle(card, text, rightAnchor, y)
     y = y or -10
+    -- small upper-case title like the settings sections (the diamond stays hidden)
     local d = UI.Fill(card, "bronze", "ARTWORK")
     d:SetSize(5, 5)
     d:SetPoint("TOPLEFT", 14, y - 4)
-    if d.SetRotation then d:SetRotation(math.rad(45)) end
-    local fs = UI.Text(card, 13, "text", nil, nil, true)
-    fs:SetPoint("TOPLEFT", 26, y)
+    d:Hide()
+    local fs = UI.Text(card, 12, "muted", nil, nil, true)
+    fs:SetPoint("TOPLEFT", 16, y)
     fs:SetText(ns.Upper(text or ""))
     local rule = UI.Fill(card, "borderDim", "ARTWORK")
     rule:SetHeight(1)
@@ -186,6 +210,22 @@ function UI.Button(parent, text, width, height, onClick, icon)
     hooksecurefunc(b, "Disable", function(self) self.label:SetTextColor(Theme.Color("muted")) end)
     hooksecurefunc(b, "Enable", function(self) self.label:SetTextColor(Theme.Color("text")) end)
     hooksecurefunc(b, "SetEnabled", function(self, on) self.label:SetTextColor(Theme.Color(on and "text" or "muted")) end)
+    return b
+end
+
+-- Main action of a window (e.g. Close in the footer): accent edge and text,
+-- brighter on hover
+function UI.AccentButton(b)
+    local function paint(hot)
+        local r, g, bl = Theme.Color("accent")
+        b:SetBackdropColor(Theme.Color(hot and "buttonHot" or "button"))
+        b:SetBackdropBorderColor(r, g, bl, hot and 1 or 0.7)
+        b.label:SetTextColor(r, g, bl, hot and 1 or 0.85)
+    end
+    paint(false)
+    b:HookScript("OnEnter", function() paint(true) end)
+    b:HookScript("OnLeave", function() paint(false) end)
+    Theme.OnApply(function() paint(false) end)
     return b
 end
 
@@ -369,25 +409,26 @@ end
 -- Switch: accent track with a light knob when on
 function UI.Toggle(parent, get, set)
     local t = CreateFrame("Button", nil, parent, "BackdropTemplate")
-    t:SetSize(28, 14)
+    t:SetSize(40, 20)
     UI.Skin(t, "sidebar", "border")
     t.knob = t:CreateTexture(nil, "ARTWORK")
     t.knob:SetTexture(WHITE)
-    t.knob:SetSize(10, 10)
+    t.knob:SetSize(16, 16)
     function t:Refresh()
         local on = get() and true or false
         self.on = on
         self.knob:ClearAllPoints()
         if on then
-            self:SetBackdropColor(Theme.Color("accent"))
-            self:SetBackdropBorderColor(Theme.Color("accent"))
+            local r, g, b = Theme.Color("accent")
+            self:SetBackdropColor(r, g, b, 0.75)
+            self:SetBackdropBorderColor(r, g, b, 0.75)
             self.knob:SetPoint("RIGHT", -2, 0)
             self.knob:SetVertexColor(1, 1, 1, 1)
         else
-            self:SetBackdropColor(Theme.Color("sidebar"))
-            self:SetBackdropBorderColor(Theme.Color("border"))
+            self:SetBackdropColor(0.27, 0.27, 0.27, 0.65)
+            self:SetBackdropBorderColor(0.27, 0.27, 0.27, 0.65)
             self.knob:SetPoint("LEFT", 2, 0)
-            self.knob:SetVertexColor(0.65, 0.68, 0.74, 1)
+            self.knob:SetVertexColor(1, 1, 1, 0.5)
         end
     end
     t:SetScript("OnClick", function(self)
@@ -408,7 +449,7 @@ function UI.Check(parent, label, get, set, tip)
     c.label = UI.Text(c, 12, "textDim")
     c.label:SetPoint("LEFT", c.toggle, "RIGHT", 8, 0)
     c.label:SetText(label)
-    c:SetWidth(36 + math.max(20, c.label:GetStringWidth() or 60))
+    c:SetWidth(48 + math.max(20, c.label:GetStringWidth() or 60))
     function c:Refresh() self.toggle:Refresh() end
     c:SetScript("OnClick", function() c.toggle:Click() end)
     c:SetScript("OnEnter", function(self)
@@ -712,10 +753,10 @@ end
 
 function UI.Dropdown(parent, width, items, get, set)
     local d = CreateFrame("Button", nil, parent, "BackdropTemplate")
-    d:SetSize(width or 180, 24)
+    d:SetSize(width or 200, 28)
     UI.Skin(d, "input", "border")
-    d.label = UI.Text(d, 12, "text")
-    d.label:SetPoint("LEFT", 9, 0)
+    d.label = UI.Text(d, 13, "text")
+    d.label:SetPoint("LEFT", 12, 0)
     d.label:SetPoint("RIGHT", -24, 0)
     d.arrow = UI.Icon(d, "chevron-down", 12, "textDim")
     d.arrow:SetPoint("RIGHT", -8, 0)
@@ -929,34 +970,84 @@ function UI.ItemIcon(parent, size)
     return f
 end
 
--- Scrollable content frame with a thin accent scrollbar
+-- Slim scrollbar beside a scroll frame: a faint 4 px track over the full
+-- height and a light thumb that can be dragged; the mouse wheel scrolls too.
+--   local sb = UI.ScrollBar(scroll, child, x)   -- x: offset of the track from the right edge
+--   sb.Update()   sb.onUpdate = fn(atEnd, scrollable)
+function UI.ScrollBar(scroll, child, x)
+    local sb = {}
+    local track = CreateFrame("Frame", nil, scroll:GetParent() or scroll)
+    track:SetWidth(4)
+    track:SetPoint("TOPRIGHT", scroll, "TOPRIGHT", x or 8, 0)
+    track:SetPoint("BOTTOMRIGHT", scroll, "BOTTOMRIGHT", x or 8, 0)
+    track:SetFrameLevel(scroll:GetFrameLevel() + 10)
+    local tbg = track:CreateTexture(nil, "BACKGROUND")
+    tbg:SetTexture(WHITE); tbg:SetVertexColor(1, 1, 1, 0.03); tbg:SetAllPoints()
+    local thumb = CreateFrame("Button", nil, track)
+    thumb:SetWidth(4)
+    -- wider hit area than the drawn thumb
+    thumb:SetHitRectInsets(-6, -6, 0, 0)
+    local tt = thumb:CreateTexture(nil, "ARTWORK")
+    tt:SetTexture(WHITE); tt:SetVertexColor(1, 1, 1, 0.27); tt:SetAllPoints()
+    thumb:SetScript("OnEnter", function() tt:SetVertexColor(1, 1, 1, 0.45) end)
+    thumb:SetScript("OnLeave", function() if not thumb.dragging then tt:SetVertexColor(1, 1, 1, 0.27) end end)
+    local function range()
+        local h, ch = scroll:GetHeight() or 1, child:GetHeight() or 1
+        return h, ch, math.max(0, ch - h)
+    end
+    function sb.Update()
+        local h, ch, max = range()
+        local scrollable = ch > h + 1
+        track:SetShown(scrollable)
+        if scrollable then
+            local size = math.max(40, h * h / ch)
+            local pos = (scroll:GetVerticalScroll() or 0) / max * (h - size)
+            thumb:ClearAllPoints()
+            thumb:SetPoint("TOP", track, "TOP", 0, -pos)
+            thumb:SetHeight(size)
+        end
+        if sb.onUpdate then sb.onUpdate(not scrollable or (scroll:GetVerticalScroll() or 0) >= max - 1, scrollable) end
+    end
+    -- drag: the thumb follows the cursor
+    thumb:SetScript("OnMouseDown", function(self)
+        local _, cy = GetCursorPosition()
+        self.dragging = { y = cy / (self:GetEffectiveScale() or 1), v = scroll:GetVerticalScroll() or 0 }
+        self:SetScript("OnUpdate", function()
+            local _, y = GetCursorPosition()
+            y = y / (self:GetEffectiveScale() or 1)
+            local h, _, max = range()
+            local size = self:GetHeight() or 40
+            local per = max / math.max(1, h - size)
+            scroll:SetVerticalScroll(math.min(max, math.max(0, self.dragging.v + (self.dragging.y - y) * per)))
+            sb.Update()
+        end)
+    end)
+    thumb:SetScript("OnMouseUp", function(self)
+        self.dragging = nil
+        self:SetScript("OnUpdate", nil)
+        tt:SetVertexColor(1, 1, 1, 0.27)
+    end)
+    scroll:EnableMouseWheel(true)
+    scroll:SetScript("OnMouseWheel", function(self, delta)
+        local _, _, max = range()
+        self:SetVerticalScroll(math.min(max, math.max(0, self:GetVerticalScroll() - delta * 60)))
+        sb.Update()
+    end)
+    sb.track, sb.thumb = track, thumb
+    return sb
+end
+
+-- Scrollable content frame with the slim scrollbar on the right
 function UI.ScrollArea(parent)
     local scroll = CreateFrame("ScrollFrame", nil, parent)
     local child = CreateFrame("Frame", nil, scroll)
     child:SetSize(1, 1)
     scroll:SetScrollChild(child)
-    scroll:EnableMouseWheel(true)
-    local bar = UI.Fill(scroll, "borderDim", "OVERLAY")
-    bar:SetWidth(3)
-    local function updateBar()
-        local h, ch = scroll:GetHeight() or 1, child:GetHeight() or 1
-        if ch <= h + 1 then bar:Hide(); return end
-        local size = math.max(20, h * h / ch)
-        local pos = (scroll:GetVerticalScroll() or 0) / (ch - h) * (h - size)
-        bar:ClearAllPoints()
-        bar:SetPoint("TOPRIGHT", scroll, "TOPRIGHT", 6, -pos)
-        bar:SetHeight(size)
-        bar:Show()
-    end
-    scroll:SetScript("OnMouseWheel", function(self, delta)
-        local max = math.max(0, child:GetHeight() - self:GetHeight())
-        local v = math.min(max, math.max(0, self:GetVerticalScroll() - delta * 40))
-        self:SetVerticalScroll(v)
-        updateBar()
-    end)
-    scroll:SetScript("OnSizeChanged", function(self, w) child:SetWidth(w); updateBar() end)
+    local sb = UI.ScrollBar(scroll, child, 8)
+    scroll:HookScript("OnSizeChanged", function(self, w) child:SetWidth(w); sb.Update() end)
     scroll.child = child
-    scroll.UpdateBar = updateBar
+    scroll.UpdateBar = sb.Update
+    scroll.bar = sb
     return scroll, child
 end
 
@@ -971,8 +1062,13 @@ function UI.Slider(parent, label, minV, maxV, step, get, set, fmt)
     f:SetSize(compact and 200 or 300, compact and 20 or 36)
     f.value = UI.Text(f, 11, "text", "RIGHT")
     if compact then
-        f.value:SetPoint("RIGHT")
-        f.value:SetWidth(42)
+        f.box = UI.Panel(f, "input", "borderDim")
+        f.box:SetSize(42, 24)
+        f.box:SetPoint("RIGHT")
+        f.value:SetParent(f.box)
+        f.value:SetPoint("CENTER", f.box, "CENTER", 0, 0)
+        f.value:SetJustifyH("CENTER")
+        f.value:SetWidth(40)
     else
         f.label = UI.Text(f, 11, "textDim")
         f.label:SetPoint("TOPLEFT")
@@ -982,24 +1078,26 @@ function UI.Slider(parent, label, minV, maxV, step, get, set, fmt)
     local s = CreateFrame("Slider", nil, f)
     if compact then
         s:SetPoint("LEFT")
-        s:SetPoint("RIGHT", f.value, "LEFT", -10, 0)
+        s:SetPoint("RIGHT", f.box, "LEFT", -14, 0)
     else
         s:SetPoint("TOPLEFT", 0, -18)
         s:SetPoint("TOPRIGHT", 0, -18)
     end
     -- dark 4 px track, accent fill, white rectangular knob
     s:SetHeight(16)
-    s.track = UI.Fill(s, "sidebar", "BACKGROUND")
+    s.track = s:CreateTexture(nil, "BACKGROUND")
+    s.track:SetTexture(WHITE); s.track:SetVertexColor(1, 1, 1, 0.16)
     s.track:SetHeight(4)
     s.track:SetPoint("LEFT"); s.track:SetPoint("RIGHT")
     s.fill = UI.Fill(s, "accent", "BORDER")
     s.fill:SetHeight(4)
     s.fill:SetPoint("LEFT")
     s:SetOrientation("HORIZONTAL")
-    s:SetThumbTexture(WHITE)
+    s:SetThumbTexture(Theme.ICONS .. "dot")
     local thumb = s:GetThumbTexture()
-    thumb:SetSize(7, 16)
-    thumb:SetVertexColor(0.95, 0.95, 0.95, 1)
+    thumb:SetSize(16, 16)
+    thumb:SetVertexColor(Theme.Color("accent"))
+    Theme.RegisterFill(thumb, "accent")
     s:SetMinMaxValues(minV, maxV)
     s:SetValueStep(step or 1)
     s:SetObeyStepOnDrag(true)
@@ -1104,7 +1202,7 @@ function UI.SubTabs(parent, tabs, onSelect)
     for i, tab in ipairs(tabs) do
         local b = CreateFrame("Button", nil, bar)
         b:SetHeight(28)
-        b.text = UI.Text(b, 12, "muted", "CENTER")
+        b.text = UI.Text(b, 15, "textDim", "CENTER", nil, true)
         b.text:SetPoint("CENTER", 0, 1)
         b.text:SetText(tab.iconOnly and "" or tab.title)
         local w = math.max(60, (b.text:GetStringWidth() or 0) + 28, #tab.title * 6.5 + 28)
@@ -1129,11 +1227,11 @@ function UI.SubTabs(parent, tabs, onSelect)
         end
         b.tint = tint
         b:SetScript("OnEnter", function(self)
-            if bar.current ~= self.key then tint(self, "textDim") end
+            if bar.current ~= self.key then tint(self, "text") end
             if self.tipTitle then UI.Tooltip(self, self.tipTitle) end
         end)
         b:SetScript("OnLeave", function(self)
-            if bar.current ~= self.key then tint(self, "muted") end
+            if bar.current ~= self.key then tint(self, "textDim") end
             if self.tipTitle then GameTooltip:Hide() end
         end)
         b.key = tab.key
@@ -1188,7 +1286,7 @@ function UI.SubTabs(parent, tabs, onSelect)
             self.mode = mode
             if used <= maxW then break end
         end
-        for _, b in ipairs(self.buttons) do b.tint(b, b.key == self.current and "text" or "muted") end
+        for _, b in ipairs(self.buttons) do b.tint(b, b.key == self.current and "text" or "textDim") end
         return used
     end
     function bar:Select(key)
@@ -1196,12 +1294,12 @@ function UI.SubTabs(parent, tabs, onSelect)
         for _, b in ipairs(self.buttons) do
             local on = b.key == key
             b.line:SetShown(on)
-            b.tint(b, on and "text" or "muted")
+            b.tint(b, on and "text" or "textDim")
         end
         ns.Safe(onSelect, key)
     end
     Theme.OnApply(function() if bar.current then
-        for _, b in ipairs(bar.buttons) do b.tint(b, b.key == bar.current and "text" or "muted") end
+        for _, b in ipairs(bar.buttons) do b.tint(b, b.key == bar.current and "text" or "textDim") end
     end end)
     return bar
 end
@@ -1331,7 +1429,7 @@ function UI.Resizable(frame, key, minW, minH, maxW, maxH, onResize)
 end
 
 ---------------------------------------------------------------------------
--- Settings forms: collapsible accent sections with two columns of row cards.
+-- Settings forms: full-width sections with striped two-column rows.
 --   local form = UI.Form(parent)
 --   local s = form:Section("Title")
 --   s:Toggle(label, get, set, { col = 1|2|0, tip = , show = fn })
@@ -1341,10 +1439,12 @@ end
 --   s:Buttons({ {text, fn}, ... }, opts)          s:Note(text, opts)
 --   form:Refresh()  form:Layout()
 ---------------------------------------------------------------------------
--- Layout: every section is a card – accent title with a chevron on
--- the right, rows separated by thin lines, label left, control right. Cards flow
--- into two columns when there is room; sections with custom content span both.
-local ROW_H, ROW_GAP, CONTROL_W, HEAD_H, CARD_GAP = 36, 4, 180, 40, 12
+-- Layout: every section spans the full width – a small upper-case heading
+-- (chevron on the right folds it), below it a flat block with striped lines.
+-- With room the rows sit in two columns (label left, control right in each
+-- half, a thin line between the halves); notes, buttons and custom content
+-- (col = 0) take a whole line.
+local ROW_H, CONTROL_W, HEAD_H, CARD_GAP, GRID_MIN = 50, 200, 40, 14, 640
 
 -- every form, with the page it was built on (settings search)
 UI.forms = {}
@@ -1366,9 +1466,9 @@ function UI.Form(parent)
         row:SetScript("OnEnter", function(self) self.hover:Show() end)
         row:SetScript("OnLeave", function(self) self.hover:Hide() end)
         if label then
-            row.label = UI.Text(row, 12, "text")
-            row.label:SetPoint("LEFT", 16, 0)
-            row.label:SetPoint("RIGHT", row, "RIGHT", -(opts.labelRight or (CONTROL_W + 24)), 0)
+            row.label = UI.Text(row, 14, "text", nil, nil, true)
+            row.label:SetPoint("LEFT", 20, 0)
+            row.label:SetPoint("RIGHT", row, "RIGHT", -(opts.labelRight or (CONTROL_W + 32)), 0)
             row.label:SetText(label)
         end
         row:EnableMouse(true)
@@ -1383,29 +1483,25 @@ function UI.Form(parent)
         opts = opts or {}
         local section = { rows = {}, collapsed = opts.collapsed or false, wide = opts.wide, grid = opts.grid,
             show = opts.show, title = title or "", locked = opts.locked, lockTip = opts.lockTip }
-        section.card = UI.Panel(body, "panel", "borderDim")
+        -- flat block under the heading; stripes and the column line are drawn in Layout
+        section.card = CreateFrame("Frame", nil, body)
         section.card:SetFrameLevel(body:GetFrameLevel() + 1)
+        section.card.stripes, section.card.vlines = {}, {}
         local head = CreateFrame("Button", nil, body)
         head:SetFrameLevel(body:GetFrameLevel() + 3)
         head:SetHeight(HEAD_H)
-        -- heading: title in the accent color, chevron on the right, line below
-        head.text = UI.Text(head, 13, "accent", nil, nil, true)
-        head.text:SetPoint("LEFT", 16, 0)
-        head.text:SetText(title or "")
-        head.chevron = UI.Icon(head, "chevron-down", 12, "muted")
-        head.chevron:SetPoint("RIGHT", -14, 0)
+        -- heading: small upper-case title, chevron on the right
+        head.text = UI.Text(head, 12, "muted", nil, nil, true)
+        head.text:SetPoint("BOTTOMLEFT", 2, 9)
+        head.text:SetText(ns.Upper(title or ""))
+        head.chevron = UI.Icon(head, "chevron-down", 10, "muted")
+        head.chevron:SetPoint("BOTTOMRIGHT", -6, 11)
         -- read-only card (opts.locked): a small lock left of the chevron
-        head.lock = UI.Icon(head, "lock", 12, "muted")
+        head.lock = UI.Icon(head, "lock", 11, "muted")
         head.lock:SetPoint("RIGHT", head.chevron, "LEFT", -8, 0)
         head.lock:Hide()
-        head.hover = UI.Fill(head, "hover", "BACKGROUND")
-        head.hover:SetPoint("TOPLEFT", 1, -1); head.hover:SetPoint("BOTTOMRIGHT", -1, 0)
-        head.hover:Hide()
-        head:SetScript("OnEnter", function(self) self.hover:Show() end)
-        head:SetScript("OnLeave", function(self) self.hover:Hide() end)
-        head.line = UI.Fill(head, "borderDim", "ARTWORK")
-        head.line:SetHeight(1)
-        head.line:SetPoint("BOTTOMLEFT", 12, 0); head.line:SetPoint("BOTTOMRIGHT", -12, 0)
+        head:SetScript("OnEnter", function(self) self.text:SetTextColor(Theme.Color("text")); self.chevron:SetVertexColor(Theme.Color("text")) end)
+        head:SetScript("OnLeave", function(self) self.text:SetTextColor(Theme.Color("muted")); self.chevron:SetVertexColor(Theme.Color("muted")) end)
         head:SetScript("OnClick", function()
             section.collapsed = not section.collapsed
             Theme.SetIcon(head.chevron, section.collapsed and "chevron-right" or "chevron-down")
@@ -1417,11 +1513,6 @@ function UI.Form(parent)
         local function add(row, control, opts2)
             row.control = control
             row.col = opts2.col or 1
-            if not row.divider then
-                row.divider = UI.Fill(row, "borderDim", "ARTWORK")
-                row.divider:SetHeight(1)
-                row.divider:SetPoint("BOTTOMLEFT", 12, 0); row.divider:SetPoint("BOTTOMRIGHT", -12, 0)
-            end
             section.rows[#section.rows + 1] = row
             return control, row
         end
@@ -1430,7 +1521,7 @@ function UI.Form(parent)
             o = o or {}
             local row = newRow(label, o)
             local t = UI.Toggle(row, get, function(v) ns.Safe(set, v); form:Refresh() end)
-            t:SetPoint("RIGHT", -14, 0)
+            t:SetPoint("RIGHT", -20, 0)
             row:EnableMouse(true)
             row:SetScript("OnMouseUp", function() t:Click() end)
             return add(row, t, o)
@@ -1440,14 +1531,14 @@ function UI.Form(parent)
             local row = newRow(label, o)
             local s = UI.Slider(row, nil, minV, maxV, step, get, set, o.fmt)
             s:SetWidth(CONTROL_W)
-            s:SetPoint("RIGHT", -14, 0)
+            s:SetPoint("RIGHT", -20, 0)
             return add(row, s, o)
         end
         function section:Dropdown(label, items, get, set, o)
             o = o or {}
             local row = newRow(label, o)
             local d = UI.Dropdown(row, o.width or CONTROL_W, items, get, function(v) ns.Safe(set, v); form:Refresh() end)
-            d:SetPoint("RIGHT", -14, 0)
+            d:SetPoint("RIGHT", -20, 0)
             return add(row, d, o)
         end
         function section:Segment(label, options, get, set, o)
@@ -1455,7 +1546,7 @@ function UI.Form(parent)
             o.labelRight = (o.width or 280) + 24
             local row = newRow(label, o)
             local sgm = UI.Segmented(row, o.width or 280, options, get, function(v) ns.Safe(set, v); form:Refresh() end)
-            sgm:SetPoint("RIGHT", -14, 0)
+            sgm:SetPoint("RIGHT", -20, 0)
             return add(row, sgm, o)
         end
         function section:Color(label, get, set, o)
@@ -1463,14 +1554,14 @@ function UI.Form(parent)
             o.labelRight = 70
             local row = newRow(label, o)
             local c = UI.ColorSwatch(row, nil, get, set, o.alpha)
-            c:SetPoint("RIGHT", -14, 0)
+            c:SetPoint("RIGHT", -20, 0)
             return add(row, c, o)
         end
         function section:Edit(label, get, set, o)
             o = o or {}
             local row = newRow(label, o)
-            local e = UI.EditBox(row, o.width or CONTROL_W, 24, o.placeholder)
-            e:SetPoint("RIGHT", -14, 0)
+            local e = UI.EditBox(row, o.width or CONTROL_W, 28, o.placeholder)
+            e:SetPoint("RIGHT", -20, 0)
             local function commit(self)
                 local text = (self:GetText() or ""):gsub("^%s+", ""):gsub("%s+$", "")
                 ns.Safe(set, text)
@@ -1559,6 +1650,7 @@ function UI.Form(parent)
             row.opts = o
             row:SetHeight(height)
             row.custom = true
+            o.col = 0
             section.wide = true
             return add(row, nil, o)
         end
@@ -1598,11 +1690,31 @@ function UI.Form(parent)
         end
     end
 
+    -- pooled textures of a block: stripes (every second line) and column lines
+    local function blockFill(card, pool, n)
+        local t = card[pool][n]
+        if not t then
+            t = card:CreateTexture(nil, pool == "stripes" and "BORDER" or "ARTWORK")
+            t:SetTexture(WHITE)
+            if pool == "vlines" then t:SetVertexColor(1, 1, 1, 0.08) end
+            card[pool][n] = t
+        end
+        return t
+    end
+
+    -- a row takes a whole line when it says so (col = 0), is custom content or
+    -- its control does not fit into half a line next to a label
+    local function fullLine(row, half)
+        local col = row.opts.col or 1
+        if col == 0 or row.custom or row.buttons or row.noteText then return true end
+        local c = row.control
+        local cw = (c and c ~= row and c.GetWidth and c:GetWidth()) or 0
+        return cw + 140 > half
+    end
+
     function form:Layout()
         local width = body:GetWidth() or 1000
-        local two = width >= 700
-        local colW = two and math.floor((width - CARD_GAP) / 2) or width
-        local colY = { 0, 0 }
+        local y = 0
         for _, section in ipairs(self.sections) do
             -- rows that are shown, stacked inside the card
             local visibleRows = {}
@@ -1620,66 +1732,82 @@ function UI.Form(parent)
             section.head:SetShown(not skip)
             if skip then section.skipped = true else section.skipped = nil end
             if not skip then
-                local wide = section.wide or not two
-                local w = wide and width or colW
-                local x, top
-                if wide then
-                    top = math.max(colY[1], colY[2])
-                    x = 0
-                else
-                    local c = colY[1] <= colY[2] and 1 or 2
-                    top, x = colY[c], (c - 1) * (colW + CARD_GAP)
-                    section.col = c
+                local w, top = width, y
+                local card = section.card
+                local blockTop = top + HEAD_H
+                local inner = 0
+                -- two columns when the block is wide enough
+                local gridded = w >= GRID_MIN
+                local half = math.floor(w / 2)
+                local line, nStripe, nV = 0, 0, 0
+                local function placeLine(h, split)
+                    line = line + 1
+                    -- a dark stripe under every line, lighter and darker by turns
+                    do
+                        nStripe = nStripe + 1
+                        local s = blockFill(card, "stripes", nStripe)
+                        s:SetVertexColor(0, 0, 0, line % 2 == 1 and 0.10 or 0.20)
+                        s:ClearAllPoints()
+                        s:SetPoint("TOPLEFT", card, "TOPLEFT", 0, -inner)
+                        s:SetPoint("TOPRIGHT", card, "TOPRIGHT", 0, -inner)
+                        s:SetHeight(h)
+                        s:Show()
+                    end
+                    if split then
+                        nV = nV + 1
+                        local v = blockFill(card, "vlines", nV)
+                        v:ClearAllPoints()
+                        v:SetPoint("TOPLEFT", card, "TOPLEFT", half, -(inner + 6))
+                        v:SetSize(1, math.max(1, h - 12))
+                        v:Show()
+                    end
+                    inner = inner + h
                 end
-                local inner = HEAD_H
-                -- grid cards: rows with col 1/2 side by side when the card is wide enough
-                local gridded = section.grid and w >= 640
-                local half = math.floor((w - 2) / 2)
+                local function put(r, x, rw)
+                    r:ClearAllPoints()
+                    r:SetPoint("TOPLEFT", body, "TOPLEFT", x, -(blockTop + inner))
+                    r.layoutY = blockTop + inner
+                    r:SetWidth(rw)
+                end
                 local i = 1
                 while i <= #visibleRows do
                     local row = visibleRows[i]
                     local nextRow = visibleRows[i + 1]
-                    if gridded and (row.opts.col or 1) ~= 0 and nextRow and (nextRow.opts.col or 1) ~= 0 then
-                        local h = math.max(row:GetHeight(), nextRow:GetHeight())
-                        for k, r in ipairs({ row, nextRow }) do
-                            r:ClearAllPoints()
-                            r:SetPoint("TOPLEFT", body, "TOPLEFT", x + 1 + (k - 1) * half, -(top + inner))
-                            r.layoutY = top + inner
-                            r:SetWidth(half)
-                            if r.divider then r.divider:SetShown(i + 1 < #visibleRows) end
+                    if gridded and not fullLine(row, half) then
+                        -- left half, and the next row on the right when it fits there
+                        put(row, 0, half)
+                        local h = row:GetHeight()
+                        if nextRow and not fullLine(nextRow, half) then
+                            put(nextRow, half + 1, w - half - 1)
+                            h = math.max(h, nextRow:GetHeight())
+                            i = i + 2
+                        else
+                            i = i + 1
                         end
-                        inner = inner + h
-                        i = i + 2
+                        placeLine(h, true)
                     else
-                        if row.Flow then row:Flow(w - 2) end
-                        row:ClearAllPoints()
-                        row:SetPoint("TOPLEFT", body, "TOPLEFT", x + 1, -(top + inner))
-                        row.layoutY = top + inner
-                        row:SetWidth(w - 2)
-                        if row.divider then row.divider:SetShown(i < #visibleRows) end
-                        inner = inner + row:GetHeight()
+                        if row.Flow then row:Flow(w) end
+                        put(row, 0, w)
+                        placeLine(row:GetHeight(), false)
                         i = i + 1
                     end
                 end
-                local h = inner + (#visibleRows > 0 and 4 or 0)
-                section.card:ClearAllPoints()
-                section.card:SetPoint("TOPLEFT", body, "TOPLEFT", x, -top)
+                for k = nStripe + 1, #card.stripes do card.stripes[k]:Hide() end
+                for k = nV + 1, #card.vlines do card.vlines[k]:Hide() end
+                card:ClearAllPoints()
+                card:SetPoint("TOPLEFT", body, "TOPLEFT", 0, -blockTop)
+                card:SetSize(w, math.max(1, inner))
+                card:SetShown(inner > 0)
                 section.layoutY = top
-                section.card:SetSize(w, h)
                 section.head:ClearAllPoints()
-                section.head:SetPoint("TOPLEFT", body, "TOPLEFT", x, -top)
+                section.head:SetPoint("TOPLEFT", body, "TOPLEFT", 0, -top)
                 section.head:SetWidth(w)
                 -- very long titles are clipped before the chevron
                 local ht = section.head.text
                 local tw = (ht.GetUnboundedStringWidth and ht:GetUnboundedStringWidth()) or ht:GetStringWidth() or 0
                 if tw > w - 80 then ht:SetWidth(math.max(40, w - 80)); ht.clipped = true
                 elseif ht.clipped then ht:SetWidth(tw + 2) end
-                section.head.line:SetShown(#visibleRows > 0)
-                if wide then
-                    colY[1], colY[2] = top + h + CARD_GAP, top + h + CARD_GAP
-                else
-                    colY[section.col] = top + h + CARD_GAP
-                end
+                y = blockTop + inner + CARD_GAP
             end
         end
         local shown = false
@@ -1694,7 +1822,7 @@ function UI.Form(parent)
         elseif self.empty then
             self.empty:Hide()
         end
-        body:SetHeight(math.max(colY[1], colY[2]) + 8)
+        body:SetHeight(math.max(1, y - CARD_GAP + 8))
         scroll.UpdateBar()
     end
 
@@ -1780,7 +1908,8 @@ function UI.Form(parent)
         for _, section in ipairs(self.sections) do
             local title = section.title
             local whole = hq and ns.SearchMatch(section.title, q)
-            section.head.text:SetText(hq and ns.Highlight(title, hq) or title)
+            local upper = ns.Upper(title)
+            section.head.text:SetText(hq and ns.Highlight(upper, hq) or upper)
             local any = whole
             for _, row in ipairs(section.rows) do
                 row.filteredOut = nil

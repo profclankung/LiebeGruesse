@@ -28,6 +28,12 @@ local BASES = {
         input = "#141619", border = "#3d424b", borderDim = "#2d3138", text = "#f0f1f3", textDim = "#b0b5bd",
         muted = "#868b94", button = "#2c3037", buttonHot = "#363b43",
     },
+    -- warm near-black stone (flat look, 1.0.94)
+    stone = {
+        bg = "#13110f", sidebar = "#0f0d0c", header = "#161311", panel = "#1a1714", row = "#1a1714", rowAlt = "#15130f",
+        input = "#0f0d0b", border = "#3b3631", borderDim = "#2a2622", text = "#f2f0ed", textDim = "#a8a39d",
+        muted = "#78736d", button = "#1d1a17", buttonHot = "#26221e",
+    },
     navy = {
         bg = "#161a21", sidebar = "#11141a", header = "#1c2129", panel = "#20252e", row = "#20252e", rowAlt = "#1b1f27",
         input = "#13161c", border = "#3a414e", borderDim = "#2b313b", text = "#f0f2f6", textDim = "#aeb4c0",
@@ -45,7 +51,8 @@ local function build(baseKey, accentHex)
     c.hover = { 1, 1, 1, 0.05 }
     c.good, c.warn, c.bad = hex("#5fd068"), hex("#ffb03a"), hex("#ed6c63")
     -- ornament colors taken from the logo (bronze frame, lapis center); same in every theme
-    c.bronze, c.bronzeDim, c.lapis = hex("#b98a52"), hex("#6e5233"), hex("#4c86c9")
+    -- (flat look 1.0.94: the former bronze ornaments follow the theme accent)
+    c.bronze, c.bronzeDim, c.lapis = accent, mix(c.panel, accent, 0.35), hex("#4c86c9")
     -- achievement tiers: bronze, silver, gold, platinum, emerald, diamond, master, challenger
     c.tier1, c.tier2, c.tier3, c.tier4 = hex("#c08a52"), hex("#c6ced8"), hex("#f2c64e"), hex("#86e0d4")
     c.tier5, c.tier6, c.tier7, c.tier8 = hex("#3fd27a"), hex("#8fd3ff"), hex("#b97dff"), hex("#ff5c8a")
@@ -54,6 +61,7 @@ end
 
 -- colourways: name + one short line (shown in the theme menu)
 Theme.PRESETS = {
+    { key = "tide", name = "Tide", desc = "Teal on dark stone", colors = build("stone", "#0cd29d") },
     { key = "ember", name = "Ember", desc = "Glowing coals", colors = build("charcoal", "#ff8f32") },
     { key = "lg", name = "Liebe Grüße", desc = "The guild's own gold", colors = build("navy", "#e8c27a") },
     { key = "fel", name = "Emerald", desc = "Dreaming green", colors = build("charcoal", "#95fe32") },
@@ -65,7 +73,7 @@ Theme.PRESETS = {
 }
 local presetByKey = {}
 for _, p in ipairs(Theme.PRESETS) do presetByKey[p.key] = p end
-Theme.DEFAULT = "ember"
+Theme.DEFAULT = "tide"
 
 Theme.colors = presetByKey[Theme.DEFAULT].colors
 

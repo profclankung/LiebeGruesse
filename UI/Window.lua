@@ -9,7 +9,7 @@ ns.Window = Window
 local pages, pageList = {}, {}
 local frame, current
 
-local SIDEBAR_W, HEADER_H, FOOTER_H = 200, 72, 50
+local SIDEBAR_W, HEADER_H, FOOTER_H = 240, 104, 64
 local SEARCH_STRIP_H = 44
 local HEADER_SLIDER_W = 96
 -- page search: top right of the page area; pages keep this corner free
@@ -79,8 +79,7 @@ end
 
 local function create()
     local win = settings().window
-    frame = UI.Panel(UIParent, "bg", "bronzeDim")
-    UI.Corners(frame, 12)
+    frame = UI.Panel(UIParent, "bg", "borderDim")
     frame:SetSize(win.w or 1160, win.h or 760)
     frame:SetPoint(win.point or "CENTER", UIParent, win.point or "CENTER", win.x or 0, win.y or 0)
     -- above most HUD elements; addon popups (DIALOG) still open on top
@@ -124,19 +123,19 @@ local function create()
     local brand = CreateFrame("Frame", nil, side)
     brand:SetPoint("TOPLEFT")
     brand:SetPoint("TOPRIGHT", -1, 0)
-    brand:SetHeight(HEADER_H + 6)
+    brand:SetHeight(HEADER_H)
     drag(brand)
-    -- faint lapis light from the top, like the logo's center stone
-    local glow = UI.VGradient(brand, { 0.090, 0.129, 0.192, 1 }, { 0.090, 0.129, 0.192, 0 })
+    -- faint light from the top
+    local glow = UI.VGradient(brand, { 1, 1, 1, 0.035 }, { 1, 1, 1, 0 })
     glow:SetAllPoints()
     local crest = brand:CreateTexture(nil, "OVERLAY")
     crest:SetTexture(ns.media .. "logo")
-    crest:SetSize(52, 52)
+    crest:SetSize(60, 60)
     crest:SetPoint("LEFT", 14, 0)
     frame.crest = crest
     -- name block centered next to the crest: "Liebe" / "Grüße" stacked tight, version below
     local name1 = UI.Text(brand, 22, "text", "LEFT")
-    name1:SetPoint("TOPLEFT", crest, "TOPRIGHT", 10, 5)
+    name1:SetPoint("TOPLEFT", crest, "TOPRIGHT", 12, 6)
     name1:SetText("Liebe")
     local name2 = UI.Text(brand, 22, "gold", "LEFT")
     name2:SetPoint("TOPLEFT", name1, "BOTTOMLEFT", 0, 1)
@@ -193,7 +192,7 @@ local function create()
     flash:SetLooping("REPEAT")
     frame.flashAnim = flash
 
-    -- status buttons: guild online, partner guild, new feed entries
+    -- status buttons below the brand: guild online, partner guild, new feed entries
     local status = CreateFrame("Frame", nil, side)
     status:SetPoint("TOPLEFT", brand, "BOTTOMLEFT", 0, 0)
     status:SetPoint("TOPRIGHT", brand, "BOTTOMRIGHT", 0, 0)
@@ -261,11 +260,20 @@ local function create()
     shine:SetLooping("REPEAT")
     frame.shineAnim, frame.shineMove = shine, shineMove
 
+    -- fixed entries below the online bar: Unlock mode, then the pages of section
+    -- "top" (General settings, Patch notes); built in Window.BuildNav
+    local topNav = CreateFrame("Frame", nil, side)
+    topNav:SetPoint("TOPLEFT", rail, "BOTTOMLEFT", 0, -8)
+    topNav:SetPoint("TOPRIGHT", rail, "BOTTOMRIGHT", 0, -8)
+    topNav:SetHeight(1)
+    topNav.items = {}
+    frame.topNav = topNav
+
     -- search everything (pages, settings, guide, commands, members, recipes):
-    -- below the online bar, above the page list
+    -- below the fixed entries, above the page groups
     local searchStrip = CreateFrame("Frame", nil, side)
-    searchStrip:SetPoint("TOPLEFT", rail, "BOTTOMLEFT", 0, 0)
-    searchStrip:SetPoint("TOPRIGHT", rail, "BOTTOMRIGHT", 0, 0)
+    searchStrip:SetPoint("TOPLEFT", topNav, "BOTTOMLEFT", 0, -4)
+    searchStrip:SetPoint("TOPRIGHT", topNav, "BOTTOMRIGHT", 0, -4)
     searchStrip:SetHeight(SEARCH_STRIP_H)
     frame.searchStrip = searchStrip
     local gs = CreateFrame("Button", nil, searchStrip, "BackdropTemplate")
@@ -298,17 +306,28 @@ local function create()
     -- the page list tightens when the window is short and scrolls as a last resort
     frame.navScroll = CreateFrame("ScrollFrame", nil, side)
     frame.navScroll:SetPoint("TOPLEFT", searchStrip, "BOTTOMLEFT", 0, -2)
-    frame.navScroll:SetPoint("BOTTOMRIGHT", 0, 4)
+    frame.navScroll:SetPoint("BOTTOMRIGHT", side, "BOTTOMRIGHT", 0, 22)
     frame.nav = CreateFrame("Frame", nil, frame.navScroll)
     frame.nav:SetSize(SIDEBAR_W, 1)
     frame.navScroll:SetScrollChild(frame.nav)
-    frame.navScroll:EnableMouseWheel(true)
-    frame.navScroll:SetScript("OnMouseWheel", function(self, delta)
-        local max = math.max(0, frame.nav:GetHeight() - self:GetHeight())
-        self:SetVerticalScroll(math.min(max, math.max(0, self:GetVerticalScroll() - delta * 30)))
+    -- thin scrollbar on the right edge and a chevron below when more follows
+    frame.navBar = UI.ScrollBar(frame.navScroll, frame.nav, -3)
+    frame.navMore = CreateFrame("Button", nil, side)
+    frame.navMore:SetSize(40, 18)
+    frame.navMore:SetPoint("TOP", frame.navScroll, "BOTTOM", 0, -2)
+    frame.navMore.icon = UI.Icon(frame.navMore, "chevron-down", 14, "textDim")
+    frame.navMore.icon:SetPoint("CENTER")
+    frame.navMore:SetScript("OnClick", function()
+        local s = frame.navScroll
+        local max = math.max(0, frame.nav:GetHeight() - s:GetHeight())
+        s:SetVerticalScroll(math.min(max, s:GetVerticalScroll() + 120))
+        frame.navBar.Update()
     end)
+    frame.navMore:Hide()
+    frame.navBar.onUpdate = function(atEnd, scrollable) frame.navMore:SetShown(scrollable and not atEnd) end
     frame.navScroll:SetScript("OnSizeChanged", function(self, w, h)
         frame.nav:SetWidth(w)
+        frame.navBar.Update()
         if math.abs((frame.navBuiltH or 0) - (h or 0)) > 1 then ns.Debounce("lg-nav-fit", 0.05, Window.BuildNav) end
     end)
     frame.navItems, frame.navHeads, frame.navLines = {}, {}, {}
@@ -357,8 +376,12 @@ local function create()
     frame.mapCredit = UI.Text(header, 9, "muted")
     frame.mapCredit:SetPoint("BOTTOMLEFT", 22, 5)
     frame.mapCredit:SetAlpha(0.7)
-    frame.title = UI.Text(header, 21, "text")
-    frame.title:SetPoint("LEFT", 22, 2)
+    -- big page title, below it what the page is for
+    frame.title = UI.Text(header, 32, "text", nil, nil, true)
+    frame.title:SetPoint("TOPLEFT", 32, -26)
+    frame.sub = UI.Text(header, 13, "textDim")
+    frame.sub:SetPoint("TOPLEFT", frame.title, "BOTTOMLEFT", 1, -8)
+    frame.sub:SetPoint("RIGHT", header, "RIGHT", -24, 0)
     -- search in this page only (pages that offer page.Search): placed in the page area, see below
     local ps = UI.EditBox(frame, Window.SEARCH_W, Window.SEARCH_H, "")
     ps:SetTextInsets(28, 26, 0, 0)
@@ -393,28 +416,22 @@ local function create()
         ns.Debounce("lg-page-search", 0.12, function() if current == page then Window.RunPageSearch(page) end end)
     end
     frame.pageSearch = ps
-    local accentLine = UI.Gradient(header, "accent", 0.9, "ARTWORK")
-    accentLine:SetPoint("BOTTOMLEFT", 20, 0)
-    accentLine:SetPoint("BOTTOMRIGHT", -20, 0)
-    accentLine:SetHeight(1)
+    local hline = UI.Fill(header, "borderDim", "ARTWORK")
+    hline:SetPoint("BOTTOMLEFT"); hline:SetPoint("BOTTOMRIGHT"); hline:SetHeight(1)
 
-    local close = UI.IconButton(header, "x", 28, function() frame:Hide() end, true)
-    close:SetPoint("RIGHT", -16, 0)
+    -- window buttons in the top right corner (Unlock mode lives in the sidebar)
+    local close = UI.IconButton(header, "x", 34, function() frame:Hide() end, true)
+    close:SetPoint("TOPRIGHT", -14, -14)
     close.tip = L.CLOSE
-    local minimize = UI.IconButton(header, "minus", 28, function() Window.Collapse(not frame.collapsed) end)
+    local minimize = UI.IconButton(header, "minus", 34, function() Window.Collapse(not frame.collapsed) end)
     minimize:SetPoint("RIGHT", close, "LEFT", -6, 0)
     minimize.tip = L.MINIMIZE
     -- refresh: asks the guild for fresh data (profiles, versions, roster) and redraws
-    local refreshBtn = UI.IconButton(header, "rotate-ccw", 28, function() if ns.RefreshData then ns.RefreshData() end end)
+    local refreshBtn = UI.IconButton(header, "rotate-ccw", 34, function() if ns.RefreshData then ns.RefreshData() end end)
     refreshBtn:SetPoint("RIGHT", minimize, "LEFT", -6, 0)
     refreshBtn.tip = L.REFRESH
     refreshBtn.tipLines = { L.REFRESH_TIP }
     frame.refresh = refreshBtn
-    frame.move = UI.Button(header, L.MOVE_ELEMENTS, 150, 28, function() Window.ToggleMovers() end, "move")
-    frame.move:SetPoint("RIGHT", refreshBtn, "LEFT", -10, 0)
-    frame.move.tip = { L.MOVE_ELEMENTS_TIP }
-    frame.move.tipTitle = L.MOVE_ELEMENTS
-    frame.move.fullText = L.MOVE_ELEMENTS
 
     -- three slim sliders: opacity, window scale, font size of every addon text
     local theme = settings().theme
@@ -433,7 +450,7 @@ local function create()
         theme.fontScale = v
         ns.Debounce("theme-apply", 0.3, Theme.Apply)
     end)
-    local scale, scaleLabel = headerSlider(L.SCALE, 0.6, 1.4, function() return theme.windowScale or 1 end, function(v)
+    local scale, scaleLabel = headerSlider(L.HEADER_SCALE, 0.6, 1.4, function() return theme.windowScale or 1 end, function(v)
         theme.windowScale = v
         ns.Debounce("window-scale", 0.25, applyLook)
     end)
@@ -458,21 +475,24 @@ local function create()
     fbg:SetAllPoints()
     local fline = UI.Fill(footer, "borderDim", "ARTWORK")
     fline:SetPoint("TOPLEFT"); fline:SetPoint("TOPRIGHT"); fline:SetHeight(1)
-    local hint = UI.Text(footer, 11, "muted")
-    hint:SetPoint("LEFT", 22, 0)
+    -- Reload UI on the left, Close (accent edge and text) on the right, the hint between
+    local reload = UI.Button(footer, L.RELOAD_UI, 170, 34, function() ReloadUI() end)
+    reload:SetPoint("LEFT", 24, 0)
+    local closeBtn = UI.Button(footer, L.CLOSE, 160, 34, function() frame:Hide() end)
+    closeBtn:SetPoint("RIGHT", -24, 0)
+    UI.AccentButton(closeBtn)
+    local hint = UI.Text(footer, 11, "muted", "CENTER")
+    hint:SetPoint("LEFT", reload, "RIGHT", 16, 0)
+    hint:SetPoint("RIGHT", closeBtn, "LEFT", -16, 0)
     hint:SetText(L.FOOTER_HINT)
-    local closeBtn = UI.Button(footer, L.CLOSE, 120, 30, function() frame:Hide() end)
-    closeBtn:SetPoint("RIGHT", -18, 0)
-    local reload = UI.Button(footer, L.RELOAD_UI, 120, 30, function() ReloadUI() end)
-    reload:SetPoint("RIGHT", closeBtn, "LEFT", -8, 0)
     frame.footer = footer
 
     -------------------------------------------------------------------
     -- content
     -------------------------------------------------------------------
     local content = CreateFrame("Frame", nil, frame)
-    content:SetPoint("TOPLEFT", header, "BOTTOMLEFT", 20, -14)
-    content:SetPoint("BOTTOMRIGHT", footer, "TOPRIGHT", -20, 12)
+    content:SetPoint("TOPLEFT", header, "BOTTOMLEFT", 30, -10)
+    content:SetPoint("BOTTOMRIGHT", footer, "TOPRIGHT", -28, 12)
     -- pages never draw outside their area when the window gets small
     if content.SetClipsChildren then content:SetClipsChildren(true) end
     frame.content = content
@@ -508,39 +528,94 @@ end
 ---------------------------------------------------------------------------
 -- Navigation
 ---------------------------------------------------------------------------
--- Layout: group title in the accent colour, a thin line between the groups,
--- the open page with an accent bar and a soft accent fade (colours from the theme)
-local NAV_ITEM_MAX, NAV_ITEM_MIN, NAV_HEAD_H, NAV_GAP = 30, 21, 24, 13
-local function navItem(i)
-    local b = frame.navItems[i]
-    if b then return b end
-    b = CreateFrame("Button", nil, frame.nav)
-    b:SetHeight(NAV_ITEM_MAX)
-    b.sel = UI.Gradient(b, "accent", 0.30, "BACKGROUND")
+-- Layout: fixed entries at the top (icon + label: Unlock mode, then the pages
+-- of section "top"), below the search the groups: heading in the accent
+-- colour, pages indented with their icon. Open page: accent bar on the left and
+-- a soft accent fade. Compact sidebar: icons only.
+local NAV_ITEM_MAX, NAV_ITEM_MIN, NAV_HEAD_H, NAV_GAP, NAV_INDENT = 28, 21, 28, 10, 26
+local TOP_ITEM_H = 36
+
+local function selectable(b)
+    b.sel = UI.Gradient(b, "accent", 0.15, "BACKGROUND")
     b.sel:SetAllPoints()
     b.bar = UI.Fill(b, "accent", "ARTWORK")
     b.bar:SetPoint("TOPLEFT"); b.bar:SetPoint("BOTTOMLEFT"); b.bar:SetWidth(3)
     b.hl = UI.Fill(b, "hover", "HIGHLIGHT")
     b.hl:SetAllPoints()
-    b.icon = b:CreateTexture(nil, "ARTWORK")
-    b.icon:SetSize(15, 15)
-    b.icon:SetPoint("LEFT", 18, 0)
-    b.text = UI.Text(b, 13, "textDim")
-    b.text:SetPoint("LEFT", b.icon, "RIGHT", 11, 0)
-    b.text:SetPoint("RIGHT", -8, 0)
-    -- small badge on the right (e.g. NEW for a page not opened yet)
+    -- small badge on the right (e.g. NEW for a page not opened yet) or a dot
     b.badge = CreateFrame("Frame", nil, b, "BackdropTemplate")
     UI.Skin(b.badge, "sidebar", "accentDim")
     b.badge:SetHeight(14)
-    b.badge:SetPoint("RIGHT", -10, 0)
+    b.badge:SetPoint("RIGHT", -12, 0)
     b.badge.text = UI.Text(b.badge, 9, "accent", "CENTER", nil, true)
     b.badge.text:SetPoint("CENTER", 0, 0)
     b.badge:Hide()
-    -- compact sidebar: the page name shows as tooltip
-    b:SetScript("OnEnter", function(self) if frame.compact and self.page then UI.Tooltip(self, self.page.title) end end)
-    b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    b.dot = UI.Icon(b, "dot", 8, "accent", "OVERLAY")
+    b.dot:SetPoint("RIGHT", -16, 0)
+    b.dot:Hide()
+    b:SetScript("OnEnter", function(self)
+        if not self.on then self.text:SetTextColor(Theme.Color("text")) end
+        if frame.compact and self.tipTitle then UI.Tooltip(self, self.tipTitle, self.tipLines) end
+        if not frame.compact and self.tipLines then UI.Tooltip(self, self.tipTitle, self.tipLines) end
+    end)
+    b:SetScript("OnLeave", function(self)
+        if not self.on then self.text:SetTextColor(Theme.Color("textDim")) end
+        GameTooltip:Hide()
+    end)
+end
+
+-- badge of a page: a string shows as a small badge, "dot" as an accent dot
+local function setBadge(b, page)
+    local badge = page and page.badge and ns.Call(page.badge)
+    local show = not frame.compact
+    b.dot:SetShown(show and badge == "dot")
+    if show and type(badge) == "string" and badge ~= "" and badge ~= "dot" then
+        b.badge.text:SetText(badge)
+        b.badge:SetWidth(math.max(20, (b.badge.text:GetStringWidth() or 18) + 8))
+        b.badge:Show()
+    else
+        b.badge:Hide()
+    end
+end
+
+local function navItem(i)
+    local b = frame.navItems[i]
+    if b then return b end
+    b = CreateFrame("Button", nil, frame.nav)
+    b:SetHeight(NAV_ITEM_MAX)
+    selectable(b)
+    b.icon = b:CreateTexture(nil, "ARTWORK")
+    b.icon:SetSize(15, 15)
+    b.text = UI.Text(b, 14, "textDim")
+    b.text:SetPoint("LEFT", NAV_INDENT + 22, 0)
+    b.text:SetPoint("RIGHT", -28, 0)
     frame.navItems[i] = b
     return b
+end
+
+local function topItem(i)
+    local items = frame.topNav.items
+    local b = items[i]
+    if b then return b end
+    b = CreateFrame("Button", nil, frame.topNav)
+    b:SetHeight(TOP_ITEM_H)
+    selectable(b)
+    b.icon = b:CreateTexture(nil, "ARTWORK")
+    b.icon:SetSize(18, 18)
+    b.text = UI.Text(b, 14, "textDim", nil, nil, true)
+    b.text:SetPoint("LEFT", 50, 0)
+    b.text:SetPoint("RIGHT", -30, 0)
+    -- Unlock mode: a ring on the right that fills while elements are unlocked
+    b.state = UI.Icon(b, "ring", 14, "accent")
+    b.state:SetPoint("RIGHT", -14, 0)
+    b.state:Hide()
+    items[i] = b
+    return b
+end
+
+-- title case for the group headings ("RAID TOOLS" -> "Raid Tools")
+local function titleCase(s)
+    return (tostring(s or ""):lower():gsub("(%a)([%w']*)", function(a, rest) return a:upper() .. rest end))
 end
 
 function Window.BuildNav()
@@ -548,54 +623,96 @@ function Window.BuildNav()
     for _, b in ipairs(frame.navItems) do b:Hide() end
     for _, h in ipairs(frame.navHeads) do h:Hide() end
     for _, l in ipairs(frame.navLines) do l:Hide() end
-    -- density: full size when it fits, tighter rows (down to 21 px) when the window is short
+    local compact = frame.compact
+
+    -- fixed entries: Unlock mode + pages of section "top"
+    local ty, k = 0, 0
+    local function top(b)
+        b:ClearAllPoints()
+        b:SetPoint("TOPLEFT", 0, -ty)
+        b:SetPoint("TOPRIGHT", -1, -ty)
+        b.icon:ClearAllPoints()
+        if compact then b.icon:SetPoint("CENTER", 1, 0) else b.icon:SetPoint("LEFT", 22, 0) end
+        b.text:SetShown(not compact)
+        b:Show()
+        ty = ty + TOP_ITEM_H
+    end
+    k = k + 1
+    local unlock = topItem(k)
+    unlock.page = nil
+    unlock.isUnlock = true
+    unlock.text:SetText(L.NAV_UNLOCK)
+    unlock.tipTitle, unlock.tipLines = L.NAV_UNLOCK, { L.NAV_UNLOCK_TIP }
+    Theme.SetIcon(unlock.icon, "move")
+    unlock:SetScript("OnClick", function() Window.ToggleMovers() end)
+    setBadge(unlock, nil)
+    top(unlock)
+    frame.unlockItem = unlock
+    for _, page in ipairs(pageList) do
+        if page.section == "top" and Window.PageVisible(page) then
+            k = k + 1
+            local b = topItem(k)
+            b.page, b.isUnlock = page, nil
+            b.text:SetText(page.title)
+            b.tipTitle, b.tipLines = page.title, nil
+            b.state:Hide()
+            Theme.SetIcon(b.icon, page.icon)
+            b:SetScript("OnClick", function() Window.Show(page.key) end)
+            setBadge(b, page)
+            top(b)
+        end
+    end
+    for j = k + 1, #frame.topNav.items do frame.topNav.items[j]:Hide() end
+    frame.topNav:SetHeight(math.max(1, ty))
+
+    -- groups; density: full size when it fits, tighter rows (down to 21 px) when the window is short
     local avail = frame.navScroll:GetHeight() or 0
     frame.navBuiltH = avail
     local count, groups = 0, 0
     for _, section in ipairs(Window.SECTIONS) do
-        local k = 0
-        for _, page in ipairs(pageList) do if page.section == section.key and Window.PageVisible(page) then k = k + 1 end end
-        if k > 0 then count = count + k; groups = groups + 1 end
+        local n = 0
+        for _, page in ipairs(pageList) do if page.section == section.key and Window.PageVisible(page) then n = n + 1 end end
+        if n > 0 then count = count + n; groups = groups + 1 end
     end
-    local headH = frame.compact and 0 or NAV_HEAD_H
-    local gap = NAV_GAP
-    local fixed = 6 + groups * headH + math.max(0, groups - 1) * gap
+    local headH = compact and 0 or NAV_HEAD_H
+    local gap = compact and 8 or NAV_GAP
+    local fixed = 4 + groups * headH + math.max(0, groups - 1) * gap
     local itemH = NAV_ITEM_MAX
     if avail > 50 and count > 0 then
         local fit = math.floor((avail - fixed) / count)
-        -- short windows: the gaps shrink before the rows do
-        if fit < 25 then gap = 7; fixed = 6 + groups * headH + math.max(0, groups - 1) * gap; fit = math.floor((avail - fixed) / count) end
         itemH = math.max(NAV_ITEM_MIN, math.min(NAV_ITEM_MAX, fit))
     end
-    local y, n, heads = 6, 0, 0
+    local y, n, heads = 4, 0, 0
     for _, section in ipairs(Window.SECTIONS) do
         local any = false
         for _, page in ipairs(pageList) do if page.section == section.key and Window.PageVisible(page) then any = true end end
         if any then
             if heads > 0 then
-                -- a thin line between the groups
-                local line = frame.navLines[heads]
-                if not line then
-                    line = UI.Fill(frame.nav, "borderDim", "ARTWORK")
-                    line:SetHeight(1)
-                    frame.navLines[heads] = line
-                end
-                line:ClearAllPoints()
-                line:SetPoint("TOPLEFT", 14, -y - math.floor(gap / 2))
-                line:SetPoint("TOPRIGHT", -14, -y - math.floor(gap / 2))
-                line:Show()
                 y = y + gap
+                -- compact sidebar: a thin line between the groups instead of headings
+                if compact then
+                    local line = frame.navLines[heads]
+                    if not line then
+                        line = UI.Fill(frame.nav, "borderDim", "ARTWORK")
+                        line:SetHeight(1)
+                        frame.navLines[heads] = line
+                    end
+                    line:ClearAllPoints()
+                    line:SetPoint("TOPLEFT", 14, -y + math.floor(gap / 2))
+                    line:SetPoint("TOPRIGHT", -14, -y + math.floor(gap / 2))
+                    line:Show()
+                end
             end
             heads = heads + 1
             local head = frame.navHeads[heads]
             if not head then
-                head = UI.Text(frame.nav, 12, "accent", nil, nil, true)
+                head = UI.Text(frame.nav, 15, "accent", nil, nil, true)
                 frame.navHeads[heads] = head
             end
             head:ClearAllPoints()
-            head:SetPoint("LEFT", frame.nav, "TOPLEFT", 16, -y - headH / 2)
-            head:SetText(ns.Upper(L[section.title]))
-            head:SetShown(not frame.compact)
+            head:SetPoint("LEFT", frame.nav, "TOPLEFT", 20, -y - headH / 2)
+            head:SetText(titleCase(L[section.title]))
+            head:SetShown(not compact)
             y = y + headH
             for _, page in ipairs(pageList) do
                 if page.section == section.key and Window.PageVisible(page) then
@@ -605,17 +722,11 @@ function Window.BuildNav()
                     b:SetPoint("TOPLEFT", 0, -y)
                     b:SetPoint("TOPRIGHT", -1, -y)
                     b.text:SetText(page.title)
-                    b.text:SetShown(not frame.compact)
-                    local badge = page.badge and ns.Call(page.badge)
-                    if type(badge) == "string" and badge ~= "" and not frame.compact then
-                        b.badge.text:SetText(badge)
-                        b.badge:SetWidth(math.max(20, (b.badge.text:GetStringWidth() or 18) + 8))
-                        b.badge:Show()
-                    else
-                        b.badge:Hide()
-                    end
+                    b.text:SetShown(not compact)
+                    b.tipTitle, b.tipLines = page.title, nil
+                    setBadge(b, page)
                     b.icon:ClearAllPoints()
-                    if frame.compact then b.icon:SetPoint("CENTER", 1, 0) else b.icon:SetPoint("LEFT", 18, 0) end
+                    if compact then b.icon:SetPoint("CENTER", 1, 0) else b.icon:SetPoint("LEFT", NAV_INDENT, 0) end
                     Theme.SetIcon(b.icon, page.icon)
                     b.page = page
                     b:SetScript("OnClick", function() Window.Show(page.key) end)
@@ -629,24 +740,47 @@ function Window.BuildNav()
     y = y + 6
     frame.nav:SetHeight(math.max(1, y))
     if y <= avail then frame.navScroll:SetVerticalScroll(0) end
+    if frame.navBar then frame.navBar.Update() end
     Window.UpdateNav()
+end
+
+local function paintItem(b, on)
+    b.on = on
+    b.sel:SetShown(on)
+    b.bar:SetShown(on)
+    b.text:SetTextColor(Theme.Color(on and "text" or "textDim"))
+    b.icon:SetVertexColor(Theme.Color(on and "text" or "textDim"))
+    b.icon:SetAlpha(on and 1 or 0.7)
 end
 
 function Window.UpdateNav()
     if not frame then return end
     for _, b in ipairs(frame.navItems) do
-        if b.page then
-            local on = b.page == current
-            b.sel:SetShown(on)
-            b.bar:SetShown(on)
-            b.text:SetTextColor(Theme.Color(on and "text" or "textDim"))
-            b.icon:SetVertexColor(Theme.Color(on and "text" or "textDim"))
-            if not on then b.icon:SetAlpha(0.85) else b.icon:SetAlpha(1) end
+        if b.page then paintItem(b, b.page == current) end
+    end
+    for _, b in ipairs(frame.topNav.items) do
+        if b.isUnlock then
+            local active = Window.MoversActive()
+            paintItem(b, false)
+            b.state:SetShown(active)
+            if active then b.icon:SetVertexColor(Theme.Color("accent")); b.icon:SetAlpha(1) end
+        elseif b.page then
+            paintItem(b, b.page == current)
         end
     end
-    if current then frame.title:SetText(current.title) end
+    if current then
+        frame.title:SetText(current.title)
+        frame.sub:SetText(Window.Subtitle(current))
+    end
     Window.UpdateMap()
     Window.LayoutPageSearch()
+end
+
+-- the line under the page title: the page's own text, else what the module does
+function Window.Subtitle(page)
+    if type(page.head) == "string" then return page.head end
+    local key = page.key:upper()
+    return page.desc or rawget(L, "HEAD_" .. key) or rawget(L, "MOD_" .. key .. "_TEXT") or ""
 end
 
 ---------------------------------------------------------------------------
@@ -659,6 +793,8 @@ function Window.Collapse(on)
     frame.content:SetShown(not on)
     frame.footer:SetShown(not on)
     frame.navScroll:SetShown(not on)
+    frame.topNav:SetShown(not on)
+    frame.status:SetShown(not on and not frame.compact)
     frame.grip:SetShown(not on)
     -- collapsed: only the brand and the header stay
     frame.searchStrip:SetHeight(on and 0.1 or SEARCH_STRIP_H)
@@ -683,7 +819,7 @@ function Window.Responsive()
         Window.SetUpdate(pendingUpdate)
         frame.status:SetHeight(compact and 0.1 or 40)
         for _, b in ipairs(frame.chips) do b:SetShown(not compact) end
-        frame.crest:SetSize(compact and 40 or 52, compact and 40 or 52)
+        frame.crest:SetSize(compact and 40 or 60, compact and 40 or 60)
         frame.crest:ClearAllPoints()
         if compact then frame.crest:SetPoint("CENTER", 0, 0) else frame.crest:SetPoint("LEFT", 14, 0) end
         frame.placeSearch(compact)
@@ -695,7 +831,7 @@ function Window.Responsive()
     Window.UpdateStatus()
     local function lw(fs) return ((fs.GetUnboundedStringWidth and fs:GetUnboundedStringWidth()) or fs:GetStringWidth() or 60) end
     local small = headerW < 640
-    local ctrlW = 16 + 28 * 3 + 12 + 10 + (small and 34 or 150)
+    local ctrlW = 14 + 34 * 3 + 12
     -- room left of the controls: title and page search come first, then the sliders (full, slim, or hidden)
     local titleW = (frame.title.GetUnboundedStringWidth and frame.title:GetUnboundedStringWidth()) or frame.title:GetStringWidth() or 120
     local wantSearch = 0
@@ -712,7 +848,7 @@ function Window.Responsive()
         if n > shown then shown, sliderW = n, sw end
         if n == #parts then break end
     end
-    local anchor = frame.move
+    local anchor = frame.refresh
     for i, p in ipairs(parts) do
         local on = i <= shown
         p[1]:SetShown(on); p[2]:SetShown(on)
@@ -729,12 +865,6 @@ function Window.Responsive()
     frame.ctrlBg:SetWidth(math.min(headerW - 120, ctrlW + 12))
     frame.headerW, frame.ctrlW = headerW, ctrlW
     Window.LayoutPageSearch()
-    frame.move:SetWidth(small and 34 or 150)
-    frame.move:SetText(small and "" or (frame.move.fullText or frame.move.label:GetText()))
-    if frame.move.icon then
-        frame.move.icon:ClearAllPoints()
-        if small then frame.move.icon:SetPoint("CENTER") else frame.move.icon:SetPoint("RIGHT", frame.move.label, "LEFT", -6, 0) end
-    end
 end
 
 ---------------------------------------------------------------------------
@@ -846,13 +976,17 @@ function Window.ToggleMovers()
     Window.UpdateMoveButton()
 end
 
+-- elements unlocked (sidebar "Unlock mode" shows it with an accent icon and a ring)
+function Window.MoversActive()
+    return not settings().cd.locked and ns.Cooldowns and ns.Cooldowns.IsPreview() or false
+end
+
 function Window.UpdateMoveButton()
     if not frame then return end
-    local active = not settings().cd.locked and ns.Cooldowns.IsPreview()
-    frame.move.fullText = active and L.MOVE_DONE or L.MOVE_ELEMENTS
-    frame.move:SetText(frame.compactMove and "" or frame.move.fullText)
-    Window.Responsive()
-    frame.move:SetBackdropBorderColor(Theme.Color(active and "accent" or "border"))
+    if frame.unlockItem then
+        frame.unlockItem.text:SetText(Window.MoversActive() and L.MOVE_DONE or L.NAV_UNLOCK)
+    end
+    Window.UpdateNav()
 end
 
 ---------------------------------------------------------------------------
@@ -866,7 +1000,7 @@ function Window.LayoutPageSearch()
     -- always the same width, so the pages can keep exactly this corner free
     ps:SetWidth(Window.SEARCH_W)
     ps:ClearAllPoints()
-    ps:SetPoint("TOPRIGHT", frame.content, "TOPRIGHT", page.head and -14 or 0, -(page.searchY or 0))
+    ps:SetPoint("TOPRIGHT", frame.content, "TOPRIGHT", 0, -(page.searchY or 1))
     ps:Show()
 end
 
@@ -1174,33 +1308,13 @@ end
 ---------------------------------------------------------------------------
 -- Pages
 ---------------------------------------------------------------------------
-Window.HEAD_H = 60
-function Window.PageHead(page)
-    local band = CreateFrame("Frame", nil, frame.content)
-    band:SetHeight(Window.HEAD_H)
-    local bg = UI.Gradient(band, "accent", 0.10, "BACKGROUND")
-    bg:SetAllPoints()
-    local line = UI.Gradient(band, "accent", 0.9, "ARTWORK")
-    line:SetPoint("BOTTOMLEFT"); line:SetPoint("BOTTOMRIGHT", band, "BOTTOM", 0, 0)
-    line:SetHeight(1)
-    local box = CreateFrame("Frame", nil, band, "BackdropTemplate")
-    box:SetSize(40, 40)
-    box:SetPoint("LEFT", 10, 0)
-    UI.Skin(box, "input", "border")
-    local icon = UI.Icon(box, page.icon or "settings", 22, "accent")
-    icon:SetPoint("CENTER")
-    local title = UI.Text(band, 18, "text", "LEFT", nil, true)
-    title:SetPoint("TOPLEFT", box, "TOPRIGHT", 14, -2)
-    title:SetText(page.title or "")
-    local sub = UI.Text(band, 11, "muted", "LEFT")
-    sub:SetPoint("BOTTOMLEFT", box, "BOTTOMRIGHT", 14, 3)
-    sub:SetWordWrap(false)
-    band:SetScript("OnSizeChanged", function(_, w)
-        if w and w > 0 then sub:SetWidth(math.max(60, w - 68 - Window.SEARCH_W - 40)) end
-    end)
-    sub:SetText(page.head == true and "" or page.head)
-    band.title, band.sub = title, sub
-    return band
+-- pages with a description (page.head) and no tabs of their own get a tab bar
+-- with just the page name, like the pages with tabs; the page search sits on its right
+Window.TAB_ROW_H = 40
+function Window.PageTabs(page)
+    local bar = UI.SubTabs(frame.content, { { key = page.key, title = page.title } }, function() end)
+    bar:Select(page.key)
+    return bar
 end
 
 local function build(page)
@@ -1210,17 +1324,15 @@ local function build(page)
     Window.building = page.key
     ns.Safe(page.builder, page.frame, page)
     Window.building = nil
-    -- settings pages: a head with icon, title and what the page is for; the
-    -- page search sits on its right
     if page.head then
-        local band = Window.PageHead(page)
+        local bar = Window.PageTabs(page)
         page.frame:ClearAllPoints()
-        page.frame:SetPoint("TOPLEFT", 0, -(Window.HEAD_H + 12))
+        page.frame:SetPoint("TOPLEFT", 0, -Window.TAB_ROW_H)
         page.frame:SetPoint("BOTTOMRIGHT")
-        band:SetParent(page.frame)
-        band:SetPoint("TOPLEFT", frame.content, "TOPLEFT")
-        band:SetPoint("TOPRIGHT", frame.content, "TOPRIGHT")
-        page.searchY = math.floor((Window.HEAD_H - Window.SEARCH_H) / 2)
+        bar:SetParent(page.frame)
+        bar:SetPoint("TOPLEFT", frame.content, "TOPLEFT")
+        bar:SetPoint("TOPRIGHT", frame.content, "TOPRIGHT", -Window.SearchReserve(), 0)
+        page.tabBar = bar
     -- pages without a top row of their own give the page search a row above them
     elseif page.searchRow then
         page.frame:ClearAllPoints()
@@ -1244,7 +1356,9 @@ end
 
 function Window.Show(key)
     if not frame then create() end
-    local page = pages[key or (current and current.key) or ""] or current or pageList[1]
+    local first
+    for _, p in ipairs(pageList) do if p.section ~= "top" and Window.PageVisible(p) then first = p break end end
+    local page = pages[key or (current and current.key) or ""] or current or first or pageList[1]
     if not page then return end
     if frame.collapsed then Window.Collapse(false) end
     if current and current ~= page and current.frame then current.frame:Hide(); Window.ClearMark() end

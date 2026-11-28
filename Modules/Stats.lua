@@ -316,11 +316,7 @@ UI.AddPage("stats", L.PAGE_STATS, 70, function(root, page)
         { "deaths", "STATS_DEATHS", "minus" }, { "quests", "STATS_QUESTS", "scroll-text" },
     }
     for i, def in ipairs(TILES) do
-        local t = UI.Panel(content, "panel", "borderDim")
-        UI.Corners(t)
-        t.icon = UI.Icon(t, def[3], 16, "bronze"); t.icon:SetPoint("TOPLEFT", 12, -12)
-        t.label = UI.Text(t, 11, "muted"); t.label:SetPoint("LEFT", t.icon, "RIGHT", 8, 0); t.label:SetText(ns.Upper(L[def[2]]))
-        t.value = UI.Text(t, 22, "text"); t.value:SetPoint("BOTTOMLEFT", 12, 10)
+        local t = UI.StatTile(content, def[3], L[def[2]])
         t.key = def[1]
         tiles[i] = t
     end

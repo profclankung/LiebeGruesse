@@ -444,7 +444,7 @@ local SKILL = { alchemy = 1, blacksmithing = 1, enchanting = 1, engineering = 1,
 ---------------------------------------------------------------------------
 -- Sheet view (used for yourself and for guild members)
 ---------------------------------------------------------------------------
-local ROW = 19
+local ROW = 22
 
 local function mineColor(text)
     if not text or text == "" then return "" end
@@ -465,13 +465,7 @@ function Life.BuildSheet(parent)
     local tiles = {}
     local TILES = { { "kills", "swords" }, { "quests", "book-open" }, { "deaths", "x" }, { "peakGold", "gem" }, { "__bosses", "crown" }, { "dungeons", "shield" } }
     for i, def in ipairs(TILES) do
-        local t = UI.Panel(view, "panel", "borderDim")
-        UI.Corners(t)
-        t.icon = UI.Icon(t, def[2], 14, "bronze"); t.icon:SetPoint("TOPLEFT", 10, -10)
-        t.label = UI.Text(t, 11, "muted"); t.label:SetPoint("LEFT", t.icon, "RIGHT", 6, 0)
-        t.label:SetText(ns.Upper(def[1] == "__bosses" and L.LIFE_BOSSES or BY_KEY[def[1]].label))
-        t.value = UI.Text(t, 18, "text"); t.value:SetPoint("BOTTOMLEFT", 10, 8)
-        t.cmp = UI.Text(t, 11, "accent", "RIGHT"); t.cmp:SetPoint("BOTTOMRIGHT", -10, 10)
+        local t = UI.StatTile(view, def[2], def[1] == "__bosses" and L.LIFE_BOSSES or BY_KEY[def[1]].label)
         t.key = def[1]
         tiles[i] = t
     end
@@ -486,8 +480,8 @@ function Life.BuildSheet(parent)
         if c then return c end
         c = UI.Panel(body, "panel", "borderDim")
         UI.Corners(c)
-        c.icon = UI.Icon(c, "sparkles", 14, "bronze"); c.icon:SetPoint("TOPLEFT", 12, -10)
-        c.title = UI.Text(c, 13, "text"); c.title:SetPoint("LEFT", c.icon, "RIGHT", 8, 0)
+        c.icon = UI.Icon(c, "sparkles", 14, "accent"); c.icon:SetPoint("TOPLEFT", 12, -10)
+        c.title = UI.Text(c, 12, "muted", nil, nil, true); c.title:SetPoint("LEFT", c.icon, "RIGHT", 8, 0)
         c.rule = UI.Fill(c, "borderDim", "ARTWORK"); c.rule:SetHeight(1)
         c.rule:SetPoint("LEFT", c.title, "RIGHT", 10, 0); c.rule:SetPoint("RIGHT", c, "TOPRIGHT", -12, -17)
         c.rows = {}
@@ -499,6 +493,11 @@ function Life.BuildSheet(parent)
         if r then return r end
         r = CreateFrame("Frame", nil, c)
         r:SetHeight(ROW)
+        -- dark stripe, lighter and darker by turns
+        r.stripe = r:CreateTexture(nil, "BACKGROUND", nil, -1)
+        r.stripe:SetTexture(Theme.WHITE)
+        r.stripe:SetVertexColor(0, 0, 0, (j % 2 == 0) and 0.20 or 0.10)
+        r.stripe:SetPoint("TOPLEFT", 1, 0); r.stripe:SetPoint("BOTTOMRIGHT", -1, 0)
         r.label = UI.Text(r, 12, "textDim")
         r.label:SetPoint("LEFT", 12, 0)
         r.value = UI.Text(r, 12, "text", "RIGHT")

@@ -18,7 +18,7 @@ function UI.List(parent, opts)
     -- the page this list was built on: its page search marks matches and explains an empty result
     list.page = ns.Window and ns.Window.building
     list.rows, list.offset = {}, 0
-    list.rowHeight = opts.rowHeight or 26
+    list.rowHeight = opts.rowHeight or 28
     list.sortKey, list.sortDesc = opts.sortKey, opts.sortDesc
     local headerHeight = opts.noHeader and 0 or 28
     -- tables get their own dark frame, unless they already sit inside a card
@@ -33,6 +33,11 @@ function UI.List(parent, opts)
     list.header:SetPoint("TOPRIGHT", -10 - inset, -inset)
     list.header:SetHeight(headerHeight)
     list.header.cells = {}
+    if headerHeight > 0 then
+        local hl = list.header:CreateTexture(nil, "ARTWORK")
+        hl:SetTexture(Theme.WHITE); hl:SetVertexColor(1, 1, 1, 0.06)
+        hl:SetPoint("BOTTOMLEFT"); hl:SetPoint("BOTTOMRIGHT"); hl:SetHeight(1)
+    end
 
     list.body = CreateFrame("Frame", nil, list)
     list.body:SetPoint("TOPLEFT", inset, -headerHeight - inset)
@@ -44,13 +49,14 @@ function UI.List(parent, opts)
     list.bar:SetPoint("TOPRIGHT", -inset - 2, -headerHeight - inset)
     list.bar:SetPoint("BOTTOMRIGHT", -inset - 2, inset)
     list.bar:SetWidth(4)
-    UI.Skin(list.bar, "bg", "bg")
+    -- slim scrollbar: faint track, light thumb (same as UI.ScrollBar)
+    local track = list.bar:CreateTexture(nil, "BACKGROUND")
+    track:SetTexture(Theme.WHITE); track:SetVertexColor(1, 1, 1, 0.03); track:SetAllPoints()
     list.bar:SetOrientation("VERTICAL")
     list.bar:SetThumbTexture(Theme.WHITE)
     local thumb = list.bar:GetThumbTexture()
-    thumb:SetVertexColor(Theme.Color("borderDim"))
-    Theme.RegisterFill(thumb, "borderDim")
-    thumb:SetSize(4, 30)
+    thumb:SetVertexColor(1, 1, 1, 0.27)
+    thumb:SetSize(4, 40)
     list.bar:SetMinMaxValues(0, 0)
     list.bar:SetValueStep(1)
     list.bar:SetObeyStepOnDrag(true)
@@ -172,7 +178,10 @@ function UI.List(parent, opts)
         line:SetPoint("TOPLEFT", 0, -(i - 1) * self.rowHeight)
         line:SetPoint("TOPRIGHT", 0, -(i - 1) * self.rowHeight)
         line:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-        line.bg = UI.Fill(line, (i % 2 == 0) and "rowAlt" or "row", "BACKGROUND")
+        -- dark stripe, lighter and darker by turns (same as the settings rows)
+        line.bg = line:CreateTexture(nil, "BACKGROUND")
+        line.bg:SetTexture(Theme.WHITE)
+        line.bg:SetVertexColor(0, 0, 0, (i % 2 == 0) and 0.20 or 0.10)
         line.bg:SetAllPoints()
         line.sel = UI.Fill(line, "selected", "BORDER")
         line.sel:SetAllPoints()
