@@ -58,8 +58,14 @@ local TYPE_WISHES = {
 B.TYPES = { "tank", "melee", "ranged", "caster", "healer" }
 B.CLASS_TYPE = CLASS_TYPE
 
--- wish list of a kind of player
+-- wish list of a kind of player: the own priorities (Blessings › Settings,
+-- Modules/Blessings/Prios.lua) or the defaults below
 function B.Wishes(kind, class)
+    local own = ns.BlessPrios and ns.BlessPrios.Wishes(kind, class)
+    if own then return own end
+    return B.DefaultWishes(kind, class)
+end
+function B.DefaultWishes(kind, class)
     local out = {}
     for _, b in ipairs(TYPE_WISHES[kind] or TYPE_WISHES.melee) do out[#out + 1] = b end
     -- paladins and shamans fight in melee but need mana; their tanks want Kings first

@@ -58,6 +58,21 @@ UI.AddPage("blessings", L.PAGE_BLESSINGS, 33, function(root, page)
         -- PallyPower: guests without this addon (read) and sending to them (sync)
         sync:Toggle(L.BLESS_PP_READ, function() return o().ppRead end, function(v) o().ppRead = v; if v then B.Request() end end, { tip = L.BLESS_PP_READ_TIP })
         sync:Toggle(L.BLESS_PP_SYNC, function() return o().ppSync end, function(v) o().ppSync = v; if v then B.Share(B.Me()) end end, { tip = L.BLESS_PP_SYNC_TIP })
+        -- smart assign: what each kind of player wants, best first; shareable
+        local Prios = ns.BlessPrios
+        local prio = form:Section(L.BLESS_PRIO_SECTION, { grid = true })
+        prio:Note(L.BLESS_PRIO_NOTE, { col = 0, height = 30 })
+        for _, r in ipairs(Prios.ROWS) do
+            prio:Dropdown(Prios.Label(r.key), function() return Prios.Items(r.key) end,
+                function() return table.concat(Prios.Get(r.key), ",") end,
+                function(v) Prios.Set(r.key, v) end, { width = 220, tip = L.BLESS_PRIO_ROW_TIP })
+        end
+        prio:Toggle(L.BLESS_PRIO_ACCEPT_OPT, function() return o().acceptPrios ~= false end, function(v) o().acceptPrios = v end,
+            { tip = L.BLESS_PRIO_ACCEPT_OPT_TIP })
+        prio:Buttons({
+            { L.BLESS_PRIO_SHARE, function(self) Prios.ShareMenu(self) end, width = 150, icon = "share-2", tip = L.BLESS_PRIO_SHARE_TIP },
+            { L.BLESS_PRIO_RESET, function() Prios.Reset(); form:Refresh() end, width = 160, icon = "rotate-ccw", tip = L.BLESS_PRIO_RESET_TIP },
+        })
         local msgs = form:Section(L.MSG_SECTION, { wide = true })
         ns.Messages.Rows(msgs, { "blessWhisper" })
     end)

@@ -7,6 +7,8 @@
 --   SRA  "I answer X" with my newest record and counts (the others stay quiet), GUILD
 --   SRB  records the other side misses, WHISPER: answer to SRQ, and the asker
 --        sends back what the answering player misses
+--   SRX  a run that does not count (left early, bosses missing), GUILD, bulk:
+--        shown under Leaderboard › Show invalid, never ranked
 -- Every record is checked before it is stored: known instance and wing, every
 -- required boss killed (full clear without rares), realistic time, valid group,
 -- splits in order, fresh (live).
@@ -23,21 +25,25 @@ local function store()
     local g = ns.Database.Guild()
     g.runs = g.runs or {}
     g.runs.list = g.runs.list or {}
+    g.runs.invalid = g.runs.invalid or {}
     return g.runs
 end
 function Sync.List() return store().list end
+function Sync.InvalidList() return store().invalid end
+local MAX_INVALID, INVALID_PER_WING = 80, 6
 
 ---------------------------------------------------------------------------
 -- Plausibility: returns true or false, reason
 ---------------------------------------------------------------------------
 local ROLES = { T = true, H = true, D = true }
-function Sync.Valid(r, sender, live)
+-- loose: an invalid run (bosses missing, short) – everything else is checked the same
+function Sync.Valid(r, sender, live, loose)
     if type(r) ~= "table" then return false, "no record" end
     if type(r.id) ~= "string" or #r.id > 80 then return false, "id" end
     local wing = Data.BY_KEY[r.w]
     if not wing then return false, "unknown wing" end
     if r.i ~= wing.inst or r.k ~= wing.kind then return false, "instance" end
-    if not ns.Num(r.raw) or r.raw < Data.MinTime(r.w) or r.raw > 6 * 3600 then return false, "time" end
+    if not ns.Num(r.raw) or r.raw < (loose and 30 or Data.MinTime(r.w)) or r.raw > 6 * 3600 then return false, "time" end
     if not ns.Num(r.d) or r.d < 0 or r.d > 500 or r.d % 1 ~= 0 then return false, "deaths" end
     if not ns.Num(r.t) or r.t > ns.Now() + FUTURE then return false, "date" end
     if live and r.t < ns.Now() - LIVE then return false, "too old" end
@@ -54,7 +60,7 @@ function Sync.Valid(r, sender, live)
     local last = r.s[#r.s]
     if math.abs(last.s - r.raw) > 10 then return false, "end" end
     -- full clear: the end boss and every other required boss of the wing (rares not needed)
-    if #Data.Missing(r.w, r.s) > 0 then return false, "not every boss killed" end
+    if not loose and #Data.Missing(r.w, r.s) > 0 then return false, "not every boss killed" end
     -- the group
     if type(r.g) ~= "table" then return false, "group" end
     local n = #r.g
@@ -144,6 +150,35 @@ function Sync.AddRecord(r, own)
     return true
 end
 
+-- stores a run that does not count (newest few per wing)
+function Sync.AddInvalid(r)
+    r = clean(r)
+    if not r or not Sync.Valid(r, nil, nil, true) then return false end
+    local runs = store()
+    local sig = memberSig(r)
+    for _, list in ipairs({ runs.list, runs.invalid }) do
+        for _, o in ipairs(list) do
+            if o.id == r.id or (o.w == r.w and math.abs((o.t or 0) - (r.t or 0)) < 900 and memberSig(o) == sig) then return false end
+        end
+    end
+    r.ok = false
+    local list = runs.invalid
+    list[#list + 1] = r
+    table.sort(list, function(a, b) return (a.t or 0) > (b.t or 0) end)
+    local n = {}
+    for i = 1, #list do
+        local o = list[i]
+        if o then
+            n[o.w] = (n[o.w] or 0) + 1
+            if n[o.w] > INVALID_PER_WING then list[i] = false end
+        end
+    end
+    for i = #list, 1, -1 do if not list[i] then table.remove(list, i) end end
+    while #list > MAX_INVALID do table.remove(list) end
+    ns.Fire("LG_RUNS")
+    return true
+end
+
 ---------------------------------------------------------------------------
 -- Sending: one sender per group (the addon user with speedruns and the lowest
 -- name sends at once); everybody else waits a few seconds and sends only when
@@ -176,6 +211,27 @@ function Sync.Share(r)
     Comm.ReplyOnce(topic(r), 4, 15, function() send(r) end)
     return true
 end
+
+-- invalid runs: same election, own topic, bulk (nobody waits for them)
+local function topicX(r) return "srx:" .. tostring(r.w) .. ":" .. memberSig(r) end
+function Sync.ShareInvalid(rec)
+    Sync.AddInvalid(rec)
+    if not ns.Runs.Settings().share or not IsInGuild() or not Sync.Valid(clean(rec), nil, nil, true) then return false end
+    local function go()
+        local copy = clean(rec)
+        copy.by = Names.Me()
+        Comm.Send("SRX", { r = copy }, "GUILD", { priority = "bulk" })
+    end
+    if Sync.IsSender(rec) then go() else Comm.ReplyOnce(topicX(rec), 4, 15, go) end
+    return true
+end
+Comm.Register("SRX", function(data, sender, channel)
+    if channel ~= "GUILD" then return end
+    local r = clean(data.r)
+    if r then Comm.Answered(topicX(r)) end
+    if not r or not ns.Guild.IsMember(sender) or not ns.Runs.Settings().accept then return end
+    if Sync.Valid(r, sender, true, true) then Sync.AddInvalid(r) end
+end)
 
 local function newGuildRecord(r)
     local best = ns.Runs.Best(r.w, "guild")
@@ -284,7 +340,10 @@ function Sync.Recheck()
     if runs.full == 1 then return end
     runs.full = 1
     local list = runs.list
-    for i = #list, 1, -1 do if not Sync.Valid(list[i]) then table.remove(list, i) end end
+    -- they stay visible under Show invalid
+    for i = #list, 1, -1 do
+        if not Sync.Valid(list[i]) then Sync.AddInvalid(table.remove(list, i)) end
+    end
     for _, char in pairs(ns.db.chars or {}) do
         for _, r in ipairs(type(char.runs) == "table" and type(char.runs.history) == "table" and char.runs.history or {}) do
             if r.ok and not Sync.Valid(clean(r)) then r.ok = false end

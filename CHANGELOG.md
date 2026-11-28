@@ -2,6 +2,18 @@
 
 All notable changes to Liebe Grüße – Guild Tools. Newest first.
 
+## [1.0.93] – 2026-11-28
+
+- fix(runs): My runs tab threw "attempt to index global 'mineList'" when clicking a run
+- feat(runs): invalid runs get a red "Invalid" badge (or "Not finished") in My runs and the detail card; the tooltip tells why – missing bosses, too fast or the failed check
+- change(runs): validity is checked again when shown – old end-boss-only runs from before 1.0.92 no longer count as verified or as a personal best
+- feat(runs): leaderboard switch "Show invalid" lists runs that do not count below the ranked ones, without a rank
+- feat(runs): detail card lists every required boss – killed ones with a check mark and their split, missing ones with a cross
+- feat(runs): invalid runs are shared with the guild too (left early, bosses missing) and show up under "Show invalid"; records that fail the full-clear check stay visible there instead of being deleted
+- feat(blessings): smart assign priorities in Blessings › Settings – one order per kind of player (tanks, melee, melee with mana, survival hunter, ranged hunter, caster, healer), best first, with reset to defaults
+- feat(blessings): share your priorities with the guild, your group, your target or a guild member from a list – the receiver sees offered and own orders side by side and accepts or declines (option "Offers from other players")
+- feat(tests): /lg test blessprio, /lg test runsinvalid
+
 ## [1.0.92] – 2026-11-28
 
 - fix(community): /roll on German clients no longer throws "invalid capture index" (raid night roll boards); the loot council reads German rolls again too

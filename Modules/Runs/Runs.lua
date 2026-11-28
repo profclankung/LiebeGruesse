@@ -95,6 +95,8 @@ local function closeLeftover(run)
         run.t = run.last or ns.Now()
         run.ok = false
         Runs.AddHistory(run)
+        -- the guild sees invalid runs too (leaderboard › Show invalid)
+        if run.w then ns.RunsSync.ShareInvalid(Runs.Record(run)) end
     end
 end
 
@@ -205,6 +207,23 @@ function Runs.MissingNames(rec)
     return out
 end
 
+-- verified, checked again on every read: old records with only the end boss
+-- still carry ok = true in the history
+function Runs.Valid(rec)
+    return rec.ok ~= false and rec.w ~= nil and Data.Complete(rec.w, rec.s)
+end
+
+-- why a run does not count (nil = verified): left early, bosses missing or a failed check
+function Runs.Invalid(rec)
+    if Runs.Valid(rec) then return nil end
+    local missing = rec.w and Runs.MissingNames(rec) or {}
+    local head = rec.entered and L.RUN_TAG_UNFINISHED or L.RUN_TAG_INVALID
+    if #missing > 0 then return head, L.RUN_WHY_MISSING:format(table.concat(missing, ", ")) end
+    local _, why = ns.RunsSync.Valid(rec)
+    if why == "time" then return head, L.RUN_WHY_TIME end
+    return head, L.RUN_WHY_CHECK:format(tostring(why or "?"))
+end
+
 ---------------------------------------------------------------------------
 -- Bosses without ENCOUNTER_END: seen dead as target, focus or boss frame, a
 -- kill of the group (PARTY_KILL) or a corpse we loot. The unit events are
@@ -313,6 +332,8 @@ function Runs.Finish(wing)
         ns.RunsSync.AddRecord(rec, true)
         Runs.Celebrate(rec, pbBefore, guildBefore)
         if ns.Achievements then ns.Achievements.RunFinished(rec, pbBefore) end
+    else
+        ns.RunsSync.ShareInvalid(rec)
     end
     -- DPS/HPS from the client's meter once combat is over (shared records get them later)
     if ns.RunsMeter then ns.RunsMeter.After(rec, run.m0) end
@@ -345,12 +366,12 @@ function Runs.Records(wing, which)
     if which == "pb" then
         for _, char in pairs(ns.db.chars or {}) do
             for _, r in ipairs(type(char.runs) == "table" and char.runs.history or {}) do
-                if r.ok and (not wing or r.w == wing) then out[#out + 1] = r end
+                if Runs.Valid(r) and (not wing or r.w == wing) then out[#out + 1] = r end
             end
         end
     else
         for _, r in ipairs(ns.RunsSync.List()) do
-            if not wing or r.w == wing then out[#out + 1] = r end
+            if (not wing or r.w == wing) and Runs.Valid(r) then out[#out + 1] = r end
         end
     end
     table.sort(out, function(a, b)
@@ -362,6 +383,26 @@ function Runs.Records(wing, which)
 end
 
 function Runs.Best(wing, which) return Runs.Records(wing, which)[1] end
+
+-- runs that do not count, newest first: "pb" = own (all characters), "guild" =
+-- shared invalid runs of the guild plus the own ones
+function Runs.Invalids(wing, which)
+    local out, seen = {}, {}
+    local function add(r)
+        if r.w and (not wing or r.w == wing) and not seen[r.id or r] and not Runs.Valid(r) then
+            seen[r.id or r] = true
+            out[#out + 1] = r
+        end
+    end
+    for _, char in pairs(ns.db.chars or {}) do
+        for _, r in ipairs(type(char.runs) == "table" and char.runs.history or {}) do add(r) end
+    end
+    if which ~= "pb" then
+        for _, r in ipairs(ns.RunsSync.InvalidList()) do add(r) end
+    end
+    table.sort(out, function(a, b) return (a.t or 0) > (b.t or 0) end)
+    return out
+end
 
 -- the run to compare splits with: the best record of the same instance that
 -- has every boss we killed so far (wing still unknown in shared instances)
@@ -458,6 +499,17 @@ end
 ---------------------------------------------------------------------------
 -- /lg test runs [ids]
 ---------------------------------------------------------------------------
+-- test: a made-up run in Ragefire Chasm that ended after two bosses (stays in the history)
+function Runs.TestInvalid()
+    local d = Data.BY_KEY.rfc
+    local now = ns.Now()
+    Runs.AddHistory({ id = ("%s:test:%d"):format(Names.Me() or "?", now), w = d.key, i = d.inst, k = d.kind, t = now, raw = 512, d = 1,
+        s = { { e = 0, b = d.bosses[1].n, s = 180 }, { e = 0, b = d.bosses[2].n, s = 512 } },
+        g = { { k = Names.Me() or "?", r = "D" } }, by = Names.Me(), v = ns.version, ok = false, entered = now - 600 })
+    ns.RunsPage.state.invalid = true
+    ns.Window.Show("runs")
+end
+
 function Runs.Report(what)
     local run = Runs.Active()
     ns.Print(L.TEST_TAG .. " " .. L.RUN_REPORT)

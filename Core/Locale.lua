@@ -1362,4 +1362,33 @@ local enUS22 = {
 }
 for k, v in pairs(enUS22) do enUS[k] = v end
 
+-- 1.0.93: invalid speedruns, blessing priorities
+local enUS23 = {
+    RUN_TAG_INVALID = "Invalid", RUN_SHOW_INVALID = "Show invalid",
+    RUN_SHOW_INVALID_TIP = "Also lists runs that do not count (left early, bosses missing, failed check) – below the ranked ones, without a rank.",
+    RUN_WHY_MISSING = "Missing: %s", RUN_WHY_TIME = "Too fast for a real run.", RUN_WHY_CHECK = "Failed the plausibility check (%s).",
+    BLESS_PRIO_SECTION = "Smart assign priorities",
+    BLESS_PRIO_NOTE = "What each kind of player wants, best first. Smart assign and new classes use this order; blessings not listed are not wanted.",
+    BLESS_PRIO_ROW_TIP = "Best first. Smart assign gives the first blessing nobody gives yet.",
+    BLESS_PRIO_TANK = "Tank (warrior, druid)", BLESS_PRIO_TANKMANA = "Tank (paladin, shaman)",
+    BLESS_PRIO_MELEE = "Melee (warrior, rogue, feral)", BLESS_PRIO_MELEEMANA = "Melee with mana (retri, enhance)",
+    BLESS_PRIO_HUNTERMELEE = "Hunter in melee (survival)", BLESS_PRIO_HUNTER = "Hunter (ranged)",
+    BLESS_PRIO_CASTER = "Caster", BLESS_PRIO_HEALER = "Healer",
+    BLESS_PRIO_DEFAULT = "(default)",
+    BLESS_PRIO_SHARE = "Share…", BLESS_PRIO_SHARE_TIP = "Sends your priorities to the guild, your group, your target or a player – they see both orders and accept or decline.",
+    BLESS_PRIO_RESET = "Reset to defaults", BLESS_PRIO_RESET_TIP = "Every row back to the built-in order.",
+    BLESS_PRIO_ACCEPT_OPT = "Offers from other players", BLESS_PRIO_ACCEPT_OPT_TIP = "Shows priorities shared by guild or group members (after combat) – nothing changes until you accept.",
+    BLESS_PRIO_SHARE_GUILD = "Guild", BLESS_PRIO_SHARE_GROUP = "Group", BLESS_PRIO_SHARE_TARGET = "Target: %s", BLESS_PRIO_SHARE_PLAYER = "Player from the guild…",
+    BLESS_PRIO_TO_GUILD = "the guild", BLESS_PRIO_TO_GROUP = "your group",
+    BLESS_PRIO_SENT = "Blessing priorities sent to %s.", BLESS_PRIO_NOT_SENT = "Blessing priorities could not be sent (not in a guild/group or the player is offline).",
+    BLESS_PRIO_NOBODY = "Nobody to share with – join a guild or group, or target a player.", BLESS_PRIO_NOBODY_ONLINE = "No other guild member is online.",
+    BLESS_PRIO_KICKER = "Blessing priorities", BLESS_PRIO_OFFER_TITLE = "%s shares priorities",
+    BLESS_PRIO_OFFER_HINT = "Accept to use these orders for smart assign. Rows that are the same as yours are dimmed.",
+    BLESS_PRIO_COL_KIND = "Player", BLESS_PRIO_COL_THEIRS = "Offered", BLESS_PRIO_COL_YOURS = "Yours now",
+    BLESS_PRIO_SAME = "same", BLESS_PRIO_ACCEPT = "Accept", BLESS_PRIO_DECLINE = "Decline",
+    BLESS_PRIO_ACCEPTED = "Blessing priorities of %s taken over.",
+    BLESS_PRIO_NO_CHANGES = "Same as yours.", BLESS_PRIO_CHANGES = "%d rows change.",
+}
+for k, v in pairs(enUS23) do enUS[k] = v end
+
 for k, v in pairs(enUS) do L[k] = v end

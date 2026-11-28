@@ -7,7 +7,7 @@ ns.RunsPage = Page
 local UI, Theme, L, Names = ns.UI, ns.Theme, ns.L, ns.Names
 local Runs, Data = ns.Runs, ns.RunsData
 
-local state = { kind = "party", wing = "all", which = "guild", selected = nil, bossKind = "all", bossWhich = "char" }
+local state = { kind = "party", wing = "all", which = "guild", selected = nil, bossKind = "all", bossWhich = "char", invalid = false }
 Page.state = state
 
 local function display(key)
@@ -25,6 +25,20 @@ local function shareMenu(anchor, rec)
     end, 180)
 end
 Page.ShareMenu = shareMenu
+
+-- badge for runs that do not count; second value: why (tooltip)
+local function invalidBadge(rec, size)
+    local head, why = Runs.Invalid(rec)
+    if not head then return nil end
+    return UI.Glyph("x", "bad", size or 11) .. " " .. Theme.HexColor("bad", head), why
+end
+Page.InvalidBadge = invalidBadge
+
+-- row tooltip of an invalid run: why it does not count
+local function invalidTip(frame, r)
+    local head, why = Runs.Invalid(r.rec)
+    if head then UI.Tooltip(frame, head, { why }) end
+end
 
 local function classIcons(rec)
     local out = {}
@@ -46,6 +60,7 @@ local function buildDetail(parent)
     d.time = UI.Text(body, 30, "text", nil, nil, true); d.time:SetPoint("TOPLEFT", 0, -16)
     d.sub = UI.Text(body, 11, "muted"); d.sub:SetPoint("TOPLEFT", 0, -52); d.sub:SetWordWrap(false)
     d.tags = UI.Text(body, 11, "textDim"); d.tags:SetPoint("TOPLEFT", 0, -68); d.tags:SetWordWrap(false)
+    d.why = UI.Text(body, 11, "muted"); d.why:SetPoint("TOPLEFT", 0, -82); d.why:SetWordWrap(false)
     d.share = UI.Button(body, L.RUN_SHARE, 96, 24, function(self) if d.rec then shareMenu(self, d.rec) end end, "share-2")
     d.share:SetPoint("TOPRIGHT", 0, 0)
     d.share.tip = { L.RUN_SHARE_TIP }
@@ -72,7 +87,8 @@ local function buildDetail(parent)
         if not has then d.empty:Set("flag", L.RUN_PICK, L.RUN_PICK_HINT); return end
         local w = math.max(120, (scroll:GetWidth() or 300) - 4)
         body:SetWidth(w)
-        local rank = rec.ok ~= false and ns.RunsSync.Rank(rec)
+        local badge, why = invalidBadge(rec)
+        local rank = not badge and ns.RunsSync.Rank(rec)
         local kick = rank == 1 and L.RUN_KICK_RECORD or (rank and L.RUN_KICK_RANK:format(rank) or L.RUN_KICK_RUN)
         d.kicker:SetText(ns.Upper(kick .. " · " .. Data.Name(rec.w)))
         d.kicker:SetWidth(w - 104)
@@ -81,7 +97,8 @@ local function buildDetail(parent)
         d.sub:SetText(L.RUN_DETAIL_SUB:format(Runs.Format(rec.raw), rec.d or 0, pen, ns.Date(rec.t), rec.v or "?"))
         d.sub:SetWidth(w)
         local tags = {}
-        if rec.ok ~= false then tags[#tags + 1] = Theme.HexColor("good", L.RUN_TAG_VERIFIED) else tags[#tags + 1] = Theme.HexColor("warn", L.RUN_TAG_UNFINISHED) end
+        tags[#tags + 1] = badge or (UI.Glyph("check", "good", 11) .. " " .. Theme.HexColor("good", L.RUN_TAG_VERIFIED))
+        d.why:SetText(why or ""); d.why:SetWidth(w)
         local guildies = 0
         for _, m in ipairs(rec.g or {}) do if ns.Guild.IsMember(m.k) or Names.Same(m.k, Names.Me()) then guildies = guildies + 1 end end
         tags[#tags + 1] = Theme.HexColor("lapis", L.RUN_TAG_GUILD:format(guildies, #(rec.g or {})))
@@ -100,7 +117,7 @@ local function buildDetail(parent)
             n = n + 1
             local l = line(n)
             l:ClearAllPoints(); l:SetPoint("TOPLEFT", 0, y); l:SetWidth(w)
-            l.left:SetText(Data.BossName(sp.b or "?")); l.left:SetWidth(w - 130)
+            l.left:SetText(UI.Glyph("check", "good", 12) .. " " .. Data.BossName(sp.b or "?")); l.left:SetWidth(w - 130)
             l.mid:SetText(Runs.Format(sp.s))
             local other = cmp and Runs.SplitOf(cmp, sp.b)
             if other then
@@ -109,6 +126,17 @@ local function buildDetail(parent)
             else
                 l.right:SetText("")
             end
+            l:Show()
+            y = y - 19
+        end
+        -- required bosses still missing
+        for _, b in ipairs(rec.w and Data.Missing(rec.w, rec.s) or {}) do
+            n = n + 1
+            local l = line(n)
+            l:ClearAllPoints(); l:SetPoint("TOPLEFT", 0, y); l:SetWidth(w)
+            l.left:SetText(UI.Glyph("x", "bad", 12) .. " " .. Theme.HexColor("muted", Data.BossName(b))); l.left:SetWidth(w - 130)
+            l.mid:SetText(Theme.HexColor("muted", "–"))
+            l.right:SetText("")
             l:Show()
             y = y - 19
         end
@@ -196,12 +224,18 @@ UI.AddPage("runs", L.PAGE_RUNS, 52, function(content, page)
     local whichSeg = UI.Segmented(main, 220, { { value = "guild", text = L.RUN_GUILD_RECORDS }, { value = "pb", text = L.RUN_PERSONAL } },
         function() return state.which end, function(v) state.which = v; page.OnShow() end)
     whichSeg:SetPoint("TOPLEFT", wings, "TOPRIGHT", 10, 0)
+    local showInvalid = UI.Check(main, L.RUN_SHOW_INVALID, function() return state.invalid end,
+        function(v) state.invalid = v; page.OnShow() end, L.RUN_SHOW_INVALID_TIP)
+    showInvalid:SetPoint("LEFT", whichSeg, "RIGHT", 12, 0)
     local info = UI.Text(main, 11, "muted", "RIGHT")
     info:SetPoint("TOPRIGHT", 0, -6)
     info:SetWordWrap(false)
     local function fitTop()
         local w = main:GetWidth() or 900
         local used = 210 + 10 + 220 + 10 + 220 + 14
+        local check = lb:IsShown() and w - used > showInvalid:GetWidth() + 12
+        showInvalid:SetShown(check)
+        if check then used = used + showInvalid:GetWidth() + 12 end
         info:SetWidth(math.max(1, w - used))
         info:SetShown(w - used > 120)
         whichSeg:SetShown(w > 560)
@@ -213,11 +247,18 @@ UI.AddPage("runs", L.PAGE_RUNS, 52, function(content, page)
         sortKey = "wing", rowHeight = 28,
         columns = {
             { key = "rank", title = "#", width = 34, align = "CENTER",
-              text = function(r) return r.rank == 1 and Theme.HexColor("gold", "1") or tostring(r.rank) end, sort = function(r) return r.rank end },
+              text = function(r)
+                  if r.invalid then return UI.Glyph("x", "bad", 12) end
+                  return r.rank == 1 and Theme.HexColor("gold", "1") or tostring(r.rank)
+              end, sort = function(r) return r.order end },
             { key = "wing", title = L.RUN_COL_DUNGEON, flex = true, minWidth = 150,
-              text = function(r) return Data.Name(r.rec.w) end, sort = function(r) return Data.Name(r.rec.w) .. ("%03d"):format(r.rank) end },
+              text = function(r)
+                  if r.invalid then return Theme.HexColor("muted", Data.Name(r.rec.w)) .. "  " .. invalidBadge(r.rec, 10) end
+                  return Data.Name(r.rec.w)
+              end, sort = function(r) return Data.Name(r.rec.w) .. ("%04d"):format(r.order) end },
             { key = "time", title = L.RUN_COL_TIME, width = 74, align = "RIGHT",
-              text = function(r) return Theme.HexColor("text", Runs.Format(Runs.Final(r.rec))) end, sort = function(r) return Runs.Final(r.rec) end },
+              text = function(r) return Theme.HexColor(r.invalid and "muted" or "text", Runs.Format(Runs.Final(r.rec))) end,
+              sort = function(r) return (r.invalid and 1e7 or 0) + Runs.Final(r.rec) end },
             { key = "deaths", title = L.RUN_COL_DEATHS, width = 60, align = "CENTER", optional = 2,
               text = function(r) return Theme.HexColor((r.rec.d or 0) == 0 and "good" or "warn", tostring(r.rec.d or 0)) end,
               sort = function(r) return r.rec.d or 0 end },
@@ -236,6 +277,7 @@ UI.AddPage("runs", L.PAGE_RUNS, 52, function(content, page)
               tip = function() return L.RUN_SHARE, { L.RUN_SHARE_TIP } end },
         },
         onClick = function(r) select(r.rec); lbListRefresh() end,
+        onEnter = invalidTip,
         isSelected = function(r) return state.selected == r.rec.id end,
         searchText = function(r)
             local parts = { Data.Name(r.rec.w) }
@@ -248,7 +290,7 @@ UI.AddPage("runs", L.PAGE_RUNS, 52, function(content, page)
     lbListRefresh = function() lbList:Draw() end
     function lb.Refresh()
         chips:Show(); wings:Show(); whichSeg:Show(); fitTop()
-        chips:Refresh(); wings:Refresh(); whichSeg:Refresh()
+        chips:Refresh(); wings:Refresh(); whichSeg:Refresh(); showInvalid:Refresh()
         local rows = {}
         for _, d in ipairs(Data.LIST) do
             if d.kind == state.kind and (state.wing == "all" or state.wing == d.key) then
@@ -256,7 +298,14 @@ UI.AddPage("runs", L.PAGE_RUNS, 52, function(content, page)
                 local limit = state.wing == "all" and 3 or 10
                 for i, rec in ipairs(recs) do
                     if i > limit then break end
-                    rows[#rows + 1] = { key = rec.id, rank = i, rec = rec }
+                    rows[#rows + 1] = { key = rec.id, rank = i, order = i, rec = rec }
+                end
+                -- runs that do not count: below the ranked ones, without a rank
+                if state.invalid then
+                    for i, rec in ipairs(Runs.Invalids(d.key, state.which)) do
+                        if i > limit then break end
+                        rows[#rows + 1] = { key = "x:" .. tostring(rec.id), order = 500 + i, rec = rec, invalid = true }
+                    end
                 end
             end
         end
@@ -275,7 +324,8 @@ UI.AddPage("runs", L.PAGE_RUNS, 52, function(content, page)
     ---------------------------------------------------------------------
     local mine = CreateFrame("Frame", nil, area)
     mine:SetAllPoints()
-    local mineList = UI.List(mine, {
+    local mineList
+    mineList = UI.List(mine, {
         sortKey = "date", sortDesc = true, rowHeight = 26,
         columns = {
             { key = "date", title = L.RUN_COL_DATE, width = 110, defaultDesc = true,
@@ -288,7 +338,8 @@ UI.AddPage("runs", L.PAGE_RUNS, 52, function(content, page)
               text = function(r) return tostring(r.rec.d or 0) end, sort = function(r) return r.rec.d or 0 end },
             { key = "status", title = L.RUN_COL_STATUS, width = 110, optional = 1,
               text = function(r)
-                  if r.rec.ok == false then return Theme.HexColor("warn", L.RUN_TAG_UNFINISHED) end
+                  local badge = invalidBadge(r.rec)
+                  if badge then return badge end
                   if r.pb then return Theme.HexColor("gold", L.RUN_TAG_PB) end
                   return Theme.HexColor("good", L.RUN_TAG_VERIFIED)
               end },
@@ -298,17 +349,18 @@ UI.AddPage("runs", L.PAGE_RUNS, 52, function(content, page)
               tip = function(r) if r.rec.w then return L.RUN_SHARE, { L.RUN_SHARE_TIP } end end },
         },
         onClick = function(r) select(r.rec); mineList:Draw() end,
+        onEnter = invalidTip,
         isSelected = function(r) return state.selected == r.rec.id end,
     })
     mineList:SetAllPoints()
     mineList:SetEmptyText(L.RUN_MINE_EMPTY, L.RUN_MINE_HINT, "timer")
     function mine.Refresh()
-        chips:Hide(); wings:Hide(); whichSeg:Hide()
+        chips:Hide(); wings:Hide(); whichSeg:Hide(); showInvalid:Hide()
         info:Show()
         local rows = {}
         local best = {}
         for _, rec in ipairs(Runs.Store().history) do
-            if rec.ok and rec.w and (not best[rec.w] or Runs.Final(rec) < Runs.Final(best[rec.w])) then best[rec.w] = rec end
+            if Runs.Valid(rec) and (not best[rec.w] or Runs.Final(rec) < Runs.Final(best[rec.w])) then best[rec.w] = rec end
         end
         for _, rec in ipairs(Runs.Store().history) do
             rows[#rows + 1] = { key = rec.id, rec = rec, pb = rec.w and best[rec.w] == rec }

@@ -275,6 +275,10 @@ local GROUPS = {
               local B = ns.Blessings
               B.Test(); B.Suggest(); B.Announce()
           end },
+        { cmd = "test blessprio", desc = "Blessings: an offer of smart assign priorities from a made-up paladin (accept or decline – nothing is sent)",
+          run = function() ns.BlessPrios.Test() end },
+        { cmd = "test runsinvalid", desc = "Speedruns: adds a made-up invalid run (bosses missing) to your runs and opens the leaderboard with Show invalid",
+          run = function() ns.Runs.TestInvalid() end },
         { cmd = "test blesscompact", desc = "Blessing bar: switches between the full and the compact view (with made-up raiders, 3 min)",
           run = function()
               local B = ns.Blessings
