@@ -1,10 +1,15 @@
 -- Speedruns: guild records, plausibility checks and sync.
---   SR   a new record (top 10 of its wing or a personal best), GUILD, one sender per group
---   SRQ  login: "anything newer than t?", GUILD
---   SRA  "I answer X" (the others stay quiet), GUILD
---   SRB  records for the asking player, WHISPER, only after own SRQ
--- Every record is checked before it is stored: known instance and wing, end
--- boss killed, realistic time, valid group, splits in order, fresh (live).
+--   SR   a new record (top 10 of its wing), GUILD, right at the kill: the elected
+--        sender at once, the rest of the group a few seconds later only when
+--        nobody sent it (a sender with an old version or sharing off lost it before)
+--   SRM  DPS/HPS of a shared record (damage meter, read after combat), GUILD
+--   SRQ  login: newest record and records per wing, GUILD
+--   SRA  "I answer X" with my newest record and counts (the others stay quiet), GUILD
+--   SRB  records the other side misses, WHISPER: answer to SRQ, and the asker
+--        sends back what the answering player misses
+-- Every record is checked before it is stored: known instance and wing, every
+-- required boss killed (full clear without rares), realistic time, valid group,
+-- splits in order, fresh (live).
 local _, ns = ...
 local Sync = {}
 ns.RunsSync = Sync
@@ -48,8 +53,8 @@ function Sync.Valid(r, sender, live)
     end
     local last = r.s[#r.s]
     if math.abs(last.s - r.raw) > 10 then return false, "end" end
-    -- the last split is the end boss of the wing
-    if not Data.IsFinal(r.w, last) then return false, "end boss" end
+    -- full clear: the end boss and every other required boss of the wing (rares not needed)
+    if #Data.Missing(r.w, r.s) > 0 then return false, "not every boss killed" end
     -- the group
     if type(r.g) ~= "table" then return false, "group" end
     local n = #r.g
@@ -140,23 +145,35 @@ function Sync.AddRecord(r, own)
 end
 
 ---------------------------------------------------------------------------
--- Sending: one sender per group (the addon user with the lowest name)
+-- Sending: one sender per group (the addon user with speedruns and the lowest
+-- name sends at once); everybody else waits a few seconds and sends only when
+-- no SR of this run came in meanwhile
 ---------------------------------------------------------------------------
 function Sync.IsSender(r)
     local me = Names.Me()
     local best = me
     for _, m in ipairs(r.g or {}) do
         local h = ns.Versions and ns.Versions.heard[m.k]
-        if h and ns.Now() - (h.t or 0) < 4 * 3600 and m.k < best then best = m.k end
+        if h and ns.Now() - (h.t or 0) < 4 * 3600 and ns.CompareVersions(h.v or "0", "1.0.90") >= 0 and m.k < best then best = m.k end
     end
     return best == me
 end
 
-function Sync.Share(r)
-    if not ns.Runs.Settings().share or not IsInGuild() or not Sync.IsSender(r) then return false end
+-- the same topic on every client of the group: wing + members
+local function topic(r) return "sr:" .. tostring(r.w) .. ":" .. memberSig(r) end
+Sync.shared = {}      -- [record id] = true: we sent it (DPS/HPS follow from us)
+
+local function send(r)
     local copy = clean(r)
     copy.by = Names.Me()
-    Comm.Send("SR", { r = copy }, "GUILD", { priority = "normal" })
+    Sync.shared[copy.id] = true
+    Comm.Send("SR", { r = copy }, "GUILD", { priority = "alert" })
+end
+
+function Sync.Share(r)
+    if not ns.Runs.Settings().share or not IsInGuild() then return false end
+    if Sync.IsSender(r) then send(r); return true end
+    Comm.ReplyOnce(topic(r), 4, 15, function() send(r) end)
     return true
 end
 
@@ -172,8 +189,11 @@ end
 
 Sync.rejected = {}
 Comm.Register("SR", function(data, sender, channel)
-    if channel ~= "GUILD" or not ns.Guild.IsMember(sender) or not ns.Runs.Settings().accept then return end
+    if channel ~= "GUILD" then return end
     local r = clean(data.r)
+    -- somebody of the group sent this run: the others stay quiet
+    if r then Comm.Answered(topic(r)) end
+    if not ns.Guild.IsMember(sender) or not ns.Runs.Settings().accept then return end
     local ok, why = Sync.Valid(r, sender, true)
     if not ok then
         Sync.rejected[#Sync.rejected + 1] = { by = sender, why = why, t = ns.Now() }
@@ -184,35 +204,63 @@ Comm.Register("SR", function(data, sender, channel)
 end)
 
 ---------------------------------------------------------------------------
--- Login sync
+-- Login sync: newest record plus the number of records per wing. "Newer than"
+-- alone missed older records (one fresh own run and nothing else came back);
+-- a wing where the other side has more records is sent completely.
 ---------------------------------------------------------------------------
 local function newest()
     local t = 0
     for _, r in ipairs(store().list) do if (r.t or 0) > t then t = r.t end end
     return t
 end
+local function counts()
+    local c = {}
+    for _, r in ipairs(store().list) do c[r.w] = (c[r.w] or 0) + 1 end
+    return c
+end
+Sync.Counts = counts
+
+-- records the other side (newest n, counts c) does not have
+function Sync.Missing(n, c)
+    n = tonumber(n) or 0
+    c = type(c) == "table" and c or {}
+    local mine, out = counts(), {}
+    for _, r in ipairs(store().list) do
+        if (r.t or 0) > n or (mine[r.w] or 0) > (tonumber(c[r.w]) or 0) then out[#out + 1] = r end
+    end
+    return out
+end
+
+local function sendList(list, raw)
+    for i = 1, #list, 4 do
+        Comm.Send("SRB", { r = { unpack(list, i, math.min(#list, i + 3)) } }, "WHISPER", { target = raw, priority = "bulk" })
+    end
+end
 
 Comm.Register("SRQ", function(data, sender, channel, raw)
     if channel ~= "GUILD" or not ns.Guild.IsMember(sender) then return end
-    local since = tonumber(data.n) or 0
-    local list = {}
-    for _, r in ipairs(store().list) do if (r.t or 0) > since then list[#list + 1] = r end end
-    if #list == 0 then return end
+    local list = Sync.Missing(data.n, data.c)
+    -- nothing to give: an answer still helps when the asker has records we miss
+    local theirs, mine = 0, #store().list
+    for _, n in pairs(type(data.c) == "table" and data.c or {}) do theirs = theirs + (tonumber(n) or 0) end
+    if #list == 0 and theirs <= mine then return end
     Comm.ReplyOnce("runs:" .. sender, 3, 12, function()
-        Comm.Send("SRA", { to = sender }, "GUILD", { priority = "bulk" })
-        for i = 1, #list, 4 do
-            Comm.Send("SRB", { r = { unpack(list, i, math.min(#list, i + 3)) } }, "WHISPER", { target = raw, priority = "bulk" })
-        end
+        -- what the asker sends back to us
+        Comm.Expect("runs-push:" .. sender, 180)
+        Comm.Send("SRA", { to = sender, n = newest(), c = counts() }, "GUILD", { priority = "bulk" })
+        sendList(Sync.Missing(data.n, data.c), raw)
     end)
 end)
-Comm.Register("SRA", function(data, sender)
+Comm.Register("SRA", function(data, sender, channel, raw)
     if not data.to then return end
     Comm.Answered("runs:" .. data.to)
-    if Names.Same(data.to, Names.Me()) then Comm.Expected("runs-sync", sender) end
+    if not Names.Same(data.to, Names.Me()) or not Comm.Expected("runs-sync", sender) then return end
+    -- give back what the answering player misses (newer runs of ours, wings with more records)
+    if data.c then sendList(Sync.Missing(data.n, data.c), raw) end
 end)
 Comm.Register("SRB", function(data, sender, channel)
     if channel ~= "WHISPER" or type(data.r) ~= "table" or not ns.Guild.IsMember(sender) then return end
-    if not Comm.Expected("runs-sync", sender) then return end
+    if not Comm.Expected("runs-sync", sender) and not Comm.Expected("runs-push:" .. sender, sender) then return end
     for i, r in ipairs(data.r) do
         if i > 4 then break end
         r = clean(r)
@@ -223,25 +271,161 @@ end)
 function Sync.Ask()
     if not IsInGuild() or ns.Database.Settings().modules.runs == false then return end
     Comm.Expect("runs-sync", 180)
-    Comm.Send("SRQ", { n = newest() }, "GUILD", { priority = "bulk" })
+    Comm.Send("SRQ", { n = newest(), c = counts() }, "GUILD", { priority = "bulk" })
 end
 ns.On("LG_READY", function() ns.After(65, Sync.Ask) end)
 
 ---------------------------------------------------------------------------
--- Damage meter: Forever blocks the combat log for addons. If the client has
--- its own damage meter API, it is read here; otherwise DPS/HPS stay empty.
+-- 1.0.92: verified = full clear (every required boss, rares not needed).
+-- Older records with only the end boss leave the guild list and the own bests.
+---------------------------------------------------------------------------
+function Sync.Recheck()
+    local runs = store()
+    if runs.full == 1 then return end
+    runs.full = 1
+    local list = runs.list
+    for i = #list, 1, -1 do if not Sync.Valid(list[i]) then table.remove(list, i) end end
+    for _, char in pairs(ns.db.chars or {}) do
+        for _, r in ipairs(type(char.runs) == "table" and type(char.runs.history) == "table" and char.runs.history or {}) do
+            if r.ok and not Sync.Valid(clean(r)) then r.ok = false end
+        end
+    end
+    ns.Fire("LG_RUNS")
+end
+ns.On("LG_READY", function() ns.After(3, Sync.Recheck) end)
+
+---------------------------------------------------------------------------
+-- Damage meter: Forever blocks the combat log for addons; the client's own
+-- meter (C_DamageMeter) is read instead. Totals of the overall session are
+-- taken when a run is armed (out of combat) and again after the run (after
+-- combat – values are secret in a fight); the difference over the run time is
+-- the DPS/HPS of the run. No meter API: DPS/HPS stay empty.
 ---------------------------------------------------------------------------
 local Meter = {}
 ns.RunsMeter = Meter
-function Meter.Available() return type(C_DamageMeter) == "table" end
-function Meter.Read()
-    -- prepared: the API of the built-in meter is not known yet (see /lg test runs)
-    return nil
+function Meter.Available() return type(C_DamageMeter) == "table" and type(C_DamageMeter.GetCombatSessionFromType) == "function" end
+
+local function meterType(kind)
+    local T = Enum and Enum.DamageMeterType
+    if kind == "heal" then return T and T.HealingDone or 2 end
+    return T and T.DamageDone or 0
 end
+local function overall()
+    local S = Enum and Enum.DamageMeterSessionType
+    return S and S.Overall or 0
+end
+
+-- { [key] = total } of the overall session, nil while unreadable (secret, no API)
+function Meter.Totals(kind)
+    if not Meter.Available() then return nil end
+    local session = ns.Call(C_DamageMeter.GetCombatSessionFromType, overall(), meterType(kind))
+    local sources = type(session) == "table" and (session.combatSources or session.sources)
+    if type(sources) ~= "table" then return nil end
+    local byGuid = {}
+    for unit, key in ns.GroupUnits() do
+        local guid = ns.Call(UnitGUID, unit)
+        if type(guid) == "string" then byGuid[guid] = key end
+    end
+    local out, any = {}, false
+    for _, src in ipairs(sources) do
+        local key = type(src.sourceGUID) == "string" and byGuid[src.sourceGUID]
+            or (type(src.name) == "string" and Names.Key(src.name))
+        local total = src.totalAmount
+        if key and ns.Num(total) then out[key] = (out[key] or 0) + total; any = true end
+    end
+    if not any and #sources > 0 then return nil end
+    return out
+end
+
+-- totals when a run is armed (Runs.Check)
+function Meter.Snapshot(run)
+    local dmg, heal = Meter.Totals("dmg"), Meter.Totals("heal")
+    if dmg or heal then run.m0 = { d = dmg or {}, h = heal or {} } end
+end
+
+-- per member { dps, hps } of a finished run, nil while unreadable
+function Meter.Read(run)
+    if not Meter.Available() or ns.InCombat() then return nil end
+    local dmg, heal = Meter.Totals("dmg"), Meter.Totals("heal")
+    if not dmg and not heal then return nil end
+    local m0 = type(run.m0) == "table" and run.m0 or { d = {}, h = {} }
+    local secs = math.max(1, tonumber(run.raw) or 1)
+    local out = {}
+    for _, m in ipairs(run.g or {}) do
+        local function rate(now, before)
+            local v = now and now[m.k]
+            if not v then return nil end
+            local b = before and before[m.k] or 0
+            -- the meter was reset during the run: its total is all we have
+            if b > v then b = 0 end
+            return math.floor((v - b) / secs + 0.5)
+        end
+        local dps, hps = rate(dmg, m0.d), rate(heal, m0.h)
+        if dps or hps then out[m.k] = { dps = dps, hps = hps } end
+    end
+    return next(out) and out or nil
+end
+
+local function apply(rec, values)
+    if type(rec) ~= "table" or type(values) ~= "table" then return false end
+    local changed = false
+    for _, m in ipairs(rec.g or {}) do
+        local v = values[m.k]
+        if type(v) == "table" then
+            if ns.Num(v.dps) and v.dps >= 0 and v.dps < 1e6 then m.dps = v.dps; changed = true end
+            if ns.Num(v.hps) and v.hps >= 0 and v.hps < 1e6 then m.hps = v.hps; changed = true end
+        end
+    end
+    return changed
+end
+
+-- after a finished run: read once combat is over (a few tries while values are
+-- secret), store in the own history and the guild list, send what we shared
+function Meter.After(rec, m0)
+    if not Meter.Available() or not rec then return end
+    local tries = 0
+    local function try()
+        tries = tries + 1
+        local values = Meter.Read({ raw = rec.raw, g = rec.g, m0 = m0 })
+        if not values then
+            if tries < 6 then ns.After(5, function() ns.AfterCombat("runs-meter", try) end) end
+            return
+        end
+        apply(rec, values)
+        for _, r in ipairs(store().list) do if r.id == rec.id then apply(r, values) end end
+        ns.Fire("LG_RUNS")
+        -- our SR went out without the numbers: they follow (a later fallback SR carries them itself)
+        if Sync.shared[rec.id] then
+            local send = {}
+            for k, v in pairs(values) do send[#send + 1] = { k = k, dps = v.dps, hps = v.hps } end
+            Comm.Send("SRM", { id = rec.id, g = send }, "GUILD", { priority = "normal" })
+        end
+    end
+    ns.After(2, function() ns.AfterCombat("runs-meter", try) end)
+end
+
+Comm.Register("SRM", function(data, sender, channel)
+    if channel ~= "GUILD" or type(data.id) ~= "string" or type(data.g) ~= "table" or not ns.Guild.IsMember(sender) then return end
+    local values = {}
+    for i, v in ipairs(data.g) do
+        if i > 40 then break end
+        if type(v) == "table" and type(v.k) == "string" then values[v.k] = { dps = tonumber(v.dps), hps = tonumber(v.hps) } end
+    end
+    for _, r in ipairs(store().list) do
+        -- only the sender of the record adds its numbers
+        if r.id == data.id and Names.Same(r.by, sender) and apply(r, values) then ns.Fire("LG_RUNS") end
+    end
+end)
+
 function Meter.Report()
     if not Meter.Available() then print("  damage meter API: none (DPS/HPS stay empty)"); return end
     local names = {}
     for k, v in pairs(C_DamageMeter) do if type(v) == "function" then names[#names + 1] = k end end
     table.sort(names)
     print("  damage meter API: C_DamageMeter." .. table.concat(names, ", C_DamageMeter."))
+    local dmg, heal = Meter.Totals("dmg"), Meter.Totals("heal")
+    local n = 0
+    for _ in pairs(dmg or {}) do n = n + 1 end
+    print(("  damage meter now: damage %s (%d players) · healing %s"):format(dmg and "readable" or "not readable", n,
+        heal and "readable" or "not readable"))
 end

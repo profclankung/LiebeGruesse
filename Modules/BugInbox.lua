@@ -135,7 +135,13 @@ function Inbox.Build(parent)
         { value = "new", text = L.BUG_STATUS_NEW, icon = "bug" },
         { value = "seen", text = L.BUG_STATUS_SEEN, icon = "eye" },
         { value = "solved", text = L.BUG_STATUS_SOLVED, icon = "check" },
-    }, function() return state.filter end, function(v) state.filter = v; f.Refresh() end)
+    }, function() return state.filter end, function(v)
+        state.filter = v
+        -- another filter: the open report only stays when it belongs to it
+        local b = state.selected and store()[state.selected]
+        if b and v ~= "all" and b.status ~= v then state.selected = nil end
+        f.Refresh()
+    end)
     chips:SetPoint("TOPLEFT")
     local delAll = UI.Button(f, L.BUG_DELETE_ALL, 120, 24, function()
         StaticPopupDialogs.LIEBEGRUESSE_BUGS_CLEAR = {
@@ -237,7 +243,7 @@ function Inbox.Build(parent)
             { key = "last", title = L.BUG_COL_LAST, width = 90, optional = 1, defaultDesc = true,
               text = function(r) return Theme.HexColor("muted", ns.Ago(r.b.last)) end, sort = function(r) return r.b.last or 0 end },
         },
-        onClick = function(r) state.selected = r.b.sig; d.Show_(r.b); f.list:Draw() end,
+        onClick = function(r) state.selected = r.b.sig; d.Show_(r.b); f.Refresh() end,
         isSelected = function(r) return state.selected == r.b.sig end,
         searchText = function(r)
             local parts = { r.b.m, r.b.where or "" }
@@ -248,7 +254,8 @@ function Inbox.Build(parent)
     list:SetPoint("TOPLEFT", 0, -32)
     list:SetPoint("BOTTOMRIGHT", d, "BOTTOMLEFT", -12, 0)
     list:SetEmptyText(L.BUG_EMPTY, L.BUG_EMPTY_HINT, "bug")
-    f.list = list
+    f.list, f.detail = list, d
+    Inbox.frame = f
     f:SetScript("OnSizeChanged", function(_, w) d:SetWidth((w or 900) < 760 and 280 or DETAIL_W); if d.b then d.Show_(d.b) end end)
     function f.Refresh()
         chips:Refresh()
@@ -257,7 +264,9 @@ function Inbox.Build(parent)
         for sig, b in pairs(store()) do
             counts.all = counts.all + 1
             counts[b.status] = (counts[b.status] or 0) + 1
-            if state.filter == "all" or b.status == state.filter then
+            -- the opened report stays in the list while it is open (opening marks it seen,
+            -- it must not vanish from the "New" filter under the cursor)
+            if state.filter == "all" or b.status == state.filter or sig == state.selected then
                 local np = 0
                 for _ in pairs(b.players) do np = np + 1 end
                 rows[#rows + 1] = { key = sig, b = b, np = np }

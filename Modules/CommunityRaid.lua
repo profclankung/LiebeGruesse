@@ -245,14 +245,16 @@ end
 ns.On("CHAT_MSG_TEXT_EMOTE", emote)
 ns.On("CHAT_MSG_EMOTE", emote)
 
-local rollPattern
+-- deDE uses positional tokens ("%1$s würfelt. Ergebnis: %2$d (%3$d-%4$d)"):
+-- ns.FormatPattern handles them (a leftover "%1" was an invalid capture index)
+local rollPattern, rollOrder
 function Raid.ParseRoll(text)
     if type(text) ~= "string" or ns.IsSecret(text) then return nil end
     if not rollPattern then
         local fmt = type(RANDOM_ROLL_RESULT) == "string" and RANDOM_ROLL_RESULT or "%s rolls %d (%d-%d)"
-        rollPattern = "^" .. fmt:gsub("([%(%)%.%[%]%*%+%-%?%^%$])", "%%%1"):gsub("%%s", "(.+)"):gsub("%%d", "(%%d+)") .. "$"
+        rollPattern, rollOrder = ns.FormatPattern(fmt)
     end
-    local who, roll, low, high = text:match(rollPattern)
+    local who, roll, low, high = ns.MatchFormat(text, rollPattern, rollOrder)
     if not who then return nil end
     return who, tonumber(roll), tonumber(low), tonumber(high)
 end

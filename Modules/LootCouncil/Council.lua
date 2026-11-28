@@ -721,20 +721,18 @@ Comm.Register("LRR", function(data, sender)
     if RandomRoll then ns.Call(RandomRoll, 1, 100) end
 end)
 
-local rollPattern
+local rollPattern, rollOrder
 ns.On("CHAT_MSG_SYSTEM", function(_, text)
     local s = Council.session
     if not s or not s.rollRequests or ns.IsSecret(text) or type(text) ~= "string" or not Council.AmML(s) then return end
     if rollPattern == nil then
         rollPattern = false
         local fmt = RANDOM_ROLL_RESULT
-        if type(fmt) == "string" then
-            local p = fmt:gsub("([%(%)%.%+%-%*%?%[%]%^%$])", "%%%1"):gsub("%%%%s", "(.+)"):gsub("%%%%d", "(%%d+)")
-            rollPattern = "^" .. p .. "$"
-        end
+        -- positional tokens on deDE ("%1$s würfelt …"): ns.FormatPattern
+        if type(fmt) == "string" then rollPattern, rollOrder = ns.FormatPattern(fmt) end
     end
     if not rollPattern then return end
-    local who, roll, low, high = text:match(rollPattern)
+    local who, roll, low, high = ns.MatchFormat(text, rollPattern, rollOrder)
     roll, low, high = tonumber(roll), tonumber(low), tonumber(high)
     if not who or not roll or low ~= 1 or high ~= 100 then return end
     local key = Names.Key(who)

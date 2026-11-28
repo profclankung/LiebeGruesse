@@ -2,6 +2,17 @@
 
 All notable changes to Liebe Grüße – Guild Tools. Newest first.
 
+## [1.0.92] – 2026-11-28
+
+- fix(community): /roll on German clients no longer throws "invalid capture index" (raid night roll boards); the loot council reads German rolls again too
+- change(runs): a verified run is a full clear – every boss of the dungeon, rares and summoned or quest bosses not needed; the run ends with the last of them (The Deadmines: Cookie after VanCleef counts too). End boss down with bosses missing: the chat tells which
+- change(runs): older records with only the end boss leave the guild list and your bests
+- fix(runs): new records go to the guild right at the kill; if the chosen sender of the group has an old version or sharing off, another member sends a few seconds later
+- fix(runs): login sync also brings older records you are missing (per dungeon), and gives back the records the other side misses
+- feat(runs): DPS and HPS of every member from the game's damage meter, read after combat and shared with the record
+- fix(runs): "Share › Guild chat" while chat is locked (boss fight, right after a kill) waits and posts as soon as chat is free; long lines are no longer cut inside a letter
+- fix(bugs): an opened bug report no longer vanishes from the inbox (filter "New") before you can read it
+
 ## [1.0.91] – 2026-11-28
 
 - change(bugs): every officer gets every bug report – all ranks set as officer ranks in Guild admin, and the guild master

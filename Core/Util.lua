@@ -267,6 +267,28 @@ function ns.PlainText(text)
     return text
 end
 
+-- A match pattern for a game format string (RANDOM_ROLL_RESULT, …). Some clients
+-- use positional tokens (deDE: "%1$s würfelt. Ergebnis: %2$d (%3$d-%4$d)"); every
+-- token becomes a capture and `order` tells which argument it is.
+function ns.FormatPattern(fmt)
+    local order, n = {}, 0
+    local pat = tostring(fmt or ""):gsub("%%(%d?)%$?([sd])", function(pos, kind)
+        n = n + 1
+        order[n] = tonumber(pos) or n
+        return kind == "s" and "\1" or "\2"
+    end)
+    pat = pat:gsub("([%%%(%)%.%[%]%*%+%-%?%^%$])", "%%%1"):gsub("\1", "(.+)"):gsub("\2", "(%%d+)")
+    return "^" .. pat .. "$", order
+end
+-- the captured values of ns.FormatPattern in argument order (nil when it does not match)
+function ns.MatchFormat(text, pattern, order)
+    local caps = { text:match(pattern) }
+    if #caps < #order then return nil end
+    local v = {}
+    for i, pos in ipairs(order) do v[pos] = caps[i] end
+    return unpack(v, 1, #order)
+end
+
 -- true when at least one word of the query appears in the text
 function ns.SearchAny(text, query)
     query = (query or ""):lower()
@@ -561,8 +583,8 @@ function Items.EnchantText(itemString)
         end
     end
     if text and ENCHANTED_TOOLTIP_LINE then
-        local pattern = "^" .. ENCHANTED_TOOLTIP_LINE:gsub("([%(%)%.%+%-%*%?%[%]%^%$])", "%%%1"):gsub("%%%%s", "(.+)") .. "$"
-        text = text:match(pattern) or text
+        local pattern, order = ns.FormatPattern(ENCHANTED_TOOLTIP_LINE)
+        text = ns.MatchFormat(text, pattern, order) or text
     end
     enchantNames[id] = text or false
     return text

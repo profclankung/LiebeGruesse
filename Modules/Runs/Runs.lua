@@ -127,6 +127,8 @@ function Runs.Check()
     run = { id = ("%s:%d:%d"):format(Names.Me() or "?", inst, ns.Now()), i = inst, k = kind, n = name or Data.InstanceName(inst),
         s = {}, d = 0, dk = {}, entered = ns.Now(), v = ns.version }
     store.active = run
+    -- damage meter totals before the first pull (DPS/HPS of the run: Modules/Runs/Sync.lua)
+    if ns.RunsMeter and not ns.InCombat() then ns.RunsMeter.Snapshot(run) end
     if ns.Stats and ns.Stats.NewRun then ns.Stats.NewRun() end
     if Runs.Settings().startOn == "enter" then Runs.Start() end
     ns.Fire("LG_RUNS")
@@ -186,7 +188,21 @@ function Runs.Kill(encounterID, name, npcID)
     run.last = ns.Now()
     -- the wing: the one of the first boss (wings of one instance share no boss)
     run.w = run.w or boss.wing.key
-    if boss.final then Runs.Finish(boss.wing) else ns.Fire("LG_RUNS") end
+    -- the run ends with the last required boss (full clear, rares not needed): The
+    -- Deadmines end with Cookie when he dies after VanCleef
+    if Data.Complete(run.w, run.s) then Runs.Finish(Data.BY_KEY[run.w]); return end
+    if boss.final and not run.toldMissing then
+        run.toldMissing = true
+        ns.Print(L.RUN_MISSING:format(table.concat(Runs.MissingNames(run), ", ")))
+    end
+    ns.Fire("LG_RUNS")
+end
+
+-- required bosses not killed yet, shown in the client's language
+function Runs.MissingNames(rec)
+    local out = {}
+    for _, n in ipairs(Data.Missing(rec.w, rec.s)) do out[#out + 1] = Data.BossName(n) end
+    return out
 end
 
 ---------------------------------------------------------------------------
@@ -271,7 +287,7 @@ ns.On("PLAYER_DEAD", function() if not IsInGroup() then Runs.Died(Names.Me()) en
 -- the record that is shared and stored (no session fields)
 function Runs.Record(run)
     return { id = run.id, w = run.w, i = run.i, k = run.k, t = run.t, raw = run.raw, d = run.d or 0, s = run.s, g = run.g,
-        by = Names.Me(), v = run.v or ns.version, ok = run.ok, dps = run.dps }
+        by = Names.Me(), v = run.v or ns.version, ok = run.ok }
 end
 
 function Runs.Finish(wing)
@@ -286,7 +302,6 @@ function Runs.Finish(wing)
     -- the group at the end (who joined late counts too)
     local g = Runs.Group()
     if #g >= #(run.g or {}) then run.g = g end
-    if ns.RunsMeter then run.dps = ns.RunsMeter.Read(run) end
     local rec = Runs.Record(run)
     rec.ok = ns.RunsSync.Valid(rec) == true
     run.ok = rec.ok
@@ -299,6 +314,8 @@ function Runs.Finish(wing)
         Runs.Celebrate(rec, pbBefore, guildBefore)
         if ns.Achievements then ns.Achievements.RunFinished(rec, pbBefore) end
     end
+    -- DPS/HPS from the client's meter once combat is over (shared records get them later)
+    if ns.RunsMeter then ns.RunsMeter.After(rec, run.m0) end
     ns.Fire("LG_RUNS")
     return rec
 end
@@ -385,13 +402,28 @@ function Runs.ChatLine(rec)
     local list = {}
     for _, r in ipairs({ "T", "H", "D" }) do for _, n in ipairs(by[r]) do list[#list + 1] = (n:match("^(%S+)") or n) end end
     local line = L.RUN_CHAT:format(Data.Name(rec.w), Runs.Format(Runs.Final(rec)), rec.d or 0, table.concat(list, ", "))
-    if #line > 250 then line = line:sub(1, 247) .. "..." end
-    return line
+    if #line > 250 then
+        -- never cut inside a UTF-8 character (the game drops such a line)
+        local cut = 247
+        while cut > 1 and line:byte(cut + 1) and line:byte(cut + 1) >= 0x80 and line:byte(cut + 1) < 0xC0 do cut = cut - 1 end
+        line = line:sub(1, cut) .. "..."
+    end
+    return (line:gsub("|", "/"))
 end
 
+-- a click posts right away; while the game locks the chat (boss fight, chat
+-- lockdown after a kill) the line waits and goes out as soon as chat is free
 function Runs.Post(rec, chatType)
     if chatType == "PARTY" and not IsInGroup() then ns.Print(L.NOT_IN_GROUP); return false end
-    return ns.SendChat(Runs.ChatLine(rec), chatType)
+    if chatType == "GUILD" and not IsInGuild() then return false end
+    local line = Runs.ChatLine(rec)
+    local function send() return ns.SendChat(line, chatType) end
+    if ns.CommsRestricted() or (ns.blockedAt and GetTime() - ns.blockedAt < 120) then
+        ns.Print(L.RUN_POST_LATER)
+        ns.AutoChat("runs-post:" .. chatType, send)
+        return true
+    end
+    return send()
 end
 
 function Runs.DiscordText(rec, plain)
