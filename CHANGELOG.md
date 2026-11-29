@@ -2,6 +2,13 @@
 
 All notable changes to Liebe Grüße – Guild Tools. Newest first.
 
+## [1.0.96] – 2026-11-29
+
+- feat(features): suggest a feature – a short form (title, new feature or improvement, which page, what it should do, why it helps, how important) sends your idea to the guild master and officers; no officer online: it waits and goes out when one logs in
+- feat(features): "Suggest a feature" at the bottom of the main window, on Help › Problems?, in Settings › Notifications and with /lg idea – your draft is kept until you send it
+- feat(features): the form opens by itself once (a while after login, never in combat) to show that ideas can be sent now – afterwards only the "Suggest a feature" buttons and /lg idea open it
+- feat(admin): new tab Guild admin › Feature requests for the guild master and officers – every idea with who sent it, status New / Seen / Planned / Done / Declined, copy as Markdown, whisper the player; new ideas count in the sidebar badge
+
 ## [1.0.95] – 2026-11-29
 
 - feat(setup): the setup assistant is a click-through in the main window's look – steps on the left (Welcome & look, Your characters, Professions & !lg, Notifications, Quick actions, Cooldowns, Loot council, Summary), a live preview of each element with sample names and its most important settings right next to it

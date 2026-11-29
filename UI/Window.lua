@@ -481,11 +481,29 @@ local function create()
     local closeBtn = UI.Button(footer, L.CLOSE, 160, 34, function() frame:Hide() end)
     closeBtn:SetPoint("RIGHT", -24, 0)
     UI.AccentButton(closeBtn)
+    -- "Suggest a feature" next to Reload UI (module "features"; hidden when it is off)
+    local idea = UI.Button(footer, L.FEAT_FOOTER, 170, 34, function() if ns.Features then ns.Features.ShowDialog() end end, "sparkles")
+    idea:SetPoint("LEFT", reload, "RIGHT", 8, 0)
+    idea.tip = { L.FEAT_FOOTER_TIP }
     local hint = UI.Text(footer, 11, "muted", "CENTER")
-    hint:SetPoint("LEFT", reload, "RIGHT", 16, 0)
     hint:SetPoint("RIGHT", closeBtn, "LEFT", -16, 0)
     hint:SetText(L.FOOTER_HINT)
+    -- the hint gives way first when the footer gets narrow, then the idea button
+    local function fitFooter()
+        local w = footer:GetWidth() or 0
+        local showIdea = ns.Features and ns.Features.On() and w >= 24 + 170 + 8 + 170 + 16 + 160 + 24
+        idea:SetShown(showIdea and true or false)
+        hint:ClearAllPoints()
+        hint:SetPoint("LEFT", showIdea and idea or reload, "RIGHT", 16, 0)
+        hint:SetPoint("RIGHT", closeBtn, "LEFT", -16, 0)
+        local room = w - 24 - 170 - (showIdea and 178 or 0) - 32 - 160 - 24
+        hint:SetShown(room >= 120)
+    end
+    footer:SetScript("OnSizeChanged", fitFooter)
+    footer:SetScript("OnShow", fitFooter)
+    ns.On("LG_MODULES", fitFooter)
     frame.footer = footer
+    frame.footerIdea = idea
 
     -------------------------------------------------------------------
     -- content
@@ -1404,6 +1422,11 @@ end
 
 function Window.IsShown(key)
     return frame and frame:IsShown() and (not key or (current and current.key == key))
+end
+
+-- key of the page that is open (nil while the window is closed)
+function Window.CurrentKey()
+    return frame and frame:IsShown() and current and current.key or nil
 end
 
 function Window.Refresh(key)

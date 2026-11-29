@@ -11,7 +11,7 @@ local DEFAULTS = {
         window = {},
         theme = { preset = "tide", colors = {}, font = "Expressway", weight = "strong", fontScale = 0.95, windowScale = 1, windowAlpha = 1 },
         modules = { feed = true, community = true, council = true, cooldowns = true, professions = true,
-            stats = true, councilOnlyMembers = false },
+            stats = true, features = true, councilOnlyMembers = false },
         craft = { answer = true, prefix = "!lg" },
         community = { failVote = false },
         lcAutoPass = true,

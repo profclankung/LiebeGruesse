@@ -404,7 +404,7 @@ Admin.RightsMatrix = rightsMatrix
 -- Page: Guild › Admin
 ---------------------------------------------------------------------------
 UI.AddPage("admin", L.PAGE_ADMIN, 32, function(root, page)
-    -- tabs: overview (rights and shared settings) and the bug inbox (officers)
+    -- tabs: overview (rights and shared settings), the bug inbox and the feature requests (officers)
     local holder = CreateFrame("Frame", nil, root)
     holder:SetPoint("TOPLEFT", 0, -38)
     holder:SetPoint("BOTTOMRIGHT")
@@ -502,20 +502,35 @@ UI.AddPage("admin", L.PAGE_ADMIN, 32, function(root, page)
 
     local inbox = ns.BugInbox.Build(holder)
     inbox:SetAllPoints()
-    local tabs = { overview = content, bugs = inbox }
+    local ideas = ns.FeatureInbox.Build(holder)
+    ideas:SetAllPoints()
+    local tabs = { overview = content, bugs = inbox, features = ideas }
     content.Refresh = function() form:Refresh() end
     content.SearchHits = function(q) return form:Filter(q) end
     content.SearchApply = function(q) form:Filter(q) end
     inbox.SearchHits = function(q) inbox.Refresh(); return inbox.list:SearchHits(q) end
     inbox.SearchApply = function(q) inbox.list:ShowFirstHit(q) end
+    ideas.SearchHits = function(q) ideas.Refresh(); return ideas.list:SearchHits(q) end
+    ideas.SearchApply = function(q) ideas.list:ShowFirstHit(q) end
     local function bugTitle()
         local n = ns.BugInbox.Count("new")
         return n > 0 and L.BUG_TAB_N:format(n) or L.BUG_TAB
     end
-    local bar = UI.SubTabs(root, { { key = "overview", title = L.ADM_TAB_OVERVIEW }, { key = "bugs", title = L.BUG_TAB_N:format(99) } }, function(key)
-        if key == "bugs" and not ns.Bugs.IsReceiver() then key = "overview" end
+    local function featureTitle()
+        local n = ns.FeatureInbox.Count("new")
+        return n > 0 and L.FEAT_TAB_N:format(n) or L.FEAT_TAB
+    end
+    local function tabAllowed(key)
+        if key == "bugs" then return ns.Bugs.IsReceiver() end
+        if key == "features" then return ns.Features.IsReceiver() and ns.Features.On() end
+        return true
+    end
+    local bar = UI.SubTabs(root, { { key = "overview", title = L.ADM_TAB_OVERVIEW }, { key = "bugs", title = L.BUG_TAB_N:format(99) },
+        { key = "features", title = L.FEAT_TAB_N:format(99) } }, function(key)
+        if not tabAllowed(key) then key = "overview" end
         content:SetShown(key == "overview")
         inbox:SetShown(key == "bugs")
+        ideas:SetShown(key == "features")
         tabs[key].Refresh()
     end)
     bar:SetPoint("TOPLEFT")
@@ -525,23 +540,28 @@ UI.AddPage("admin", L.PAGE_ADMIN, 32, function(root, page)
             if b.key == "bugs" then
                 b.text:SetText(bugTitle())
                 b:SetShown(ns.Bugs.IsReceiver())
+            elseif b.key == "features" then
+                b.text:SetText(featureTitle())
+                b:SetShown(tabAllowed("features"))
             end
         end
     end
     titles()
     bar:Select("overview")
     ns.BugInbox.ShowTab = function() if ns.Bugs.IsReceiver() then bar:Select("bugs") end end
+    ns.FeatureInbox.ShowTab = function() if tabAllowed("features") then titles(); bar:Select("features") end end
     page.Search = function(text)
         page.query = text
         return UI.TabSearch(bar, tabs, text)
     end
     page.OnShow = function()
         titles()
-        if bar.current == "bugs" and not ns.Bugs.IsReceiver() then bar:Select("overview"); return end
+        if not tabAllowed(bar.current) then bar:Select("overview"); return end
         tabs[bar.current].Refresh()
     end
 end, { section = "guild", icon = "shield", visible = function() return Admin.IsStaff() end, badge = function()
     local n = ns.BugInbox and ns.Bugs.IsReceiver() and ns.BugInbox.Count("new") or 0
+    if ns.FeatureInbox and ns.Features.IsReceiver() and ns.Features.On() then n = n + ns.FeatureInbox.Count("new") end
     return n > 0 and tostring(n) or nil
 end })
 

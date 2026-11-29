@@ -217,6 +217,8 @@ UI.AddPage("help", L.PAGE_HELP, 97, function(content, page)
     supportCard.text:SetText(L.HELP_SUPPORT_TEXT)
     supportCard.test = UI.Button(supportCard, L.PAGE_TESTS, 130, 26, function() ns.Window.Show("tests") end, "badge-check")
     supportCard.credits = UI.Button(supportCard, L.PAGE_CREDITS, 110, 26, function() ns.Window.Show("credits") end, "star")
+    supportCard.idea = UI.Button(supportCard, L.FEAT_FOOTER, 170, 26, function() ns.Features.ShowDialog() end, "sparkles")
+    supportCard.idea.tip = { L.FEAT_FOOTER_TIP }
 
     local function placeText(fs, x, y, w)
         fs:ClearAllPoints(); fs:SetPoint("TOPLEFT", x, y); fs:SetWidth(w)
@@ -339,7 +341,10 @@ UI.AddPage("help", L.PAGE_HELP, 97, function(content, page)
         local sh = 38 + placeText(supportCard.text, 12, -38, inner) + 10
         supportCard.test:ClearAllPoints(); supportCard.test:SetPoint("TOPLEFT", 12, -sh)
         supportCard.credits:ClearAllPoints(); supportCard.credits:SetPoint("LEFT", supportCard.test, "RIGHT", 6, 0)
-        place(supportCard, sh + 38)
+        local ideaOn = ns.Features.On()
+        supportCard.idea:SetShown(ideaOn)
+        supportCard.idea:ClearAllPoints(); supportCard.idea:SetPoint("TOPLEFT", 12, -(sh + 32))
+        place(supportCard, sh + 38 + (ideaOn and 32 or 0))
 
         body:SetHeight(math.max(mainBottom, sy) + 12)
         -- jump to the first hit

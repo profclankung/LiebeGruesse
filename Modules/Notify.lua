@@ -311,6 +311,19 @@ UI.AddPage("notifications", L.PAGE_NOTIFY, 91, function(content, page)
     bugs:Buttons({ { L.BUG_SET_INBOX, function() ns.BugInbox.Open() end, width = 170, icon = "bug" } },
         { col = 0, show = function() return ns.Bugs.IsReceiver() end })
 
+    -- feature requests (ideas for the addon → officers)
+    local ideas = form:Section(L.FEAT_SECTION, { show = function() return ns.Features.On() end })
+    ideas:Note(L.FEAT_SET_NOTE, { col = 0, height = 30 })
+    ideas:Toggle(L.FEAT_SET_INBOX_TOAST, function() return ns.Features.Settings().inboxToast end,
+        function(v) ns.Features.Settings().inboxToast = v end, { show = function() return ns.Features.IsReceiver() end, tip = L.FEAT_SET_INBOX_TOAST_TIP })
+    ideas:Info(L.FEAT_SET_SENT, function()
+        local f = ns.Features.Settings()
+        return L.FEAT_SET_SENT_N:format(#f.mine, #f.queue)
+    end)
+    ideas:Buttons({ { L.FEAT_FOOTER, function() ns.Features.ShowDialog() end, width = 170, icon = "sparkles" } }, { col = 0 })
+    ideas:Buttons({ { L.FEAT_SET_INBOX, function() ns.FeatureInbox.Open() end, width = 170, icon = "shield" } },
+        { col = 0, show = function() return ns.Features.IsReceiver() end })
+
     -- update reminders from officers, and the officers' side
     local nudge = form:Section(L.NUDGE_SECTION)
     local function nd() return ns.Versions.NudgeSettings() end

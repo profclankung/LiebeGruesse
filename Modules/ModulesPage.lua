@@ -15,6 +15,7 @@ local MODULES = {
     { key = "runs", settings = true, icon = "flag", page = "runs" },
     { key = "achievements", settings = true, icon = "trophy", page = "achievements" },
     { key = "bugs", icon = "bug" },
+    { key = "features", settings = true, icon = "sparkles", page = "notifications", section = "FEAT_SECTION" },
     { key = "notifylog", settings = true, icon = "bell", page = "notifications", section = "NLOG_SECTION" },
     { key = "greet", icon = "message-circle" },
 }

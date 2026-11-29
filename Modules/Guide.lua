@@ -317,6 +317,22 @@ Guide.LIST = {
       shared = "Only when you send: the error, the stack, version, character, zone and group size – to the officers.",
       cmds = { "/lg bug", "/lg bugs", "/lg test bug", "/lg test bugs", "/lg test buginbox" } },
 
+    { key = "features", section = "every", icon = "sparkles", name = "Feature requests", page = "notifications", module = "features",
+      who = { "Everyone", "Officers: inbox" }, test = "test idea",
+      sum = "Got an idea for the addon? Describe it in a short form – it goes to the guild master and officers.",
+      steps = {
+          { "Open the form", "“Suggest a feature” in the footer of this window, on Help › Problems? or with /lg idea." },
+          { "Describe it", "A short title, new feature or improvement, which page, what it should do – and why it would help you." },
+          { "Send", "Officers online get it at once; otherwise it waits and goes out when one logs in. Your draft is kept until you send." },
+          { "Officers", "Guild admin › Feature requests: every idea with status new / seen / planned / done / declined, copy as text." },
+      },
+      where = { { "page", "Footer", "“Suggest a feature” next to Reload UI" }, { "page", "Help", "Help › Problems?" },
+          { "shield", "Inbox", "Guild › Guild admin › Feature requests (officers)" } },
+      tips = { "The page you have open is picked as the area – change it in the form.",
+          "The more concrete, the better: when would you use it, what should happen after a click?" },
+      shared = "Only when you send: your text, name, class, level and addon version – to the officers.",
+      cmds = { "/lg idea", "/lg ideas", "/lg test idea", "/lg test ideas", "/lg test ideatoast", "/lg test ideainbox" } },
+
     { key = "notify", section = "every", icon = "megaphone", name = "Notifications", page = "notifications",
       who = { "Everyone", "Officers: announce" }, test = "test announce",
       sum = "Toasts for guild events – and announcements from officers that reach everyone.",
