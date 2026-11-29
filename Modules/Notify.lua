@@ -285,7 +285,7 @@ UI.AddPage("notifications", L.PAGE_NOTIFY, 91, function(content, page)
         function(v) ns.Database.Settings().community.awards = v end, { col = 2, tip = L.NOTIFY_AWARDS_TIP })
 
     -- history of every notification, the bell on screen
-    local logCard = form:Section(L.NLOG_SECTION)
+    local logCard = form:Section(L.NLOG_SECTION, { show = function() return ns.NotifyLog.ModuleOn() end })
     local function lg() return ns.NotifyLog.Settings() end
     logCard:Toggle(L.NLOG_ENABLED, function() return lg().enabled end, function(v) lg().enabled = v; ns.NotifyLog.Layout() end,
         { tip = L.NLOG_ENABLED_TIP })

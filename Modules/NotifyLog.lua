@@ -27,6 +27,11 @@ local function strip(text)
     return text:gsub("|T.-|t", ""):gsub("|H.-|h(.-)|h", "%1"):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
 end
 
+-- the module (Modules page): off = no history, no bell, no log window
+function Log.ModuleOn() return ns.Database.Settings().modules.notifylog ~= false end
+local function active() return Log.ModuleOn() and Log.Settings().enabled end
+Log.Active = active
+
 function Log.Unread()
     local n = 0
     for _, e in ipairs(Log.Settings().list) do if not e.read then n = n + 1 end end
@@ -36,7 +41,7 @@ end
 -- adds an entry (newest last); kind: the toast's kicker
 function Log.Add(kicker, title, text, opts)
     local o = Log.Settings()
-    if not o.enabled then return end
+    if not active() then return end
     kicker = strip(kicker)
     if kicker:find(strip(L.TEST_TAG), 1, true) == 1 and not Log.keepTests then return end
     local list = o.list
@@ -241,6 +246,7 @@ function Log.Refresh()
 end
 
 function Log.Toggle()
+    if not Log.ModuleOn() then ns.Print(L.NLOG_MODULE_OFF); return end
     if not win then createWindow() end
     if win:IsShown() then win:Hide(); return end
     win:ClearAllPoints()
@@ -298,7 +304,9 @@ end
 
 function Log.Layout()
     local o = Log.Settings()
-    local show = (o.enabled and o.bell) or ns.Movers.active
+    local on = Log.ModuleOn()
+    ns.Movers.SetDisabled("notifyBell", not on)
+    local show = on and ((o.enabled and o.bell) or ns.Movers.active)
     if not show then if bell then bell:Hide() end; if win then win:Hide() end; return end
     -- frames are only created outside of combat (nothing secure, but no work during fights)
     if not bell then
@@ -311,9 +319,10 @@ end
 
 ns.On("LG_NOTIFYLOG", function() ns.Debounce("notify-log", 0.1, Log.Refresh) end)
 ns.On("LG_MOVERS", function() Log.Layout() end)
+ns.On("LG_MODULES", function() Log.Layout() end)
 ns.On("LG_READY", function()
     ns.Movers.Anchor("notifyBell", L.NLOG_TITLE, { "TOPRIGHT", "TOPRIGHT", -240, -20 }, 32, 32, nil, { icon = "bell", scalable = true,
-        settings = function() ns.Window.Show("notifications") end })
+        settings = function() ns.Window.ShowSettings("notifications", L.NLOG_SECTION) end })
     ns.After(2, Log.Layout)
 end)
 

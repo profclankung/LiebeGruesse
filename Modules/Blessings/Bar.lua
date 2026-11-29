@@ -1106,7 +1106,7 @@ ns.On("LG_MOVERS", function() ns.AfterCombat("bless-bar", Bar.Update) end)
 ns.On("PLAYER_REGEN_ENABLED", function() ns.After(0.5, Bar.Update) end)
 ns.On("LG_READY", function()
     Bar.holder = ns.Movers.Anchor("blessingsBar", L.BLESS_BAR, { "RIGHT", "RIGHT", -40, 120 }, WIDTH, 120, nil, { icon = "sparkles", scalable = true,
-        settings = function() ns.Window.Show("blessings") end,
+        settings = function() ns.Window.ShowSettings("blessings", L.BLESS_BAR) end,
         -- dragged: "auto" may open the pop-outs to the other side now
         onFollow = function() if frame and frame:IsShown() then ns.AfterCombat("bless-bar", Bar.Update) end end })
     if B.IsPaladin() then ns.After(5, Bar.Update) end

@@ -605,6 +605,51 @@ local function words(text)
 end
 Crafts.Words = words
 
+-- Search folding (only for matching, never for "!lg" keys – those keep
+-- Normalize): every apostrophe form (' ’ ‘ ´ ` ʼ) goes as one sign, dashes
+-- and "+" become spaces, so "Brawler´s", "brawlers" and "brawler s" agree.
+local QUOTES = { "\226\128\153", "\226\128\152", "\202\188", "\194\180", "`", "'" }
+local DASHES = { "\226\128\147", "\226\128\148", "\226\136\146" }
+local function fold(text)
+    text = tostring(text or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|H[^|]+|h", ""):gsub("|h", "")
+    for _, q in ipairs(QUOTES) do text = text:gsub(q, "") end
+    for _, d in ipairs(DASHES) do text = text:gsub(d, " ") end
+    for from, to in pairs(ACCENTS) do text = text:gsub(from, to) end
+    text = text:lower():gsub("[^%w\128-\255]+", " ")
+    return (text:gsub("^%s+", ""):gsub("%s+$", ""))
+end
+Crafts.Fold = fold
+
+-- short forms players type ("!lg agi cloak", "!lg 2h int")
+local ALIASES = {
+    agi = "agility", int = "intellect", intel = "intellect", str = "strength", stam = "stamina", sta = "stamina",
+    spi = "spirit", def = "defense", res = "resistance", resi = "resistance", ench = "enchant", wep = "weapon",
+    weap = "weapon", cape = "cloak", back = "cloak", glove = "gloves", hands = "gloves", wrist = "bracer",
+    bracers = "bracer", feet = "boots", boot = "boots", legs = "leggings", pot = "potion", pots = "potion",
+    hp = "health", mp = "mana", heal = "healing", dmg = "damage", ["2hand"] = "2h", twohand = "2h", twohanded = "2h",
+}
+Crafts.ALIASES = ALIASES
+-- small words names and questions both may have or not ("Elixir of Agility")
+local STOP = { ["of"] = true, the = true, a = true, an = true, ["and"] = true, ["for"] = true, with = true }
+-- words of a chat question that are no part of a name
+local FILLER = { pls = true, plz = true, please = true, anyone = true, who = true, can = true, craft = true, make = true }
+
+local function searchWords(text, query)
+    local list = {}
+    for w in fold(text):gmatch("%S+") do
+        if w == "s" and #list > 0 then
+            -- "brawler s leather" (apostrophe typed as a space)
+            list[#list] = list[#list] .. "s"
+        elseif not STOP[w] and not (query and FILLER[w]) then
+            list[#list + 1] = w
+        end
+    end
+    -- only filler words: keep them, something has to be searched
+    if query and #list == 0 then for w in fold(text):gmatch("%S+") do list[#list + 1] = w end end
+    return list
+end
+Crafts.SearchWords = searchWords
+
 -- at most one edit (insert, delete, replace, swap)
 local function oneEdit(a, b)
     local la, lb = #a, #b
@@ -644,22 +689,50 @@ local function wordScore(q, w)
     return 0
 end
 
-local function nameScore(qWords, name)
-    local nWords = words(name)
+-- best points for a query word in a name ("runecloth" also matches "Rune Cloth")
+-- (a short form counts like the word it stands for: "agi" = "agility")
+local function bestIn(q, nWords)
+    local best, alias = 0, ALIASES[q]
+    for i, w in ipairs(nWords) do
+        local s = wordScore(q, w)
+        if alias and s < 4 then s = math.max(s, wordScore(alias, w)) end
+        if s < 4 and nWords[i + 1] and #q >= 6 and q == w .. nWords[i + 1] then s = 4 end
+        if s > best then best = s end
+    end
+    return best
+end
+
+-- Every query word has to match, except: numbers ("+3 agility") and, with
+-- three words or more, one word (a typo or a word the name does not use).
+local function nameScore(qWords, nWords)
     if #nWords == 0 then return 0 end
-    local total = 0
+    local total, missed = 0, 0
     for _, q in ipairs(qWords) do
-        local best = 0
-        for _, w in ipairs(nWords) do
-            local s = wordScore(q, w)
-            if s > best then best = s end
+        local best = bestIn(q, nWords)
+        if best == 0 then
+            if not q:find("^%d+$") then
+                missed = missed + 1
+                if #qWords < 3 or missed > 1 then return 0 end
+            end
+            total = total - 1
         end
-        if best == 0 then return 0 end
         total = total + best
     end
+    if total <= 0 then return 0 end
     -- exact name, and fewer extra words, rank higher
-    if #nWords == #qWords and total == 4 * #qWords then total = total + 10 end
-    return total - (#nWords - #qWords) * 0.25
+    if missed == 0 and #nWords == #qWords and total == 4 * #qWords then total = total + 10 end
+    return total - math.max(0, #nWords - #qWords) * 0.25 - missed * 2
+end
+
+-- folded words of a name (cached: the search runs over every recipe)
+local wordCache = {}
+local function nameWords(name)
+    local list = wordCache[name]
+    if not list then
+        list = searchWords(name)
+        wordCache[name] = list
+    end
+    return list
 end
 
 local function namesOf(id)
@@ -667,33 +740,46 @@ local function namesOf(id)
     local e = catalog()[id]
     if e and e.o then
         local info = Items.Info(e.o)
-        if info and info.name then list[#list + 1] = info.name end
+        if info and info.name and info.name ~= list[1] then list[#list + 1] = info.name end
     end
     return list
 end
 
 -- { { id, score, name }, ... } best first; partial = matches of at least half the words
+-- Equal points: recipes with a crafter online first, then shorter names.
 function Crafts.Search(query, partial)
-    local qWords = words(query)
+    local qWords = searchWords(query, true)
     local hits, near = {}, {}
-    if #qWords == 0 then return hits end
+    if #qWords == 0 then return hits, near end
     for id in pairs(Crafts.Index().recipes) do
         local best = 0
-        for _, name in ipairs(namesOf(id)) do best = math.max(best, nameScore(qWords, name)) end
+        for _, name in ipairs(namesOf(id)) do best = math.max(best, nameScore(qWords, nameWords(name))) end
         if best > 0 then
             hits[#hits + 1] = { id = id, score = best, name = Crafts.Name(id) }
         elseif partial and #qWords >= 2 then
             local name = Crafts.Name(id)
-            local nWords, got = words(name), 0
+            local nWords, got = nameWords(name), 0
             for _, q in ipairs(qWords) do
-                for _, w in ipairs(nWords) do if wordScore(q, w) > 0 then got = got + 1; break end end
+                if bestIn(q, nWords) > 0 then got = got + 1 end
             end
             if got >= math.ceil(#qWords / 2) then near[#near + 1] = { id = id, score = got, name = name } end
         end
     end
+    local onlineCache = {}
+    local function anyOnline(id)
+        local v = onlineCache[id]
+        if v == nil then
+            v = false
+            for _, key in ipairs(Crafts.Crafters(id)) do if online(key) then v = true; break end end
+            onlineCache[id] = v
+        end
+        return v
+    end
     local function sort(list)
         table.sort(list, function(a, b)
             if a.score ~= b.score then return a.score > b.score end
+            local oa, ob = anyOnline(a.id), anyOnline(b.id)
+            if oa ~= ob then return oa end
             if #a.name ~= #b.name then return #a.name < #b.name end
             return a.name < b.name
         end)

@@ -1376,10 +1376,22 @@ function Window.Show(key)
 end
 
 -- a module page with its "Settings" tab open
-function Window.ShowSettings(key)
+-- opens a page's settings (its "Settings" tab, wherever it was left);
+-- label: a section title or setting – scrolled into view and flashed
+-- ("Element options" of the elements in Unlock mode)
+function Window.ShowSettings(key, label)
     Window.Show(key)
     local page = pages[key]
-    if page and page.ShowSettings then ns.Safe(page.ShowSettings) end
+    if not page then return end
+    if page.ShowSettings then ns.Safe(page.ShowSettings) end
+    if not label then return end
+    if (page.query or "") ~= "" then Window.SetPageSearch("") end
+    for _, form in ipairs(ns.UI.forms) do
+        if form.page == key and form.JumpTo then
+            if form.reveal then ns.Safe(form.reveal) end
+            if form:JumpTo(label) then return true end
+        end
+    end
 end
 
 function Window.Toggle(key)

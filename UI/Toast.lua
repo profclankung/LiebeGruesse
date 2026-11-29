@@ -223,6 +223,20 @@ function UI.Toast(title, text, icon, opts)
     end
     opts = opts or {}
     local t = table.remove(pool) or make()
+    UI.ToastFill(t, title, text, icon, opts)
+    if opts.sound then ns.Sound(opts.sound) end
+    t.total = opts.duration or (opts.big and DURATION + 4 or DURATION)
+    t.started = GetTime()
+    t.ends = t.started + t.total
+    t:SetAlpha(1)
+    t:Show()
+    toasts[#toasts + 1] = t
+    layout()
+end
+
+-- the content of a toast (also the setup assistant's preview)
+function UI.ToastFill(t, title, text, icon, opts)
+    opts = opts or {}
     t:SetWidth(WIDTH)
     t.kicker:SetText(ns.Upper(opts.kicker or title or ns.title))
     t.when:SetText(opts.when or "")
@@ -286,17 +300,22 @@ function UI.Toast(title, text, icon, opts)
         h = h + 14
     end
     t:SetHeight(h)
-
-    if opts.sound then ns.Sound(opts.sound) end
-    t.total = opts.duration or (opts.big and DURATION + 4 or DURATION)
-    t.started = GetTime()
-    t.ends = t.started + t.total
     paintBar(t)
     t.bar:SetWidth(WIDTH - 2)
-    t:SetAlpha(1)
-    t:Show()
-    toasts[#toasts + 1] = t
-    layout()
+end
+
+-- a toast that stays inside another frame (setup assistant): no timer, no click
+function UI.ToastPreview(parent)
+    local t = make()
+    t:SetScript("OnUpdate", nil)
+    t:SetScript("OnHide", nil)
+    t:SetScript("OnMouseUp", nil)
+    t.closeX:Hide()
+    t:SetParent(parent)
+    t:SetFrameStrata(parent:GetFrameStrata())
+    t:SetFrameLevel(parent:GetFrameLevel() + 5)
+    Theme.OnApply(function() paintBar(t) end)
+    return t
 end
 
 ns.On("PLAYER_REGEN_ENABLED", function()
@@ -307,7 +326,7 @@ end)
 
 ns.On("LG_READY", function()
     ns.Movers.Anchor("toasts", ns.L.MOVER_TOASTS, { "TOP", "TOP", 0, -110 }, WIDTH, 200, nil, { icon = "newspaper",
-        settings = function() ns.Window.Show("notifications") end,
+        settings = function() ns.Window.ShowSettings("notifications", ns.L.NOTIFY_GENERAL) end,
         sizes = { { label = ns.L.MOVE_SCALE, min = 0.6, max = 1.6, step = 0.05, pct = true,
             get = function() local m = ns.Database.Settings().movers; return m and m.toastScale or 1 end,
             set = function(v) ns.Database.Settings().movers.toastScale = v; layout() end } },

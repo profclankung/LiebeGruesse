@@ -196,6 +196,6 @@ ns.On("PLAYER_REGEN_DISABLED", function() if Runs.Settings().hideCombat then Tim
 ns.On("PLAYER_REGEN_ENABLED", function() if Runs.Settings().hideCombat then Timer.Update() end end)
 ns.On("LG_READY", function()
     ns.Movers.Anchor("runTimer", L.RUN_TIMER, { "TOPLEFT", "TOPLEFT", 40, -220 }, W, 150, nil, { icon = "flag", scalable = true,
-        settings = function() ns.Window.Show("runs"); if ns.RunsPage then ns.RunsPage.ShowTab("settings") end end })
+        settings = function() ns.Window.ShowSettings("runs", L.RUN_SET_TIMER) end })
     ns.After(3, Timer.Update)
 end)

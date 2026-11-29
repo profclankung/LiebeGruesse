@@ -1280,7 +1280,7 @@ end
 
 ns.On("LG_READY", function()
     ns.Movers.Anchor("failVote", L.MOVER_FAILVOTE, { "TOP", "TOP", 0, -430 }, 580, 150, nil,
-        { icon = "swords", scalable = true, settings = function() ns.Window.Show("community") end })
+        { icon = "swords", scalable = true, settings = function() ns.Window.ShowSettings("notifications", L.NOTIFY_FAILVOTE) end })
     ns.Movers.Anchor("failVoteIcon", L.MOVER_FAILVOTE_ICON, { "TOP", "TOP", 160, -200 }, 36, 36, nil,
-        { icon = "swords", scalable = true, settings = function() ns.Window.Show("notifications") end })
+        { icon = "swords", scalable = true, settings = function() ns.Window.ShowSettings("notifications", L.NOTIFY_FAILVOTE) end })
 end)

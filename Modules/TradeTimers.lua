@@ -307,7 +307,7 @@ end
 ns.On("LG_READY", function()
     ns.Movers.Anchor("tradeTimers", L.TT_TITLE, { "RIGHT", "RIGHT", -260, 80 }, 250, 110, nil, { icon = "timer",
         onFollow = function() if ns.CouncilBar then ns.CouncilBar.Layout() end end,
-        settings = function() ns.Window.Show("council"); if ns.CouncilPage then ns.CouncilPage.ShowSetup() end end,
+        settings = function() ns.Window.ShowSettings("council", L.TT_TITLE) end,
         sizes = {
             { label = L.CD_SCALE, min = 0.5, max = 2, step = 0.05, pct = true, get = function() return TT.Settings().scale end,
               set = function(v) TT.Settings().scale = v; TT.Layout() end },

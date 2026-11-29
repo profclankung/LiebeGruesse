@@ -451,7 +451,7 @@ ns.On("LG_ROSTER", function()
 end)
 ns.On("LG_READY", function()
     ns.Movers.Anchor("bugButton", L.BUG_BUTTON_MOVER, { "BOTTOM", "BOTTOM", 0, 220 }, 360, 32, nil, { icon = "bug",
-        settings = function() ns.Window.Show("notifications") end })
+        settings = function() ns.Window.ShowSettings("notifications", L.BUG_SECTION) end })
     ns.After(60, function() Bugs.Flush() end)
 end)
 

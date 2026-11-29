@@ -2,6 +2,22 @@
 
 All notable changes to Liebe Grüße – Guild Tools. Newest first.
 
+## [1.0.95] – 2026-11-29
+
+- feat(setup): the setup assistant is a click-through in the main window's look – steps on the left (Welcome & look, Your characters, Professions & !lg, Notifications, Quick actions, Cooldowns, Loot council, Summary), a live preview of each element with sample names and its most important settings right next to it
+- feat(setup): previews follow your settings at once – theme swatches recolour everything, quick actions lines change with style and width, a real pop-up shows inside the step; "Show a sample" puts one on the screen
+- feat(setup): "Place it" opens Unlock mode and the assistant comes back when you lock again; "More settings…" jumps to the right section on the page
+- feat(setup): progress is kept – the assistant continues where you left off; once finished, /lg setup opens the summary of what is still open
+- feat(setup): the assistant window can be resized from its corner (size and place are kept)
+- fix(settings): labels next to a switch were cut short with "…" although there was room – they now use the whole row up to the switch
+- change(setup): at login only a short hint pop-up shows (click: open the assistant) instead of the window – once until the assistant was finished, and again when something new is open
+- feat(craft): your own "!lg agility" shows the two best matching recipes in the quick actions bar (be more exact for others) – the enchant or item as a link on top, crafters and material cost below; hover shows its tooltip, a click posts that recipe's answer in guild chat
+- change(craft): "!lg" answers no longer show up as a line in your chat window – they wait in the quick actions bar (the chat line with [Post] only comes back when the bar is switched off)
+- style(quickbar): every line shows the recipe link on top with its icon and a small second line below (who asked, crafters, click to post); hover shows the item or enchant tooltip
+- change(craft): "!lg" search is more forgiving – every apostrophe form (' ’ ´ `) or none at all, short forms (agi, int, str, stam, hp, 2h, cape …), filler words (who can craft … pls), numbers like +3, typos and one extra word in longer questions; recipes with a crafter online rank first
+- feat(modules): Notification history is a module – switch the bell and the log of past notifications off on the Modules page (gear: its settings)
+- fix(movers): "Element options" in Unlock mode opened the page on whatever tab was open last – it now opens the Settings tab and jumps to the element's section (it flashes)
+
 ## [1.0.94] – 2026-11-28
 
 - style(settings): settings pages in a new look – every section spans the full width with a small upper-case heading, rows sit in two columns on striped lines with a thin line between the halves, larger labels

@@ -177,5 +177,5 @@ ns.On("LG_ITEMS", function() if frame and frame:IsShown() then refresh() end end
 
 ns.On("LG_READY", function()
     ns.Movers.Anchor("lcPopup", L.MOVER_LC_POPUP, { "TOP", "TOP", 0, -290 }, 690, 120, nil,
-        { icon = "gem", scalable = true, settings = function() ns.Window.Show("council"); if ns.CouncilPage then ns.CouncilPage.ShowSetup() end end })
+        { icon = "gem", scalable = true, settings = function() ns.Window.ShowSettings("council", L.LC_MY_POPUP) end })
 end)

@@ -9,14 +9,16 @@ local UI, Theme, L = ns.UI, ns.Theme, ns.L
 
 local QB = {}
 ns.QuickBar = QB
--- one line is ROW_H high; its width is a setting (icons only: a square)
-local ROW_H = 32
+-- one line is ROW_H high (title + a small second line); its width is a setting (icons only: a square)
+local ROW_H = 40
+-- suggestions for your own "!lg" question: this many at most, even when the bar shows fewer lines
+QB.MAX_PICKS = 2
 QB.MIN_W, QB.MAX_W, QB.WIDTH = 260, 640, 380
 -- grow directions: where the next line goes (x, y in lines); "auto" = up or down toward the screen middle
 local GROW = { down = { 0, -1 }, up = { 0, 1 }, right = { 1, 0 }, left = { -1, 0 } }
 local STYLES = { full = true, text = true, icons = true }
 
-QB.entries = {}   -- newest first: { key, icon, text, tip, send, onClick, group, timer, t }
+QB.entries = {}   -- newest first: { key, icon, text, sub, link, tip, send, onClick, group, pick, timer, t }
 local rows, holder = {}, nil
 QB.rows = rows   -- for tests
 
@@ -32,7 +34,8 @@ function QB.Settings()
     -- auto: "ask" = "!lg" answers for players without the addon wait here, "send" = sent by the addon
     -- guild/whisper: which "ask first" questions wait in the bar (off = the addon answers them itself)
     -- grow/style/order/width/gap/timer/close/more: the look of the bar (1.0.88)
-    local defaults = { enabled = true, auto = "ask", craft = true, craftLink = true, ttl = 15, max = 4, scale = 1,
+    -- picks: your own "!lg" question shows the matching recipes to post (1.0.95)
+    local defaults = { enabled = true, auto = "ask", craft = true, picks = true, ttl = 15, max = 4, scale = 1,
         guild = true, whisper = true, grow = "auto", style = "full", order = "newest", width = QB.WIDTH, gap = 4,
         timer = true, close = true, more = true }
     for k, v in pairs(defaults) do if q[k] == nil then q[k] = v end end
@@ -94,8 +97,9 @@ local function shrink(row, ttl)
     row.anim:Play()
 end
 
-local function makeRow(i)
-    local r = CreateFrame("Button", nil, holder, "BackdropTemplate")
+-- parent: a frame outside the bar (setup assistant preview); such rows are not kept in QB.rows
+local function makeRow(i, parent)
+    local r = CreateFrame("Button", nil, parent or holder, "BackdropTemplate")
     UI.Skin(r, "bg", "borderDim")
     r:SetSize(QB.WIDTH, ROW_H)
     r:RegisterForClicks("LeftButtonUp", "RightButtonUp")
@@ -111,6 +115,8 @@ local function makeRow(i)
     r.close.tip = L.QB_DISMISS
     r.text = UI.Text(r, 13, "text")
     r.text:SetWordWrap(false)
+    r.sub = UI.Text(r, 11, "muted")
+    r.sub:SetWordWrap(false)
     r.drain = UI.Fill(r, "accent", "OVERLAY")
     r.drain:SetPoint("BOTTOMLEFT", 1, 1)
     r.drain:SetHeight(1)
@@ -128,12 +134,25 @@ local function makeRow(i)
         if not e then return end
         local lines = {}
         for _, l in ipairs(e.tip or {}) do lines[#lines + 1] = l end
-        if e.send then lines[#lines + 1] = Theme.HexColor("muted", L.QB_WILL_SEND) .. " " .. e.send[1] end
-        lines[#lines + 1] = Theme.HexColor("muted", e.hint or (e.send and L.QB_CLICK_SEND or L.QB_CLICK_OPEN))
+        local sends = e.send and e.send[1] or e.sends
+        if sends then lines[#lines + 1] = Theme.HexColor("muted", L.QB_WILL_SEND) .. " " .. sends end
+        lines[#lines + 1] = Theme.HexColor("muted", e.hint or ((e.send or e.sends) and L.QB_CLICK_SEND or L.QB_CLICK_OPEN))
+        -- a recipe or item: its own tooltip (what the enchant does, the reagents), our lines below
+        local core = type(e.link) == "string" and e.link:match("|H([^|]+)|h")
+        if core then
+            ns.TipOwner(self, "ANCHOR_RIGHT")
+            if pcall(GameTooltip.SetHyperlink, GameTooltip, core) and (GameTooltip:NumLines() or 0) > 0 then
+                local r, g, b = Theme.Color("textDim")
+                GameTooltip:AddLine(" ")
+                for _, l in ipairs(lines) do GameTooltip:AddLine(l, r, g, b, true) end
+                GameTooltip:Show()
+                return
+            end
+        end
         UI.Tooltip(self, e.title or e.text, lines)
     end)
     r:SetScript("OnLeave", function() GameTooltip:Hide() end)
-    rows[i] = r
+    if not parent then rows[i] = r end
     return r
 end
 
@@ -150,20 +169,61 @@ local function restyle(r, q, w)
     r.icon:SetShown(not textOnly)
     r.close:SetShown(close)
     r.text:ClearAllPoints()
+    r.sub:ClearAllPoints()
+    r.sub:SetShown(not icons)
     if icons then
         r.icon:SetSize(20, 20)
         r.icon:SetPoint("CENTER", 1, 0)
         r.text:SetPoint("BOTTOMRIGHT", -3, 3)   -- only "+n" when more lines wait
         r.text:SetJustifyH("RIGHT")
     else
-        r.icon:SetSize(16, 16)
-        r.icon:SetPoint("LEFT", 10, 0)
-        if textOnly then r.text:SetPoint("LEFT", 12, 0) else r.text:SetPoint("LEFT", r.icon, "RIGHT", 8, 0) end
-        if close then r.text:SetPoint("RIGHT", r.close, "LEFT", -6, 0) else r.text:SetPoint("RIGHT", -10, 0) end
+        -- recipe icons (texture ids) a bit bigger, Lucide glyphs stay small
+        local tex = r.entry and type(r.entry.icon) == "number"
+        r.icon:SetSize(tex and 24 or 16, tex and 24 or 16)
+        r.icon:SetPoint("LEFT", tex and 8 or 10, 0)
+        -- title on top, the small line below it (a line without one keeps the title in the middle)
+        local two = r.entry and r.entry.sub and r.entry.sub ~= ""
+        local y = two and 7 or 0
+        if textOnly then r.text:SetPoint("LEFT", 12, y) else r.text:SetPoint("LEFT", r.icon, "RIGHT", 9, y) end
+        if close then r.text:SetPoint("RIGHT", r.close, "LEFT", -6, y) else r.text:SetPoint("RIGHT", -10, y) end
         r.text:SetJustifyH("LEFT")
+        r.sub:SetPoint("TOPLEFT", r.text, "BOTTOMLEFT", 0, -3)
+        r.sub:SetPoint("TOPRIGHT", r.text, "BOTTOMRIGHT", 0, -3)
+        r.sub:SetJustifyH("LEFT")
     end
     r.drain:SetShown(q.timer ~= false)
     r.drain:SetWidth(w - 2)
+end
+
+-- icon and the two lines of an entry
+local function paint(r, e, icons)
+    if type(e.icon) == "number" then r.icon:SetTexture(e.icon); r.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92); r.icon:SetVertexColor(1, 1, 1)
+    else Theme.SetIcon(r.icon, e.icon or "message-circle"); r.icon:SetTexCoord(0, 1, 0, 1); r.icon:SetVertexColor(Theme.Color("accent")) end
+    r.text:SetText(icons and "" or (e.text or ""))
+    r.sub:SetText(icons and "" or (e.sub or ""))
+end
+
+-- Sample lines in the bar's current look inside another frame (setup assistant).
+-- rows: the frames of an earlier call (reused); maxW: room for the lines.
+-- Returns rows, width, height. Clicks do nothing; hover shows the tooltip.
+function QB.PreviewRows(parent, list, rowsIn, maxW)
+    local q = QB.Settings()
+    local icons = q.style == "icons"
+    local w = icons and ROW_H or math.min(q.width, maxW or q.width)
+    local out = rowsIn or {}
+    for i, e in ipairs(list) do
+        local r = out[i] or makeRow(i, parent)
+        out[i] = r
+        r.key, r.entry = nil, e
+        restyle(r, q, w)
+        paint(r, e, icons)
+        r:ClearAllPoints()
+        r:SetPoint("TOPLEFT", 0, -(i - 1) * (ROW_H + q.gap))
+        if r.anim then r.anim:Stop() end
+        r:Show()
+    end
+    for i = #list + 1, #out do out[i]:Hide() end
+    return out, w, #list * ROW_H + math.max(0, #list - 1) * q.gap
 end
 
 function QB.Layout()
@@ -182,18 +242,20 @@ function QB.Layout()
         for i = #list, 1, -1 do old[#old + 1] = list[i] end
         list = old
     end
-    local shown = q.enabled and math.min(#list, q.max) or 0
+    -- your own question's suggestions all show (up to MAX_PICKS), even above "Lines at most"
+    local picks = 0
+    for _, e in ipairs(list) do if e.pick then picks = picks + 1 end end
+    local shown = q.enabled and math.min(#list, math.max(q.max, math.min(picks, QB.MAX_PICKS))) or 0
     local step = GROW[QB.Grow()]
     for i = 1, shown do
         local e = list[i]
         local r = rows[i] or makeRow(i)
+        r.entry = e
         restyle(r, q, w)
         r:ClearAllPoints()
         r:SetPoint("TOPLEFT", holder, "TOPLEFT", step[1] * (i - 1) * (w + q.gap), step[2] * (i - 1) * (ROW_H + q.gap))
         r.key, r.entry = e.key, e
-        if type(e.icon) == "number" then r.icon:SetTexture(e.icon); r.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92); r.icon:SetVertexColor(1, 1, 1)
-        else Theme.SetIcon(r.icon, e.icon or "message-circle"); r.icon:SetVertexColor(Theme.Color("accent")) end
-        r.text:SetText(icons and "" or (e.text or ""))
+        paint(r, e, icons)
         if r.shownFor ~= e then
             r.shownFor = e
             shrink(r, e.expires and (e.expires - GetTime()) or nil)
@@ -205,7 +267,11 @@ function QB.Layout()
     if q.enabled and q.more and #list > shown and shown > 0 then
         local r = rows[shown]
         if icons then r.text:SetText(("+%d"):format(#list - shown))
-        else r.text:SetText((r.entry.text or "") .. "  " .. Theme.HexColor("muted", L.QB_MORE:format(#list - shown))) end
+        else
+            local more = Theme.HexColor("muted", L.QB_MORE:format(#list - shown))
+            if r.entry.sub and r.entry.sub ~= "" then r.sub:SetText(more .. "  ·  " .. r.entry.sub)
+            else r.text:SetText((r.entry.text or "") .. "  " .. more) end
+        end
     end
     holder:SetShown(shown > 0)
 end
@@ -289,9 +355,10 @@ end
 function QB.Test()
     local me = ns.Names.Display(ns.Names.Me())
     local answer = "[LG] [Lionheart Helm]: " .. me .. " (online) · mats ~64g"
-    QB.Add({ key = "test-craft", icon = "hammer", test = true, text = L.QB_CRAFT_ASKED:format("Salty Brown", "[Lionheart Helm]"),
-        tip = { answer, L.QB_CRAFT_POST_TIP }, send = { answer, "GUILD" }, ttl = 120 })
-    QB.Add({ key = "test-whisper", icon = "hammer", test = true, text = L.QB_CRAFT_WHISPERED:format("Mar Cha", "[Arcanite Rod]"),
+    QB.Add({ key = "test-craft", icon = "hammer", test = true, text = "|cffa335ee[Lionheart Helm]|r",
+        sub = L.QB_CRAFT_ASKED:format("Salty Brown"), tip = { L.QB_CRAFT_POST_TIP }, send = { answer, "GUILD" }, ttl = 120 })
+    QB.Add({ key = "test-whisper", icon = "hammer", test = true, text = "|cff1eff00[Arcanite Rod]|r",
+        sub = L.QB_CRAFT_WHISPERED:format("Mar Cha"),
         send = { "[LG] [Arcanite Rod]: " .. me .. " (online)", "WHISPER", "Mar Cha" }, ttl = 120 })
     ns.Print(L.QB_TEST_DONE)
 end
@@ -316,7 +383,7 @@ end
 ns.On("LG_READY", function()
     holder = ns.Movers.Anchor("quickBar", L.QB_TITLE, { "TOP", "TOP", 0, -330 }, QB.Settings().width, ROW_H, nil, {
         icon = "zap",
-        settings = function() ns.Window.ShowSettings("professions") end,
+        settings = function() ns.Window.ShowSettings("professions", L.QB_TITLE) end,
         sizes = { { label = L.CD_SCALE, min = 0.6, max = 1.6, step = 0.05, pct = true,
             get = function() return QB.Settings().scale end, set = function(v) QB.Settings().scale = v; QB.Layout() end },
             { label = L.QB_WIDTH, min = QB.MIN_W, max = QB.MAX_W, step = 10,
@@ -346,7 +413,7 @@ function QB.SettingsCard(form)
     s:Toggle(L.QB_SHOW_WHISPER, function() return q().whisper end, function(v) q().whisper = v end, { tip = L.QB_SHOW_WHISPER_TIP, show = ask })
     s:Toggle(L.QB_CRAFT, function() return q().craft end, function(v) q().craft = v end,
         { tip = L.QB_CRAFT_TIP, show = on })
-    s:Toggle(L.QB_CRAFT_LINK, function() return q().craftLink end, function(v) q().craftLink = v end, { col = 2, tip = L.QB_CRAFT_LINK_TIP })
+    s:Toggle(L.QB_PICKS, function() return q().picks end, function(v) q().picks = v end, { tip = L.QB_PICKS_TIP, show = on })
     s:Slider(L.QB_TTL, 10, 120, 5, function() return q().ttl end, function(v) q().ttl = v end,
         { col = 2, fmt = function(v) return ("%d s"):format(v) end, show = on })
     s:Buttons({ { L.NOTIFY_TEST, function() QB.Test() end, width = 140, icon = "sparkles" },

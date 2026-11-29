@@ -1519,6 +1519,8 @@ function UI.Form(parent)
 
         function section:Toggle(label, get, set, o)
             o = o or {}
+            -- the switch is 40 px wide: the label may use the rest of the row
+            o.labelRight = o.labelRight or 76
             local row = newRow(label, o)
             local t = UI.Toggle(row, get, function(v) ns.Safe(set, v); form:Refresh() end)
             t:SetPoint("RIGHT", -20, 0)

@@ -175,7 +175,7 @@ end
 ns.On("LG_READY", function()
     ns.Movers.Anchor("lcBar", L.LCB_TITLE, { "BOTTOM", "BOTTOM", 0, 200 }, 130, 26, nil, { icon = "gem",
         onFollow = function() Bar.Layout() end,
-        settings = function() ns.Window.Show("council"); if ns.CouncilPage then ns.CouncilPage.ShowSetup() end end,
+        settings = function() ns.Window.ShowSettings("council", L.LCB_TITLE) end,
         sizes = {
             { label = L.CD_SCALE, min = 0.5, max = 2, step = 0.05, get = function() return Bar.Settings().scale end,
               set = function(v) Bar.Settings().scale = v; Bar.Layout() end, pct = true },

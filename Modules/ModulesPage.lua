@@ -15,6 +15,7 @@ local MODULES = {
     { key = "runs", settings = true, icon = "flag", page = "runs" },
     { key = "achievements", settings = true, icon = "trophy", page = "achievements" },
     { key = "bugs", icon = "bug" },
+    { key = "notifylog", settings = true, icon = "bell", page = "notifications", section = "NLOG_SECTION" },
     { key = "greet", icon = "message-circle" },
 }
 
@@ -55,7 +56,7 @@ UI.AddPage("modules", L.PAGE_MODULES, 89, function(content, page)
         row.label:SetPoint("LEFT", 42, 0)
         row.searchText = L["MOD_" .. m.key:upper() .. "_TEXT"] or ""
         if m.settings then
-            local gear = UI.IconButton(row, "settings", 18, function() ns.Window.ShowSettings(m.page) end)
+            local gear = UI.IconButton(row, "settings", 18, function() ns.Window.ShowSettings(m.page, m.section and L[m.section]) end)
             gear:SetPoint("RIGHT", toggle, "LEFT", -10, 0)
             gear.tip = L.MOD_OPEN_SETTINGS
             gear.key, gear.page = m.key, m.page
