@@ -19,7 +19,18 @@ local function allRecords()
 end
 
 -- evenings, newest first: { key, t, n, zone, sessions = { { key, t, n } } }
+-- Kept until the history changes: every redraw asked for it two or three times,
+-- each time over up to 1500 records with a date() per record.
+local evCache
+local function historyStamp()
+    local h, test = ns.Database.Guild().lootHistory, Council.testHistory or {}
+    local first, last = h[1], h[#h]
+    return tostring(h) .. ":" .. #h .. ":" .. tostring(first and first.id) .. ":" .. tostring(last and last.id)
+        .. ":" .. tostring(last and last.t) .. ":" .. tostring(test) .. ":" .. #test
+end
 local function evenings()
+    local stamp = historyStamp()
+    if evCache and evCache.stamp == stamp then return evCache.list, evCache.byKey end
     local byKey, list = {}, {}
     for _, r in ipairs(allRecords()) do
         local k = eveningKey(r.t)
@@ -45,9 +56,12 @@ local function evenings()
         table.sort(e.sessions, function(a, b) return a.t < b.t end)
     end
     table.sort(list, function(a, b) return a.t > b.t end)
+    evCache = { stamp = stamp, list = list, byKey = byKey }
     return list, byKey
 end
 Council.Evenings = evenings
+-- after edits inside a record (zone, winner …) the next call builds anew
+function Council.ForgetEvenings() evCache = nil end
 
 local function inFilter(r)
     if filter.evening ~= "all" and eveningKey(r.t) ~= filter.evening then return false end

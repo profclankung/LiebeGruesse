@@ -2,12 +2,31 @@
 
 All notable changes to Liebe Grüße – Guild Tools. Newest first.
 
+## [1.0.97] – 2026-11-30
+
+- feat(speedruns): the leaderboard is grouped by instance – a header per instance with its number of runs (click: only this instance, top 10), the runs below with gold, silver and bronze trophies
+- feat(speedruns): every run shows its group by name – guild members in class colour with their class icon, guests grey, you with a star; runs you were in are marked
+- feat(speedruns): new columns Guild (e.g. 4/5 guild members) and Behind (gap to the record); the record time is gold
+- feat(speedruns): run details in more detail – gap to the record (or lead over #2) next to the time, tiles for deaths, guild members, bosses and rank, a timeline bar per boss (green or red: that part faster or slower than the run it is compared with) and the time of each part
+- feat(speedruns): the group in the details and in every tooltip marks each player as You, Guild or Guest with role and class; My runs shows the group too
+- style(speedruns): instance rows stand out as a tinted band with an arrow; the group reads tank, healer, damage with a class icon for everyone; columns in the order deaths, guild, date, time, behind; record time and "Record" in trophy gold
+- feat(speedruns): back button – with one instance open (its row, the dropdown or a card) "All instances" above the list goes back to every instance
+- feat(speedruns): card view next to the table (switch Table / Cards, kept) – a card per instance with the record time, deaths, guild share, date and group, places 2 and 3 below; a click shows the run in the details, "All runs" opens the instance's top 10 and Back returns to the cards
+- style(speedruns): the group in the run details in clean columns – name, You / Guild / Guest, Ø DPS and Ø HPS right-aligned – with a note that Ø is the average over the whole run (walking included)
+- fix(chat): "Unable to find player …" and "Cannot find player …" lines caused by the addon's own whispers are hidden like "No player named …" – automatic whispers included
+- perf(core): item names and links of loaded items are kept – big lists (loot history, feed, roster enchants, recipes) no longer ask the game again on every redraw, which could stop with "script ran too long"
+- perf(guild): a roster update and the page refreshes after it run in separate steps; looking up players who left the guild no longer walks the whole roster
+- perf(council): the raid evenings of the loot history are worked out once per change instead of several times on every redraw
+- perf(feed): the page search reads each entry's text once instead of building every entry again per keystroke
+- perf(professions): prices from other addons are kept for a few seconds – the "Mine" list no longer asks them again for every recipe
+
 ## [1.0.96] – 2026-11-29
 
 - feat(features): suggest a feature – a short form (title, new feature or improvement, which page, what it should do, why it helps, how important) sends your idea to the guild master and officers; no officer online: it waits and goes out when one logs in
 - feat(features): "Suggest a feature" at the bottom of the main window, on Help › Problems?, in Settings › Notifications and with /lg idea – your draft is kept until you send it
 - feat(features): the form opens by itself once (a while after login, never in combat) to show that ideas can be sent now – afterwards only the "Suggest a feature" buttons and /lg idea open it
 - feat(admin): new tab Guild admin › Feature requests for the guild master and officers – every idea with who sent it, status New / Seen / Planned / Done / Declined, copy as Markdown, whisper the player; new ideas count in the sidebar badge
+- fix(craft): searching recipes with a large guild catalog no longer stops with "script ran too long" – recipe names are looked up once and the same search is not run twice per redraw
 
 ## [1.0.95] – 2026-11-29
 

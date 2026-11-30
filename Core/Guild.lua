@@ -55,17 +55,42 @@ function Guild.Scan()
     for key in pairs(Guild.members) do
         if not seen[key] then Guild.members[key] = nil end
     end
+    Guild.byFirst = nil
     readRanks()
-    ns.Fire("LG_ROSTER")
+    -- listeners (roster page, feed, crafts …) run in their own script run: a big
+    -- roster scan plus every refresh in one run hit the client's script time limit
+    ns.After(0, function() ns.Fire("LG_ROSTER") end)
+end
+
+-- first name -> { keys } of the roster (built on demand, reset by every scan)
+local function byFirst()
+    local idx = Guild.byFirst
+    if idx and idx.n == Guild.byFirstN then return idx.map end
+    local map, n = {}, 0
+    for k in pairs(Guild.members) do
+        n = n + 1
+        local f = k:match("^(%S+)")
+        if f then map[f] = map[f] or {}; table.insert(map[f], k) end
+    end
+    Guild.byFirst, Guild.byFirstN = { map = map, n = n }, n
+    return map
 end
 
 -- Finds a roster entry by key, tolerating a missing surname on either side.
+-- Misses (players who left, strangers) only look at the same first name.
 function Guild.Find(key)
     if not key then return nil end
     local m = Guild.members[key]
     if m then return m end
-    for k, entry in pairs(Guild.members) do
-        if ns.Names.Same(k, key) then return entry end
+    local f = type(key) == "string" and key:match("^(%S+)")
+    if not f then return nil end
+    -- a plain count keeps the index honest when entries are added outside a scan
+    local n = 0
+    for _ in pairs(Guild.members) do n = n + 1 end
+    Guild.byFirstN = n
+    for _, k in ipairs(byFirst()[f] or {}) do
+        local entry = Guild.members[k]
+        if entry and ns.Names.Same(k, key) then return entry end
     end
 end
 

@@ -274,18 +274,61 @@ local function purge(key)
     end
 end
 
+-- The client has several wordings for "that player is not there" (chat
+-- whisper, addon whisper, a misspelled or offline name: "No player named 'X'
+-- is currently playing.", "Cannot find player 'X'.", "Unable to find player
+-- 'X'." …). All of them are matched, from the client's own strings first.
+local NOT_FOUND_GLOBALS = { "ERR_CHAT_PLAYER_NOT_FOUND_S", "ERR_BAD_PLAYER_NAME_S", "ERR_PLAYER_NOT_FOUND_S",
+    "ERR_CHAT_PLAYER_NOT_FOUND", "ERR_UNIT_NOT_FOUND_S" }
+local NOT_FOUND_FALLBACK = { "No player named '%s' is currently playing.", "Cannot find player '%s'.",
+    "Unable to find player '%s'.", "Unable to find player %s", "Player '%s' not found." }
+-- loose wording check for lines with an unknown format (any language we know)
+local NOT_FOUND_WORDS = { "unable to find", "cannot find", "can't find", "not found", "no player named",
+    "nicht gefunden", "kein spieler", "nicht finden", "nicht online" }
 local notFound
+local function toPattern(fmt)
+    local pat = fmt:gsub("([%%%^%$%(%)%.%[%]%*%+%-%?])", "%%%1")
+    pat = pat:gsub("%%%%%d?%$?s", "(.+)")
+    return "^" .. pat .. "$"
+end
 local function notFoundName(msg)
     if type(msg) ~= "string" or ns.IsSecret(msg) then return nil end
     if not notFound then
-        local fmt = type(ERR_CHAT_PLAYER_NOT_FOUND_S) == "string" and ERR_CHAT_PLAYER_NOT_FOUND_S
-            or "No player named '%s' is currently playing."
-        local pat = fmt:gsub("([%%%^%$%(%)%.%[%]%*%+%-%?])", "%%%1"):gsub("%%%%s", "(.+)")
-        notFound = "^" .. pat .. "$"
+        notFound = {}
+        local seen = {}
+        local function add(fmt)
+            if type(fmt) == "string" and fmt:find("%%%d?%$?s") and not seen[fmt] then
+                seen[fmt] = true
+                notFound[#notFound + 1] = toPattern(fmt)
+            end
+        end
+        for _, g in ipairs(NOT_FOUND_GLOBALS) do add(_G[g]) end
+        for _, fmt in ipairs(NOT_FOUND_FALLBACK) do add(fmt) end
     end
-    return msg:match(notFound)
+    for _, pat in ipairs(notFound) do
+        local name = msg:match(pat)
+        if name then return (name:gsub("^['\"]", ""):gsub("['\"]$", "")) end
+    end
+    return nil
 end
 Comm.NotFoundName = notFoundName
+
+-- unknown wording: a "not found" line that names a player we just whispered
+local function looseNotFound(msg)
+    if type(msg) ~= "string" or ns.IsSecret(msg) or #msg > 160 then return nil end
+    local low = msg:lower()
+    local hit = false
+    for _, w in ipairs(NOT_FOUND_WORDS) do if low:find(w, 1, true) then hit = true; break end end
+    if not hit then return nil end
+    local now = GetTime()
+    for key, t in pairs(whispered) do
+        if now - t <= OWN_WINDOW then
+            local short = tostring(key):match("^[^%-]+") or key
+            if low:find(short:lower(), 1, true) then return key end
+        end
+    end
+    return nil
+end
 
 -- /lg test offline
 function Comm.OfflineReport()
@@ -300,7 +343,7 @@ end
 -- true if the line is about one of our own addon whispers (then it is hidden)
 function Comm.OwnNotFound(msg)
     local name = notFoundName(msg)
-    local key = name and ns.Names.Key(name)
+    local key = name and ns.Names.Key(name) or looseNotFound(msg)
     if not key then return false end
     local t = whispered[key]
     if not t or GetTime() - t > OWN_WINDOW then return false end

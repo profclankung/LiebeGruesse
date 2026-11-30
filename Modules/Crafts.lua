@@ -107,9 +107,8 @@ function Crafts.Name(id)
         -- the client's own item name first; the stored name is the scanner's language
         local e = catalog()[id]
         if e and e.o then local info = Items.Info(e.o); n = info and info.name end
-        if not n then n = e and e.n end
-        if not n then return "#" .. id end
-        return n
+        -- not cached until the client knows the item (the stored name is only a fallback)
+        if not n then return e and e.n or ("#" .. id) end
     end
     nameCache[id] = n
     return n
@@ -735,19 +734,43 @@ local function nameWords(name)
     return list
 end
 
+-- cached once every name is known: item lookups for every recipe on each
+-- search ran into the client's script time limit with a large guild catalog
+local namesCache = {}
 local function namesOf(id)
-    local list = { Crafts.Name(id) }
+    local list = namesCache[id]
+    if list then return list end
+    list = { Crafts.Name(id) }
+    local known = nameCache[id] ~= nil
     local e = catalog()[id]
     if e and e.o then
         local info = Items.Info(e.o)
-        if info and info.name and info.name ~= list[1] then list[#list + 1] = info.name end
+        if info and info.name then
+            if info.name ~= list[1] then list[#list + 1] = info.name end
+        else
+            known = false
+        end
     end
+    if known then namesCache[id] = list end
     return list
+end
+
+-- The same query twice in a row (page rows + hit counts on every redraw) is
+-- answered from the last result while the index is unchanged.
+local lastSearch
+function Crafts.Search(query, partial)
+    local idx, now = Crafts.Index(), GetTime()
+    local key = tostring(query) .. "\1" .. tostring(partial and true or false)
+    local last = lastSearch
+    if last and last.key == key and last.index == idx and now - last.at < 2 then return last.hits, last.near end
+    local hits, near = Crafts.SearchUncached(query, partial)
+    lastSearch = { key = key, index = idx, at = now, hits = hits, near = near }
+    return hits, near
 end
 
 -- { { id, score, name }, ... } best first; partial = matches of at least half the words
 -- Equal points: recipes with a crafter online first, then shorter names.
-function Crafts.Search(query, partial)
+function Crafts.SearchUncached(query, partial)
     local qWords = searchWords(query, true)
     local hits, near = {}, {}
     if #qWords == 0 then return hits, near end

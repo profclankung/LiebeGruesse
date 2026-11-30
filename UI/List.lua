@@ -8,7 +8,8 @@ local UI, Theme = ns.UI, ns.Theme
   column extras: onClick=fn(row, button, cell) makes the cell its own button,
                  tip=fn(row) -> title, lines   (tooltip for clickable cells)
   rowHeight, onClick(row, button, frame), onEnter(frame, row), isSelected(row), noHeader
-  sortKey, sortDesc
+  rowMark(row) -> role [, alpha, noBar]
+  sortKey, sortDesc, noSort (rows keep their order, e.g. grouped lists; column.noSort for one column)
 ]]
 function UI.List(parent, opts)
     local list = CreateFrame("Frame", nil, parent, "BackdropTemplate")
@@ -134,7 +135,7 @@ function UI.List(parent, opts)
         h.sort = UI.Icon(h, "chevron-down", 9, "accent")
         h.sort:Hide()
         h:SetScript("OnClick", function()
-            if not col.sort and not col.text then return end
+            if list.opts.noSort or col.noSort or (not col.sort and not col.text) then return end
             if list.sortKey == col.key then list.sortDesc = not list.sortDesc
             else list.sortKey, list.sortDesc = col.key, col.defaultDesc or false end
             list:Sort(); list:Draw()
@@ -422,15 +423,18 @@ function UI.List(parent, opts)
                 local selected = opts.isSelected and opts.isSelected(row) or false
                 line.sel:SetShown(selected)
                 line.selBar:SetShown(selected)
-                local mark = opts.rowMark and opts.rowMark(row)
+                -- rowMark(row) -> role [, alpha [, noBar]]: alpha 0.12 and a bar by default;
+                -- section rows use a stronger tint without the bar
+                local mark, markAlpha, noBar
+                if opts.rowMark then mark, markAlpha, noBar = opts.rowMark(row) end
                 if mark then
                     local r, g, b = Theme.Color(mark)
                     line.mark:SetVertexColor(r, g, b)
-                    line.mark:SetAlpha(0.12)
+                    line.mark:SetAlpha(markAlpha or 0.12)
                     line.markBar:SetVertexColor(r, g, b)
                 end
                 line.mark:SetShown(mark ~= nil and not selected)
-                line.markBar:SetShown(mark ~= nil and not selected)
+                line.markBar:SetShown(mark ~= nil and not selected and not noBar)
                 line.hitBar:SetShown(q ~= nil and self:RowMatches(row, q))
                 local flash = self.flashKey ~= nil and row.key == self.flashKey
                 line.flash:SetShown(flash)

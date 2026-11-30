@@ -537,7 +537,7 @@ local function historyAdd(record)
     list[#list + 1] = record
     table.sort(list, function(a, b) return (a.t or 0) < (b.t or 0) end)
     while #list > 1500 do table.remove(list, 1) end
-    ns.Debounce("lc-history-redraw", 0.5, function() ns.Window.Refresh("council") end)
+    ns.Debounce("lc-history-redraw", 0.5, function() if Council.ForgetEvenings then Council.ForgetEvenings() end; ns.Window.Refresh("council") end)
     return true
 end
 Council.HistoryAdd = historyAdd
@@ -567,7 +567,7 @@ local function applyRemove(ids, by, t)
         local r = list[i]
         if drop[r.id] and deleteValid(by, r) then table.remove(list, i); n = n + 1 end
     end
-    ns.Debounce("lc-history-redraw", 0.2, function() ns.Window.Refresh("council") end)
+    ns.Debounce("lc-history-redraw", 0.2, function() if Council.ForgetEvenings then Council.ForgetEvenings() end; ns.Window.Refresh("council") end)
     return n
 end
 
@@ -590,7 +590,7 @@ function Council.RemoveHistory(records)
         for j = i, math.min(i + 29, #shared) do part[#part + 1] = shared[j] end
         Comm.Send("HD", { r = part }, "GUILD", { priority = "normal" })
     end
-    ns.Debounce("lc-history-redraw", 0.2, function() ns.Window.Refresh("council") end)
+    ns.Debounce("lc-history-redraw", 0.2, function() if Council.ForgetEvenings then Council.ForgetEvenings() end; ns.Window.Refresh("council") end)
     return n
 end
 
@@ -1354,7 +1354,7 @@ Comm.Register("HB", function(data, sender, channel)
         end
         if ok and historyAdd(r) then added = added + 1 end
     end
-    if added > 0 then ns.Debounce("lc-history-redraw", 0.5, function() ns.Window.Refresh("council") end) end
+    if added > 0 then ns.Debounce("lc-history-redraw", 0.5, function() if Council.ForgetEvenings then Council.ForgetEvenings() end; ns.Window.Refresh("council") end) end
 end)
 
 -- Automatic: after login ask for entries newer than ours; one member answers

@@ -311,7 +311,11 @@ function ns.AutoChat(key, fn)
 end
 -- Sends an automatic chat message through ns.AutoChat.
 function ns.SendChatAuto(key, text, chatType, target)
-    ns.AutoChat(key, function() if ns.SendChat(text, chatType, target) then ns.MarkAutoSent() end end)
+    ns.AutoChat(key, function()
+        -- automatic whispers: the "player not found" line for an offline target is ours to hide
+        if chatType == "WHISPER" and ns.Comm and ns.Comm.NoteWhisper then ns.Comm.NoteWhisper(target) end
+        if ns.SendChat(text, chatType, target) then ns.MarkAutoSent() end
+    end)
 end
 
 -- Forever allows an addon only a few automatic chat lines in a short time (more

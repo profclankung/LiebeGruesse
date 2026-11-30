@@ -76,8 +76,15 @@ end
 local function priceGraph(itemID)
     local pg = type(PriceGraphForeverDB) == "table" and type(PriceGraphForeverDB.realms) == "table" and PriceGraphForeverDB.realms
     if not pg then return nil end
-    local faction = ns.Call(UnitFactionGroup, "player") or ""
-    local realm = (ns.Call(GetRealmName) or "") .. "-" .. faction
+    local faction, realm = Professions.realmKey, nil
+    if faction then
+        realm = Professions.realmFull
+    else
+        faction = ns.Call(UnitFactionGroup, "player") or ""
+        realm = (ns.Call(GetRealmName) or "") .. "-" .. faction
+        -- realm and faction never change in a session (kept once both are known)
+        if faction ~= "" and realm:sub(1, 1) ~= "-" then Professions.realmKey, Professions.realmFull = faction, realm end
+    end
     local best
     for key, r in pairs(pg) do
         if (key == realm or key:sub(-#faction - 1) == "-" .. faction) and type(r) == "table" and type(r.items) == "table" then
@@ -125,6 +132,29 @@ function Professions.HasPrices()
     for _, src in ipairs({ "tsm", "auctionator", "pricegraph" }) do if Professions.SourceAvailable(src) then return true end end
     return next(db().prices) ~= nil
 end
+
+-- The other addons' prices are kept for a few seconds: one page refresh asks
+-- for the same reagents many times (every recipe of "Mine"), each time through
+-- their whole data. Own prices are read fresh (a plain table lookup).
+local extCache, extCacheAt = {}, 0
+function Professions.ForgetPrices() wipe(extCache) end
+local function kept(name, fn)
+    return function(itemID)
+        local now = GetTime()
+        if now - extCacheAt > 5 then wipe(extCache); extCacheAt = now end
+        local key = name .. itemID
+        local c = extCache[key]
+        if c == nil then
+            local a, b = fn(itemID)
+            c = a ~= nil and { a, b } or false
+            extCache[key] = c
+        end
+        if c then return c[1], c[2] end
+    end
+end
+tsmPrice = kept("t", tsmPrice)
+auctionatorPrice = kept("a", auctionatorPrice)
+priceGraph = kept("g", priceGraph)
 
 local function ownPrice(itemID)
     local own = db().prices[itemID]

@@ -746,8 +746,20 @@ UI.AddPage("feed", L.PAGE_FEED, 20, function(root, page)
     chips:SetPoint("TOPRIGHT", content, "TOPRIGHT", 0, 0)
     page.feedChips = chips
 
+    -- search text per entry, built once: the page search went through every
+    -- entry's full text (item links, roster lookups) on each keystroke
+    local searchCache = setmetatable({}, { __mode = "k" })
+    page.ForgetSearchText = function() wipe(searchCache) end
     list = UI.List(content, {
         rowHeight = 24, sortKey = "t", sortDesc = true,
+        searchText = function(r)
+            local t = searchCache[r]
+            if not t then
+                t = Feed.Text(r) .. " " .. Feed.Sub(r)
+                searchCache[r] = t
+            end
+            return t
+        end,
         columns = {
             { key = "t", title = L.COL_WHEN, width = 110, text = function(r) return Theme.HexColor("muted", ns.Ago(r.t)) end,
               sort = function(r) return r.t end, defaultDesc = true, icon = function(r) return ICONS[r.k] end },
@@ -789,5 +801,10 @@ end, { section = "guild", icon = "newspaper", module = "feed" })
 
 -- items load lazily: redraw the feed once their names arrive
 ns.On("GET_ITEM_INFO_RECEIVED", function()
-    ns.Debounce("feed-items", 1, function() if ns.Window and ns.Window.Refresh then ns.Window.Refresh("feed") end end)
+    ns.Debounce("feed-items", 1, function()
+        -- item names in the search text change from "?" to the real name
+        local pg = ns.Window and ns.Window.Page and ns.Window.Page("feed")
+        if pg and pg.ForgetSearchText then pg.ForgetSearchText() end
+        if ns.Window and ns.Window.Refresh then ns.Window.Refresh("feed") end
+    end)
 end)

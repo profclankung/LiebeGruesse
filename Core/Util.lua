@@ -439,7 +439,24 @@ function Items.ID(itemString)
     return itemString and tonumber(tostring(itemString):match("item:(%d+)"))
 end
 
+-- Item info of loaded items never changes: kept per item (id, string or link),
+-- so big lists (recipes, loot history, feed, roster enchants) do not ask the
+-- client again on every redraw. Items not loaded yet are asked every time.
+local infoCache, infoCount = {}, 0
 function Items.Info(item)
+    if not item then return nil end
+    local hit = infoCache[item]
+    if hit then return hit end
+    local info = Items.InfoUncached(item)
+    if info then
+        if infoCount >= 5000 then wipe(infoCache); infoCount = 0 end
+        infoCache[item] = info
+        infoCount = infoCount + 1
+    end
+    return info
+end
+
+function Items.InfoUncached(item)
     if not item then return nil end
     local getInfo = (C_Item and C_Item.GetItemInfo) or GetItemInfo
     local name, link, quality, level, _, _, _, _, equipLoc, icon = ns.Call(getInfo, item)
