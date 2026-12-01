@@ -1,0 +1,347 @@
+-- Blessing overview for players who are no paladin (raid leader, assists):
+-- one line per class in the group with the blessings the paladins planned
+-- for it and how many players have them. Read-only, no secure buttons.
+-- Minimised it is a small square: a tick when everything is up, otherwise
+-- red with the number of missing blessings.
+local _, ns = ...
+local UI, Theme, L, Names = ns.UI, ns.Theme, ns.L, ns.Names
+local B = ns.Blessings
+local Ov = {}
+ns.BlessOverview = Ov
+
+local WIDTH, HEAD_H, ROW_H, ICON, BADGE = 214, 26, 24, 18, 34
+
+local frame, badge
+local rows = {}
+
+local function opt() return B.Settings() end
+function Ov.Mode() return opt().overview or "off" end
+function Ov.Minimized() return opt().overviewMin == true end
+
+local function isLead()
+    if not IsInGroup() then return false end
+    return (ns.Call(UnitIsGroupLeader, "player") or ns.Call(UnitIsGroupAssistant, "player")) and true or false
+end
+
+-- shown at all? (paladins have their own bar; the test mode shows it to everyone)
+function Ov.ShouldShow()
+    if Ov.preview then return true end
+    if not B.Enabled() then return false end
+    -- closed with the cross: back with the next group or zone (tests still show it)
+    if Ov.closed and not (B.test and Ov.testing) then return false end
+    if B.test and Ov.testing then return true end
+    if B.IsPaladin() or not IsInGroup() then return false end
+    local mode = Ov.Mode()
+    if mode == "always" then return true end
+    if mode == "lead" then return isLead() end
+    return false
+end
+
+-- the classes in the group and, per class, the planned blessings with counts:
+-- { { class, list = { { b, have, want } … }, missing } … }, total missing, anything planned
+function Ov.Data()
+    local out, missing, planned = {}, 0, false
+    for _, class in ipairs(B.CLASSES) do
+        local units = B.classUnits[class]
+        local st = B.status[class]
+        if units and #units > 0 then
+            local line = { class = class, list = {}, missing = 0, total = st and st.total or #units }
+            for _, info in ipairs(B.LIST) do
+                local want = st and st.want[info.key] or 0
+                if want > 0 then
+                    local have = st.have[info.key] or 0
+                    line.list[#line.list + 1] = { b = info.key, have = have, want = want, left = st.left[info.key] }
+                    line.missing = line.missing + (want - have)
+                    planned = true
+                end
+            end
+            missing = missing + line.missing
+            out[#out + 1] = line
+        end
+    end
+    return out, missing, planned
+end
+
+local function fmtLeft(sec)
+    if not sec or sec == math.huge then return "" end
+    if sec >= 60 then return ("%dm"):format(math.floor(sec / 60)) end
+    return ("%ds"):format(math.max(0, math.floor(sec)))
+end
+
+-- tooltip of a class line: who gives what, who misses what
+local function classTip(owner, line)
+    local lines = {}
+    for _, e in ipairs(line.list) do
+        local givers = {}
+        for _, p in pairs(B.paladins) do
+            if p.set and p.set[line.class] == e.b then givers[#givers + 1] = Names.Display(p.name or p.key) end
+        end
+        local col = e.have >= e.want and "good" or (e.have > 0 and "warn" or "bad")
+        lines[#lines + 1] = ("%s  %s  %s"):format(B.Name(e.b), Theme.HexColor(col, e.have .. "/" .. e.want),
+            Theme.HexColor("muted", #givers > 0 and table.concat(givers, ", ") or L.BLESS_OV_SINGLES))
+    end
+    local miss = {}
+    for _, m in ipairs(B.missing) do
+        if m.class == line.class then
+            local names = {}
+            for _, b in ipairs(m.list) do names[#names + 1] = B.Name(b) end
+            miss[#miss + 1] = ns.ColorName(m.name, m.class) .. Theme.HexColor("muted", ": " .. table.concat(names, ", "))
+        end
+    end
+    if #miss > 0 then
+        lines[#lines + 1] = " "
+        lines[#lines + 1] = Theme.HexColor("bad", L.BLESS_OV_MISSING_HEAD)
+        for i = 1, math.min(#miss, 12) do lines[#lines + 1] = miss[i] end
+        if #miss > 12 then lines[#lines + 1] = Theme.HexColor("muted", ("+%d"):format(#miss - 12)) end
+    end
+    if #line.list == 0 then lines[#lines + 1] = Theme.HexColor("muted", L.BLESS_OV_NONE_CLASS) end
+    UI.Tooltip(owner, ns.ColorName(ns.ClassName(line.class), line.class), lines)
+end
+
+local function summaryTip(owner)
+    local _, missing, planned = Ov.Data()
+    local lines = {}
+    if not planned then lines[1] = L.BLESS_OV_NOTHING
+    elseif missing == 0 then lines[1] = Theme.HexColor("good", L.BLESS_OV_ALL_UP)
+    else
+        lines[1] = Theme.HexColor("bad", L.BLESS_OV_MISSING_N:format(missing))
+        for i = 1, math.min(#B.missing, 10) do
+            local m = B.missing[i]
+            local names = {}
+            for _, b in ipairs(m.list) do names[#names + 1] = B.Name(b) end
+            lines[#lines + 1] = ns.ColorName(m.name, m.class) .. Theme.HexColor("muted", ": " .. table.concat(names, ", "))
+        end
+        if #B.missing > 10 then lines[#lines + 1] = Theme.HexColor("muted", ("+%d"):format(#B.missing - 10)) end
+    end
+    lines[#lines + 1] = Theme.HexColor("muted", Ov.Minimized() and L.BLESS_OV_CLICK_OPEN or L.BLESS_OV_CLICK_MIN)
+    UI.Tooltip(owner, L.BLESS_OV_TITLE, lines)
+end
+
+local function setMin(v)
+    opt().overviewMin = v and true or nil
+    Ov.Update()
+end
+
+local function makeRow(i)
+    local r = CreateFrame("Frame", nil, frame)
+    r:SetSize(WIDTH - 12, ROW_H)
+    r:EnableMouse(true)
+    r.stripe = UI.Fill(r, "row")
+    r.stripe:SetAllPoints()
+    r.stripe:SetAlpha(i % 2 == 0 and 1 or 0)
+    r.class = r:CreateTexture(nil, "ARTWORK")
+    r.class:SetSize(16, 16)
+    r.class:SetPoint("LEFT", 4, 0)
+    r.name = UI.Text(r, 12, "text")
+    r.name:SetPoint("LEFT", r.class, "RIGHT", 6, 0)
+    r.name:SetWidth(70)
+    r.icons = {}
+    for k = 1, #B.LIST do
+        local holder = CreateFrame("Frame", nil, r)
+        holder:SetSize(ICON + 22, ROW_H)
+        holder.icon = holder:CreateTexture(nil, "ARTWORK")
+        holder.icon:SetSize(ICON, ICON)
+        holder.icon:SetPoint("LEFT")
+        holder.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+        holder.count = UI.Text(holder, 10, "muted", "LEFT", nil, true)
+        holder.count:SetPoint("LEFT", holder.icon, "RIGHT", 2, 0)
+        holder:SetPoint("LEFT", r, "LEFT", 96 + (k - 1) * (ICON + 18), 0)
+        holder:EnableMouse(false)
+        r.icons[k] = holder
+    end
+    r.none = UI.Text(r, 11, "muted")
+    r.none:SetPoint("LEFT", 96, 0)
+    r:SetScript("OnEnter", function(self) if self.line then classTip(self, self.line) end end)
+    r:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    return r
+end
+
+local function create()
+    frame = UI.Panel(UIParent, "bg", "border")
+    frame:SetSize(WIDTH, HEAD_H + ROW_H)
+    frame:SetFrameStrata("MEDIUM")
+    frame:SetClampedToScreen(true)
+    frame:EnableMouse(true)
+    frame:Hide()
+    local head = CreateFrame("Frame", nil, frame)
+    head:SetPoint("TOPLEFT", 1, -1)
+    head:SetPoint("TOPRIGHT", -1, -1)
+    head:SetHeight(HEAD_H)
+    head:EnableMouse(true)
+    head:SetScript("OnEnter", summaryTip)
+    head:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    frame.icon = UI.Icon(head, "sparkles", 13, "accent")
+    frame.icon:SetPoint("LEFT", 8, 0)
+    frame.title = UI.Text(head, 11, "muted", "LEFT", nil, true)
+    frame.title:SetPoint("LEFT", frame.icon, "RIGHT", 6, 0)
+    frame.title:SetText(ns.Upper(L.BLESS_OV_TITLE))
+    -- control strip in the header while the mouse is over it: minimise (to the badge), lock, close
+    frame.ctl = ns.Movers.Controls("blessOverview", frame, { inside = true, size = 16, point = { "RIGHT", head, "RIGHT", -5, 0 },
+        close = function() Ov.Close() end, closeTip = { L.BLESS_OV_CLOSE_TIP },
+        minimize = function() setMin(true) end, minimized = function() return false end, minTip = { L.BLESS_OV_MINIMIZE },
+        -- the state text sits where the strip comes out
+        onToggle = function(shown) if frame.state then frame.state:SetShown(not shown) end end })
+    frame.ctl:Hover(head)
+    frame.min = frame.ctl.min
+    frame.state = UI.Text(head, 11, "muted", "RIGHT", nil, true)
+    frame.state:SetPoint("RIGHT", head, "RIGHT", -8, 0)
+    frame.line = UI.Fill(frame, "border", "ARTWORK")
+    frame.line:SetHeight(1)
+    frame.line:SetPoint("TOPLEFT", 1, -HEAD_H)
+    frame.line:SetPoint("TOPRIGHT", -1, -HEAD_H)
+    frame.empty = UI.Text(frame, 11, "muted")
+    frame.empty:SetPoint("TOPLEFT", 10, -HEAD_H - 6)
+    frame.empty:SetText(L.BLESS_OV_NOTHING)
+    ns.Movers.Attach("blessOverview", frame)
+
+    -- minimised: a square with a tick or the number of missing blessings
+    badge = CreateFrame("Button", "LiebeGruesseBlessOverviewBadge", UIParent, "BackdropTemplate")
+    badge:SetSize(BADGE, BADGE)
+    badge:SetFrameStrata("MEDIUM")
+    badge:SetClampedToScreen(true)
+    UI.Skin(badge, "bg", "border")
+    badge.tick = UI.Icon(badge, "check", 18, "good")
+    badge.tick:SetPoint("CENTER")
+    badge.num = UI.Text(badge, 16, "text", "CENTER", nil, true)
+    badge.num:SetPoint("CENTER", 0, 0)
+    badge.fill = badge:CreateTexture(nil, "BACKGROUND", nil, 1)
+    badge.fill:SetTexture(Theme.WHITE)
+    badge.fill:SetPoint("TOPLEFT", 1, -1)
+    badge.fill:SetPoint("BOTTOMRIGHT", -1, 1)
+    badge:RegisterForClicks("LeftButtonUp")
+    badge:SetScript("OnClick", function() setMin(false) end)
+    badge:SetScript("OnEnter", summaryTip)
+    badge:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    badge:Hide()
+    ns.Movers.Attach("blessOverview", badge)
+    -- the badge: just a cross above it (a click on the badge expands it, the lock is on the full view)
+    badge.ctl = ns.Movers.Controls("blessOverview", badge, { lock = false, size = 14,
+        close = function() Ov.Close() end, closeTip = { L.BLESS_OV_CLOSE_TIP } })
+end
+
+local function paintBadge(missing, planned)
+    if not planned then
+        badge.tick:Hide(); badge.num:Show(); badge.num:SetText("–")
+        badge.num:SetTextColor(Theme.Color("muted"))
+        badge.fill:SetVertexColor(0, 0, 0, 0)
+        badge:SetBackdropBorderColor(Theme.Color("border"))
+    elseif missing == 0 then
+        badge.num:Hide(); badge.tick:Show()
+        local r, g, b = Theme.Color("good")
+        badge.fill:SetVertexColor(r, g, b, 0.14)
+        badge:SetBackdropBorderColor(r, g, b, 1)
+    else
+        badge.tick:Hide(); badge.num:Show()
+        badge.num:SetText(missing > 99 and "99+" or tostring(missing))
+        badge.num:SetTextColor(1, 1, 1)
+        local r, g, b = Theme.Color("bad")
+        badge.fill:SetVertexColor(r, g, b, 0.75)
+        badge:SetBackdropBorderColor(r, g, b, 1)
+    end
+end
+
+function Ov.Update()
+    -- unlock mode: a placeholder only where the overview can show at all
+    ns.Movers.SetDisabled("blessOverview", not Ov.preview and (Ov.Mode() == "off" or B.IsPaladin()) and not Ov.testing)
+    if not Ov.ShouldShow() then
+        if frame then frame:Hide(); badge:Hide() end
+        return
+    end
+    if not frame then create() end
+    local data, missing, planned = Ov.Data()
+    if Ov.Minimized() then
+        frame:Hide()
+        paintBadge(missing, planned)
+        badge:Show()
+        return
+    end
+    badge:Hide()
+    if not planned then frame.state:SetText(Theme.HexColor("muted", "–"))
+    elseif missing == 0 then frame.state:SetText(Theme.HexColor("good", L.BLESS_OV_ALL_UP_SHORT))
+    else frame.state:SetText(Theme.HexColor("bad", L.BLESS_OV_MISSING_SHORT:format(missing))) end
+    local y = HEAD_H + 4
+    for i, line in ipairs(data) do
+        local r = rows[i] or makeRow(i)
+        rows[i] = r
+        r.line = line
+        r:ClearAllPoints()
+        r:SetPoint("TOPLEFT", 6, -y)
+        ns.SetClassIcon(r.class, line.class)
+        r.name:SetText(ns.ColorName(ns.ClassName(line.class), line.class))
+        for k, holder in ipairs(r.icons) do
+            local e = line.list[k]
+            if e then
+                holder.icon:SetTexture(B.Icon(e.b))
+                local full, none = e.have >= e.want, e.have == 0
+                holder.icon:SetDesaturated(none)
+                holder.icon:SetAlpha(none and 0.55 or 1)
+                if full then holder.icon:SetVertexColor(1, 1, 1)
+                else holder.icon:SetVertexColor(1, none and 0.45 or 0.8, none and 0.45 or 0.5) end
+                if full then holder.count:SetText(Theme.HexColor("muted", fmtLeft(e.left)))
+                else holder.count:SetText(Theme.HexColor(none and "bad" or "warn", ("%d/%d"):format(e.have, e.want))) end
+                holder:Show()
+            else
+                holder:Hide()
+            end
+        end
+        r.none:SetText(#line.list == 0 and L.BLESS_OV_NONE_SHORT or "")
+        r:Show()
+        y = y + ROW_H
+    end
+    for i = #data + 1, #rows do rows[i]:Hide(); rows[i].line = nil end
+    frame.empty:SetShown(#data == 0)
+    if #data == 0 then y = y + 22 end
+    frame:SetHeight(y + 6)
+    frame:Show()
+end
+
+-- /lg test blessoverview: the overview with made-up paladins and raiders
+function Ov.Test(off)
+    if off then
+        Ov.testing = nil
+        if B.test then B.StopTest() end
+        Ov.Update()
+        return
+    end
+    Ov.testing = true
+    B.Test(120)
+    Ov.Update()
+    ns.After(121, function() Ov.testing = nil; Ov.Update() end)
+end
+
+-- the cross (overview or badge): hidden until the next group or zone
+function Ov.Close()
+    Ov.closed = true
+    Ov.Update()
+    ns.Print(L.BLESS_OV_CLOSED)
+end
+local function reopen() if Ov.closed then Ov.closed = nil; ns.After(1, Ov.Update) end end
+ns.On("PLAYER_ENTERING_WORLD", reopen)
+ns.On("GROUP_JOINED", reopen)
+
+local function refresh() ns.Debounce("bless-overview", 0.2, Ov.Update) end
+ns.On("LG_BLESSINGS", refresh)
+ns.On("PARTY_LEADER_CHANGED", function()
+    refresh()
+    if Ov.ShouldShow() and B.RosterChanged then ns.Debounce("bless-ov-roster", 1, B.RosterChanged) end
+end)
+ns.On("GROUP_ROSTER_UPDATE", refresh)
+ns.On("LG_READY", function()
+    ns.Movers.Anchor("blessOverview", L.BLESS_OV_MOVER, { "RIGHT", "RIGHT", -260, 120 }, WIDTH, 120, nil,
+        { icon = "sparkles", scalable = true, settings = function() ns.Window.ShowSettings("blessings", L.BLESS_OV_SECTION) end,
+          preview = function(kit)
+              local y = kit:Head("sparkles", HEAD_H, 1)
+              for i = 1, 6 do
+                  local top = y + 4 + (i - 1) * ROW_H
+                  if top + ROW_H > kit.h then break end
+                  kit:Rect(6, top + 3, ICON, ICON, "accentDim", 1)
+                  kit:Rect(30, top + ROW_H / 2 - 2, 54, 4, "text", 0.8)
+                  for k = 1, 3 do kit:Rect(96 + (k - 1) * 36, top + 3, ICON, ICON, k == 3 and i % 2 == 0 and "bad" or "good", 0.8) end
+              end
+          end })
+    -- non-paladins do not scan by themselves: start once when the overview is wanted
+    ns.After(5, function()
+        if Ov.ShouldShow() and B.RosterChanged then B.RosterChanged() end
+        Ov.Update()
+    end)
+end)

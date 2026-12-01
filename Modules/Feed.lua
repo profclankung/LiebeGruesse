@@ -9,10 +9,44 @@ local MAX_ENTRIES = 600
 local MILESTONES = { [10] = true, [20] = true, [30] = true, [40] = true, [50] = true, [60] = true }
 local MAX_LEVEL = 60
 
-local ICONS = {
-    lvl = 136064, join = 136116, leave = 136116, boss = 135966, loot = 133784,
-    prof = 136249, first = 236685, lc = 133785,
+
+-- line icons of the feed page and its filter chips (own icon set, tinted per kind)
+local GLYPHS = {
+    lvl = { "circle-arrow-up", "good" }, join = { "users", "lapis" }, leave = { "users", "muted" },
+    boss = { "swords", "tier3" }, loot = { "gem", "tier7" }, prof = { "hammer", "tier1" },
+    first = { "trophy", "tier3" }, lc = { "scale", "accent" },
 }
+Feed.GLYPHS = GLYPHS
+
+-- the kind icon on a texture (feed list); loot takes the item's quality colour
+function Feed.SetKindIcon(tex, e)
+    local g = e and GLYPHS[e.k]
+    if not g then return false end
+    Theme.SetIcon(tex, g[1])
+    tex:SetTexCoord(0, 1, 0, 1)
+    local q = e.k == "loot" and type(e.d) == "table" and tonumber(e.d.q)
+    local qc = q and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[q]
+    if qc and q >= 2 then tex:SetVertexColor(qc.r, qc.g, qc.b, 1)
+    else tex:SetVertexColor(Theme.Color(g[2])) end
+    return true
+end
+
+-- an icon of the player's spec (class until known) in front of a name
+local function specMark(key, class)
+    local m = ns.Database.Member(key)
+    local icon = ns.SpecIcon(class, ns.SpecPoints(m))
+    if icon then return ("|T%s:13:13:0:0:64:64:5:59:5:59|t "):format(icon) end
+    local c = ns.ClassIcon(class, 13)
+    return c ~= "" and (c .. " ") or ""
+end
+
+-- Boss kills of dungeons stay out of the feed (Ben: "clutters everything"):
+-- only real raid instances (r = 2; older entries: true) are kept.
+function Feed.IsDungeonBoss(e)
+    if type(e) ~= "table" or e.k ~= "boss" then return false end
+    local r = type(e.d) == "table" and e.d.r
+    return r ~= 2 and r ~= true
+end
 
 local function feed() return ns.Database.Guild().feed end
 
@@ -39,6 +73,12 @@ function Feed.Add(entry, opts)
     opts = opts or {}
     if type(entry) ~= "table" or type(entry.id) ~= "string" or type(entry.t) ~= "number" then return false end
     if removed()[Feed.RemovedKey(entry)] then return false end
+    -- dungeon bosses: shared (older versions keep them) and toasted if wanted, never stored
+    if Feed.IsDungeonBoss(entry) then
+        if opts.broadcast and IsInGuild() then Comm.Send("FE", { e = entry }, "GUILD", { priority = "bulk" }) end
+        if opts.toast and ns.Notify then ns.Safe(ns.Notify.Feed, entry) end
+        return false
+    end
     local list = feed()
     local byId = index()
     local existing = byId[entry.id]
@@ -65,7 +105,8 @@ end
 local function who(key)
     local g = ns.Guild.Find(key)
     local m = ns.Database.Member(key)
-    return ns.ColorName(g and g.name or (m and m.name) or key, g and g.class or (m and m.c))
+    local class = g and g.class or (m and m.c)
+    return specMark(key, class) .. ns.ColorName(g and g.name or (m and m.name) or key, class)
 end
 
 function Feed.CanDelete() return IsInGuild() and ns.Guild.IsOfficer(Names.Me()) end
@@ -136,7 +177,7 @@ function Feed.NewCount()
     if not char.feedSeen then char.feedSeen = ns.Now(); return 0 end
     local seen = char.feedSeen
     local n = 0
-    for _, e in ipairs(feed()) do if e.t > seen then n = n + 1 end end
+    for _, e in ipairs(feed()) do if e.t > seen and not Feed.IsDungeonBoss(e) then n = n + 1 end end
     return n
 end
 
@@ -735,7 +776,7 @@ UI.AddPage("feed", L.PAGE_FEED, 20, function(root, page)
     -- filter chips (one kind at a time); they end before the page search in the top right corner
     local items = {}
     for _, k in ipairs(KINDS) do
-        items[#items + 1] = { value = k, text = L["FEED_CHIP_" .. k], icon = k == "all" and "newspaper" or ICONS[k], tip = L["FEED_KIND_" .. k] }
+        items[#items + 1] = { value = k, text = L["FEED_CHIP_" .. k], icon = k == "all" and "newspaper" or GLYPHS[k][1], tip = L["FEED_KIND_" .. k] }
     end
     local chips = UI.FilterChips(content, items, function() return filter end, function(v)
         filter = v
@@ -761,11 +802,14 @@ UI.AddPage("feed", L.PAGE_FEED, 20, function(root, page)
             return t
         end,
         columns = {
-            { key = "t", title = L.COL_WHEN, width = 110, text = function(r) return Theme.HexColor("muted", ns.Ago(r.t)) end,
-              sort = function(r) return r.t end, defaultDesc = true, icon = function(r) return ICONS[r.k] end },
-            { key = "text", title = L.COL_EVENT, flex = true, minWidth = 220, text = function(r) return Feed.Text(r) end },
+            -- kind icon in front of the line, the time on the right (Ben: clearer feed)
+            { key = "text", title = L.COL_EVENT, flex = true, minWidth = 220, iconSize = 16,
+              iconSet = function(tex, r) return Feed.SetKindIcon(tex, r) end,
+              text = function(r) return Feed.Text(r) end },
             { key = "where", title = L.COL_DETAILS, width = 220, optional = 1,
               text = function(r) return Theme.HexColor("muted", Feed.Sub(r)) end },
+            { key = "t", title = L.COL_WHEN, width = 96, align = "RIGHT", text = function(r) return Theme.HexColor("muted", ns.Ago(r.t)) end,
+              sort = function(r) return r.t end, defaultDesc = true },
         },
         onEnter = function(frame, row) frame.feedRow = true; Feed.ShowTooltip(frame, row) end,
         onClick = function(row) if Feed.CanDelete() then Feed.Menu(row) end end,
@@ -782,13 +826,15 @@ UI.AddPage("feed", L.PAGE_FEED, 20, function(root, page)
         ns.Window.UpdateStatus()
         local rows, counts = {}, { all = 0 }
         for _, e in ipairs(feed()) do
-            local k = e.k == "leave" and "join" or e.k
-            counts[k] = (counts[k] or 0) + 1
-            counts.all = counts.all + 1
-            local keep = filter == "all" or e.k == filter or (filter == "join" and e.k == "leave")
-            if keep then
-                e.key = e.id
-                rows[#rows + 1] = e
+            if not Feed.IsDungeonBoss(e) then
+                local k = e.k == "leave" and "join" or e.k
+                counts[k] = (counts[k] or 0) + 1
+                counts.all = counts.all + 1
+                local keep = filter == "all" or e.k == filter or (filter == "join" and e.k == "leave")
+                if keep then
+                    e.key = e.id
+                    rows[#rows + 1] = e
+                end
             end
         end
         list:SetRows(rows)

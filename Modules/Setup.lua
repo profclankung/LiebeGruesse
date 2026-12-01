@@ -195,7 +195,7 @@ end
 local function swatches(parent, onPick)
     local holder = CreateFrame("Frame", nil, parent)
     holder.buttons = {}
-    for i, p in ipairs(Theme.PRESETS) do
+    for i, p in ipairs(Theme.Presets()) do
         local b = CreateFrame("Button", nil, holder, "BackdropTemplate")
         b:SetSize(28, 28)
         b:SetPoint("TOPLEFT", ((i - 1) % 9) * 34, -math.floor((i - 1) / 9) * 34)
@@ -209,7 +209,7 @@ local function swatches(parent, onPick)
         holder.buttons[i] = b
     end
     function holder:Refresh()
-        local cur = settings().theme.preset
+        local cur = Theme.ActiveKey()
         for _, b in ipairs(self.buttons) do
             if b.key == cur then b:SetBackdropBorderColor(1, 1, 1, 1) else b:SetBackdropBorderColor(0, 0, 0, 0.6) end
         end
@@ -267,12 +267,12 @@ STEPS = {
           local s = p.form:Section(L.SETUP_SEC_LOOK)
           s:Dropdown(L.SET_THEME, function()
               local list = {}
-              for _, pr in ipairs(Theme.PRESETS) do list[#list + 1] = { value = pr.key, text = Theme.PresetLabel(pr) } end
+              for _, pr in ipairs(Theme.Presets()) do list[#list + 1] = { value = pr.key, text = Theme.PresetLabel(pr) } end
               return list
-          end, function() return theme.preset end, function(v) Theme.SetPreset(v); refreshCurrent() end, { width = 220 })
+          end, function() return Theme.ActiveKey() end, function(v) Theme.SetPreset(v); refreshCurrent() end, { width = 220 })
           s:Slider(L.SCALE, 0.6, 1.4, 0.05, function() return theme.windowScale or 1 end,
               function(v) theme.windowScale = v; ns.Debounce("theme-apply", 0.25, Theme.Apply); refreshCurrent() end,
-              { fmt = function(v) return ("%d%%"):format(v * 100 + 0.5) end, tip = L.SETUP_SCALE_TIP })
+              { defer = true, fmt = function(v) return ("%d%%"):format(v * 100 + 0.5) end, tip = L.SETUP_SCALE_TIP })
           local snd = p.form:Section(L.SETUP_SEC_SOUND)
           snd:Slider(L.SOUND_VOLUME, 0, 100, 5, function() return ns.SoundVolume() end,
               function(v) settings().soundVolume = v end,
@@ -349,7 +349,7 @@ STEPS = {
           for i = math.min(#list, 7) + 1, #p.charRows do p.charRows[i]:Hide() end
       end },
 
-    { key = "profs", title = "SETUP_STEP_PROFS", head = "SETUP_HEAD_PROFS", more = { "professions", L.QB_TITLE },
+    { key = "profs", title = "SETUP_STEP_PROFS", head = "SETUP_HEAD_PROFS", more = { "professions", L.SET_CRAFT_SECTION },
       show = function() return modOn("professions") end,
       build = function(p)
           p.chat = darkBox(p.preview)
@@ -405,7 +405,7 @@ STEPS = {
       build = function(p)
           p.toast = UI.ToastPreview(p.preview)
           p.toast:SetPoint("TOP", 0, -44)
-          p.toast:SetScale((PREVIEW_W - 24) / 360)
+          p.toast:SetScale((PREVIEW_W - 24) / UI.ToastWidth())
           p.off = UI.Text(p.preview, 11, "muted", "CENTER")
           p.off:SetPoint("TOP", 0, -60)
           p.off:SetText(L.SETUP_TOASTS_OFF)
@@ -430,6 +430,12 @@ STEPS = {
           s:Toggle(L.NOTIFY_LOOT, function() return n().loot end, function(v) n().loot = v end, { tip = L.NOTIFY_LOOT_TIP })
           s:Toggle(L.NOTIFY_BOSSES, function() return n().boss end, function(v) n().boss = v end)
           s:Toggle(L.NOTIFY_JOINS, function() return n().join end, function(v) n().join = v end)
+          -- milestones: highlight look with effects, similar ones grouped (the preview follows)
+          local look = p.form:Section(L.NTF_SETUP_LOOKS)
+          look:Toggle(L.NTF_FX, function() return n().fx end, function(v) n().fx = v; refreshCurrent() end, { tip = L.NTF_FX_TIP })
+          look:Toggle(L.NTF_GROUP, function() return n().group end, function(v) n().group = v end, { tip = L.NTF_GROUP_TIP })
+          look:Segment(L.NTF_GROW, { { value = "down", text = L.NTF_GROW_DOWN }, { value = "up", text = L.NTF_GROW_UP } },
+              function() return n().grow end, function(v) n().grow = v; UI.ToastAnchor() end, { width = 160, tip = L.NTF_GROW_TIP })
           local h = p.form:Section(L.NLOG_SECTION)
           h:Toggle(L.PAGE_NOTIFYLOG, function() return modOn("notifylog") end, function(v)
               settings().modules.notifylog = v
@@ -437,10 +443,9 @@ STEPS = {
               refreshCurrent()
           end, { tip = L.MOD_NOTIFYLOG_TEXT })
           h:Buttons({ { L.SETUP_TOAST_TRY, function()
-              p.sample = p.sample % 2 + 1
+              p.sample = p.sample % 3 + 1
               refreshCurrent()
-              local smp = Setup.SampleToast(p.sample)
-              UI.Toast(L.TEST_TAG .. " " .. smp[1], smp[2], smp[3], { kicker = L.TEST_TAG .. " " .. smp[1], lines = { smp[4] } })
+              ns.Notify.ShowSamples({ ({ "lvl", "prof", "first" })[p.sample] })
           end, width = 170, icon = "sparkles", tip = L.SETUP_TOAST_TRY_TIP },
               { L.NLOG_OPEN, function() ns.NotifyLog.Show() end, width = 150, icon = "bell" } })
       end,
@@ -448,14 +453,16 @@ STEPS = {
           local on = settings().toasts
           p.toast:SetShown(on); p.off:SetShown(not on)
           if on then
-              local smp = Setup.SampleToast(p.sample)
-              UI.ToastFill(p.toast, smp[1], smp[2], smp[3], { kicker = smp[1], lines = { smp[4] } })
+              -- the real toast with sample data in the look of its type (level up, Artisan, guild first)
+              local title, text, icon, o = ns.Notify.SampleToast(({ "lvl", "prof", "first" })[p.sample] or "lvl")
+              UI.ToastFill(p.toast, title, text, icon, o)
+              p.toast:SetScale((PREVIEW_W - 24) / UI.ToastWidth())
           end
           local bell = modOn("notifylog")
           p.bell:SetShown(bell); p.bellText:SetShown(bell)
       end },
 
-    { key = "qb", title = "SETUP_STEP_QB", head = "SETUP_HEAD_QB", more = { "professions", L.QB_TITLE },
+    { key = "qb", title = "SETUP_STEP_QB", head = "SETUP_HEAD_QB", more = { "quick", L.NOTIFY_GENERAL },
       build = function(p)
           p.holder = CreateFrame("Frame", nil, p.preview)
           p.holder:SetPoint("TOPLEFT", 16, -44)
@@ -476,9 +483,25 @@ STEPS = {
           s:Slider(L.QB_WIDTH, ns.QuickBar.MIN_W, ns.QuickBar.MAX_W, 10, function() return q().width end,
               function(v) q().width = v; ns.QuickBar.Layout(); refreshCurrent() end,
               { fmt = function(v) return ("%d px"):format(v) end, show = function() return q().style ~= "icons" end })
+          local nst = function() return ns.Notify.Settings().stack end
+          s:Toggle(L.NTF_DOCK, function() return nst().docked end, function(v) ns.Notify.SetDocked(v); refreshCurrent() end,
+              { tip = L.NTF_DOCK_TIP })
+          s:Segment(L.NTF_ORDER, { { value = "above", text = L.NTF_ORDER_ABOVE }, { value = "below", text = L.NTF_ORDER_BELOW } },
+              function() return nst().order end, function(v) nst().order = v; UI.ToastAnchor(); refreshCurrent() end,
+              { width = 300, tip = L.NTF_ORDER_TIP, show = function() return nst().docked end })
           s:Buttons({ placeButton() })
+          -- both stacks as they share the spot (sample toast + these lines)
+          p.stack = UI.StackPreview(p.preview)
+          p.stack:SetPoint("TOPLEFT", 16, -150)
+          p.stack:SetPoint("BOTTOMRIGHT", -16, 60)
       end,
       refresh = function(p)
+          local docked = ns.Notify.Settings().stack.docked
+          p.stack:SetShown(docked and ns.QuickBar.Settings().enabled)
+          if docked then
+              p.stack:Update({ "lvl" }, { max = 1, w = PREVIEW_W - 32, h = 260, qbList = {
+                  { icon = itemIcon(12640, 133073), text = "|cffa335ee[Lionheart Helm]|r", sub = L.QB_CRAFT_ASKED:format(SAMPLE[3].name) } } })
+          end
           local on = ns.QuickBar.Settings().enabled
           p.holder:SetShown(on); p.off:SetShown(not on)
           if not on then return end

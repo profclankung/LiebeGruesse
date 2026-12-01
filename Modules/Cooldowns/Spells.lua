@@ -93,6 +93,14 @@ local LIST = {
     { 6789, "WARLOCK", 120, "cc", "off", "Death Coil" },
     { 5484, "WARLOCK", 40, "cc", "off", "Howl of Terror" },
     { 5246, "WARRIOR", 180, "cc", "off", "Intimidating Shout" },
+    -- Added for the display templates. Group "none": not placed in any built-in
+    -- display by default (taunts every few seconds would flood the group icons).
+    { 16979, "DRUID", 15, "interrupt", "kick", "Feral Charge" },
+    { 355, "WARRIOR", 10, "tank", "none", "Taunt" },
+    { 694, "WARRIOR", 120, "tank", "none", "Mocking Blow" },
+    { 6795, "DRUID", 10, "tank", "none", "Growl" },
+    { 20216, "PALADIN", 120, "util", "none", "Divine Favor" },
+    { 20608, "SHAMAN", 3600, "util", "none", "Reincarnation" },
 }
 
 Spells.list = {}
@@ -109,7 +117,8 @@ do
         local spell = { id = e[1], class = e[2], cd = e[3], cat = e[4], group = e[5], fallback = e[6], order = order, builtin = true }
         -- default placement: raid cooldowns in one column per category,
         -- interrupts in one column, everything else per class in the party icons
-        local display = (spell.group == "raid" and "raid") or (spell.group == "kick" and "kick") or "party"
+        local display = (spell.group == "raid" and "raid") or (spell.group == "kick" and "kick")
+            or (spell.group == "none" and "off") or "party"
         local col = display == "raid" and (DEFAULT_COLUMN[spell.cat] or 1) or (display == "party" and CLASS_COLUMN[spell.class] or 1)
         local rowKey = display .. col
         rowsByKey[rowKey] = (rowsByKey[rowKey] or 0) + 1

@@ -1,24 +1,211 @@
 -- Notifications for guild milestones: level 10/20/…/60, epic loot, boss kills,
--- profession milestones, guild firsts, new members. Each type can be switched
--- off; milestones offer a one-click congratulation. The guild master and
--- officers can also pop an announcement for the whole guild (AN).
+-- profession milestones, guild firsts, new members – and every other toast of
+-- the addon (achievements, records, updates …). Each type has its own
+-- settings: on/off, toast, chat line, sound, duration, look (compact line,
+-- card, highlight with effects), colour, "click congratulates" and filters.
+-- A reaction (congratulate, welcome) runs with a click on the toast (UI/Toast.lua).
+-- The settings page shows a live preview of the real toasts with sample data.
+-- The guild master and officers can also pop an announcement for the whole
+-- guild (AN).
 local _, ns = ...
 local Notify = {}
 ns.Notify = Notify
 local UI, L, Names, Items, Theme, Comm = ns.UI, ns.L, ns.Names, ns.Items, ns.Theme, ns.Comm
 
 local ICONS = { lvl = 136064, join = 136116, leave = 136116, boss = 135966, loot = 133784, prof = 136249, first = 236685, lc = 133785 }
-local SOUND_MILESTONE, SOUND_EPIC = "milestone", "epic"  -- own files in Media/Sounds, volume via ns.Sound
+
+---------------------------------------------------------------------------
+-- Notification types. on = the old switch in settings.notify (kept, other
+-- modules read some of them), get/set = the switch lives in another module.
+-- style "auto": highlight for milestones (max level, 300, opts.big), else base.
+---------------------------------------------------------------------------
+local KINDS = {
+    { key = "lvl", label = "NOTIFY_LEVEL", icon = "circle-arrow-up", on = "level", style = "auto", base = "compact", color = "orange",
+      sound = "milestone", gz = true, group = true, feed = true, celebrate = true },
+    { key = "prof", label = "NOTIFY_PROF", icon = "hammer", on = "prof", style = "auto", base = "card", color = "orange",
+      sound = "milestone", gz = true, group = true, feed = true, celebrate = true },
+    { key = "first", label = "NOTIFY_FIRSTS", icon = "trophy", on = "first", style = "highlight", color = "gold",
+      sound = "milestone", gz = true, feed = true, celebrate = true },
+    { key = "boss", label = "NOTIFY_BOSSES", icon = "skull", on = "boss", style = "card", color = "accent", sound = "none",
+      group = true, feed = true },
+    { key = "loot", label = "NOTIFY_LOOT", icon = "gem", on = "loot", style = "card", color = "epic", sound = "epic",
+      gz = true, group = true, feed = true },
+    { key = "join", label = "NOTIFY_JOINS", icon = "users", on = "join", style = "compact", color = "green", sound = "none",
+      gz = true, group = true, feed = true },
+    { key = "leave", label = "NOTIFY_LEAVES", icon = "users", on = "leave", style = "compact", color = "accent", sound = "none",
+      group = true, feed = true },
+    { key = "lc", label = "NOTIFY_LC", icon = "crown", on = "lc", style = "card", color = "epic", sound = "none",
+      group = true, feed = true },
+    { key = "announce", label = "NOTIFY_ANNOUNCE", icon = "megaphone", on = "announce", style = "highlight", color = "accent",
+      sound = "milestone", chat = true },
+    { key = "ach", label = "NTF_K_ACH", icon = "star", style = "card", color = "gold", sound = "default", group = true,
+      get = function() return ns.Badges and ns.Badges.Settings().toast end,
+      set = function(v) if ns.Badges then ns.Badges.Settings().toast = v end end },
+    { key = "runs", label = "NTF_K_RUNS", icon = "timer", style = "auto", base = "card", color = "gold", sound = "default", celebrate = true,
+      get = function() return ns.Runs and ns.Runs.Settings().announce end,
+      set = function(v) if ns.Runs then ns.Runs.Settings().announce = v end end },
+    { key = "awards", label = "NOTIFY_AWARDS", icon = "crown", style = "highlight", color = "gold", sound = "default", celebrate = true,
+      get = function() return ns.Database.Settings().community.awards ~= false end,
+      set = function(v) ns.Database.Settings().community.awards = v end },
+    { key = "update", label = "NOTIFY_UPDATE", icon = "circle-arrow-up", on = "update", style = "card", color = "accent", sound = "default" },
+    { key = "profcd", label = "NOTIFY_PROFCD", icon = "timer", on = "profcd", style = "compact", color = "accent", sound = "none", group = true },
+    { key = "other", label = "NTF_K_OTHER", icon = "bell", style = "card", color = "accent", sound = "default" },
+}
+local DEF = {}
+for i, d in ipairs(KINDS) do d.order = i; DEF[d.key] = d end
+Notify.KINDS, Notify.DEF = KINDS, DEF
+Notify.SOUNDS = { "milestone", "epic", "ping" }
+Notify.STYLES = { "auto", "compact", "card", "highlight" }
 
 function Notify.Settings()
     local s = ns.Database.Settings()
     s.notify = s.notify or {}
     local n = s.notify
-    local defaults = { level = true, levelMin = 10, loot = true, lootQuality = 4, boss = true, dungeonBoss = false, prof = true, first = true,
-        join = true, leave = false, lc = false, profcd = true, sound = true, chat = false, gratz = true,
-        announce = true, annSound = true, update = true }
+    local defaults = { level = true, levelMin = 10, levelStep = 10, loot = true, lootQuality = 4, boss = true, dungeonBoss = false,
+        prof = true, first = true, join = true, leave = false, lc = false, profcd = true, sound = true, chat = false, gratz = true,
+        announce = true, annSound = true, update = true,
+        -- 1.0.97: layout and behaviour of the toasts
+        max = 3, grow = "down", spacing = 6, width = 360, pause = true, combat = "hold", instance = "show",
+        group = true, fx = true, chatFmt = "tag", editKind = "lvl", previewOpen = true,
+        -- 1.0.98: portraits square unless switched to round
+        roundIcons = false }
     for k, v in pairs(defaults) do if n[k] == nil then n[k] = v end end
+    if n.grow ~= "up" then n.grow = "down" end
+    n.stack = n.stack or {}
+    if n.stack.docked == nil then n.stack.docked = true end
+    if n.stack.order ~= "below" then n.stack.order = "above" end
+    n.stack.gap = tonumber(n.stack.gap) or 8
+    n.kinds = n.kinds or {}
+    -- 1.0.97: one set of options per type; the old global switches become the start values (once)
+    local first = not n.kindsMigrated
+    for _, d in ipairs(KINDS) do
+        local k = n.kinds[d.key]
+        if type(k) ~= "table" then k = {}; n.kinds[d.key] = k end
+        if k.toast == nil then k.toast = true end
+        if k.chat == nil then k.chat = d.chat or (first and d.feed and n.chat == true) or false end
+        if k.sound == nil then
+            if d.key == "announce" and first and n.annSound == false then k.sound = "none" else k.sound = d.sound end
+        end
+        if k.style == nil then k.style = d.style end
+        if k.color == nil then k.color = d.color end
+        if k.duration == nil then k.duration = 0 end
+        if d.gz and k.gz == nil then k.gz = n.gratz ~= false end
+    end
+    n.kindsMigrated = true
     return n
+end
+
+function Notify.Def(key) return DEF[key] or DEF.other end
+function Notify.Kind(key)
+    local n = Notify.Settings()
+    return n.kinds[key] or n.kinds.other
+end
+function Notify.KindLabel(key) return L[Notify.Def(key).label] end
+
+-- is the type switched on at all (off = no toast, no chat line, not in the history)
+function Notify.KindOn(key)
+    local d = Notify.Def(key)
+    if d.on then return Notify.Settings()[d.on] ~= false end
+    if d.get then
+        local ok, v = pcall(d.get)
+        return not ok or v ~= false
+    end
+    return Notify.Kind(key).on ~= false
+end
+function Notify.SetKindOn(key, v)
+    local d = Notify.Def(key)
+    if d.on then Notify.Settings()[d.on] = v
+    elseif d.set then pcall(d.set, v)
+    else Notify.Kind(key).on = v end
+end
+
+function Notify.ResetKind(key)
+    local n = Notify.Settings()
+    local d = Notify.Def(key)
+    n.kinds[key] = { toast = true, chat = d.chat or false, sound = d.sound, style = d.style, color = d.color, duration = 0,
+        gz = d.gz and true or nil }
+end
+
+-- the type of a toast from another module: opts.kind, else its kicker
+local kickerMap
+local function strip(text)
+    text = tostring(text or "")
+    return (text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|cn[^:|]*:", ""):gsub("|r", ""))
+end
+function Notify.KindOf(title, opts)
+    if opts and opts.kind and DEF[opts.kind] then return opts.kind end
+    if not kickerMap then
+        kickerMap = {}
+        local map = { ACH_NEW = "ach", BADGE_NEW = "ach", RUN_NEW_GUILD = "runs", RUN_NEW_PB = "runs", AWARDS_KICKER = "awards",
+            UPDATE_KICKER = "update", ANNOUNCE_KICKER = "announce", PCD_TOAST_TITLE = "profcd", NOTIFY_MAX_LEVEL = "lvl",
+            NOTIFY_MILESTONE = "lvl", NTF_LEVEL_UP = "lvl", NTF_ARTISAN = "prof", NOTIFY_EPIC = "loot", NOTIFY_BOSS = "boss",
+            NOTIFY_FIRST = "first", NOTIFY_JOIN = "join" }
+        for lk, kind in pairs(map) do
+            local s = rawget(L, lk) or L[lk]
+            if type(s) == "string" and s ~= lk then kickerMap[s:lower()] = kind end
+        end
+    end
+    local k = strip((opts and opts.kicker) or title)
+    for _, tag in ipairs({ L.TEST_TAG, "[Test]", "[TEST]" }) do
+        if k:sub(1, #tag + 1) == tag .. " " then k = k:sub(#tag + 2) end
+    end
+    return kickerMap[k:lower()] or "other"
+end
+function Notify.KindOff(title, opts)
+    if opts and opts.sample then return false end
+    return not Notify.KindOn(Notify.KindOf(title, opts))
+end
+
+-- look of a toast from the type's settings (no side effects; previews use it too)
+function Notify.Style(kind, opts)
+    local n, d, k = Notify.Settings(), Notify.Def(kind), Notify.Kind(kind)
+    opts.kind = kind
+    local style = k.style or d.style
+    if style == "auto" then style = (opts.milestone or opts.big) and "highlight" or (d.base or "card") end
+    opts.style = style
+    opts.color = k.color or d.color
+    opts.glyph = opts.glyph or d.icon
+    opts.celebrate = style == "highlight" and n.fx ~= false and (opts.milestone or d.celebrate) and true or false
+    if k.sound == "none" then opts.sound = nil
+    elseif k.sound and k.sound ~= "default" then opts.sound = k.sound end
+    if n.sound == false then opts.sound = nil end
+    if (tonumber(k.duration) or 0) > 0 then opts.duration = k.duration end
+    if d.group and not opts.group then opts.group = kind end
+    -- "click congratulates" only where the type offers it (saved key stays gz)
+    if d.gz and k.gz == false then opts.action, opts.reaction, opts.button, opts.actionText, opts.react = nil, nil, nil, nil, nil end
+    return opts
+end
+
+-- chat line in the chosen format
+function Notify.ChatText(kind, kicker, text)
+    local n = Notify.Settings()
+    local fmt = n.chatFmt
+    text = tostring(text or "")
+    kicker = strip(kicker or "")
+    if fmt == "kicker" then
+        return Theme.HexColor("accent", "[" .. kicker .. "]") .. " " .. text
+    elseif fmt == "icon" then
+        local d, k = Notify.Def(kind), Notify.Kind(kind)
+        local r, g, b = UI.ToastColor(k.color or d.color)
+        local file = (Theme.ICONS or "") .. d.icon
+        local tex = ("|T%s:14:14:0:0:64:64:0:64:0:64:%d:%d:%d|t"):format(file, math.floor(r * 255), math.floor(g * 255), math.floor(b * 255))
+        return tex .. " " .. ("|cff%02x%02x%02x%s|r"):format(math.floor(r * 255), math.floor(g * 255), math.floor(b * 255), kicker) .. Theme.HexColor("muted", " · ") .. text
+    end
+    return "|cffe8c27aLiebe Grüße|r: " .. text
+end
+
+-- called by UI.Toast once per toast: type, chat line, look; false = no toast
+function Notify.Prepare(title, text, icon, opts)
+    local kind = Notify.KindOf(title, opts)
+    local bypass = opts.sample or opts.force
+    if not bypass and not Notify.KindOn(kind) then return false end
+    local k = Notify.Kind(kind)
+    if k.chat and not opts.noChat and not opts.sample then
+        print(Notify.ChatText(kind, opts.chatKicker or opts.kicker or title, opts.chatText or text))
+    end
+    Notify.Style(kind, opts)
+    if k.toast == false and not bypass then return false end
+    return true
 end
 
 local function display(key)
@@ -41,72 +228,83 @@ function Notify.Feed(e, test)
         if ns.Database.Settings().modules.feed == false then return end
         if Names.Same(e.a, Names.Me()) or ns.Now() - (e.t or 0) > 600 then return end
     end
+    local kind = e.k
     local d = e.d or {}
+    if not DEF[kind] or not DEF[kind].feed or not Notify.KindOn(kind) then return end
+    local gz = Notify.Kind(kind).gz ~= false
     local text = ns.Feed.Text(e)
-    local title, opts, icon = L.FEED_TOAST_TITLE, {}, ICONS[e.k]
-    if e.k == "lvl" then
-        if not s.level or (d.l or 0) < s.levelMin then return end
-        title = (d.l or 0) >= 60 and L.NOTIFY_MAX_LEVEL or L.NOTIFY_MILESTONE
-        opts.big = true
-        if s.sound then opts.sound = SOUND_MILESTONE end
-        if s.gratz then
-            local msg = ns.Messages.Format("gratzLevel", { player = display(e.a), level = d.l or 0 })
+    local title, opts, icon = L.FEED_TOAST_TITLE, { kind = kind }, ICONS[e.k]
+    if kind == "lvl" then
+        local lvl = d.l or 0
+        if lvl < (s.levelMin or 10) then return end
+        -- every 20 levels: 20, 40, 60 (the max level always)
+        if (tonumber(s.levelStep) or 10) >= 20 and lvl % 20 ~= 0 and lvl < 60 then return end
+        title = lvl >= 60 and L.NOTIFY_MAX_LEVEL or L.NTF_LEVEL_UP
+        opts.milestone = lvl >= 60
+        if gz then
+            local msg = ns.Messages.Format("gratzLevel", { player = display(e.a), level = lvl })
             opts.actionText = L.NOTIFY_CLICK_GRATZ
+            opts.reaction = true
             opts.action = function() congratulate(msg) end
             opts.react = { m = msg, c = "GUILD", b = L.NLOG_GRATZ }
         end
-    elseif e.k == "loot" then
+    elseif kind == "loot" then
         local info = Items.Info(d.i)
-        if not s.loot or (info and (info.quality or 0) < s.lootQuality) then return end
+        if info and (info.quality or 0) < s.lootQuality then return end
         title = L.NOTIFY_EPIC
         icon = Items.Icon(d.i) or icon
         if info and info.quality and GetItemQualityColor then
             local ok, r, g, b = pcall(GetItemQualityColor, info.quality)
             if ok and type(r) == "number" then opts.iconColor = { r, g, b } end
         end
-        if s.sound then opts.sound = SOUND_EPIC end
-        if s.gratz then
+        if gz then
             opts.actionText = L.NOTIFY_CLICK_WHISPER_GRATZ
+            opts.reaction = true
             local msg = ns.Messages.Format("gratzLoot", { player = display(e.a), item = Items.Link(d.i) or "?" })
             opts.action = function() ns.SendChat(msg, "WHISPER", whisperTarget(e.a)) end
             opts.react = { m = msg, c = "WHISPER", to = whisperTarget(e.a), b = L.NLOG_GRATZ }
         end
-    elseif e.k == "boss" then
-        if not s.boss then return end
+    elseif kind == "boss" then
         -- dungeon bosses only when wanted: raid instance, or a group larger than ten
         local raid = d.r == 2 or (tonumber(d.s) or 0) > 10
         if not raid and not s.dungeonBoss then return end
         title = L.NOTIFY_BOSS
         text = L.NOTIFY_BOSS_TEXT:format(Theme.HexColor("gold", d.b or "?"))
-    elseif e.k == "prof" then
-        if not s.prof then return end
-        title = L.NOTIFY_MILESTONE
-        if s.gratz then
+    elseif kind == "prof" then
+        local skill = tonumber(d.s) or 0
+        title = skill >= 300 and L.NTF_ARTISAN or L.NOTIFY_MILESTONE
+        opts.milestone = skill >= 300
+        if gz then
             local msg = ns.Messages.Format("gratzProf", { player = display(e.a), profession = ns.Feed.ProfLabel(d.p), skill = d.s or 0 })
             opts.actionText = L.NOTIFY_CLICK_GRATZ
+            opts.reaction = true
             opts.action = function() congratulate(msg) end
             opts.react = { m = msg, c = "GUILD", b = L.NLOG_GRATZ }
         end
-    elseif e.k == "first" then
-        if not s.first then return end
+    elseif kind == "first" then
         title = L.NOTIFY_FIRST
-        opts.big = true
-        if s.sound then opts.sound = SOUND_MILESTONE end
-    elseif e.k == "join" then
-        if not s.join then return end
+        opts.milestone = true
+        if gz then
+            local msg = d.w == "lvl" and ns.Messages.Format("gratzLevel", { player = display(e.a), level = d.l or 60 })
+                or ns.Messages.Format("gratzProf", { player = display(e.a), profession = ns.Feed.ProfLabel(d.p), skill = d.s or 0 })
+            opts.actionText = L.NOTIFY_CLICK_GRATZ
+            opts.reaction = true
+            opts.action = function() congratulate(msg) end
+            opts.react = { m = msg, c = "GUILD", b = L.NLOG_GRATZ }
+        end
+    elseif kind == "join" then
         title = L.NOTIFY_JOIN
-        if s.gratz then
+        if gz then
             local msg = ns.Messages.Format("welcome", { player = display(e.a) })
             opts.actionText = L.NOTIFY_CLICK_WELCOME
+            opts.reaction = true
             opts.action = function() congratulate(msg) end
             opts.react = { m = msg, c = "GUILD", b = L.NLOG_WELCOME }
         end
-    elseif e.k == "leave" then
-        if not s.leave then return end
-    elseif e.k == "lc" then
-        if not s.lc then return end
-    else
-        return
+    elseif kind == "leave" then
+        title = L.NTF_K_LEAVE
+    elseif kind == "lc" then
+        title = L.NTF_K_LC
     end
     if test then title = L.TEST_TAG .. " " .. title end
     -- answer later from the notification log: only for what happened while we
@@ -115,21 +313,152 @@ function Notify.Feed(e, test)
     -- details on the toast; everything else on hover
     opts.kicker = title
     opts.lines, opts.classes = ns.Feed.ToastInfo(e)
-    if e.k == "lvl" then
+    if kind == "lvl" or kind == "first" or kind == "join" then
         local class = ns.Guild.Find(e.a) and ns.Guild.Find(e.a).class or (ns.Database.Member(e.a) or {}).c
-        if class then
-            opts.iconColor = { ns.ClassColor(class) }
-        end
+        if class then opts.iconColor = { ns.ClassColor(class) } end
     end
+    opts.page = "feed"
     opts.onEnter = function(owner) ns.Feed.ShowTooltip(owner, e, opts.actionText) end
     UI.Toast(title, text, icon, opts)
-    if s.chat then ns.Print(text) end
 end
 
 ns.On("LG_READY", function() Notify.onlineSince = Notify.onlineSince or ns.Now() end)
 
+---------------------------------------------------------------------------
+-- Samples (previews, "Show samples on screen", unlock mode): made-up names
+---------------------------------------------------------------------------
+local SAMPLE = {
+    { name = "Salty Orange", class = "MAGE" }, { name = "Salty Pink", class = "PALADIN" },
+    { name = "Salty Blue", class = "SHAMAN" }, { name = "Salty Green", class = "HUNTER" },
+}
+Notify.SAMPLE = SAMPLE
+local function sampleName(i) local s = SAMPLE[i]; return "|c" .. ns.ClassHex(s.class) .. s.name .. "|r" end
+local function sampleClass(i) local r, g, b = ns.ClassColor(SAMPLE[i].class); return ns.Hex(r, g, b, ns.ClassName(SAMPLE[i].class) or SAMPLE[i].class) end
+local function itemIcon(id, fallback) local t = ns.Call(GetItemIcon, id); return t or fallback end
+
+-- kind or "kind:variant" (lvl:60 = the max level) → title, text, icon, opts (look resolved)
+function Notify.SampleToast(spec)
+    local kind, variant = tostring(spec or "lvl"):match("^([^:]+):?(.*)$")
+    if not DEF[kind] then kind = "other" end
+    local dot = Theme.HexColor("muted", "  ·  ")
+    local title, text, icon
+    local o = { sample = true, kind = kind }
+    local gzMsg = nil
+    if kind == "lvl" then
+        local lvl = variant == "60" and 60 or 40
+        title = lvl >= 60 and L.NOTIFY_MAX_LEVEL or L.NTF_LEVEL_UP
+        text = L.FEED_LEVEL:format(sampleName(1), lvl)
+        icon = ICONS.lvl
+        o.milestone = lvl >= 60
+        o.lines = { sampleClass(1) .. dot .. L.NTF_SAMPLE_ZONE }
+        o.iconColor = { ns.ClassColor(SAMPLE[1].class) }
+        o.reaction, o.actionText, gzMsg = true, L.NOTIFY_CLICK_GRATZ, true
+    elseif kind == "prof" then
+        title, text, icon = L.NTF_ARTISAN, L.FEED_PROF:format(sampleName(2), L.NTF_SAMPLE_PROF, 300), ICONS.prof
+        o.milestone = true
+        o.lines = { sampleClass(2) .. dot .. L.NTF_SAMPLE_PROF .. " 300" }
+        o.reaction, o.actionText, gzMsg = true, L.NOTIFY_CLICK_GRATZ, true
+    elseif kind == "first" then
+        title, text, icon = L.NOTIFY_FIRST, L.FEED_FIRST:format(sampleName(3), L.FIRST_LEVEL:format(60)), ICONS.first
+        o.milestone = true
+        o.lines = { sampleClass(3) .. dot .. L.NTF_SAMPLE_ZONE }
+        o.iconColor = { ns.ClassColor(SAMPLE[3].class) }
+        o.reaction, o.actionText, gzMsg = true, L.NOTIFY_CLICK_GRATZ, true
+    elseif kind == "boss" then
+        title, text, icon = L.NOTIFY_BOSS, L.NOTIFY_BOSS_TEXT:format(Theme.HexColor("gold", L.NTF_SAMPLE_BOSS)), ICONS.boss
+        o.lines = { L.NTF_SAMPLE_INSTANCE .. dot .. "4:12" }
+        o.classes = { "MAGE", "PALADIN", "SHAMAN", "HUNTER", "PRIEST" }
+    elseif kind == "loot" then
+        title, text = L.NOTIFY_EPIC, L.FEED_LOOT:format(sampleName(4), "|cffa335ee[Lionheart Helm]|r")
+        icon = itemIcon(12640, 133073)
+        o.iconColor = { 0.64, 0.21, 0.93 }
+        o.lines = { L.NTF_SAMPLE_INSTANCE }
+        o.reaction, o.actionText, gzMsg = true, L.NOTIFY_CLICK_WHISPER_GRATZ, true
+    elseif kind == "join" then
+        title, text, icon = L.NOTIFY_JOIN, L.FEED_JOIN:format(sampleName(2)), ICONS.join
+        o.lines = { sampleClass(2) }
+        o.reaction, o.actionText, gzMsg = true, L.NOTIFY_CLICK_WELCOME, true
+    elseif kind == "leave" then
+        title, text, icon = L.NTF_K_LEAVE, L.FEED_LEAVE:format(sampleName(4)), ICONS.leave
+    elseif kind == "lc" then
+        title, text, icon = L.NTF_K_LC, L.FEED_LC:format(sampleName(1), "|cffa335ee[Lionheart Helm]|r", "BiS"), ICONS.lc
+        o.lines = { L.NTF_SAMPLE_INSTANCE }
+    elseif kind == "announce" then
+        title, text = L.ANNOUNCE_KICKER, L.ANNOUNCE_TEST_TEXT
+        o.lines = { L.ANNOUNCE_FROM:format(sampleName(2)) }
+        o.big, o.wrap = true, 6
+    elseif kind == "ach" then
+        title, text = L.ACH_NEW, L.NTF_SAMPLE_ACH
+        o.lines = { L.NTF_SAMPLE_ACH_DESC }
+    elseif kind == "runs" then
+        title, text = L.RUN_NEW_GUILD, L.RUN_TOAST_TEXT:format(L.NTF_SAMPLE_INSTANCE, "31:47")
+        o.big = true
+        o.lines = { L.RUN_TOAST_BY:format(SAMPLE[3].name) }
+    elseif kind == "awards" then
+        title, text = L.AWARDS_KICKER, L.AWARDS_TITLE
+        o.big = true
+        o.lines = { Theme.HexColor("muted", L.NTF_SAMPLE_AWARD .. ": ") .. sampleName(4) }
+    elseif kind == "update" then
+        title, text, icon = L.UPDATE_KICKER, L.UPDATE_TEXT:format("9.9.9", ns.version or "1.0"), ns.media .. "icon"
+        o.big = true
+    elseif kind == "profcd" then
+        title, text, icon = L.PCD_TOAST_TITLE, L.PCD_TOAST:format(L.NTF_SAMPLE_CD), ICONS.prof
+    else
+        title, text, icon = ns.title, L.NTF_SAMPLE_OTHER, ns.media .. "icon"
+    end
+    o.kicker = title
+    if gzMsg then o.action = function() ns.Print(L.TEST_TAG .. " " .. L.NTF_SAMPLE_CLICKED) end end
+    Notify.Style(kind, o)
+    return title, text, icon, o
+end
+
+-- real toasts with sample data at the real anchor (and a quick actions line when they share it)
+function Notify.ShowSamples(kinds)
+    kinds = kinds or { "lvl", "prof:300", "first" }
+    for i, spec in ipairs(kinds) do
+        ns.After((i - 1) * 0.6, function()
+            local title, text, icon, o = Notify.SampleToast(spec)
+            o.kicker = L.TEST_TAG .. " " .. (o.kicker or title)
+            o.group = nil
+            UI.Toast(o.kicker, text, icon, o)
+        end)
+    end
+    local QB = ns.QuickBar
+    if QB and QB.Settings().enabled and UI.ToastStackDocked() then
+        local e = QB.SampleLines(1)[1]
+        e.key, e.test, e.ttl = "ntf-sample", true, 20
+        QB.Add(e)
+    end
+end
+
 -- Test: one of each, nothing is saved
 function Notify.Test(kind)
+    kind = kind and kind:lower() or nil
+    if kind == "samples" or kind == "stack" then return Notify.ShowSamples() end
+    if kind == "all" then
+        local list = {}
+        for _, d in ipairs(KINDS) do list[#list + 1] = d.key end
+        return Notify.ShowSamples(list)
+    end
+    if kind == "group" then
+        -- three level-ups in a row: one toast that counts up (when "Group similar" is on)
+        for i = 1, 3 do
+            ns.After((i - 1) * 0.5, function()
+                local title, text, icon, o = Notify.SampleToast("lvl")
+                o.kicker = L.TEST_TAG .. " " .. title
+                UI.Toast(o.kicker, text, icon, o)
+            end)
+        end
+        return
+    end
+    if kind == "chat" then
+        for _, d in ipairs(KINDS) do
+            local title, text = Notify.SampleToast(d.key)
+            print(Notify.ChatText(d.key, title, text))
+        end
+        return
+    end
+    if kind and DEF[kind] and not DEF[kind].feed then return Notify.ShowSamples({ kind }) end
     local me = Names.Me()
     local item = "item:19019"
     -- a mixed test group from the roster (the own character when alone)
@@ -155,6 +484,34 @@ function Notify.Test(kind)
     end
 end
 
+-- /lg test stack: what the shared anchor does (direction, order, sizes)
+function Notify.TestStack()
+    local n = Notify.Settings()
+    local q = ns.QuickBar and ns.QuickBar.Settings()
+    ns.Print(L.NTF_STACK_REPORT:format(n.stack.docked and L.YES or L.NO,
+        n.stack.order == "below" and L.NTF_ORDER_BELOW or L.NTF_ORDER_ABOVE, n.stack.gap,
+        n.grow == "up" and L.NTF_GROW_UP or L.NTF_GROW_DOWN, UI.ToastMax(), UI.ToastWidth(), n.spacing,
+        math.floor(UI.ToastScale() * 100 + 0.5), q and q.width or 0))
+    Notify.ShowSamples()
+end
+
+---------------------------------------------------------------------------
+-- One-time move to the shared anchor: the toast position stays the anchor;
+-- a quick actions bar placed on its own keeps its spot (not docked).
+---------------------------------------------------------------------------
+function Notify.MigrateStack()
+    local n = Notify.Settings()
+    if n.stack.migrated then return end
+    n.stack.migrated = true
+    n.stack.docked = not (ns.Movers and ns.Movers.HasPosition("quickBar"))
+end
+
+function Notify.SetDocked(on)
+    local n = Notify.Settings()
+    n.stack.docked = on and true or false
+    if not on and ns.Movers.Place then ns.Movers.Place("quickBar") end
+    UI.ToastAnchor()
+end
 
 ---------------------------------------------------------------------------
 -- Announcements: the guild master and officers (rank 0/1) pop a notification
@@ -182,18 +539,19 @@ local function senderName(key)
 end
 
 local function showAnnouncement(title, text, from, sound, test)
-    local s = Notify.Settings()
-    if not test and not s.announce then return end
+    if not test and not Notify.KindOn("announce") then return end
     local kicker = title ~= "" and title or L.ANNOUNCE_KICKER
     if test then kicker = L.TEST_TAG .. " " .. kicker end
     local who = senderName(from)
+    -- also in chat (the type's chat line; on by default): a toast is easy to miss and waits during combat
     UI.Toast(kicker, text, nil, {
-        kicker = kicker, big = true, duration = 20, wrap = 6,
+        kind = "announce", kicker = kicker, big = true, duration = 20, wrap = 6,
         lines = { L.ANNOUNCE_FROM:format(who) },
-        sound = (sound and s.sound and s.annSound) and SOUND_MILESTONE or nil,
+        sound = sound and "milestone" or nil,
+        chatKicker = L.ANNOUNCE_KICKER,
+        chatText = L.NTF_ANNOUNCE_CHAT:format((test and (L.TEST_TAG .. " ") or "") .. who, text),
+        force = test or nil,
     })
-    -- also in chat: a toast is easy to miss (and waits during combat)
-    ns.Print(L.ANNOUNCE_CHAT:format((test and (L.TEST_TAG .. " ") or "") .. who, text))
 end
 
 -- sends an announcement to the guild; returns true when it went out
@@ -234,55 +592,274 @@ function Notify.TestAnnounce(text)
 end
 
 ---------------------------------------------------------------------------
--- Settings page
+-- Settings page: live preview on top, the options below
 ---------------------------------------------------------------------------
+local PV_H, PV_HEAD = 236, 34
+
+local function colorText(c, text)
+    local r, g, b = UI.ToastColor(c)
+    return ("|cff%02x%02x%02x%s|r"):format(math.floor(r * 255), math.floor(g * 255), math.floor(b * 255), text)
+end
+
+-- the toasts the preview shows for the type being edited
+function Notify.PreviewKinds(sel)
+    sel = sel or Notify.Settings().editKind or "lvl"
+    local list = { sel }
+    if sel == "lvl" then list[2] = "lvl:60" end
+    for _, k in ipairs({ "prof", "first", "lvl", "loot" }) do
+        if #list >= 3 then break end
+        if k ~= sel then list[#list + 1] = k end
+    end
+    return list
+end
+
+local function buildPreview(content, onToggle)
+    local box = UI.Panel(content, "rowAlt", "borderDim")
+    box:SetPoint("TOPLEFT", 0, 0)
+    box:SetPoint("TOPRIGHT", -8, 0)
+    box:SetHeight(PV_H)
+    local icon = UI.Icon(box, "eye", 14, "accent")
+    icon:SetPoint("TOPLEFT", 12, -11)
+    box.caption = UI.Text(box, 12, "muted", nil, nil, true)
+    box.caption:SetPoint("LEFT", icon, "RIGHT", 8, 0)
+    box.caption:SetText(ns.Upper(L.NTF_PREVIEW))
+    box.sub = UI.Text(box, 11, "textDim")
+    box.sub:SetPoint("LEFT", box.caption, "RIGHT", 10, 0)
+    box.toggle = UI.IconButton(box, "chevron-down", 22, function() onToggle() end)
+    box.toggle:SetPoint("TOPRIGHT", -8, -6)
+    box.toggle.tip = L.NTF_PREVIEW_TOGGLE
+    box.place = UI.Button(box, L.NTF_PLACE, 110, 24, function() ns.Window.ToggleMovers() end, "move")
+    box.place:SetPoint("RIGHT", box.toggle, "LEFT", -8, 0)
+    box.place.tip = { L.NTF_PLACE_TIP }
+    box.show = UI.Button(box, L.NTF_SHOW_SAMPLES, 170, 24, function() Notify.ShowSamples(Notify.PreviewKinds()) end, "sparkles")
+    box.show:SetPoint("RIGHT", box.place, "LEFT", -6, 0)
+    box.show.tip = { L.NTF_SHOW_SAMPLES_TIP }
+    box.replay = UI.Button(box, L.NTF_REPLAY, 96, 24, function() if box.Update then box.Update(true) end end, "rotate-ccw")
+    box.replay:SetPoint("RIGHT", box.show, "LEFT", -6, 0)
+    box.replay.tip = { L.NTF_REPLAY_TIP }
+    -- the "screen": toasts and quick actions as they will stack
+    box.screen = UI.Panel(box, "bg", "borderDim")
+    box.screen:SetPoint("TOPLEFT", 10, -PV_HEAD)
+    box.screen:SetPoint("BOTTOMLEFT", 10, 10)
+    box.stack = UI.StackPreview(box.screen)
+    box.stack:SetAllPoints()
+    box.empty = UI.Text(box.screen, 11, "muted", "CENTER")
+    box.empty:SetPoint("CENTER")
+    -- chat lines in the chosen format
+    box.chat = UI.Panel(box, "input", "borderDim")
+    box.chat:SetPoint("TOPRIGHT", -10, -PV_HEAD)
+    box.chat:SetPoint("BOTTOMRIGHT", -10, 10)
+    box.chat:SetWidth(330)
+    box.chatHead = UI.Text(box.chat, 10, "muted", nil, nil, true)
+    box.chatHead:SetPoint("TOPLEFT", 10, -8)
+    box.chatHead:SetText(ns.Upper(L.NTF_CHAT_PREVIEW))
+    box.lines = {}
+    for i = 1, 6 do
+        local fs = UI.Text(box.chat, 12, "text")
+        fs:SetPoint("TOPLEFT", 10, -26 - (i - 1) * 20)
+        fs:SetPoint("RIGHT", box.chat, "RIGHT", -8, 0)
+        box.lines[i] = fs
+    end
+    return box
+end
+
 UI.AddPage("notifications", L.PAGE_NOTIFY, 91, function(content, page)
+    local n = Notify.Settings
     local form = UI.Form(content)
     page.Search = function(text) return form:Filter(text) end
     page.SearchEnter = function() form:JumpFirst() end
     page.head = L.HEAD_NOTIFY
-    form.scroll:SetPoint("TOPLEFT")
-    form.scroll:SetPoint("BOTTOMRIGHT", -8, 0)
-    local function get(k) return function() return Notify.Settings()[k] end end
-    local function set(k) return function(v) Notify.Settings()[k] = v end end
 
+    local pv
+    local function layoutPreview()
+        local open = n().previewOpen ~= false
+        pv:SetHeight(open and PV_H or PV_HEAD)
+        pv.screen:SetShown(open); pv.chat:SetShown(open)
+        pv.replay:SetShown(open)
+        Theme.SetIcon(pv.toggle.icon or pv.toggle, open and "chevron-down" or "chevron-right")
+        local w = pv:GetWidth() or 900
+        local chat = open and w >= 720
+        pv.chat:SetShown(chat)
+        pv.screen:ClearAllPoints()
+        pv.screen:SetPoint("TOPLEFT", 10, -PV_HEAD)
+        pv.screen:SetPoint("BOTTOMRIGHT", chat and pv.chat or pv, chat and "BOTTOMLEFT" or "BOTTOMRIGHT", chat and -10 or -10, chat and 0 or 10)
+        pv.show:SetShown(w >= 520)
+        pv.replay:SetShown(open and w >= 640)
+        pv.sub:SetShown(w >= 760)
+    end
+    pv = buildPreview(content, function()
+        n().previewOpen = not (n().previewOpen ~= false)
+        layoutPreview()
+        if pv.Update then pv.Update() end
+    end)
+    form.scroll:ClearAllPoints()
+    form.scroll:SetPoint("TOPLEFT", pv, "BOTTOMLEFT", 0, -8)
+    form.scroll:SetPoint("BOTTOMRIGHT", -8, 0)
+
+    local function sel() return n().editKind or "lvl" end
+    -- rebuilt only on a change (debounced) and only while the page is open
+    function pv.Update(replay)
+        pv.replayPending = pv.replayPending or replay
+        ns.Debounce("notify-preview", 0.05, function()
+            local r = pv.replayPending
+            pv.replayPending = nil
+            if pv:IsVisible() then pv.Render(r) end
+        end)
+    end
+    function pv.Render(replay)
+        if n().previewOpen == false then return end
+        local count = pv.stack:Update(Notify.PreviewKinds(sel()), { replay = replay })
+        local qbShown = pv.stack.qbShown
+        pv.empty:SetShown(count == 0 and not qbShown)
+        pv.empty:SetText(not ns.Database.Settings().toasts and L.NTF_PREVIEW_OFF or "")
+        local k = Notify.Kind(sel())
+        local tags = {}
+        if not Notify.KindOn(sel()) then tags[#tags + 1] = Theme.HexColor("bad", L.NTF_OFF) end
+        if k.toast == false then tags[#tags + 1] = L.NTF_NO_TOAST end
+        pv.sub:SetText(L.NTF_PREVIEW_SUB:format(Notify.KindLabel(sel())) .. (#tags > 0 and ("  ·  " .. table.concat(tags, " · ")) or ""))
+        -- chat: a guild line for context, then the types with a chat line (the edited one first)
+        local lines = { "|cff40ff40[Guild] [" .. SAMPLE[2].name .. "]: " .. L.NTF_SAMPLE_GUILDCHAT .. "|r" }
+        local order = { sel() }
+        for _, d in ipairs(KINDS) do if d.key ~= sel() then order[#order + 1] = d.key end end
+        for _, key in ipairs(order) do
+            if #lines >= #pv.lines then break end
+            if Notify.Kind(key).chat and Notify.KindOn(key) then
+                local title, text = Notify.SampleToast(key)
+                lines[#lines + 1] = Notify.ChatText(key, title, text)
+            end
+        end
+        if #lines == 1 then lines[2] = Theme.HexColor("muted", L.NTF_CHAT_NONE) end
+        for i, fs in ipairs(pv.lines) do fs:SetText(lines[i] or "") end
+    end
+    pv:HookScript("OnSizeChanged", function() layoutPreview(); pv.Update() end)
+    pv:HookScript("OnShow", function() layoutPreview(); pv.Update() end)
+    Notify.PreviewChanged = function() if pv:IsVisible() then pv.Update() end end
+    local function changed() UI.ToastAnchor(); pv.Update() end
+    local function get(k) return function() return n()[k] end end
+    local function set(k) return function(v) n()[k] = v; changed() end end
+
+    -- General
     local general = form:Section(L.NOTIFY_GENERAL)
     general:Note(L.NOTIFY_HINT, { col = 0, height = 30 })
     general:Toggle(L.NOTIFY_ENABLED, function() return ns.Database.Settings().toasts end,
-        function(v) ns.Database.Settings().toasts = v end, { tip = L.SET_TOASTS_TIP })
-    general:Toggle(L.NOTIFY_SOUND, get("sound"), set("sound"), { col = 2 })
+        function(v) ns.Database.Settings().toasts = v; changed() end, { tip = L.SET_TOASTS_TIP })
+    general:Toggle(L.NTF_SOUNDS, get("sound"), set("sound"), { col = 2, tip = L.NTF_SOUNDS_TIP })
     general:Slider(L.SOUND_VOLUME, 0, 100, 5, function() return ns.SoundVolume() end,
         function(v) ns.Database.Settings().soundVolume = v end,
         { tip = L.SOUND_VOLUME_TIP, fmt = function(v) return v == 0 and L.SOUND_OFF or (v .. " %") end })
     general:Buttons({ { L.SOUND_TEST, function() ns.Sound("milestone") end } }, { col = 2 })
-    general:Toggle(L.NOTIFY_GRATZ, get("gratz"), set("gratz"), { tip = L.NOTIFY_GRATZ_TIP })
-    general:Toggle(L.NOTIFY_CHAT, get("chat"), set("chat"), { col = 2, tip = L.NOTIFY_CHAT_TIP })
+    general:Toggle(L.NTF_PAUSE, get("pause"), set("pause"), { tip = L.NTF_PAUSE_TIP })
+    general:Toggle(L.NTF_GROUP, get("group"), set("group"), { col = 2, tip = L.NTF_GROUP_TIP })
+    general:Toggle(L.NTF_FX, get("fx"), set("fx"), { tip = L.NTF_FX_TIP })
+    general:Segment(L.NTF_COMBAT, { { value = "hold", text = L.NTF_COMBAT_HOLD }, { value = "show", text = L.NTF_COMBAT_SHOW } },
+        get("combat"), set("combat"), { width = 220, tip = L.NTF_COMBAT_TIP })
+    general:Segment(L.NTF_INSTANCE, { { value = "show", text = L.NTF_INSTANCE_SHOW }, { value = "important", text = L.NTF_INSTANCE_IMPORTANT },
+        { value = "hide", text = L.NTF_INSTANCE_HIDE } }, get("instance"), set("instance"), { width = 300, tip = L.NTF_INSTANCE_TIP })
 
-    local what = form:Section(L.NOTIFY_WHAT)
-    what:Toggle(L.NOTIFY_LEVEL, get("level"), set("level"))
-    what:Segment(L.NOTIFY_LEVEL_FROM, { { value = 10, text = "10+" }, { value = 40, text = "40+" }, { value = 60, text = "60" } },
-        get("levelMin"), set("levelMin"), { col = 2, width = 180, show = function() return Notify.Settings().level end })
-    what:Toggle(L.NOTIFY_LOOT, get("loot"), set("loot"), { tip = L.NOTIFY_LOOT_TIP })
-    what:Segment(L.NOTIFY_LOOT_FROM, { { value = 3, text = L.QUALITY_RARE }, { value = 4, text = L.QUALITY_EPIC }, { value = 5, text = L.QUALITY_LEGENDARY } },
-        get("lootQuality"), set("lootQuality"), { col = 2, width = 240, show = function() return Notify.Settings().loot end })
-    what:Toggle(L.NOTIFY_BOSSES, get("boss"), set("boss"))
-    what:Toggle(L.NOTIFY_DUNGEON_BOSS, get("dungeonBoss"), set("dungeonBoss"), { tip = L.NOTIFY_DUNGEON_BOSS_TIP, show = function() return Notify.Settings().boss end })
-    what:Toggle(L.NOTIFY_PROF, get("prof"), set("prof"), { col = 2 })
-    what:Toggle(L.NOTIFY_FIRSTS, get("first"), set("first"))
-    what:Toggle(L.NOTIFY_JOINS, get("join"), set("join"), { col = 2 })
-    what:Toggle(L.NOTIFY_LEAVES, get("leave"), set("leave"))
-    what:Toggle(L.NOTIFY_LC, get("lc"), set("lc"), { col = 2 })
-    what:Toggle(L.NOTIFY_PROFCD, get("profcd"), set("profcd"), { tip = L.NOTIFY_PROFCD_TIP })
-    what:Toggle(L.NOTIFY_ANNOUNCE, get("announce"), set("announce"), { col = 2, tip = L.NOTIFY_ANNOUNCE_TIP })
-    what:Toggle(L.NOTIFY_ANNOUNCE_SOUND, get("annSound"), set("annSound"),
-        { tip = L.NOTIFY_ANNOUNCE_SOUND_TIP, show = function() return Notify.Settings().announce end })
+    -- Layout of the stack
+    local lay = form:Section(L.NTF_LAYOUT, { grid = true })
+    lay:Slider(L.NTF_MAX, 1, 6, 1, get("max"), set("max"), { fmt = function(v) return ("%d"):format(v) end, tip = L.NTF_MAX_TIP })
+    lay:Segment(L.NTF_GROW, { { value = "down", text = L.NTF_GROW_DOWN }, { value = "up", text = L.NTF_GROW_UP } },
+        get("grow"), set("grow"), { width = 180, tip = L.NTF_GROW_TIP })
+    lay:Slider(L.NTF_SPACING, 0, 24, 1, get("spacing"), set("spacing"), { fmt = function(v) return ("%d px"):format(v) end })
+    lay:Slider(L.NTF_WIDTH, 280, 520, 10, get("width"), set("width"), { fmt = function(v) return ("%d px"):format(v) end })
+    lay:Slider(L.MOVE_SCALE, 0.6, 1.6, 0.05, UI.ToastScale, function(v) ns.Database.Settings().movers.toastScale = v; changed() end,
+        { fmt = function(v) return ("%d%%"):format(math.floor(v * 100 + 0.5)) end })
+    lay:Toggle(L.NTF_ROUND_ICONS, get("roundIcons"), set("roundIcons"), { tip = L.NTF_ROUND_ICONS_TIP })
 
-    what:Toggle(L.NOTIFY_UPDATE, get("update"), set("update"), { col = 2, tip = L.NOTIFY_UPDATE_TIP })
+    -- Notifications & quick actions: one anchor
+    local stack = form:Section(L.NTF_STACK)
+    local function st() return n().stack end
+    stack:Note(L.NTF_STACK_NOTE, { col = 0, height = 30 })
+    stack:Toggle(L.NTF_DOCK, function() return st().docked end, function(v) Notify.SetDocked(v); pv.Update() end, { tip = L.NTF_DOCK_TIP })
+    stack:Segment(L.NTF_ORDER, { { value = "above", text = L.NTF_ORDER_ABOVE }, { value = "below", text = L.NTF_ORDER_BELOW } },
+        function() return st().order end, function(v) st().order = v; changed() end,
+        { width = 260, tip = L.NTF_ORDER_TIP, show = function() return st().docked end })
+    stack:Slider(L.NTF_STACK_GAP, 0, 40, 1, function() return st().gap end, function(v) st().gap = v; changed() end,
+        { fmt = function(v) return ("%d px"):format(v) end, show = function() return st().docked end })
+    stack:Buttons({ { L.NTF_PLACE, function() ns.Window.ToggleMovers() end, width = 150, icon = "move", tip = L.NTF_PLACE_TIP },
+        { L.NTF_QB_OPTIONS, function() ns.Window.ShowSettings("quick") end, width = 190, icon = "zap" } }, { col = 0 })
+
+    -- Per type
+    local kinds = form:Section(L.NTF_KINDS)
+    local function d() return Notify.Def(sel()) end
+    local function kc() return Notify.Kind(sel()) end
+    local function kget(f) return function() return kc()[f] end end
+    local function kset(f) return function(v) kc()[f] = v; changed() end end
+    kinds:Note(L.NTF_KINDS_NOTE, { col = 0, height = 30 })
+    kinds:Dropdown(L.NTF_KIND, function()
+        local list = {}
+        for _, def in ipairs(KINDS) do
+            local text = L[def.label]
+            if not Notify.KindOn(def.key) then text = text .. Theme.HexColor("muted", "  (" .. L.NTF_OFF .. ")") end
+            list[#list + 1] = { value = def.key, text = text }
+        end
+        return list
+    end, sel, function(v) n().editKind = v; pv.Update(true) end, { width = 280, col = 0 })
+    kinds:Toggle(L.NTF_K_ON, function() return Notify.KindOn(sel()) end, function(v) Notify.SetKindOn(sel(), v); changed() end,
+        { tip = L.NTF_K_ON_TIP })
+    kinds:Toggle(L.NTF_K_TOAST, kget("toast"), kset("toast"), { col = 2, tip = L.NTF_K_TOAST_TIP })
+    kinds:Toggle(L.NTF_K_CHAT, kget("chat"), kset("chat"), { tip = L.NTF_K_CHAT_TIP })
+    kinds:Toggle(L.NTF_K_GZ, kget("gz"), kset("gz"), { col = 2, tip = L.NTF_K_GZ_TIP, show = function() return d().gz end })
+    kinds:Dropdown(L.NTF_K_SOUND, function()
+        local list = {}
+        if not d().feed then list[#list + 1] = { value = "default", text = L.NTF_SOUND_default } end
+        for _, s in ipairs(Notify.SOUNDS) do list[#list + 1] = { value = s, text = L["NTF_SOUND_" .. s] } end
+        list[#list + 1] = { value = "none", text = L.NTF_SOUND_none }
+        return list
+    end, kget("sound"), function(v)
+        kc().sound = v
+        -- hear it right away
+        if v ~= "none" and v ~= "default" then ns.Sound(v) end
+        changed()
+    end, { width = 200, tip = L.NTF_K_SOUND_TIP })
+    kinds:Slider(L.NTF_K_DURATION, 0, 30, 1, kget("duration"), kset("duration"),
+        { fmt = function(v) return v == 0 and L.NTF_DEFAULT or ("%d s"):format(v) end, tip = L.NTF_K_DURATION_TIP })
+    kinds:Segment(L.NTF_K_STYLE, { { value = "auto", text = L.NTF_STYLE_auto }, { value = "compact", text = L.NTF_STYLE_compact },
+        { value = "card", text = L.NTF_STYLE_card }, { value = "highlight", text = L.NTF_STYLE_highlight } },
+        kget("style"), kset("style"), { width = 340, tip = L.NTF_K_STYLE_TIP })
+    kinds:Dropdown(L.NTF_K_COLOR, function()
+        local list = {}
+        for _, c in ipairs(UI.TOAST_COLORS) do list[#list + 1] = { value = c, text = colorText(c, L["NTF_COLOR_" .. c]) } end
+        return list
+    end, kget("color"), kset("color"), { width = 160, tip = L.NTF_K_COLOR_TIP,
+        show = function() local s = kc().style; return s == "highlight" or s == "auto" end })
+    -- filters of the type
+    kinds:Slider(L.NOTIFY_LEVEL_FROM, 10, 60, 10, get("levelMin"), set("levelMin"),
+        { fmt = function(v) return v >= 60 and "60" or (v .. "+") end, show = function() return sel() == "lvl" end })
+    kinds:Segment(L.NTF_LEVEL_STEP, { { value = 10, text = L.NTF_EVERY_10 }, { value = 20, text = L.NTF_EVERY_20 } },
+        get("levelStep"), set("levelStep"), { width = 220, tip = L.NTF_LEVEL_STEP_TIP, show = function() return sel() == "lvl" end })
+    kinds:Segment(L.NOTIFY_LOOT_FROM, { { value = 3, text = L.QUALITY_RARE }, { value = 4, text = L.QUALITY_EPIC }, { value = 5, text = L.QUALITY_LEGENDARY } },
+        get("lootQuality"), set("lootQuality"), { width = 240, tip = L.NOTIFY_LOOT_TIP, show = function() return sel() == "loot" end })
+    kinds:Toggle(L.NTF_RAID_ONLY, function() return not n().dungeonBoss end, function(v) n().dungeonBoss = not v; changed() end,
+        { tip = L.NOTIFY_DUNGEON_BOSS_TIP, show = function() return sel() == "boss" end })
+    kinds:Note(L.NTF_ACH_SOUND_NOTE, { col = 0, height = 16, show = function() return sel() == "ach" end })
+    kinds:Buttons({
+        { L.NTF_SHOW_ONE, function() Notify.ShowSamples({ sel() == "lvl" and "lvl:60" or sel() }) end, width = 170, icon = "sparkles", tip = L.NTF_SHOW_ONE_TIP },
+        { L.NTF_RESET_KIND, function() Notify.ResetKind(sel()); form:Refresh(); changed() end, width = 150, icon = "rotate-ccw" },
+        { L.NTF_CHAT_ALL_ON, function() for _, def in ipairs(KINDS) do Notify.Kind(def.key).chat = true end; form:Refresh(); changed() end, width = 150 },
+        { L.NTF_CHAT_ALL_OFF, function() for _, def in ipairs(KINDS) do Notify.Kind(def.key).chat = def.chat or false end; form:Refresh(); changed() end, width = 150 },
+    }, { col = 0 })
+
+    -- Chat line format
+    local chat = form:Section(L.NTF_CHAT)
+    chat:Segment(L.NTF_CHAT_FMT, { { value = "tag", text = L.NTF_CHAT_FMT_tag }, { value = "kicker", text = L.NTF_CHAT_FMT_kicker },
+        { value = "icon", text = L.NTF_CHAT_FMT_icon } }, get("chatFmt"), set("chatFmt"), { width = 300, tip = L.NTF_CHAT_FMT_TIP })
+    chat:Info(L.NTF_CHAT_EXAMPLE, function()
+        local title, text = Notify.SampleToast(sel())
+        return Notify.ChatText(sel(), title, text)
+    end, { labelWidth = 110, col = 0 })
+
+    -- every type at a glance (on/off), plus the fail-pull vote
+    local what = form:Section(L.NOTIFY_WHAT, { grid = true })
+    for _, def in ipairs(KINDS) do
+        what:Toggle(L[def.label], function() return Notify.KindOn(def.key) end, function(v) Notify.SetKindOn(def.key, v); changed() end,
+            { tip = def.key == "announce" and L.NOTIFY_ANNOUNCE_TIP or def.key == "update" and L.NOTIFY_UPDATE_TIP
+                or def.key == "awards" and L.NOTIFY_AWARDS_TIP or def.key == "profcd" and L.NOTIFY_PROFCD_TIP
+                or def.key == "loot" and L.NOTIFY_LOOT_TIP or L.NTF_GLANCE_TIP })
+    end
     what:Toggle(L.NOTIFY_FAILVOTE, function() return ns.Database.Settings().community.failVote == true end,
         function(v) ns.Database.Settings().community.failVote = v end, { tip = L.NOTIFY_FAILVOTE_TIP })
-
-    what:Toggle(L.NOTIFY_AWARDS, function() return ns.Database.Settings().community.awards ~= false end,
-        function(v) ns.Database.Settings().community.awards = v end, { col = 2, tip = L.NOTIFY_AWARDS_TIP })
 
     -- history of every notification, the bell on screen
     local logCard = form:Section(L.NLOG_SECTION, { show = function() return ns.NotifyLog.ModuleOn() end })
@@ -339,9 +916,11 @@ UI.AddPage("notifications", L.PAGE_NOTIFY, 91, function(content, page)
 
     local test = form:Section(L.NOTIFY_TEST)
     test:Buttons({
+        { L.NTF_SHOW_SAMPLES, function() Notify.ShowSamples() end, width = 170, icon = "sparkles" },
         { L.NOTIFY_TEST_LEVEL, function() Notify.Test("lvl") end, width = 170 },
         { L.NOTIFY_TEST_LOOT, function() Notify.Test("loot") end, width = 170 },
         { L.NOTIFY_TEST_JOIN, function() Notify.Test("join") end, width = 170 },
+        { L.NTF_TEST_GROUP, function() Notify.Test("group") end, width = 170 },
         { L.NOTIFY_TEST_ANNOUNCE, function() Notify.TestAnnounce() end, width = 170 },
         { L.MOVE_ELEMENTS, function() ns.Window.ToggleMovers() end, width = 170, icon = "move" },
     }, { col = 0 })
@@ -349,9 +928,9 @@ UI.AddPage("notifications", L.PAGE_NOTIFY, 91, function(content, page)
     local ann = form:Section(L.ANNOUNCE_SECTION, { wide = true })
     local officer = function() return Notify.CanAnnounce() end
     local draft = function()
-        local st = ns.Database.Settings()
-        st.announceDraft = st.announceDraft or { sound = true }
-        return st.announceDraft
+        local s = ns.Database.Settings()
+        s.announceDraft = s.announceDraft or { sound = true }
+        return s.announceDraft
     end
     ann:Note(L.ANNOUNCE_HINT, { col = 0, height = 30, show = officer })
     ann:Note(L.ANNOUNCE_NOT_OFFICER, { col = 0, height = 30, show = function() return not officer() end })
@@ -372,25 +951,30 @@ UI.AddPage("notifications", L.PAGE_NOTIFY, 91, function(content, page)
         { show = officer, tip = L.ANNOUNCE_SOUND_TIP })
     -- the edit boxes may still have focus: read them directly
     local function current()
-        local d = draft()
-        d.title, d.text = titleEdit:GetText() or "", textEdit:GetText() or ""
-        return d
+        local dr = draft()
+        dr.title, dr.text = titleEdit:GetText() or "", textEdit:GetText() or ""
+        return dr
     end
     ann:Buttons({
         { L.ANNOUNCE_PREVIEW, function()
-            local d = current()
-            showAnnouncement(tidy(d.title, ANNOUNCE_TITLE_MAX), tidy(d.text, ANNOUNCE_MAX) ~= "" and tidy(d.text, ANNOUNCE_MAX)
-                or L.ANNOUNCE_TEST_TEXT, Names.Me(), d.sound ~= false, true)
+            local dr = current()
+            showAnnouncement(tidy(dr.title, ANNOUNCE_TITLE_MAX), tidy(dr.text, ANNOUNCE_MAX) ~= "" and tidy(dr.text, ANNOUNCE_MAX)
+                or L.ANNOUNCE_TEST_TEXT, Names.Me(), dr.sound ~= false, true)
         end, width = 150, icon = "sparkles", tip = L.ANNOUNCE_PREVIEW_TIP },
         { L.ANNOUNCE_SEND, function()
-            local d = current()
-            if Notify.Announce(d.text, d.title, d.sound ~= false) then
-                d.text = ""
+            local dr = current()
+            if Notify.Announce(dr.text, dr.title, dr.sound ~= false) then
+                dr.text = ""
                 textEdit:SetText("")
                 textEdit:ClearFocus()
             end
         end, width = 170, icon = "megaphone", tip = L.ANNOUNCE_SEND_TIP },
     }, { col = 0, show = officer })
 
-    page.OnShow = function() form:Refresh() end
+    -- every change (also sliders, which do not refresh the form) updates the preview
+    local baseRefresh = form.Refresh
+    function form:Refresh() baseRefresh(self); pv.Update() end
+    page.OnShow = function() form:Refresh(); layoutPreview() end
+    page.preview = pv
+    layoutPreview()
 end, { section = "settings", icon = "newspaper" })

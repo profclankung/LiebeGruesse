@@ -771,14 +771,14 @@ UI.AddPage("coguild", L.PAGE_COGUILD, 27, function(content, page)
     list = UI.List(content, {
         sortKey = "name",
         columns = {
+            { key = "level", title = L.COL_LEVEL, width = 40, align = "CENTER", text = function(r) return tostring(r.e.level or "") end,
+              sort = function(r) return r.e.level or 0 end, defaultDesc = true },
             { key = "name", title = L.COL_NAME, flex = 1, minWidth = 130,
               text = function(r)
                   local dot = r.online and UI.Glyph("dot", "good", 10) or UI.Glyph("ring", "muted", 10)
                   return dot .. " " .. ns.ColorName(Names.Display(r.e.name), r.e.class)
               end,
               sort = function(r) return (r.online and "0" or "1") .. r.key end },
-            { key = "level", title = L.COL_LEVEL, width = 44, align = "CENTER", text = function(r) return tostring(r.e.level or "") end,
-              sort = function(r) return r.e.level or 0 end, defaultDesc = true },
             { key = "zone", title = L.CO_ZONE, flex = 1, minWidth = 120,
               text = function(r) return r.online and (r.e.zone or "") or Theme.HexColor("muted", r.e.zone or "") end,
               sort = function(r) return r.e.zone or "" end },
@@ -827,8 +827,10 @@ UI.AddPage("coguild", L.PAGE_COGUILD, 27, function(content, page)
         fit()
         render()
         -- opening the page is a click: a good moment for a fresh /who
-        -- (results never open the friends window)
-        if Co.Settings().autoWho ~= false then Co.Query(false) end
+        -- (results never open the friends window); not while the stress test
+        -- opens pages by timer – the game blocks /who without a real click
+        local stress = ns.Perf and ns.Perf.Running and ns.Perf.Running()
+        if Co.Settings().autoWho ~= false and not stress then Co.Query(false) end
     end
     ns.On("LG_COGUILD", function() if content:IsVisible() then render() end end)
 end, { section = "guild", icon = "users" })

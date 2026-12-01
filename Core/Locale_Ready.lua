@@ -1,0 +1,48 @@
+-- Strings of the ready check window (Modules/ReadyCheck.lua); English only
+local _, ns = ...
+local L = ns.L
+
+local strings = {
+    PAGE_READYCHECK = "Ready check",
+    MOD_READYCHECK_TEXT = "Ready check window: every group member with ready state, food, flask or elixirs, weapon oil, missing enchants, raid buffs, durability and consumables.",
+    RK_TITLE = "Ready check", RK_TAB = "Last check",
+    RK_READY_N = "%d/%d ready", RK_BY = "started by %s", RK_FINISHED = "Finished", RK_SNAPSHOT = "Current group (no check running)",
+    RK_SECONDS = "%ds", RK_AGO = "Last check: %s",
+    RK_COL_FOOD = "Food", RK_COL_FLASK = "Flask", RK_COL_WEAPON = "Weapon", RK_COL_ENCH = "Ench.", RK_COL_BUFFS = "Buffs",
+    RK_COL_DUR = "Dur.", RK_COL_BAGS = "Bags", RK_COL_NAME = "Name",
+    RK_EVERYONE = "Everyone", RK_NOT_INSTALLED = "Not installed", RK_NO_REPLY = "No reply", RK_OFFLINE = "Offline",
+    RK_AFK = "AFK",
+    RK_ST_READY = "Ready", RK_ST_NOTREADY = "Not ready", RK_ST_WAITING = "Waiting", RK_ST_AFK = "AFK (no answer)",
+    RK_ST_OFFLINE = "Offline", RK_ST_NONE = "No ready check",
+    RK_SCALE = "Scale", RK_CLOSE = "Close",
+    RK_EMPTY = "No ready check yet.", RK_EMPTY_HINT = "The window fills at the next ready check in your group – or try /lg test ready.",
+    RK_NOT_SCANNED = "Buffs not read yet (combat, out of range or offline).",
+    RK_TIP_FOOD = "Food", RK_TIP_FLASK = "Flask", RK_TIP_ELIXIRS = "Elixirs", RK_TIP_WEAPON = "Weapon enchant", RK_TIP_ENCH = "Enchants",
+    RK_TIP_DUR = "Durability", RK_TIP_DUR_LOW = "%d%% (lowest item %d%%)", RK_TIP_BAGS = "In the bags",
+    RK_TIP_FLASKS = "Flasks: %d", RK_TIP_POTIONS = "Potions and runes: %d",
+    RK_TIP_NONE = "none", RK_TIP_UNKNOWN = "unknown (only from players with the addon)", RK_TIP_ENCH_OK = "all %d enchanted",
+    RK_TIP_ENCH_MISSING = "%d missing: %s", RK_TIP_ENCH_NODATA = "no gear data",
+    RK_TIP_BUFF_NOBODY = "nobody in the group can cast it", RK_TIP_BUFF_NA = "not needed for this class",
+    RK_TIP_SUMMARY = "Everyone has it: %s", RK_TIP_SUMMARY_MISS = "Missing: %s",
+    RK_TIP_ADDON = "Durability, weapon oil and bag counts only come from players with the addon.",
+    RK_BUFF_FORT = "Fortitude", RK_BUFF_MARK = "Mark / Gift of the Wild", RK_BUFF_INT = "Arcane Intellect",
+    RK_BUFF_SPIRIT = "Divine Spirit", RK_BUFF_SHADOW = "Shadow Protection", RK_BUFF_KINGS = "Blessing of Kings",
+    RK_BUFF_MIGHT = "Blessing of Might", RK_BUFF_WISDOM = "Blessing of Wisdom",
+    RK_OPEN = "Open the window", RK_TEST = "Test", RK_RESET_POS = "Reset position",
+    RK_SECTION = "Ready check window",
+    RK_OPT_SHOW = "Open at a ready check", RK_OPT_SHOW_TIP = "Leader/assist: only when you lead the group or have assist (or started the check yourself). Never: only with /lg ready.",
+    RK_SHOW_LEAD = "Leader/assist", RK_SHOW_ALWAYS = "Always", RK_SHOW_NEVER = "Never",
+    RK_OPT_AUTOCLOSE = "Close after the check", RK_OPT_AUTOCLOSE_TIP = "The window closes by itself some seconds after the ready check ends (not while the mouse is over it).",
+    RK_OPT_DELAY = "Close after", RK_OPT_COUNTS = "Show consumables in the bags",
+    RK_OPT_COUNTS_TIP = "Column with the number of flasks and potions/runes each player carries (players with the addon).",
+    RK_OPT_SCALE = "Window scale",
+    RK_NOTE = "Your client sends your durability, weapon oil and bag counts to the group once per ready check (only group members receive it). Buffs are read only outside of combat.",
+    RK_MODULE_OFF = "The ready check window is switched off (Modules).",
+    RK_TEST_NOTE = "Test ready check with sample players – nothing is sent.",
+}
+for k, v in pairs(strings) do L[k] = v end
+
+for k, v in pairs({
+    RK_LOCK = "Lock in place", RK_UNLOCK = "Unlock (drag to move)",
+    RK_MINIMIZE = "Minimise to the header", RK_EXPAND = "Show the whole list",
+}) do ns.L[k] = v end

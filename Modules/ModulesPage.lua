@@ -8,6 +8,7 @@ local MODULES = {
     { key = "cooldowns", settings = true, icon = "timer", page = "cooldowns" },
     { key = "council", settings = true, icon = "gem", page = "council" },
     { key = "blessings", settings = true, icon = "sparkles", page = "blessings" },
+    { key = "readycheck", settings = true, icon = "check", page = "readycheck" },
     { key = "community", icon = "crown", page = "community" },
     { key = "professions", settings = true, icon = "scroll-text", page = "professions" },
     { key = "feed", settings = true, icon = "newspaper", page = "feed" },
@@ -17,7 +18,7 @@ local MODULES = {
     { key = "bugs", icon = "bug" },
     { key = "features", settings = true, icon = "sparkles", page = "notifications", section = "FEAT_SECTION" },
     { key = "notifylog", settings = true, icon = "bell", page = "notifications", section = "NLOG_SECTION" },
-    { key = "greet", icon = "message-circle" },
+    { key = "greet", settings = true, icon = "message-circle", page = "quick", section = "QK_K_GREET" },
 }
 
 local function settings() return ns.Database.Settings() end

@@ -1,0 +1,1050 @@
+-- Ready check window: when a ready check starts, every group member shows as
+-- a row – ready state, food, flask/elixirs, weapon oil, missing enchants,
+-- raid buffs, durability and consumables in the bags – with a summary row
+-- on top (does everyone have it?).
+-- Auras are read here (outside of combat, UNIT_AURA throttled while a check
+-- runs and the window is open). Durability and weapon oil only
+-- exist on each player's own client: addon users send them once per check
+-- (kind "RK", group channel, only taken from group members).
+-- Cost: nothing while no ready check runs (no ticker, no aura events).
+local _, ns = ...
+local RC = ns.NewModule("readycheck")
+ns.ReadyCheck = RC
+local UI, Theme, L, Names = ns.UI, ns.Theme, ns.L, ns.Names
+
+local AUTO_TAG_DELAY = 4   -- seconds after the start before "Not installed" shows
+local AURA_THROTTLE = 0.5  -- at most one aura read per unit every 0.5 s (throttle, never debounce)
+
+---------------------------------------------------------------------------
+-- Settings
+---------------------------------------------------------------------------
+function RC.Settings()
+    local s = ns.Database.Settings()
+    s.readycheck = s.readycheck or {}
+    local o = s.readycheck
+    if o.show ~= "lead" and o.show ~= "always" and o.show ~= "never" then o.show = "lead" end
+    if o.autoClose == nil then o.autoClose = true end
+    o.closeDelay = tonumber(o.closeDelay) or 10
+    o.scale = tonumber(o.scale) or 1
+    return o
+end
+
+function RC.On() return ns.Database.Settings().modules.readycheck ~= false end
+
+---------------------------------------------------------------------------
+-- What is checked
+---------------------------------------------------------------------------
+-- raid buffs: spell IDs of every rank plus names (enUS/deDE) as a fallback
+RC.BUFFS = {
+    { key = "fort", label = "RK_BUFF_FORT", by = "PRIEST", icon = 21562,
+      ids = { 1243, 1244, 1245, 2791, 10937, 10938, 21562, 21564 }, words = { "fortitude", "seelenstärke" } },
+    { key = "mark", label = "RK_BUFF_MARK", by = "DRUID", icon = 21849,
+      ids = { 1126, 5232, 6756, 5234, 8907, 9884, 9885, 21849, 21850 },
+      words = { "mark of the wild", "gift of the wild", "mal der wildnis", "gabe der wildnis" } },
+    { key = "int", label = "RK_BUFF_INT", by = "MAGE", icon = 23028, mana = true,
+      ids = { 1459, 1460, 1461, 10156, 10157, 23028 },
+      words = { "arcane intellect", "arcane brilliance", "arkane intelligenz", "arkane brillanz" } },
+    { key = "spirit", label = "RK_BUFF_SPIRIT", by = "PRIEST", icon = 27681, mana = true,
+      ids = { 14752, 14818, 14819, 27841, 27681 },
+      words = { "divine spirit", "prayer of spirit", "göttlicher willen", "gebet der willenskraft" } },
+    { key = "shadow", label = "RK_BUFF_SHADOW", by = "PRIEST", icon = 27683,
+      ids = { 976, 10957, 10958, 27683 }, words = { "shadow protection", "schattenschutz" } },
+    { key = "kings", label = "RK_BUFF_KINGS", by = "PALADIN", icon = 25898,
+      ids = { 20217, 25898 }, words = { "blessing of kings", "segen der könige" } },
+    { key = "might", label = "RK_BUFF_MIGHT", by = "PALADIN", icon = 25916, phys = true,
+      ids = { 19740, 19834, 19835, 19836, 19837, 19838, 25291, 25782, 25916 }, words = { "blessing of might", "segen der macht" } },
+    { key = "wisdom", label = "RK_BUFF_WISDOM", by = "PALADIN", icon = 25918, mana = true,
+      ids = { 19742, 19850, 19852, 19853, 19854, 25290, 25894, 25918 }, words = { "blessing of wisdom", "segen der weisheit" } },
+}
+local BUFF_BY_ID = {}
+for _, b in ipairs(RC.BUFFS) do for _, id in ipairs(b.ids) do BUFF_BY_ID[id] = b end end
+local MANA = { PRIEST = true, MAGE = true, WARLOCK = true, DRUID = true, PALADIN = true, SHAMAN = true, HUNTER = true }
+local PHYS = { WARRIOR = true, ROGUE = true, HUNTER = true, PALADIN = true, DRUID = true, SHAMAN = true }
+
+
+local function buffOf(a)
+    if a.id and BUFF_BY_ID[a.id] then return BUFF_BY_ID[a.id] end
+    local name = a.name and a.name:lower()
+    if not name then return nil end
+    for _, b in ipairs(RC.BUFFS) do
+        for _, w in ipairs(b.words) do if name:find(w, 1, true) then return b end end
+    end
+end
+
+-- does this class need the buff at all?
+function RC.Relevant(buff, class)
+    if not class then return true end
+    if buff.mana and not MANA[class] then return false end
+    if buff.phys and not PHYS[class] then return false end
+    return true
+end
+
+---------------------------------------------------------------------------
+-- State of the current (or last) ready check
+---------------------------------------------------------------------------
+-- RC.state = { active, test, snapshot, startedAt, endsAt, finishedAt, initiator,
+--              rows = { [key] = row }, rk = { [key] = data }, classes = { [class] = true } }
+-- row = { key, name, class, unit, status, online, scanned, food, flask, elixirs, buffs }
+RC.state = nil
+local win, page, ticker
+local lists = {}
+
+local function busy()
+    return InCombatLockdown() or ns.Call(UnitAffectingCombat, "player") == true
+end
+
+-- own event frame: aura/roster events only during a check, combat end only when a read waits
+local events = CreateFrame("Frame")
+RC.events = events
+local waiting = {}
+-- reads that met a fight run after it (event based, no polling)
+local function afterFight(key, fn)
+    waiting[key] = fn
+    events:RegisterEvent("PLAYER_REGEN_ENABLED")
+end
+
+local function now() return GetTime() end
+-- the time remaining times are measured against: frozen once the check ended
+local function refTime()
+    local st = RC.state
+    if st and not st.active and st.finishedAt then return st.finishedAt end
+    return now()
+end
+
+-- remaining seconds of an aura (nil: unknown, false: no end)
+local function remaining(exp)
+    if not ns.Num(exp) then return nil end
+    if exp <= 0 then return false end
+    return math.max(0, exp - refTime())
+end
+
+local function readStatus(unit)
+    local s = unit and ns.Call(GetReadyCheckStatus, unit)
+    if s == "ready" or s == "notready" or s == "waiting" then return s end
+end
+
+local function newState(active)
+    return { active = active, startedAt = now(), rows = {}, rk = {}, classes = {} }
+end
+
+-- group members -> rows (keeps what was read already)
+local function refreshRoster()
+    local st = RC.state
+    if not st or st.test then return end
+    local seen = {}
+    wipe(st.classes)
+    for unit, key, name in ns.GroupUnits() do
+        seen[key] = true
+        local row = st.rows[key]
+        if not row then
+            row = { key = key, status = st.active and "waiting" or "none", elixirs = {}, buffs = {} }
+            st.rows[key] = row
+        end
+        row.unit, row.name = unit, name
+        local _, class = ns.Call(UnitClass, unit)
+        if type(class) == "string" then row.class = class end
+        if row.class then st.classes[row.class] = true end
+        row.online = ns.Call(UnitIsConnected, unit) ~= false
+        if st.active then
+            local s = readStatus(unit)
+            if s then row.status = s end
+        end
+    end
+    for key in pairs(st.rows) do if not seen[key] then st.rows[key] = nil end end
+end
+
+-- reads food, flask, elixirs and raid buffs of one row (outside of combat)
+local function scanRow(row)
+    local unit = row.unit
+    if not unit or not UnitExists(unit) then return end
+    if ns.Call(UnitIsConnected, unit) == false then row.scanned = false; return end
+    local food, flask, elixirs, buffs = false, false, {}, {}
+    for _, a in ipairs(ns.RaidCheck.Auras(unit)) do
+        local kind = ns.RaidCheck.Kind(a)
+        local info = { name = a.name, icon = a.icon, exp = a.exp, id = a.id }
+        if kind == "food" then food = info
+        elseif kind == "flask" then flask = info
+        elseif kind == "elixir" then elixirs[#elixirs + 1] = info
+        else
+            local b = buffOf(a)
+            if b then buffs[b.key] = info end
+        end
+    end
+    row.food, row.flask, row.elixirs, row.buffs = food, flask, elixirs, buffs
+    row.scanned = true
+end
+
+local function scanAll()
+    local st = RC.state
+    -- only for a running check (or the manual snapshot); a finished check stays as it was
+    if not st or st.test or not (st.active or st.snapshot) then return end
+    if busy() then afterFight("scan", scanAll); return end
+    st.read = true
+    refreshRoster()
+    for _, row in pairs(st.rows) do scanRow(row) end
+    RC.Redraw()
+end
+RC.ScanAll = scanAll
+
+---------------------------------------------------------------------------
+-- Own data for the group ("RK"): durability and weapon oil (bag counts were
+-- dropped in 1.0.98; older clients may still send cf/cp – kept, not shown)
+---------------------------------------------------------------------------
+
+function RC.OwnData()
+    local d = {}
+    local cur, max, low = 0, 0, nil
+    for slot = 1, 18 do
+        local c, m = ns.Call(GetInventoryItemDurability, slot)
+        if ns.Num(c) and ns.Num(m) and m > 0 then
+            cur, max = cur + c, max + m
+            local p = c / m
+            if not low or p < low then low = p end
+        end
+    end
+    if max > 0 then
+        d.d = math.floor(cur / max * 100 + 0.5)
+        d.dl = math.floor(low * 100 + 0.5)
+    end
+    local hasMH, mhExp, _, _, hasOH, ohExp = ns.Call(GetWeaponEnchantInfo)
+    if hasMH ~= nil then
+        d.w = (hasMH and ns.Num(mhExp)) and math.max(1, math.floor(mhExp / 1000)) or 0
+        if hasOH and ns.Num(ohExp) then d.wo = math.max(1, math.floor(ohExp / 1000)) end
+    end
+    return d
+end
+
+local function num(v, lo, hi)
+    if not ns.Num(v) then return nil end
+    return math.floor(math.max(lo, math.min(hi, v)))
+end
+-- copies only the known fields, numbers clamped
+function RC.CleanData(data)
+    local d = ns.Clean(data, 1)
+    if type(d) ~= "table" then return nil end
+    return { d = num(d.d, 0, 100), dl = num(d.dl, 0, 100), w = num(d.w, 0, 7200), wo = num(d.wo, 0, 7200),
+        cf = num(d.cf, 0, 999), cp = num(d.cp, 0, 999), at = now() }
+end
+
+local function sendOwn(st)
+    ns.After(0.2 + math.random() * 1.0, function()
+        if RC.state ~= st or not RC.On() or not IsInGroup() then return end
+        local d = RC.OwnData()
+        st.rk[Names.Key(Names.Me())] = RC.CleanData(d)
+        ns.Comm.Send("RK", d, "GROUP")
+        RC.Redraw()
+    end)
+end
+
+local GROUP_CHANNELS = { RAID = true, PARTY = true, INSTANCE_CHAT = true }
+ns.Comm.Register("RK", function(data, sender, channel)
+    if not GROUP_CHANNELS[channel] or not RC.On() then return end
+    local st = RC.state
+    -- only for the check that runs (or just ended), only from group members
+    if not st or st.test or st.snapshot then return end
+    if not st.active and now() - (st.finishedAt or 0) > 30 then return end
+    if not ns.UnitForKey(sender) then return end
+    local d = RC.CleanData(data)
+    if not d then return end
+    st.rk[Names.Key(sender)] = d
+    RC.Redraw()
+end)
+
+---------------------------------------------------------------------------
+-- Aura and roster events: only while a check runs and the window is open
+---------------------------------------------------------------------------
+local dirty, pending = {}, false
+local function flushAuras()
+    pending = false
+    local st = RC.state
+    if not st or st.test or not st.active then wipe(dirty); return end
+    if busy() then afterFight("auras", flushAuras); pending = true; return end
+    for unit in pairs(dirty) do
+        local name = Names.Unit(unit)
+        local row = name and st.rows[Names.Key(name)]
+        if row then row.unit = unit; scanRow(row) end
+    end
+    wipe(dirty)
+    RC.Redraw()
+end
+events:SetScript("OnEvent", function(_, event, unit)
+    if event == "UNIT_AURA" then
+        if type(unit) ~= "string" or not (unit == "player" or unit:find("^raid%d") or unit:find("^party%d")) then return end
+        dirty[unit] = true
+        -- throttle: the first change schedules one read, later ones join it
+        if not pending then pending = true; ns.After(AURA_THROTTLE, flushAuras) end
+    elseif event == "PLAYER_REGEN_ENABLED" then
+        events:UnregisterEvent("PLAYER_REGEN_ENABLED")
+        ns.After(0.5, function()
+            local list = waiting
+            waiting = {}
+            for _, fn in pairs(list) do ns.Safe(fn) end
+        end)
+    elseif event == "GROUP_ROSTER_UPDATE" then
+        ns.Debounce("readycheck-roster", 0.5, function() refreshRoster(); RC.Redraw() end)
+    end
+end)
+local listening = false
+local function updateListening()
+    local st = RC.state
+    local want = st and st.active and not st.test and win and win:IsShown() or false
+    if want == listening then return end
+    listening = want
+    if want then
+        events:RegisterEvent("UNIT_AURA")
+        events:RegisterEvent("GROUP_ROSTER_UPDATE")
+    else
+        events:UnregisterEvent("UNIT_AURA")
+        events:UnregisterEvent("GROUP_ROSTER_UPDATE")
+    end
+end
+
+-- one-second countdown while a check runs and the window is open
+local function updateTicker()
+    local st = RC.state
+    local want = st and st.active and win and win:IsShown()
+    if want and not ticker then
+        ticker = C_Timer.NewTicker(1, ns.Guard(function()
+            local s = RC.state
+            if s and s.test and s.active then RC.TestStep() end
+            if s and s.active and not s.test and s.endsAt and now() > s.endsAt + 5 then RC.Finish() end
+            RC.Redraw()
+        end))
+    elseif not want and ticker then
+        ticker:Cancel()
+        ticker = nil
+    end
+end
+
+local function updateRuntime()
+    updateListening()
+    updateTicker()
+end
+
+---------------------------------------------------------------------------
+-- Ready check events
+---------------------------------------------------------------------------
+local function shouldShow(st)
+    local mode = RC.Settings().show
+    if mode == "never" then return false end
+    if mode == "always" then return true end
+    if ns.IsGroupLead("player") then return true end
+    return st.initiator ~= nil and Names.Same(st.initiator, Names.Me())
+end
+
+function RC.Start(initiator, timeLeft)
+    if not RC.On() or not IsInGroup() then return end
+    if RC.state and RC.state.test then RC.StopTest(true) end
+    local st = newState(true)
+    st.initiator = type(initiator) == "string" and initiator or nil
+    st.endsAt = now() + ((ns.Num(timeLeft) and timeLeft > 0) and timeLeft or 30)
+    RC.state = st
+    refreshRoster()
+    if st.initiator then
+        local row = st.rows[Names.Key(st.initiator)]
+        if row then row.status = "ready" end
+    end
+    sendOwn(st)
+    -- auras are read only when the window shows (RC.Show reads them once, then UNIT_AURA throttled)
+    if shouldShow(st) then RC.Show() end
+    RC.Redraw()
+end
+
+function RC.Confirm(unit, isReady)
+    local st = RC.state
+    if not st or not st.active or st.test or type(unit) ~= "string" then return end
+    local name = Names.Unit(unit)
+    local row = name and st.rows[Names.Key(name)]
+    if not row then refreshRoster(); row = name and st.rows[Names.Key(name)] end
+    if row then row.status = isReady and "ready" or "notready" end
+    RC.Redraw()
+end
+
+function RC.Finish()
+    local st = RC.state
+    if not st or not st.active then return end
+    if not st.test then
+        for _, row in pairs(st.rows) do
+            local s = readStatus(row.unit)
+            if s and s ~= "waiting" then row.status = s end
+        end
+    end
+    -- no answer until the end: away
+    for _, row in pairs(st.rows) do
+        if row.status == "waiting" then row.status = row.online == false and "offline" or "afk" end
+    end
+    st.active = false
+    st.finishedAt = now()
+    updateRuntime()
+    RC.Redraw()
+    local o = RC.Settings()
+    if o.autoClose and win and win:IsShown() then
+        local function tryClose()
+            if RC.state ~= st or st.active or not win:IsShown() then return end
+            -- not while the mouse is over the window
+            if win:IsMouseOver() then ns.After(2, tryClose); return end
+            win:Hide()
+        end
+        ns.After(math.max(1, o.closeDelay), tryClose)
+    end
+end
+
+ns.On("READY_CHECK", function(_, initiator, timeLeft) RC.Start(initiator, timeLeft) end)
+ns.On("READY_CHECK_CONFIRM", function(_, unit, isReady) RC.Confirm(unit, isReady) end)
+ns.On("READY_CHECK_FINISHED", function() RC.Finish() end)
+ns.On("LG_MODULES", function()
+    if not RC.On() and win and win:IsShown() then win:Hide() end
+end)
+
+---------------------------------------------------------------------------
+-- Cell texts
+---------------------------------------------------------------------------
+local iconCache = {}
+local function spellIcon(id)
+    local key = "s" .. id
+    if iconCache[key] == nil then
+        local tex = ns.Call(C_Spell and C_Spell.GetSpellTexture or GetSpellTexture, id)
+        iconCache[key] = tex or false
+    end
+    return iconCache[key] or 134400
+end
+local function itemIcon(id)
+    local key = "i" .. id
+    if iconCache[key] == nil then
+        local tex = ns.Call(C_Item and C_Item.GetItemIconByID or GetItemIcon, id)
+        iconCache[key] = tex or false
+    end
+    return iconCache[key] or 134400
+end
+RC.SpellIcon = spellIcon
+
+local ICON = 18
+-- inline game icon, greyed when dim
+local function tex(icon, dim, size)
+    size = size or ICON
+    if not icon then return "" end
+    if dim then return ("|T%s:%d:%d:0:0:64:64:5:59:5:59:70:70:70|t"):format(tostring(icon), size, size) end
+    return ("|T%s:%d:%d:0:0:64:64:5:59:5:59|t"):format(tostring(icon), size, size)
+end
+RC.Tex = tex
+
+local function dash() return Theme.HexColor("muted", "–") end
+local function missing() return UI.Glyph("x", "muted", 14) end
+
+-- "23m" / "2h" coloured by what is left
+function RC.FormatTime(sec)
+    if sec == false then return "" end
+    if not sec then return "" end
+    local text
+    if sec >= 3600 then text = ("%dh"):format(math.floor(sec / 3600))
+    elseif sec >= 60 then text = ("%dm"):format(math.floor(sec / 60))
+    else text = "<1m" end
+    local role = sec < 300 and "bad" or sec < 600 and "warn" or "textDim"
+    return Theme.HexColor(role, text)
+end
+local function timed(icon, exp)
+    local t = RC.FormatTime(remaining(exp))
+    return tex(icon) .. (t ~= "" and (" " .. t) or "")
+end
+
+local function data(row) return RC.state and RC.state.rk[row.key] end
+
+local function isMe(row) return Names.Same(row.key, Names.Me()) end
+
+-- addon on this client? (true / false / nil = still waiting for the answer)
+function RC.Installed(row)
+    local st = RC.state
+    if not st then return nil end
+    if data(row) or (isMe(row) and not st.test) then return true end
+    if st.snapshot then return nil end
+    if st.active and now() - st.startedAt < AUTO_TAG_DELAY then return nil end
+    return false
+end
+
+local function enchantStatus(row)
+    if RC.state and RC.state.test then return row.testEnch end
+    local m = ns.Database.Member(row.key)
+    local gear = m and ns.Inspect and ns.Inspect.Gear(m)
+    if not gear then return nil end
+    local e = ns.Items.EnchantStatus(gear)
+    if e.needed == 0 then return nil end
+    return e
+end
+
+local function buffAvailable(b)
+    local st = RC.state
+    return not st or not next(st.classes) or st.classes[b.by] == true
+end
+
+local STATUS_RANK = { notready = 1, afk = 2, waiting = 3, offline = 4, ready = 5, none = 6 }
+
+local function statusText(row)
+    local s = row.status
+    if s == "ready" then return UI.Glyph("check", "good", 16) end
+    if s == "notready" then return UI.Glyph("x", "bad", 16) end
+    if s == "waiting" then return Theme.HexColor("warn", "?") end
+    if s == "afk" then return Theme.HexColor("warn", L.RK_AFK) end
+    if s == "offline" then return dash() end
+    return dash()
+end
+
+local function nameText(row)
+    local text = ns.ColorName(row.name or row.key, row.class)
+    if row.online == false then return text .. "  " .. Theme.HexColor("muted", L.RK_OFFLINE) end
+    local inst = RC.Installed(row)
+    if inst == false then
+        local m = ns.Database.Member(row.key)
+        local known = (m and m.v) or (ns.Versions and ns.Versions.heard and ns.Versions.heard[row.key])
+        text = text .. "  " .. Theme.HexColor("muted", known and L.RK_NO_REPLY or L.RK_NOT_INSTALLED)
+    end
+    return text
+end
+
+local function foodText(row)
+    if not row.scanned then return dash() end
+    if not row.food then return missing() end
+    return timed(row.food.icon or spellIcon(19705), row.food.exp)
+end
+
+local function flaskText(row)
+    if not row.scanned then return dash() end
+    if row.flask then return timed(row.flask.icon or itemIcon(13510), row.flask.exp) end
+    local el = row.elixirs or {}
+    if #el == 0 then return missing() end
+    local icons, low = "", nil
+    for i, e in ipairs(el) do
+        if i <= 2 then icons = icons .. tex(e.icon or itemIcon(13452)) end
+        local r = remaining(e.exp)
+        if r and (not low or r < low) then low = r end
+    end
+    local t = RC.FormatTime(low)
+    return icons .. (t ~= "" and (" " .. t) or "")
+end
+
+local function weaponLeft(d)
+    if not d or d.w == nil then return nil end
+    if d.w == 0 then return 0 end
+    return math.max(0, d.w - (refTime() - (d.at or refTime())))
+end
+
+local function weaponText(row)
+    local left = weaponLeft(data(row))
+    if left == nil then return dash() end
+    if left <= 0 then return missing() end
+    return UI.Glyph("zap", "good", 14) .. " " .. RC.FormatTime(left)
+end
+
+local function enchantText(row)
+    if RC.Installed(row) == false then return dash() end
+    local e = enchantStatus(row)
+    if not e then return dash() end
+    if #e.missing == 0 then return UI.Glyph("check", "good", 14) end
+    return UI.Glyph("x", "bad", 14) .. " " .. Theme.HexColor("bad", #e.missing)
+end
+
+local function buffsText(row)
+    if not row.scanned then return dash() end
+    local out = {}
+    for _, b in ipairs(RC.BUFFS) do
+        if not RC.Relevant(b, row.class) then
+            out[#out + 1] = UI.Glyph("minus", "borderDim", ICON)
+        else
+            local have = row.buffs and row.buffs[b.key]
+            out[#out + 1] = have and tex(have.icon or spellIcon(b.icon)) or tex(spellIcon(b.icon), true)
+        end
+    end
+    return table.concat(out)
+end
+
+local function durColor(p) return p >= 60 and "good" or p >= 30 and "warn" or "bad" end
+local function durText(row)
+    local d = data(row)
+    if not d or not d.d then return dash() end
+    return Theme.HexColor(durColor(d.dl or d.d), d.d .. "%")
+end
+
+
+---------------------------------------------------------------------------
+-- Summary row: does everyone have it?
+---------------------------------------------------------------------------
+local function verdict(total, miss)
+    if total == 0 then return dash() end
+    if miss == 0 then return UI.Glyph("check", "good", 16) end
+    return UI.Glyph("x", "bad", 16) .. " " .. Theme.HexColor("bad", miss)
+end
+
+-- per column: { total, missing names }
+function RC.Summary()
+    local st = RC.state
+    local sum = { food = { 0, {} }, flask = { 0, {} }, weapon = { 0, {} }, ench = { 0, {} }, dur = { 0, {} }, buffs = {} }
+    for _, b in ipairs(RC.BUFFS) do sum.buffs[b.key] = { 0, {} } end
+    if not st then return sum end
+    local function count(col, ok, row)
+        col[1] = col[1] + 1
+        if not ok then col[2][#col[2] + 1] = Names.Display(row.name or row.key) end
+    end
+    for _, row in pairs(st.rows) do
+        if row.online ~= false then
+            if row.scanned then
+                count(sum.food, row.food, row)
+                count(sum.flask, row.flask or #(row.elixirs or {}) > 0, row)
+                for _, b in ipairs(RC.BUFFS) do
+                    if RC.Relevant(b, row.class) and buffAvailable(b) then count(sum.buffs[b.key], row.buffs and row.buffs[b.key], row) end
+                end
+            end
+            local left = weaponLeft(data(row))
+            if left ~= nil then count(sum.weapon, left > 0, row) end
+            if RC.Installed(row) ~= false then
+                local e = enchantStatus(row)
+                if e then count(sum.ench, #e.missing == 0, row) end
+            end
+            local d = data(row)
+            if d and d.d then count(sum.dur, (d.dl or d.d) >= 30, row) end
+        end
+    end
+    for _, col in pairs(sum) do if col[2] then table.sort(col[2]) end end
+    for _, col in pairs(sum.buffs) do table.sort(col[2]) end
+    return sum
+end
+
+local SUMMARY = { key = "__summary", summary = true }
+
+local function summaryBuffs(sum)
+    local out = {}
+    for _, b in ipairs(RC.BUFFS) do
+        local c = sum.buffs[b.key]
+        if c[1] == 0 then out[#out + 1] = UI.Glyph("minus", "borderDim", ICON)
+        elseif #c[2] == 0 then out[#out + 1] = UI.Glyph("check", "good", ICON)
+        else out[#out + 1] = UI.Glyph("x", "bad", ICON) end
+    end
+    return table.concat(out)
+end
+
+---------------------------------------------------------------------------
+-- Tooltips
+---------------------------------------------------------------------------
+local STATUS_LABEL = { ready = "RK_ST_READY", notready = "RK_ST_NOTREADY", waiting = "RK_ST_WAITING", afk = "RK_ST_AFK",
+    offline = "RK_ST_OFFLINE", none = "RK_ST_NONE" }
+
+local function line(label, value) return Theme.HexColor("muted", label .. ": ") .. (value or "") end
+local function auraLine(info)
+    if not info then return Theme.HexColor("bad", L.RK_TIP_NONE) end
+    local t = RC.FormatTime(remaining(info.exp))
+    return (info.name or "?") .. (t ~= "" and ("  " .. t) or "")
+end
+
+local function summaryTip(title, col)
+    if not col or col[1] == 0 then return title, { L.RK_TIP_UNKNOWN } end
+    if #col[2] == 0 then return title, { Theme.HexColor("good", L.RK_TIP_SUMMARY:format(col[1])) } end
+    return title, { Theme.HexColor("bad", L.RK_TIP_SUMMARY_MISS:format(table.concat(col[2], ", "))) }
+end
+
+-- tooltip parts per column (Ben: a cell shows only what it is about)
+-- returns title, { [section] = { lines } }
+local function tipParts(row)
+    local P = {}
+    if row.summary then
+        local sum = RC.Summary()
+        local function add(sec, label, col)
+            if col[1] == 0 then return end
+            P[sec] = P[sec] or {}
+            table.insert(P[sec], line(label, #col[2] == 0 and UI.Glyph("check", "good", 12) or Theme.HexColor("bad", table.concat(col[2], ", "))))
+        end
+        add("food", L.RK_TIP_FOOD, sum.food); add("flask", L.RK_TIP_FLASK, sum.flask); add("weapon", L.RK_TIP_WEAPON, sum.weapon)
+        add("ench", L.RK_TIP_ENCH, sum.ench)
+        for _, b in ipairs(RC.BUFFS) do add("buffs", L[b.label], sum.buffs[b.key]) end
+        add("dur", L.RK_TIP_DUR, sum.dur)
+        P.status = { L.RK_TIP_ADDON }
+        return L.RK_EVERYONE, P
+    end
+    local inst = RC.Installed(row)
+    P.status = { line(L.COL_STATUS, L[STATUS_LABEL[row.status] or "RK_ST_NONE"]) }
+    if inst == false then
+        table.insert(P.status, Theme.HexColor("muted", L.RK_NOT_INSTALLED))
+        table.insert(P.status, L.RK_TIP_ADDON)
+    end
+    if row.scanned then
+        P.food = { line(L.RK_TIP_FOOD, auraLine(row.food)) }
+        P.flask = {}
+        if row.flask then P.flask[1] = line(L.RK_TIP_FLASK, auraLine(row.flask))
+        elseif #(row.elixirs or {}) > 0 then
+            for _, e in ipairs(row.elixirs) do P.flask[#P.flask + 1] = line(L.RK_TIP_ELIXIRS, auraLine(e)) end
+        else P.flask[1] = line(L.RK_TIP_FLASK, auraLine(nil)) end
+        P.buffs = {}
+        for _, b in ipairs(RC.BUFFS) do
+            local have = row.buffs and row.buffs[b.key]
+            local value
+            if not RC.Relevant(b, row.class) then value = Theme.HexColor("muted", L.RK_TIP_BUFF_NA)
+            elseif have then
+                local t = RC.FormatTime(remaining(have.exp))
+                value = UI.Glyph("check", "good", 12) .. (t ~= "" and ("  " .. t) or "")
+            elseif not buffAvailable(b) then value = Theme.HexColor("muted", L.RK_TIP_BUFF_NOBODY)
+            else value = Theme.HexColor("bad", L.RK_TIP_NONE) end
+            P.buffs[#P.buffs + 1] = line(L[b.label], value)
+        end
+    else
+        local none = { Theme.HexColor("muted", L.RK_NOT_SCANNED) }
+        P.food, P.flask, P.buffs = none, none, none
+    end
+    local d = data(row)
+    local left = weaponLeft(d)
+    P.weapon = { line(L.RK_TIP_WEAPON, left == nil and Theme.HexColor("muted", L.RK_TIP_UNKNOWN)
+        or left <= 0 and Theme.HexColor("bad", L.RK_TIP_NONE) or RC.FormatTime(left)) }
+    local e = inst ~= false and enchantStatus(row)
+    if e then
+        local names = {}
+        for _, id in ipairs(e.missing) do
+            for _, sl in ipairs(ns.Items.SLOTS) do if sl.id == id then names[#names + 1] = L["SLOT_" .. sl.key] end end
+        end
+        P.ench = { line(L.RK_TIP_ENCH, #e.missing == 0 and Theme.HexColor("good", L.RK_TIP_ENCH_OK:format(e.needed))
+            or Theme.HexColor("bad", L.RK_TIP_ENCH_MISSING:format(#e.missing, table.concat(names, ", ")))) }
+    else
+        P.ench = { line(L.RK_TIP_ENCH, Theme.HexColor("muted", L.RK_TIP_ENCH_NODATA)) }
+    end
+    P.dur = { (d and d.d) and line(L.RK_TIP_DUR, Theme.HexColor(durColor(d.dl or d.d), L.RK_TIP_DUR_LOW:format(d.d, d.dl or d.d)))
+        or line(L.RK_TIP_DUR, Theme.HexColor("muted", L.RK_TIP_UNKNOWN)) }
+    return ns.ColorName(row.name or row.key, row.class), P
+end
+RC.TipParts = tipParts
+
+-- tip of one column (UI.List cellTips): only that column's lines
+local function cellTip(section)
+    return function(row)
+        local title, P = tipParts(row)
+        local lines = P[section]
+        if not lines or #lines == 0 then return nil end
+        return title, lines
+    end
+end
+RC.CellTip = cellTip
+
+---------------------------------------------------------------------------
+-- The list (window and page share it)
+---------------------------------------------------------------------------
+local function makeList(parent)
+    local sum
+    local list = UI.List(parent, {
+        rowHeight = 26, noSort = true, cellTips = true,
+        columns = {
+            { key = "st", title = "", width = 34, align = "CENTER", tip = cellTip("status"),
+              text = function(r) return r.summary and "" or statusText(r) end },
+            { key = "name", title = L.RK_COL_NAME, flex = true, minWidth = 120, tip = cellTip("status"),
+              text = function(r) return r.summary and Theme.HexColor("muted", ns.Upper(L.RK_EVERYONE)) or nameText(r) end },
+            { key = "food", title = L.RK_COL_FOOD, width = 62, tip = cellTip("food"),
+              text = function(r) return r.summary and verdict(sum.food[1], #sum.food[2]) or foodText(r) end },
+            { key = "flask", title = L.RK_COL_FLASK, width = 84, tip = cellTip("flask"),
+              text = function(r) return r.summary and verdict(sum.flask[1], #sum.flask[2]) or flaskText(r) end },
+            { key = "weapon", title = L.RK_COL_WEAPON, width = 66, optional = 3, tip = cellTip("weapon"),
+              text = function(r) return r.summary and verdict(sum.weapon[1], #sum.weapon[2]) or weaponText(r) end },
+            { key = "ench", title = L.RK_COL_ENCH, width = 52, optional = 2, tip = cellTip("ench"),
+              text = function(r) return r.summary and verdict(sum.ench[1], #sum.ench[2]) or enchantText(r) end },
+            { key = "buffs", title = L.RK_COL_BUFFS, width = #RC.BUFFS * ICON + 12, tip = cellTip("buffs"),
+              text = function(r) return r.summary and summaryBuffs(sum) or buffsText(r) end },
+            { key = "dur", title = L.RK_COL_DUR, width = 52, optional = 1, align = "RIGHT", tip = cellTip("dur"),
+              text = function(r) return r.summary and verdict(sum.dur[1], #sum.dur[2]) or durText(r) end },
+        },
+        rowMark = function(r) if r.summary then return "accent", 0.10, true end end,
+    })
+    list:SetEmptyText(L.RK_EMPTY, L.RK_EMPTY_HINT, "check")
+    function list:Fill(rows, summary)
+        sum = summary
+        self:SetRows(rows)
+    end
+    lists[#lists + 1] = list
+    return list
+end
+
+-- rows in display order: summary first, then by name
+function RC.Rows()
+    local st = RC.state
+    local rows = {}
+    if not st then return rows end
+    for _, row in pairs(st.rows) do rows[#rows + 1] = row end
+    table.sort(rows, function(a, b)
+        local an, bn = Names.Display(a.name or a.key):lower(), Names.Display(b.name or b.key):lower()
+        if an == bn then return tostring(a.key) < tostring(b.key) end
+        return an < bn
+    end)
+    if #rows > 0 then table.insert(rows, 1, SUMMARY) end
+    return rows
+end
+
+function RC.Counts()
+    local st = RC.state
+    local ready, total = 0, 0
+    for _, row in pairs(st and st.rows or {}) do
+        total = total + 1
+        if row.status == "ready" then ready = ready + 1 end
+    end
+    return ready, total
+end
+
+local function headerTexts()
+    local st = RC.state
+    if not st then return "", "", "" end
+    local ready, total = RC.Counts()
+    local count = st.snapshot and "" or L.RK_READY_N:format(ready, total)
+    local clock
+    if st.active then clock = Theme.HexColor("accent", L.RK_SECONDS:format(math.max(0, math.ceil((st.endsAt or now()) - now()))))
+    elseif st.snapshot then clock = Theme.HexColor("muted", L.RK_SNAPSHOT)
+    else clock = Theme.HexColor("muted", L.RK_FINISHED) end
+    local by = (st.initiator and not st.snapshot) and L.RK_BY:format(Names.Display(st.initiator)) or ""
+    if st.test then by = L.TEST_TAG .. " " .. by end
+    return count, clock, by
+end
+
+local function draw()
+    local rows = RC.Rows()
+    local sum = RC.Summary()
+    for _, list in ipairs(lists) do
+        if list:IsVisible() then list:Fill(rows, sum) end
+    end
+    local count, clock, by = headerTexts()
+    if win and win:IsShown() then
+        win.count:SetText(count)
+        win.clock:SetText(clock)
+        win.by:SetText(by)
+    end
+    if page and page.info then
+        local st = RC.state
+        page.info:SetText(st and st.startedAt and not st.active and not st.snapshot
+            and L.RK_AGO:format(count .. " · " .. ns.Ago(ns.Now() - math.floor(now() - (st.finishedAt or st.startedAt)))) or (count .. "  " .. clock))
+    end
+end
+
+-- several changes in a row (confirms, messages) draw once
+local drawPending = false
+function RC.Redraw()
+    if drawPending then return end
+    drawPending = true
+    ns.After(0.05, function() drawPending = false; draw() end)
+end
+RC.DrawNow = draw
+
+---------------------------------------------------------------------------
+-- Window
+---------------------------------------------------------------------------
+local function applyScale()
+    if win then win:SetScale(math.max(0.5, math.min(2, RC.Settings().scale))) end
+end
+
+local function createWindow()
+    win = UI.Panel(UIParent, "bg", "border")
+    win:SetSize(880, 480)
+    win.defaultSize = { 880, 480 }
+    UI.Float(win)
+    win:EnableMouse(true)
+    win:SetMovable(true)
+    win:SetClampedToScreen(true)
+    win:RegisterForDrag("LeftButton")
+    -- locked (lock button in the header): the window stays where it is
+    win:SetScript("OnDragStart", function(self) if not RC.Settings().locked then self:StartMoving() end end)
+    win:SetScript("OnDragStop", win.StopMovingOrSizing)
+    UI.RememberPosition(win, "readyCheck", { "CENTER", "CENTER", 0, 120 })
+    UI.Resizable(win, "readyCheck", 560, 220, 1600, 1200)
+    _G.LiebeGruesseReadyCheck = win
+    tinsert(UISpecialFrames, "LiebeGruesseReadyCheck")
+
+    -- header: small upper-case title, "x/y ready", countdown
+    win.head = UI.Fill(win, "header", "BACKGROUND")
+    win.head:SetPoint("TOPLEFT", 1, -1); win.head:SetPoint("TOPRIGHT", -1, -1); win.head:SetHeight(44)
+    win.glow = UI.Gradient(win, "accent", 0.10, "BORDER")
+    win.glow:SetPoint("TOPLEFT", 1, -1); win.glow:SetPoint("BOTTOMLEFT", win.head, "BOTTOMLEFT", 0, 0); win.glow:SetWidth(320)
+    win.icon = UI.Icon(win, "check", 16, "accent"); win.icon:SetPoint("TOPLEFT", 14, -15)
+    win.title = UI.Text(win, 11, "muted", nil, nil, true); win.title:SetPoint("LEFT", win.icon, "RIGHT", 8, 0)
+    win.title:SetText(ns.Upper(L.RK_TITLE))
+    win.count = UI.Text(win, 17, "text", nil, nil, true); win.count:SetPoint("LEFT", win.title, "RIGHT", 14, 0)
+    win.clock = UI.Text(win, 15, "accent", nil, nil, true); win.clock:SetPoint("LEFT", win.count, "RIGHT", 12, 0)
+    UI.CloseX(win, function() win:Hide() end, 20, -12, -12)
+    -- lock and minimise next to the cross (like the other elements' control strips)
+    win.lockBtn = UI.IconButton(win, "lock-open", 20, function() RC.SetLocked(not RC.Settings().locked) end)
+    win.lockBtn:SetPoint("RIGHT", win.closeX, "LEFT", -6, 0)
+    win.minBtn = UI.IconButton(win, "minus", 20, function() RC.SetMinimized(not RC.Settings().minimized) end)
+    win.minBtn:SetPoint("RIGHT", win.lockBtn, "LEFT", -6, 0)
+    win.by = UI.Text(win, 11, "muted", "RIGHT"); win.by:SetPoint("RIGHT", win.minBtn, "LEFT", -10, 0)
+
+    win.list = makeList(win)
+    win.list:SetPoint("TOPLEFT", 8, -50)
+    win.list:SetPoint("BOTTOMRIGHT", -8, 40)
+
+    -- footer: scale and Close
+    win.foot = UI.Fill(win, "header", "BACKGROUND")
+    win.foot:SetPoint("BOTTOMLEFT", 1, 1); win.foot:SetPoint("BOTTOMRIGHT", -1, 1); win.foot:SetHeight(36)
+    win.footLine = UI.Fill(win, "borderDim", "BORDER")
+    win.footLine:SetPoint("BOTTOMLEFT", 1, 37); win.footLine:SetPoint("BOTTOMRIGHT", -1, 37); win.footLine:SetHeight(1)
+    win.scaleLabel = UI.Text(win, 11, "muted", nil, nil, true); win.scaleLabel:SetPoint("BOTTOMLEFT", 14, 13)
+    win.scaleLabel:SetText(ns.Upper(L.RK_SCALE))
+    win.scale = UI.Slider(win, nil, 0.6, 1.6, 0.05, function() return RC.Settings().scale end, function(v)
+        RC.Settings().scale = v
+        applyScale()
+    end, function(v) return ("%d%%"):format(math.floor(v * 100 + 0.5)) end)
+    win.scale.defer = true
+    win.scale:SetWidth(190)
+    win.scale:SetPoint("LEFT", win.scaleLabel, "RIGHT", 12, 0)
+    win.close = UI.AccentButton(UI.Button(win, L.RK_CLOSE, 110, 24, function() win:Hide() end))
+    win.close:SetPoint("BOTTOMRIGHT", -26, 6)
+
+    win:SetScript("OnShow", function(self) self:Raise(); RC.PaintControls(); updateRuntime(); draw() end)
+    win:SetScript("OnHide", function() updateRuntime() end)
+    applyScale()
+    win:Hide()
+end
+
+function RC.Show()
+    if not RC.On() then return end
+    if not win then createWindow() end
+    win.scale:Refresh()
+    win:Show()
+    local st = RC.state
+    if st and st.active and not st.test and not st.read then scanAll() end
+    updateRuntime()
+    draw()
+end
+
+function RC.Hide() if win then win:Hide() end end
+
+-- lock: no dragging; minimise: only the header ("x/y ready" and the countdown stay)
+function RC.PaintControls()
+    if not win then return end
+    local o = RC.Settings()
+    Theme.SetIcon(win.lockBtn.icon, o.locked and "lock" or "lock-open")
+    win.lockBtn.icon:SetVertexColor(Theme.Color(o.locked and "accent" or "textDim"))
+    win.lockBtn.tip = o.locked and L.RK_UNLOCK or L.RK_LOCK
+    win.minBtn.tip = o.minimized and L.RK_EXPAND or L.RK_MINIMIZE
+    local min = o.minimized == true
+    win.list:SetShown(not min)
+    for _, k in ipairs({ "foot", "footLine", "scaleLabel", "scale", "close" }) do if win[k] then win[k]:SetShown(not min) end end
+    if win.grip then win.grip:SetShown(not min) end
+    if min then
+        if not win.fullH then win.fullH = win:GetHeight() end
+        win:SetHeight(46)
+    elseif win.fullH then
+        win:SetHeight(win.fullH)
+        win.fullH = nil
+    end
+end
+function RC.SetLocked(v) RC.Settings().locked = v and true or nil; RC.PaintControls() end
+function RC.SetMinimized(v) RC.Settings().minimized = v and true or nil; RC.PaintControls() end
+function RC.Window() return win end
+
+-- /lg ready: the last state; without one (in a group) the group as it is now
+function RC.Open()
+    if not RC.On() then ns.Print(L.RK_MODULE_OFF); return end
+    if not RC.state and IsInGroup() then
+        local st = newState(false)
+        st.snapshot = true
+        st.finishedAt = now()
+        RC.state = st
+        refreshRoster()
+        scanAll()
+    end
+    if win and win:IsShown() then win:Hide(); return end
+    RC.Show()
+end
+
+---------------------------------------------------------------------------
+-- Test: sample raid, answers come in during 20 s (nothing is sent)
+---------------------------------------------------------------------------
+local SAMPLE = {
+    { "Aldwin", "WARRIOR" }, { "Brisana", "PRIEST" }, { "Corvin", "MAGE" }, { "Dalia", "DRUID" },
+    { "Eldric", "PALADIN" }, { "Fenna", "ROGUE" }, { "Garrick", "HUNTER" }, { "Helka", "WARLOCK" },
+    { "Ivo", "PRIEST" }, { "Junia", "MAGE" }, { "Kael", "WARRIOR" }, { "Lysa", "PALADIN" },
+}
+function RC.TestActive() return RC.state ~= nil and RC.state.test == true and win ~= nil and win:IsShown() end
+
+function RC.StopTest(keepWindow)
+    if RC.state and RC.state.test then
+        RC.state = nil
+        if win and not keepWindow then win:Hide() end
+        updateRuntime()
+        draw()
+    end
+end
+
+function RC.Test()
+    if not RC.On() then ns.Print(L.RK_MODULE_OFF); return end
+    local st = newState(true)
+    st.test = true
+    st.endsAt = now() + 20
+    st.initiator = SAMPLE[5][1]
+    local t = now()
+    for i, s in ipairs(SAMPLE) do
+        local key = s[1]:lower()
+        local row = { key = key, name = s[1], class = s[2], online = i ~= 12, scanned = i ~= 12, buffs = {}, elixirs = {},
+            status = (i == 5 or i == 1 or i == 3) and "ready" or (i == 12 and "offline" or "waiting") }
+        st.classes[s[2]] = true
+        if i % 4 ~= 0 then row.food = { name = "Well Fed", icon = spellIcon(19705), exp = t + 300 + i * 260 } end
+        if i % 3 == 0 then row.flask = { name = "Flask of Supreme Power", icon = itemIcon(13512), exp = t + 3600 + i * 400 }
+        elseif i % 3 == 1 then row.elixirs = { { name = "Elixir of the Mongoose", icon = itemIcon(13452), exp = t + 900 + i * 120 } } end
+        for j, b in ipairs(RC.BUFFS) do
+            if (i + j) % 5 ~= 0 then row.buffs[b.key] = { name = L[b.label], icon = spellIcon(b.icon), exp = t + 1200 + j * 300 } end
+        end
+        row.testEnch = { needed = 9, done = 9 - (i % 4 == 1 and 2 or 0), missing = (i % 4 == 1) and { 5, 15 } or {} }
+        st.rows[key] = row
+        if i % 5 ~= 2 then
+            st.rk[key] = { d = 100 - (i * 9) % 85, dl = 100 - (i * 13) % 95, w = (i % 3 == 0) and 0 or 600 + i * 120,
+                cf = i % 4, cp = (i * 3) % 17, at = t }
+        end
+    end
+    RC.state = st
+    RC.Show()
+    ns.Print(L.TEST_TAG .. " " .. L.RK_TEST_NOTE)
+end
+
+-- one test second: some sample players answer
+function RC.TestStep()
+    local st = RC.state
+    if not st or not st.test or not st.active then return end
+    local left = (st.endsAt or now()) - now()
+    if left <= 0 then RC.Finish(); return end
+    local i = 0
+    for _, s in ipairs(SAMPLE) do
+        local row = st.rows[s[1]:lower()]
+        i = i + 1
+        if row and row.status == "waiting" and (math.floor(left) + i) % 7 == 0 and i ~= 8 then
+            row.status = (i == 6) and "notready" or "ready"
+        end
+    end
+end
+
+---------------------------------------------------------------------------
+-- Page: the last check and the settings
+---------------------------------------------------------------------------
+UI.AddPage("readycheck", L.PAGE_READYCHECK, 47, function(root, p)
+    page = p
+    local content, tabs = UI.PageWithSettings(root, p, L.RK_TAB, function(form)
+        local s = form:Section(L.RK_SECTION)
+        s:Segment(L.RK_OPT_SHOW, { { value = "lead", text = L.RK_SHOW_LEAD }, { value = "always", text = L.RK_SHOW_ALWAYS },
+            { value = "never", text = L.RK_SHOW_NEVER } }, function() return RC.Settings().show end,
+            function(v) RC.Settings().show = v end, { tip = L.RK_OPT_SHOW_TIP, width = 300 })
+        s:Toggle(L.RK_OPT_AUTOCLOSE, function() return RC.Settings().autoClose end, function(v) RC.Settings().autoClose = v end,
+            { tip = L.RK_OPT_AUTOCLOSE_TIP })
+        s:Slider(L.RK_OPT_DELAY, 3, 60, 1, function() return RC.Settings().closeDelay end, function(v) RC.Settings().closeDelay = v end,
+            { fmt = function(v) return L.RK_SECONDS:format(v) end })
+        s:Slider(L.RK_OPT_SCALE, 0.6, 1.6, 0.05, function() return RC.Settings().scale end, function(v)
+            RC.Settings().scale = v
+            applyScale()
+            if win then win.scale:Refresh() end
+        end, { fmt = function(v) return ("%d%%"):format(math.floor(v * 100 + 0.5)) end })
+        s:Buttons({
+            { L.RK_OPEN, function() RC.Open() end, width = 160, icon = "eye" },
+            { L.RK_TEST, function() RC.Test() end, width = 110, icon = "sparkles" },
+            { L.RK_RESET_POS, function()
+                if win then UI.ResetWindowPosition(win, "readyCheck", { "CENTER", "CENTER", 0, 120 }) end
+            end, width = 150, icon = "rotate-ccw" },
+        })
+        s:Note(L.RK_NOTE)
+    end)
+    local open = UI.Button(content, L.RK_OPEN, 160, 26, function() RC.Open() end, "eye")
+    open:SetPoint("TOPLEFT", 0, -2)
+    local test = UI.Button(content, L.RK_TEST, 100, 26, function() RC.Test() end, "sparkles")
+    test:SetPoint("LEFT", open, "RIGHT", 8, 0)
+    p.info = UI.Text(content, 12, "textDim")
+    p.info:SetPoint("LEFT", test, "RIGHT", 14, 0)
+    local list = makeList(content)
+    list:SetPoint("TOPLEFT", 0, -36)
+    list:SetPoint("BOTTOMRIGHT")
+    p.Search = function(text) p.query = text; draw(); return list:ShowFirstHit(text) end
+    p.OnShow = function() draw() end
+    tabs.Finish()
+end, { section = "raid", icon = "check", module = "readycheck" })

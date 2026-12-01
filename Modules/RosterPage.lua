@@ -492,6 +492,9 @@ UI.AddPage("roster", L.PAGE_ROSTER, 10, function(root, page)
         sortKey = "rank",
         rowHeight = 26,
         columns = {
+            -- level first, in front of the name (Ben)
+            { key = "level", title = L.COL_LEVEL, width = 40, align = "CENTER",
+              text = function(r) return tostring(r.level or "") end, sort = function(r) return r.level or 0 end, defaultDesc = true },
             { key = "name", title = L.COL_CHARACTER, flex = 1, minWidth = 150, iconSize = 18,
               -- spec icon framed in the class color (class icon until the spec is known)
               iconSet = function(tex, r) return ns.SetSpecIcon(tex, r.class, ns.SpecPoints(r.m)) end,
@@ -510,8 +513,6 @@ UI.AddPage("roster", L.PAGE_ROSTER, 10, function(root, page)
               sort = function(r) return r.rankIndex or 99 end },
             { key = "spec", title = L.COL_SPEC, width = 100, optional = 4,
               text = function(r) return r.spec and Theme.HexColor("textDim", r.spec) or Theme.HexColor("muted", "–") end },
-            { key = "level", title = L.COL_LEVEL, width = 44, align = "CENTER",
-              text = function(r) return tostring(r.level or "") end, sort = function(r) return r.level or 0 end, defaultDesc = true },
             { key = "ilvl", title = L.COL_ILVL, width = 54, align = "CENTER",
               text = function(r) return r.ilvl and Theme.HexColor("text", ("%.1f"):format(r.ilvl)) or Theme.HexColor("muted", "–") end,
               sort = function(r) return r.ilvl or 0 end, defaultDesc = true },

@@ -220,7 +220,7 @@ function Craft.Find(query)
 end
 
 local function clean(text)
-    text = text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|H[^|]+|h", ""):gsub("|h", "")
+    text = text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|cn[^:|]*:", ""):gsub("|r", ""):gsub("|H[^|]+|h", ""):gsub("|h", "")
     text = text:gsub("[%[%]]", "")
     return (text:gsub("^%s+", ""):gsub("%s+$", ""))
 end
@@ -341,7 +341,7 @@ end
 -- the first link of an answer ("[Lionheart Helm]") for the quick actions line
 local function firstLink(text)
     text = tostring(text or "")
-    return text:match("|c%x+|H.-|h%[.-%]|h|r") or text:match("^(.-):%s") or text:match("^(.-):") or text
+    return text:match("|c%x+|H.-|h%[.-%]|h|r") or text:match("|cn[^:|]*:|H.-|h%[.-%]|h|r") or text:match("^(.-):%s") or text:match("^(.-):") or text
 end
 Craft.FirstLink = firstLink
 
@@ -365,6 +365,7 @@ local function say(text, channel, target, asked, asker, id)
         local whisper = channel == "WHISPER"
         local link = Craft.DisplayLink(id) or firstLink(text)
         ns.QuickBar.Add({ key = "craft-q-" .. (target or channel) .. "-" .. tostring(asked or GetTime()), group = "craft",
+            kind = whisper and "whisper" or "guild",
             icon = id and Crafts.Icon(id) or "hammer", text = link, link = link,
             sub = (whisper and L.QB_CRAFT_WHISPERED or L.QB_CRAFT_ASKED):format(who),
             tip = { L.QB_CRAFT_NO_ADDON:format(who) },
@@ -407,12 +408,20 @@ function Craft.HasAddonAnswers(key)
 end
 
 -- text of someone else: only item / spell / enchant links survive, every other escape goes
+-- colour as hex (|cffRRGGBB) or by name (|cnIQ1: – the game's item quality colours)
 local LINK = "|c%x%x%x%x%x%x%x%x|H[^|]+|h%[[^%]|]*%]|h|r"
+local LINK_NAMED = "|cn[^:|]*:|H[^|]+|h%[[^%]|]*%]|h|r"
+local function findLink(text, pos)
+    local a, b = text:find(LINK, pos)
+    local c, d = text:find(LINK_NAMED, pos)
+    if c and (not a or c < a) then return c, d end
+    return a, b
+end
 function Craft.SafeText(text)
     text = tostring(text or "")
     local out, pos = {}, 1
     while pos <= #text do
-        local a, b = text:find(LINK, pos)
+        local a, b = findLink(text, pos)
         local plain = text:sub(pos, (a or (#text + 1)) - 1):gsub("|", "")
         out[#out + 1] = plain
         if not a then break end
@@ -480,7 +489,7 @@ function Craft.ShowAnswer(text, whisper, asker, recipe)
         if asker and Names.Same(asker, Names.Me()) and q.picks and Craft.picksShown then return end
         local who = asker and Names.Display(asker)
         local link = Craft.DisplayLink(recipe) or firstLink(text)
-        ns.QuickBar.Add({ key = "craft-a-" .. id, group = "craft", icon = recipe and Crafts.Icon(recipe) or "hammer",
+        ns.QuickBar.Add({ key = "craft-a-" .. id, group = "craft", kind = "answer", icon = recipe and Crafts.Icon(recipe) or "hammer",
             text = link, link = link, sub = who and L.QB_CRAFT_ASKED:format(who) or L.QB_CRAFT_ANSWER,
             tip = { L.QB_CRAFT_POST_TIP }, sends = "[LG] " .. text, answer = text,
             onClick = function() return Craft.PostAnswer(id) end })
@@ -604,16 +613,16 @@ function Craft.ShowPicks(query, raw)
     local hits, near = Craft.Lookup(q, r)
     local guess = false
     if #hits == 0 and near and #near > 0 then hits, guess = near, true end
-    local ttl = math.max(qs.ttl or 15, 30)
+    local ttl = QB.KindTTL("picks")
     if #hits == 0 then
-        QB.Add({ key = "craft-pick-none", group = "craft-pick", pick = true, icon = "search", ttl = ttl,
+        QB.Add({ key = "craft-pick-none", group = "craft-pick", kind = "picks", pick = true, icon = "search", ttl = ttl,
             text = L.QB_PICK_NONE:format(q), sub = L.QB_PICK_NONE_SUB, hint = L.QB_PICK_NONE_HINT,
             onClick = function() return true end })
         Craft.picksShown = true
         return
     end
     local list = {}
-    for i = 1, math.min(#hits, QB.MAX_PICKS) do list[i] = hits[i] end
+    for i = 1, math.min(#hits, QB.MaxPicks()) do list[i] = hits[i] end
     -- the best match next to the bar's spot (Add puts the newest first)
     local first, last, step = #list, 1, -1
     if qs.order == "oldest" then first, last, step = 1, #list, 1 end
@@ -625,7 +634,7 @@ function Craft.ShowPicks(query, raw)
         local sub = pickInfo(id)
         if guess then sub = L.QB_PICK_GUESS .. " · " .. sub end
         if i == #list and #hits > #list then sub = L.QB_PICK_MORE:format(#hits - #list) .. " · " .. sub end
-        QB.Add({ key = "craft-pick-" .. id, group = "craft-pick", pick = true, icon = Crafts.Icon(id), ttl = ttl,
+        QB.Add({ key = "craft-pick-" .. id, group = "craft-pick", kind = "picks", pick = true, icon = Crafts.Icon(id), ttl = ttl,
             text = link, link = link, sub = sub, sends = "[LG] " .. answer, answer = answer,
             onClick = function()
                 if not IsInGuild() then return false end

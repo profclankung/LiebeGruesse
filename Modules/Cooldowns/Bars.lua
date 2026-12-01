@@ -28,10 +28,21 @@ local STYLE_DEFAULTS = {
     hideReady = false, excludeSelf = false, collapse = true, showTitle = true, nameAbove = false, iconSize = 32, iconsPerRow = 5,
     iconWidth = 30, iconHeight = 26, iconBorder = "none",
     showNames = true, border = true, fadeReady = true, fadeAlpha = 0.1, deadAlpha = 0.35,
+    -- icons: darken the icon while on cooldown (ready = bright)
+    iconDimCd = false,
+    -- other players' entries fade while the game blocks addon messages (no fresh data);
+    -- off by default: in dungeons with addon restrictions everyone else stayed faded
+    fadeStale = false, staleAlpha = 0.45,
     -- attached to the group's unit frames : side, offset, alignment
     attach = false, attachSide = "LEFT", attachX = 2, attachY = 0, attachAlign = "TOP",
-    -- conditions: where the display is shown
-    whenSolo = true, whenParty = true, whenRaid = true, where = "any", combat = "any",
+    -- conditions: where the display is shown (solo off by default: nobody's cooldowns to watch)
+    whenSolo = false, whenParty = true, whenRaid = true, where = "any", combat = "any",
+    -- hide the whole display while nothing in it is on cooldown
+    hideIdle = false,
+    -- at most this many entries (0 = all)
+    maxEntries = 0,
+    -- icons: one row per player (name in class colour, then their icons)
+    byPlayer = false, nameWidth = 64,
 }
 
 -- Bar colours (slightly different from the default class colours)
@@ -46,10 +57,24 @@ local BUILTIN_DISPLAYS = {
     raid = { name = "CD_GROUP_RAID", order = 1, enabled = false },
     kick = { name = "CD_GROUP_KICK", order = 2, enabled = false, width = 163, height = 24, fontSize = 17, texture = "Flat",
         bgColor = { 0, 0, 0, 0.75 }, labelOffset = 6 },
+    -- one row per player (name + icons), larger square icons; on cooldown the
+    -- swipe and the seconds show, the icon keeps its colours (as before 1.0.98)
     party = { name = "CD_GROUP_PARTY", order = 3, mode = "icons", enabled = false, attach = true, showNames = false,
-        whenSolo = false, whenRaid = false,
-        iconWidth = 30, iconHeight = 26, iconBorder = "none", iconsPerRow = 4, spacing = 1 },
+        whenSolo = false, whenRaid = false, byPlayer = true,
+        iconWidth = 28, iconHeight = 28, iconBorder = "black", iconDimCd = false, iconsPerRow = 4, spacing = 2 },
 }
+-- the group icons' look before 1.0.97 (kept when changed by the player)
+local OLD_PARTY_LOOK = { iconWidth = 30, iconHeight = 26, iconBorder = "none", spacing = 1 }
+
+-- Default spots (nothing saved = default; dragging saves a position):
+-- raid cooldowns in the top-left corner (below where the player frame usually sits),
+-- group icons left-middle where party frames usually are, interrupts right above them.
+local DEFAULT_POS = {
+    raid = { "TOPLEFT", "TOPLEFT", 20, -125 },
+    kick = { "BOTTOMLEFT", "LEFT", 20, 20 },
+    party = { "TOPLEFT", "LEFT", 20, -10 },
+}
+Bars.DEFAULT_POS = DEFAULT_POS
 
 -- Style keys reset by "classic look" (layout, spells and position stay)
 local LOOK_KEYS = { "width", "height", "colSpacing", "spacing", "showIcon", "iconSide", "iconZoom", "texture", "font",
@@ -96,6 +121,13 @@ function Bars.Keys()
         cd.styleVersion = 2
     end
     for key in pairs(BUILTIN_DISPLAYS) do Bars.Display(key) end
+    if not Bars.tempCleaned then
+        -- a test display left over from a /reload during the test
+        Bars.tempCleaned = true
+        for key, d in pairs(cd.displays) do
+            if d.temp then cd.displays[key] = nil; cd.pos[key] = nil end
+        end
+    end
     if not cd.partyOnlyMigrated then
         -- v1.0.44: the group icons only show in a 5-man party
         cd.partyOnlyMigrated = true
@@ -119,6 +151,32 @@ function Bars.Keys()
         local p = cd.displays.party
         if p then p.attach, p.showNames = true, false end
     end
+    if not cd.soloPerDisplay then
+        -- v1.0.97: "show solo" is a condition of each display, no longer a global
+        -- switch; with the old switch off no display showed solo
+        cd.soloPerDisplay = true
+        if not cd.showSolo then for _, d in pairs(cd.displays) do d.whenSolo = false end end
+    end
+    if not cd.partyLookV2 then
+        -- v1.0.97: group icons one row per player; the new look only if the old one was unchanged
+        cd.partyLookV2 = true
+        local p = cd.displays.party
+        if p then
+            p.byPlayer = true
+            local same = true
+            for k, v in pairs(OLD_PARTY_LOOK) do if p[k] ~= v then same = false end end
+            if same then
+                for k in pairs(OLD_PARTY_LOOK) do p[k] = BUILTIN_DISPLAYS.party[k] end
+            end
+        end
+    end
+    if not cd.lookV3 then
+        -- v1.0.98: back to the 1.0.97 behaviour – group icons are not greyed out
+        -- on cooldown, other players' entries do not fade while messages are blocked
+        cd.lookV3 = true
+        if cd.displays.party then cd.displays.party.iconDimCd = false end
+        for _, d in pairs(cd.displays) do d.fadeStale = false end
+    end
     local keys = {}
     for key in pairs(settings().displays) do keys[#keys + 1] = key end
     table.sort(keys, function(a, b)
@@ -129,34 +187,68 @@ function Bars.Keys()
     return keys
 end
 
--- Templates for own bars: { picks = function(spell) -> bool, onlyMe, mySubgroup }
+-- Templates for own bars: { ids = {...} and/or pick = function(spell, class) -> bool,
+-- onlyMe, mySubgroup, style = { display settings }, kind = how the picker previews it }
+-- Only spells of Spells.lua can be picked; ids that are missing are skipped.
+local INTERRUPT = function(spell) return spell.cat == "interrupt" end
+-- party frame interrupts: each member's kick right next to their frame; ready = bright,
+-- on cooldown = dark with the seconds left
+local PARTY_ICONS = { mode = "icons", attach = true, attachSide = "LEFT", attachX = 2, attachY = 0, attachAlign = "TOP",
+    iconWidth = 28, iconHeight = 28, iconsPerRow = 4, spacing = 2, iconBorder = "black", showNames = false,
+    iconDimCd = true, sort = "name", whenSolo = false, whenParty = true, whenRaid = false, byPlayer = true }
 local TEMPLATES = {
-    empty = {},
-    mine = { onlyMe = true, pick = function(spell, class) return spell.class == class or spell.class == "ALL" end },
-    healing = { ids = { 29166, 16190, 10060, 740, 20484, 633, 19752, 20707 } },
-    tanks = { ids = { 871, 12975, 22812, 22842, 6940, 1022, 633 } },
+    partykicks = { kind = "attach", pick = INTERRUPT, style = PARTY_ICONS },
+    kicks = { mySubgroup = true, pick = INTERRUPT },
+    raiddef = { ids = { 1022, 6940, 1044, 10060, 29166, 16190, 740, 633, 6346 } },
+    bres = { ids = { 20484, 20707, 19752, 20608 }, style = { sort = "ready" } },
+    tanks = { ids = { 871, 12975, 22812, 22842, 6940, 1022, 633, 1311015, 5209, 1161 } },
+    healing = { ids = { 29166, 16190, 10060, 740, 20484, 633, 19752, 20707, 17116, 16188, 14751, 20216 } },
+    cc = { kind = "icons", pick = function(spell) return spell.cat == "cc" end,
+        style = { mode = "icons", iconsPerRow = 6, iconWidth = 28, iconHeight = 28, showNames = false, byPlayer = true,
+            spacing = 2, iconBorder = "black", iconDimCd = true } },
+    taunts = { ids = { 355, 6795, 694, 1161, 5209 } },
     immunities = { ids = { 11958, 642, 1022, 1044 } },
-    kicks = { mySubgroup = true, pick = function(spell) return spell.group == "kick" end },
+    -- your own cooldowns are worth watching solo, too
+    mine = { onlyMe = true, pick = function(spell, class) return spell.class == class or spell.class == "ALL" end,
+        style = { whenSolo = true } },
+    empty = { kind = "empty" },
 }
-Bars.TEMPLATE_ORDER = { "empty", "mine", "healing", "tanks", "immunities", "kicks" }
+Bars.TEMPLATES = TEMPLATES
+Bars.TEMPLATE_ORDER = { "partykicks", "kicks", "raiddef", "bres", "tanks", "healing", "cc", "taunts", "immunities", "mine", "empty" }
 
--- Creates a display. Own bars ("pick") show their own selection of spells,
--- independent of where the spells are placed in the main displays.
-function Bars.AddDisplay(template)
-    local n = 1
-    while settings().displays["custom" .. n] do n = n + 1 end
-    local key = "custom" .. n
+-- spells a template starts with (in list order)
+function Bars.TemplateSpells(template)
     local t = TEMPLATES[template or "empty"] or TEMPLATES.empty
-    local d = { name = template and template ~= "empty" and L["CD_TPL_" .. template] or L.CD_NEW_DISPLAY:format(n),
-        order = 10 + n, pick = true, picks = {}, onlyMe = t.onlyMe or false, mySubgroup = t.mySubgroup or false,
-        players = "", width = 150, height = 18, fontSize = 11 }
     local _, class = ns.Call(UnitClass, "player")
+    local out = {}
     for _, spell in ipairs(Spells.list) do
         local on = false
         if t.ids then for _, id in ipairs(t.ids) do if id == spell.id then on = true end end end
         if t.pick and t.pick(spell, class) then on = true end
-        if on then d.picks[spell.id] = true end
+        if on then out[#out + 1] = spell end
     end
+    return out
+end
+
+-- how the picker draws a template: "bars", "icons", "attach" or "empty"
+function Bars.TemplateKind(template)
+    local t = TEMPLATES[template or "empty"] or TEMPLATES.empty
+    return t.kind or "bars"
+end
+
+-- Creates a display. Own bars ("pick") show their own selection of spells,
+-- independent of where the spells are placed in the main displays.
+-- key (optional): a fixed key, e.g. for the test display
+function Bars.AddDisplay(template, key)
+    local n = 1
+    while settings().displays["custom" .. n] do n = n + 1 end
+    key = key or ("custom" .. n)
+    local t = TEMPLATES[template or "empty"] or TEMPLATES.empty
+    local d = { name = template and template ~= "empty" and L["CD_TPL_" .. template] or L.CD_NEW_DISPLAY:format(n),
+        order = 10 + n, pick = true, picks = {}, onlyMe = t.onlyMe or false, mySubgroup = t.mySubgroup or false,
+        players = "", width = 150, height = 18, fontSize = 11, template = template }
+    for k, v in pairs(t.style or {}) do d[k] = copyValue(v) end
+    for _, spell in ipairs(Bars.TemplateSpells(template)) do d.picks[spell.id] = true end
     settings().displays[key] = d
     Bars.Display(key)
     Bars.Layout()
@@ -252,7 +344,7 @@ local function memberAllowed(style, mkey, m, me)
 end
 Bars.MemberAllowed = memberAllowed
 
-local function entriesFor(key, style)
+local function collectEntries(key, style)
     local columns = {}
     local me, now = Names.Me(), GetTime()
     local spells = {}
@@ -289,6 +381,9 @@ local function entriesFor(key, style)
         table.sort(list, function(a, b)
             if style.sort == "ready" and (a.left > 0) ~= (b.left > 0) then return a.left <= 0 end
             if style.sort == "remaining" and a.left ~= b.left then return a.left < b.left end
+            if style.sort == "class" and (a.member.class or "") ~= (b.member.class or "") then
+                return (a.member.class or "") < (b.member.class or "")
+            end
             return a.member.key < b.member.key
         end)
         local col = columns[s.cfg.col] or {}
@@ -316,6 +411,35 @@ local function entriesFor(key, style)
     return columns
 end
 
+-- "Max entries": keeps the first n entries (column by column, in display order)
+local function entriesFor(key, style)
+    local columns = collectEntries(key, style)
+    local limit = math.floor(tonumber(style.maxEntries) or 0)
+    if limit < 1 then return columns end
+    local keys, out, n = {}, {}, 0
+    for c in pairs(columns) do keys[#keys + 1] = c end
+    table.sort(keys)
+    for _, c in ipairs(keys) do
+        for _, e in ipairs(columns[c]) do
+            if n < limit then
+                n = n + 1
+                out[c] = out[c] or {}
+                table.insert(out[c], e)
+            end
+        end
+    end
+    return out
+end
+Bars.EntriesFor = entriesFor
+
+-- nothing in the display is on cooldown (for "hide while nothing is on cooldown")
+local function anyRunning(columns)
+    for _, list in pairs(columns) do
+        for _, e in ipairs(list) do if e.left > 0 then return true end end
+    end
+    return false
+end
+
 ---------------------------------------------------------------------------
 -- Frames
 ---------------------------------------------------------------------------
@@ -328,12 +452,60 @@ local function savePosition(f)
     settings().pos[f.key] = { point, rel, x, y }
 end
 
-local function placeAnchor(f, index)
+-- Default spot of a display (nothing saved). Own displays follow their kind:
+-- attached icons below the group icons, interrupt bars right of the interrupts,
+-- everything else in a row right of the interrupt/group column, below the raid cooldowns.
+local function defaultKind(d)
+    if d.temp or (d.mode == "icons" and d.attach) then return "party" end
+    if d.template == "kicks" or d.template == "partykicks" then return "kick" end
+    return "raid"
+end
+function Bars.DefaultPosition(key)
+    local fixed = DEFAULT_POS[key]
+    if fixed then return { fixed[1], fixed[2], fixed[3], fixed[4] } end
+    local all = settings().displays
+    local d = all[key]
+    if not d then return { "TOPLEFT", "TOPLEFT", 20, -125 } end
+    local kind = defaultKind(d)
+    -- slot = how many own displays of this kind come before it
+    local slot = 0
+    for _, other in ipairs(Bars.Keys()) do
+        if other == key then break end
+        local o = all[other]
+        if o and not BUILTIN_DISPLAYS[other] and not o.temp and defaultKind(o) == kind then slot = slot + 1 end
+    end
+    if d.temp then return { "TOPLEFT", "LEFT", 20, -10 } end
+    if kind == "party" then return { "TOPLEFT", "LEFT", 20, -100 - 90 * slot } end
+    if kind == "kick" then return { "BOTTOMLEFT", "LEFT", 220 + 190 * slot, 20 } end
+    return { "TOPLEFT", "TOPLEFT", 220 + 180 * (slot % 4), -260 - 240 * math.floor(slot / 4) }
+end
+
+-- v1.0.97: positions that only matched the old default spot (40, -180 - (n-1) * 220
+-- below the top-left corner) move to the new defaults once
+local function migrateOldDefaults()
+    local cd = settings()
+    if cd.posDefaultsV2 then return end
+    cd.posDefaultsV2 = true
+    local height = UIParent.GetHeight and UIParent:GetHeight() or 0
+    for index, key in ipairs(Bars.Keys()) do
+        local pos = cd.pos[key]
+        local oldY = -180 - (index - 1) * 220
+        if type(pos) == "table" then
+            local x, y = tonumber(pos[3]) or 0, tonumber(pos[4]) or 0
+            local old = (pos[1] == "TOPLEFT" and pos[2] == "TOPLEFT" and math.abs(x - 40) < 1 and math.abs(y - oldY) < 1)
+                or (pos[1] == "TOPLEFT" and pos[2] == "BOTTOMLEFT" and height > 0
+                    and math.abs(x - 40) < 1 and math.abs(y - (height + oldY)) < 1)
+            if old then cd.pos[key] = nil end
+        end
+    end
+end
+Bars.MigrateOldDefaults = migrateOldDefaults
+
+local function placeAnchor(f)
     if f.positioned then return end
     f:ClearAllPoints()
-    local pos = settings().pos[f.key]
-    if pos then f:SetPoint(pos[1], UIParent, pos[2], pos[3], pos[4])
-    else f:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 40, -180 - (index - 1) * 220) end
+    local pos = settings().pos[f.key] or Bars.DefaultPosition(f.key)
+    f:SetPoint(pos[1], UIParent, pos[2], pos[3], pos[4])
     f.positioned = true
 end
 
@@ -384,9 +556,23 @@ local function createDisplay(key)
             extra = { { text = L.CD_HIDE_DISPLAY, func = function() d.enabled = false; Bars.Layout(); ns.Window.Refresh("cooldowns") end } },
         }, function() Bars.ResetPosition(key) end, self)
     end
-    f.mover:HookScript("OnEnter", function(self) UI.Tooltip(self, Bars.Display(key).name, { L.CD_MOVER_TIP }) end)
+    f.mover:HookScript("OnEnter", function(self)
+        local d = Bars.Display(key)
+        local lines = { L.CD_MOVER_TIP }
+        if d.attach and d.mode == "icons" then table.insert(lines, 1, L.CD_ATTACH_BOX_TIP) end
+        UI.Tooltip(self, d.name, lines)
+    end)
     f.mover:HookScript("OnLeave", function() GameTooltip:Hide() end)
     f.mover:Hide()
+    -- Alt + drag moves the display without "move elements" (not the icons at the unit frames)
+    if ns.Movers.AltTarget then
+        ns.Movers.AltTarget(f, {
+            label = function() local d = Bars.Display(key); return d and d.name end,
+            when = function() local d = Bars.Display(key); return d ~= nil and not (d.mode == "icons" and d.attach) end,
+            save = function() settings().pos[f.key] = ns.Movers.Snap(f, true) end,
+            menu = function(grab) f.mover.menu(grab) end,
+        })
+    end
     f.items = {}
     frames[key] = f
     return f
@@ -444,6 +630,7 @@ local function onClick(self, button)
     Bars.RunAction(self.entry, action)
     if action and action ~= "none" then
         self.flash = GetTime()
+        Bars.UpdateTicker()
     end
 end
 
@@ -628,12 +815,48 @@ local function classColor(style, e)
     return r, g, b, 1
 end
 
+---------------------------------------------------------------------------
+-- Stale data: while the game blocks addon messages (boss encounters, combat
+-- and other restricted situations, ns.CommsRestricted) nobody can send their
+-- cooldowns. Running timers keep counting down from what we knew; other
+-- players' entries fade until fresh information arrives (a cast the game
+-- shows during the block counts as fresh). Checked at most twice a second,
+-- only while displays are on screen.
+---------------------------------------------------------------------------
+local blockCheckAt, blocked, blockedSince = -1, false, nil
+local function commsBlocked()
+    local now = GetTime()
+    if now - blockCheckAt >= 0.5 then
+        blockCheckAt = now
+        local on = (Bars.simBlockedUntil and now < Bars.simBlockedUntil)
+            or (ns.CommsRestricted and ns.CommsRestricted()) or false
+        if on and not blocked then blockedSince = now end
+        blocked = on and true or false
+    end
+    return blocked, blockedSince
+end
+function Bars.ResetBlockCheck() blockCheckAt = -1 end
+
+local function isStale(style, m, cd)
+    -- the fade test shows the effect on test players, whatever the setting
+    if m.fake then return Bars.simBlockedUntil ~= nil and commsBlocked() end
+    if style.fadeStale == false then return false end
+    local on, since = commsBlocked()
+    if not on then return false end
+    if Names.Same(m.key, Names.Me()) then return false end
+    if cd and cd.at and since and cd.at >= since then return false end
+    return true
+end
+Bars.IsStale = isStale
+
 local function update(b, style)
     local e = b.entry
     local now = GetTime()
     local cd = e.member.cds[e.spell.id]
     local left = (cd and cd.expires > now) and (cd.expires - now) or 0
     local st = stateOf(e.member)
+    local stale = isStale(style, e.member, cd)
+    b.stale = stale
     local r, g, bl, a = classColor(style, e)
     if style.mode == "icons" then
         if style.iconBorder == "class" or style.iconBorder == nil then b:SetBackdropBorderColor(r, g, bl, 1) end
@@ -643,13 +866,19 @@ local function update(b, style)
                 b.cooldown:SetCooldown(cd.expires - (cd.dur or left), cd.dur or left)
             end
             b.right:SetText(ns.Duration(left))
-            b.icon:SetDesaturated(false)
         else
             if b.cdStart then b.cooldown:SetCooldown(0, 0); b.cdStart = nil end
             b.right:SetText("")
         end
-        b.icon:SetDesaturated(st ~= nil)
-        b:SetAlpha(st and 0.5 or 1)
+        -- ready = bright; on cooldown dark (optional) with the seconds on top
+        -- (and grey, so ready and cooldown never look alike)
+        local dim = style.iconDimCd and left > 0
+        local shade = dim and 0.4 or 1
+        b.icon:SetVertexColor(shade, shade, shade, 1)
+        b.icon:SetDesaturated(st ~= nil or dim)
+        local alpha = st and 0.5 or 1
+        if stale then alpha = math.min(alpha, style.staleAlpha or 0.45) end
+        b:SetAlpha(alpha)
         return left
     end
     local dur = cd and cd.dur or 1
@@ -689,6 +918,7 @@ local function update(b, style)
     local alpha = 1
     if st then alpha = style.deadAlpha or 0.35
     elseif left <= 0 and style.fadeReady and ns.EncounterInProgress() then alpha = style.fadeAlpha or 0.1 end
+    if stale then alpha = math.min(alpha, style.staleAlpha or 0.45) end
     b:SetAlpha(alpha)
     if b.flash and GetTime() - b.flash < 0.6 then
         b:SetAlpha(0.4 + 0.6 * ((GetTime() - b.flash) / 0.6))
@@ -696,11 +926,11 @@ local function update(b, style)
     return left
 end
 
+-- solo / party / raid is a condition of each display (Bars.ConditionsMet)
 local function visible()
     local s = settings()
     if not s.enabled or ns.Database.Settings().modules.cooldowns == false then return false end
-    if Cooldowns.IsPreview() then return true end
-    return IsInGroup() or s.showSolo
+    return true
 end
 
 ---------------------------------------------------------------------------
@@ -812,11 +1042,17 @@ local ATTACH_POINTS = {
 }
 
 -- Icons of one member next to that member's unit frame
-local function layoutHolder(f, holder, uf, style, list)
+-- stack: [frame][side] = space already taken by earlier displays at that frame
+-- (screen units), so two attached displays sit side by side instead of on top
+local function layoutHolder(f, holder, uf, style, list, stack)
     local side = ATTACH_POINTS[style.attachSide] and style.attachSide or "LEFT"
     local iw, ih, gap = style.iconWidth or style.iconSize, style.iconHeight or style.iconSize, style.spacing
     local perRow = math.max(1, style.iconsPerRow)
     local horizontal = side == "LEFT" or side == "RIGHT"
+    local scale = style.scale or 1
+    stack = stack or {}
+    stack[uf] = stack[uf] or {}
+    local taken = stack[uf][side] or 0
     local align = style.attachAlign or "TOP"
     holder:ClearAllPoints()
     holder:SetFrameStrata(uf:GetFrameStrata() or "MEDIUM")
@@ -831,12 +1067,14 @@ local function layoutHolder(f, holder, uf, style, list)
         hp, fp = hp .. h, fp .. h
     end
     -- attachX = gap to the frame, attachY = shift along the frame
-    local gapX, shift = style.attachX or 0, style.attachY or 0
+    local gapX, shift = (style.attachX or 0) + taken / scale, style.attachY or 0
     if horizontal then holder:SetPoint(hp, uf, fp, gapX * ATTACH_POINTS[side][3], shift)
     else holder:SetPoint(hp, uf, fp, shift, gapX * ATTACH_POINTS[side][4]) end
     local rows = math.ceil(#list / perRow)
     local cols = math.min(perRow, #list)
-    holder:SetSize(math.max(1, cols * (iw + gap) - gap), math.max(1, rows * (ih + gap) - gap))
+    local w, h = math.max(1, cols * (iw + gap) - gap), math.max(1, rows * (ih + gap) - gap)
+    holder:SetSize(w, h)
+    stack[uf][side] = taken + ((style.attachX or 0) + (horizontal and w or h) + gap) * scale
     holder.items = holder.items or {}
     for i, e in ipairs(list) do
         local item = holder.items[i]
@@ -863,7 +1101,40 @@ local function layoutHolder(f, holder, uf, style, list)
 end
 
 -- Splits entries: members with a unit frame get their icons there, the rest stay in the display
-local function attachEntries(f, style, columns)
+-- Previews (preview button, "move elements", setup) show only a few sample
+-- entries per display – enough to judge the look, not every test player's spells.
+local PREVIEW_MAX = 4
+Bars.PREVIEW_MAX = PREVIEW_MAX
+-- keeps at most `limit` entries, different players first, in their original order
+local function sampleList(list, limit)
+    if #list <= limit then return list end
+    local pick, used, n = {}, {}, 0
+    for i, e in ipairs(list) do
+        if n < limit and not used[e.member.key] then used[e.member.key] = true; pick[i] = true; n = n + 1 end
+    end
+    for i = 1, #list do
+        if n >= limit then break end
+        if not pick[i] then pick[i] = true; n = n + 1 end
+    end
+    local out = {}
+    for i, e in ipairs(list) do if pick[i] then out[#out + 1] = e end end
+    return out
+end
+local function sampleColumns(columns, limit)
+    local count = 0
+    for _, list in pairs(columns) do if #list > 0 then count = count + 1 end end
+    if count == 0 then return columns end
+    local per = math.max(1, math.ceil(limit / count))
+    local out = {}
+    for c, list in pairs(columns) do out[c] = sampleList(list, per) end
+    return out
+end
+Bars.SampleColumns = sampleColumns
+
+-- mock party frames of the party frame test (fake members only)
+local testFrames = {}
+
+local function attachEntries(f, style, columns, stack)
     f.holders = f.holders or {}
     f.attachedItems = {}
     local perMember, rest, used = {}, {}, {}
@@ -872,7 +1143,8 @@ local function attachEntries(f, style, columns)
     table.sort(keys)
     for _, c in ipairs(keys) do
         for _, e in ipairs(columns[c]) do
-            local uf = e.member.unit and Bars.UnitFrame(e.member.unit, e.member.guid)
+            local uf = (e.member.fake and testFrames[e.member.key])
+                or (e.member.unit and Bars.UnitFrame(e.member.unit, e.member.guid))
             if uf then
                 local k = e.member.key
                 perMember[k] = perMember[k] or { frame = uf, list = {} }
@@ -883,12 +1155,19 @@ local function attachEntries(f, style, columns)
             end
         end
     end
+    local preview = Cooldowns.IsPreview()
     for k, data in pairs(perMember) do
         local holder = f.holders[k]
         if not holder then holder = CreateFrame("Frame", nil, UIParent); f.holders[k] = holder end
-        layoutHolder(f, holder, data.frame, style, data.list)
+        local list = data.list
+        if preview and #list > PREVIEW_MAX then
+            list = {}
+            for i = 1, PREVIEW_MAX do list[i] = data.list[i] end
+        end
+        layoutHolder(f, holder, data.frame, style, list, stack)
         used[k] = true
     end
+    if preview then rest = sampleColumns(rest, PREVIEW_MAX) end
     for k, holder in pairs(f.holders) do if not used[k] then holder:Hide() end end
     return rest
 end
@@ -903,8 +1182,12 @@ function Bars.ConditionsMet(style)
     if Cooldowns.IsPreview() then return true end
     local raid, party = IsInRaid(), IsInGroup()
     -- icons on the group frames: only in a 5-man party – never in a raid, never solo
+    -- (the solo / party / raid switches are hidden for them on the settings
+    -- page, so an old saved value must not hide them in a party)
     if style.attach and (raid or not party) then return false end
-    if raid then
+    if style.attach then
+        -- a 5-man party: the group type is settled
+    elseif raid then
         if not style.whenRaid then return false end
     elseif party then
         if not style.whenParty then return false end
@@ -924,10 +1207,139 @@ function Bars.ConditionsMet(style)
     return true
 end
 
+---------------------------------------------------------------------------
+-- Icons one row per player: the name in class colour on the left, then that
+-- player's icons (wrapping after "icons per row"). Labels never overlap icons.
+---------------------------------------------------------------------------
+local ROWS_PREVIEW = 3   -- previews / unlock mode: at most 3 players with 3 icons each
+Bars.ROWS_PREVIEW = ROWS_PREVIEW
+
+local function playerRows(style, columns)
+    local keys, byKey, order = {}, {}, {}
+    for c in pairs(columns) do keys[#keys + 1] = c end
+    table.sort(keys)
+    for _, c in ipairs(keys) do
+        for _, e in ipairs(columns[c]) do
+            local k = e.member.key
+            local row = byKey[k]
+            if not row then
+                row = { member = e.member, list = {}, soonest = math.huge, ready = 0 }
+                byKey[k] = row
+                order[#order + 1] = row
+            end
+            row.list[#row.list + 1] = e
+            if e.left > 0 then row.soonest = math.min(row.soonest, e.left) else row.ready = row.ready + 1 end
+        end
+    end
+    table.sort(order, function(a, b)
+        local ma, mb = a.member, b.member
+        if style.sort == "class" and (ma.class or "") ~= (mb.class or "") then return (ma.class or "") < (mb.class or "") end
+        if style.sort == "ready" and a.ready ~= b.ready then return a.ready > b.ready end
+        if style.sort == "remaining" and a.soonest ~= b.soonest then return a.soonest < b.soonest end
+        return ma.key < mb.key
+    end)
+    return order
+end
+Bars.PlayerRows = playerRows
+
+local function layoutRows(f, style, columns, maxPlayers, maxIcons)
+    local iw, ih, gap = style.iconWidth or style.iconSize, style.iconHeight or style.iconSize, style.spacing or 2
+    local perRow = math.max(1, style.iconsPerRow or 4)
+    local nameW = math.max(30, style.nameWidth or 64)
+    local textX = nameW + 6
+    f.rowNames = f.rowNames or {}
+    local font, flags = Theme.FontPath(style.font), style.outline == "NONE" and "" or style.outline
+    local n, y, width = 0, 0, 0
+    local rows = playerRows(style, columns)
+    local used = 0
+    for _, row in ipairs(rows) do
+        if maxPlayers and used >= maxPlayers then break end
+        used = used + 1
+        local label = f.rowNames[used]
+        if not label then
+            label = f:CreateFontString(nil, "OVERLAY")
+            label:SetWordWrap(false)
+            label:SetJustifyH("RIGHT")
+            f.rowNames[used] = label
+        end
+        Theme.SetFont(label, font, math.max(8, style.fontSize or 10), flags)
+        label:SetShadowColor(0, 0, 0, 1)
+        label:SetShadowOffset(1, -1)
+        label:SetWidth(nameW)
+        local r, g, b = ns.ClassColor(row.member.class)
+        label:SetTextColor(r or 1, g or 1, b or 1, 1)
+        label:SetText(Names.Display(row.member.name):match("^(%S+)") or "?")
+        local count = #row.list
+        if maxIcons then count = math.min(count, maxIcons) end
+        local lines = math.ceil(count / perRow)
+        local rowH = lines * (ih + gap) - gap
+        label:ClearAllPoints()
+        -- the name sits centred on the first line of icons
+        if style.grow == "UP" then label:SetPoint("LEFT", f, "BOTTOMLEFT", 0, y + rowH - ih / 2)
+        else label:SetPoint("LEFT", f, "TOPLEFT", 0, -(y + ih / 2)) end
+        label:Show()
+        for i = 1, count do
+            local e = row.list[i]
+            n = n + 1
+            local item = f.items[n]
+            if item and item.mode ~= "icons" then item:Hide(); item = nil end
+            if not item then item = createIcon(f); item.mode = "icons"; f.items[n] = item end
+            styleIcon(item, style)
+            item.left:SetShown(false)
+            local slot = i - 1
+            local cx = textX + (slot % perRow) * (iw + gap)
+            local cy = y + math.floor(slot / perRow) * (ih + gap)
+            item:ClearAllPoints()
+            if style.grow == "UP" then item:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", cx, y + rowH - ih - (cy - y))
+            else item:SetPoint("TOPLEFT", f, "TOPLEFT", cx, -cy) end
+            width = math.max(width, cx + iw)
+            item.entry = e
+            item.icon:SetTexture(Spells.Icon(e.spell))
+            item.left:SetText("")
+            update(item, style)
+            item:Show()
+        end
+        y = y + rowH + gap + 2   -- a little air between players
+    end
+    for i = n + 1, #f.items do f.items[i]:Hide(); f.items[i].entry = nil end
+    f.rowsUsed = used
+    return n, math.max(width, textX + iw), math.max(0, y - gap - 2)
+end
+Bars.LayoutRows = layoutRows
+
+-- size, title, visibility and mover of a display after its entries are placed
+local function finishDisplay(f, style, s, active, n, width, height)
+    for i = (f.rowsUsed or 0) + 1, #(f.rowNames or {}) do f.rowNames[i]:Hide() end
+    f:SetSize(math.max(1, width), math.max(1, height))
+    f.style = style
+    f.title:SetWidth(math.max(120, width))
+    -- the name sits inside the placeholder while moving (so the frame's real
+    -- edge is what snaps); above the bars only if wanted, and click-through
+    f.title:SetShown(s.locked and style.nameAbove and active and n > 0 or false)
+    f.title:EnableMouse(false)
+    f:SetShown(active and (n > 0 or not s.locked))
+    local moving = not s.locked and active
+    f.mover:SetShown(moving)
+    -- room for the label while moving
+    if moving then f:SetSize(math.max(150, f:GetWidth() or 0), math.max(24, f:GetHeight() or 0)) end
+    if moving then
+        f.mover:ClearAllPoints()
+        f.mover:SetPoint("TOPLEFT", f, "TOPLEFT", -1, 1)
+        f.mover:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", 1, -1)
+        f.mover.fillAlpha = 0.55
+        -- short label (the tooltip explains what the box of attached icons is for)
+        ns.Movers.StyleOverlay(f.mover, style.name, nil, "timer")
+    end
+end
+
 function Bars.Layout()
+    migrateOldDefaults()
     local show = visible()
+    Bars.ResetBlockCheck()   -- a layout always sees the current message block state
     local s = settings()
     local seen = {}
+    local stack = {}   -- space taken next to each unit frame by attached displays
+    local preview = Cooldowns.IsPreview()
     for index, key in ipairs(Bars.Keys()) do
         seen[key] = true
         local style = Bars.Display(key)
@@ -938,11 +1350,16 @@ function Bars.Layout()
         f.title.text:SetText(style.name)
         local active = show and style.enabled and Bars.ConditionsMet(style)
         local columns = active and entriesFor(key, style) or {}
-        if active and style.mode == "icons" and style.attach then
-            columns = attachEntries(f, style, columns)
+        -- "hide while nothing is on cooldown" (never while moving or in the preview)
+        if active and style.hideIdle and s.locked and not preview and not anyRunning(columns) then columns = {} end
+        local attached = active and style.mode == "icons" and style.attach
+        local rows = style.mode == "icons" and style.byPlayer
+        if preview and not attached and not rows then columns = sampleColumns(columns, PREVIEW_MAX) end
+        if attached then
+            columns = attachEntries(f, style, columns, stack)
             -- while moving, the box only stands for players without a visible frame:
             -- a compact sample (two rows) instead of everyone's icons in a long strip
-            if not s.locked then
+            if not s.locked and not rows then
                 local sample, limit = {}, math.max(1, style.iconsPerRow or 4) * 2
                 local keys = {}
                 for c in pairs(columns) do keys[#keys + 1] = c end
@@ -957,96 +1374,117 @@ function Bars.Layout()
         else
             hideHolders(f)
         end
-        local itemW = style.mode == "icons" and (style.iconWidth or style.iconSize) or (style.width + (style.showIcon and style.height or 0))
-        local itemH = style.mode == "icons" and ((style.iconHeight or style.iconSize) + (style.showNames and style.fontSize + 2 or 0)) or style.height
-        local perRow = style.mode == "icons" and math.max(1, style.iconsPerRow) or 1
-        local colWidth = style.mode == "icons" and (perRow * (itemW + style.spacing) - style.spacing) or itemW
-        local maxCol = 0
-        for c in pairs(columns) do maxCol = math.max(maxCol, c) end
-        local used, x, n, maxHeight = 0, 0, 0, 0
-        for c = 1, maxCol do
-            local list = columns[c]
-            if list and #list > 0 or not style.collapse then
-                for i, e in ipairs(list or {}) do
-                    n = n + 1
-                    local item = f.items[n]
-                    if item and item.mode ~= style.mode then item:Hide(); item = nil end
-                    if not item then
-                        item = style.mode == "icons" and createIcon(f) or createBar(f)
-                        item.mode = style.mode
-                        f.items[n] = item
+        if rows then
+            -- one row per player; previews and the unlock mode show only a few
+            local few = preview or not s.locked
+            local n, w, h = layoutRows(f, style, columns, few and ROWS_PREVIEW or nil, few and ROWS_PREVIEW or nil)
+            finishDisplay(f, style, s, active, n, w, h)
+        else
+            local itemW = style.mode == "icons" and (style.iconWidth or style.iconSize) or (style.width + (style.showIcon and style.height or 0))
+            local itemH = style.mode == "icons" and ((style.iconHeight or style.iconSize) + (style.showNames and style.fontSize + 2 or 0)) or style.height
+            local perRow = style.mode == "icons" and math.max(1, style.iconsPerRow) or 1
+            local colWidth = style.mode == "icons" and (perRow * (itemW + style.spacing) - style.spacing) or itemW
+            local maxCol = 0
+            for c in pairs(columns) do maxCol = math.max(maxCol, c) end
+            local used, x, n, maxHeight = 0, 0, 0, 0
+            for c = 1, maxCol do
+                local list = columns[c]
+                if list and #list > 0 or not style.collapse then
+                    for i, e in ipairs(list or {}) do
+                        n = n + 1
+                        local item = f.items[n]
+                        if item and item.mode ~= style.mode then item:Hide(); item = nil end
+                        if not item then
+                            item = style.mode == "icons" and createIcon(f) or createBar(f)
+                            item.mode = style.mode
+                            f.items[n] = item
+                        end
+                        if style.mode == "icons" then styleIcon(item, style) else styleBar(item, style) end
+                        local slot = i - 1
+                        local cx = x + (slot % perRow) * (itemW + style.spacing)
+                        local cy = math.floor(slot / perRow) * (itemH + style.spacing)
+                        item:ClearAllPoints()
+                        if style.grow == "UP" then item:SetPoint("BOTTOMLEFT", f, "TOPLEFT", cx, cy)
+                        else item:SetPoint("TOPLEFT", f, "TOPLEFT", cx, -cy) end
+                        maxHeight = math.max(maxHeight, cy + itemH)
+                        item.entry = e
+                        item.icon:SetTexture(Spells.Icon(e.spell))
+                        item.left:SetText(style.mode == "icons" and (Names.Display(e.member.name):match("^(%S+)") or "") or labelText(style, e))
+                        update(item, style)
+                        item:Show()
                     end
-                    if style.mode == "icons" then styleIcon(item, style) else styleBar(item, style) end
-                    local slot = i - 1
-                    local cx = x + (slot % perRow) * (itemW + style.spacing)
-                    local cy = math.floor(slot / perRow) * (itemH + style.spacing)
-                    item:ClearAllPoints()
-                    if style.grow == "UP" then item:SetPoint("BOTTOMLEFT", f, "TOPLEFT", cx, cy)
-                    else item:SetPoint("TOPLEFT", f, "TOPLEFT", cx, -cy) end
-                    maxHeight = math.max(maxHeight, cy + itemH)
-                    item.entry = e
-                    item.icon:SetTexture(Spells.Icon(e.spell))
-                    item.left:SetText(style.mode == "icons" and (Names.Display(e.member.name):match("^(%S+)") or "") or labelText(style, e))
-                    update(item, style)
-                    item:Show()
+                    used = used + 1
+                    x = x + colWidth + style.colSpacing
                 end
-                used = used + 1
-                x = x + colWidth + style.colSpacing
             end
-        end
-        for i = n + 1, #f.items do f.items[i]:Hide(); f.items[i].entry = nil end
-        f:SetSize(math.max(colWidth, x - style.colSpacing), math.max(1, maxHeight))
-        f.style = style
-        f.title:SetWidth(math.max(120, x - style.colSpacing))
-        -- the name sits inside the placeholder while moving (so the frame's real
-        -- edge is what snaps); above the bars only if wanted, and click-through
-        f.title:SetShown(s.locked and style.nameAbove and active and n > 0 or false)
-        f.title:EnableMouse(false)
-        f:SetShown(active and (n > 0 or not s.locked))
-        local moving = not s.locked and active
-        f.mover:SetShown(moving)
-        if moving and n == 0 then f:SetSize(math.max(150, f:GetWidth() or 0), 24) end
-        if moving then
-            f.mover:ClearAllPoints()
-            f.mover:SetPoint("TOPLEFT", f, "TOPLEFT", -1, 1)
-            f.mover:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", 1, -1)
-            f.mover.fillAlpha = 0.55
-            ns.Movers.StyleOverlay(f.mover, style.attach and style.mode == "icons" and (style.name .. " · " .. L.CD_ATTACH_MOVER) or style.name, nil, "timer")
+            for i = n + 1, #f.items do f.items[i]:Hide(); f.items[i].entry = nil end
+            f.rowsUsed = 0
+            finishDisplay(f, style, s, active, n, math.max(colWidth, x - style.colSpacing), maxHeight)
         end
     end
     for key, f in pairs(frames) do if not seen[key] then f:Hide() end end
-    -- the 0.1 s timer only runs while bars or icons are on screen
-    local busy = false
-    for _, f in pairs(frames) do
-        if (f:IsShown() and #f.items > 0) or (f.attachedItems and #f.attachedItems > 0) then busy = true; break end
-    end
-    if Bars.ticker then Bars.ticker:SetShown(busy) end
+    -- the timer only runs while something on screen is on cooldown (see Bars.UpdateTicker)
+    Bars.UpdateTicker()
 end
 
+-- Timer: hidden (no OnUpdate at all) while every entry on screen is ready.
+-- Icons only change their number once a second (the swipe is drawn by the
+-- game's Cooldown frame); bars refresh 10x a second while one is running.
 local ticker = CreateFrame("Frame")
 ticker:Hide()
 Bars.ticker = ticker
+local function running(item)
+    local e = item.entry
+    if not e then return false end
+    if item.flash and GetTime() - item.flash < 0.6 then return true, 0.1 end
+    local cd = e.member.cds[e.spell.id]
+    return cd ~= nil and cd.expires > GetTime()
+end
+function Bars.UpdateTicker()
+    local rate
+    for _, f in pairs(frames) do
+        if f.style then
+            for _, item in ipairs(f.attachedItems or {}) do
+                local on, fast = running(item)
+                if on and item:IsShown() then rate = math.min(rate or 1, fast or 1) end
+            end
+            if f:IsShown() then
+                local each = f.style.mode == "icons" and 1 or 0.1
+                for _, item in ipairs(f.items) do
+                    local on, fast = running(item)
+                    if on and item:IsShown() then rate = math.min(rate or 1, fast or each) end
+                end
+            end
+        end
+    end
+    ticker.rate = rate
+    ticker:SetShown(rate ~= nil)
+end
 local acc = 0
-ticker:SetScript("OnUpdate", function(_, elapsed)
+ticker:SetScript("OnUpdate", function(self, elapsed)
     acc = acc + elapsed
-    if acc < 0.1 then return end
+    if acc < (self.rate or 1) then return end
     acc = 0
     local relayout = false
     for _, f in pairs(frames) do
         for _, item in ipairs(f.attachedItems or {}) do
-            if item:IsShown() and item.entry and f.style then update(item, f.style) end
+            if item:IsShown() and item.entry and f.style then
+                local left = update(item, f.style)
+                if left <= 0 and item.entry.left > 0 and f.style.hideIdle then relayout = true end
+            end
         end
         if f:IsShown() and f.style then
             for _, item in ipairs(f.items) do
                 if item:IsShown() and item.entry then
                     local left = update(item, f.style)
                     -- an expiring bar changes the order or disappears
-                    if left <= 0 and item.entry.left > 0 and (f.style.hideReady or f.style.sort ~= "name") then relayout = true end
+                    if left <= 0 and item.entry.left > 0 and (f.style.hideReady or f.style.hideIdle or f.style.sort ~= "name") then relayout = true end
                 end
             end
         end
     end
     if relayout then Bars.RequestLayout(0.2) end
+    Bars.UpdateTicker()   -- stops once the last cooldown on screen is over
 end)
 
 function Bars.ResetPosition(key)
@@ -1077,8 +1515,182 @@ ns.On("LG_READY", function() ns.After(4, Bars.Layout) end)
 -- conditions depend on combat and group changes
 ns.On("PLAYER_REGEN_DISABLED", function() Bars.RequestLayout(0.05) end)
 ns.On("PLAYER_REGEN_ENABLED", function() Bars.RequestLayout(0.3) end)
+-- message blocks and "fade ready in boss fights" change with encounters: no polling
+ns.On("ENCOUNTER_START", function() Bars.RequestLayout(0.1) end)
+ns.On("ENCOUNTER_END", function() Bars.RequestLayout(0.5) end)
 -- the roster itself is rebuilt by the tracker, which then fires LG_COOLDOWNS
 ns.On("GROUP_ROSTER_UPDATE", function() Bars.RescanFrames(); Bars.RequestLayout(1) end)
 -- unit frames are rebuilt after loading screens and roster changes
 ns.On("PLAYER_ENTERING_WORLD", function() Bars.RescanFrames(); Bars.RequestLayout(1) end)
 ns.On("ZONE_CHANGED_NEW_AREA", function() Bars.RequestLayout(1) end)
+
+---------------------------------------------------------------------------
+-- Tests (/lg test cdkicks, /lg test cdfade): nothing is sent
+---------------------------------------------------------------------------
+local TEST_KEY = "lgtest"
+local partyTestUntil, fadeTestUntil
+local TEST_CLASSES = { "WARRIOR", "ROGUE", "MAGE", "SHAMAN", "PRIEST" }
+
+local function mockFrame()
+    local f = UI.Panel(UIParent, "bg", "border")
+    f:SetSize(130, 42)
+    f:SetFrameStrata("MEDIUM")
+    f.fill = f:CreateTexture(nil, "ARTWORK")
+    f.fill:SetPoint("TOPLEFT", 1, -1)
+    f.fill:SetPoint("BOTTOMRIGHT", -1, 1)
+    f.name = UI.Text(f, 11, "text", "CENTER", "OUTLINE")
+    f.name:SetPoint("CENTER")
+    return f
+end
+
+function Bars.PartyTestActive() return partyTestUntil ~= nil and GetTime() < partyTestUntil end
+function Bars.FadeTestActive() return fadeTestUntil ~= nil and GetTime() < fadeTestUntil end
+
+function Bars.StopPartyTest()
+    partyTestUntil = nil
+    for _, f in pairs(testFrames) do f:Hide() end
+    wipe(testFrames)
+    if settings().displays[TEST_KEY] then
+        settings().displays[TEST_KEY] = nil
+        settings().pos[TEST_KEY] = nil
+        if frames[TEST_KEY] then hideHolders(frames[TEST_KEY]); frames[TEST_KEY]:Hide() end
+    end
+    if Cooldowns.IsPreview() and not Bars.FadeTestActive() then Cooldowns.SetPreview(false) end
+    Bars.Layout()
+end
+
+-- Interrupts at the party frames, on five mock party frames with test players
+function Bars.TestPartyInterrupts(seconds)
+    seconds = seconds or 30
+    Bars.tempCleaned = true
+    Bars.StopPartyTest()
+    Cooldowns.SetPreview(true, seconds)
+    partyTestUntil = GetTime() + seconds
+    local names, done = {}, {}
+    Bars.testFramesList = Bars.testFramesList or {}
+    local i = 0
+    for _, class in ipairs(TEST_CLASSES) do
+        for _, fake in ipairs(Cooldowns.FAKE or {}) do
+            if fake[2] == class and not done[class] then
+                done[class] = true
+                i = i + 1
+                local key = Names.Key(fake[1])
+                local m = Cooldowns.members[key]
+                local f = Bars.testFramesList[i] or mockFrame()
+                Bars.testFramesList[i] = f
+                f:ClearAllPoints()
+                f:SetPoint("CENTER", UIParent, "CENTER", -60, 110 - (i - 1) * 46)
+                local c = WA_CLASS[class] or { 0.5, 0.5, 0.5 }
+                f.fill:SetColorTexture(c[1], c[2], c[3], 0.55)
+                f.name:SetText(Names.Display(fake[1]):match("^(%S+)") or fake[1])
+                f:Show()
+                testFrames[key] = f
+                names[#names + 1] = fake[1]
+                -- a fixed mix: some kicks just used, the rest ready
+                if m then
+                    for id in pairs(m.known) do
+                        local spell = Spells.byId[id]
+                        m.cds[id] = nil
+                        if spell and spell.cat == "interrupt" and (i % 2 == 0) then
+                            local cd = Spells.Cooldown(spell)
+                            m.cds[id] = { expires = GetTime() + cd * 0.7, dur = cd }
+                        end
+                    end
+                end
+            end
+        end
+    end
+    Bars.AddDisplay("partykicks", TEST_KEY)
+    local d = settings().displays[TEST_KEY]
+    d.temp, d.players, d.order = true, table.concat(names, ","), 0
+    d.name = L.CD_TPL_partykicks
+    Bars.Layout()
+    ns.Print(L.CD_TEST_KICKS_STARTED)
+    ns.After(seconds, function()
+        if partyTestUntil and GetTime() >= partyTestUntil - 0.5 then Bars.StopPartyTest() end
+    end)
+end
+
+function Bars.StopFadeTest()
+    fadeTestUntil, Bars.simBlockedUntil = nil, nil
+    Bars.ResetBlockCheck()
+    if Cooldowns.IsPreview() and not Bars.PartyTestActive() then Cooldowns.SetPreview(false) end
+    Bars.Layout()
+end
+
+-- /lg test cdinfo: what the tracker knows about each group member and why each
+-- display shows what it shows (nothing is sent)
+function Bars.Report()
+    local s = settings()
+    local p = function(fmt, ...) ns.Print("[CD] " .. fmt:format(...)) end
+    local restricted, why = ns.CommsRestricted()
+    p("group %s, raid %s, locked %s, preview %s, module %s, blocked %s%s",
+        tostring(IsInGroup()), tostring(IsInRaid()), tostring(s.locked), tostring(Cooldowns.IsPreview()),
+        tostring(visible()), tostring(restricted and true or false), why and (" (" .. why .. ")") or "")
+    local now = GetTime()
+    for key, m in pairs(Cooldowns.members) do
+        if not m.fake then
+            local known, running = 0, 0
+            for _ in pairs(m.known or {}) do known = known + 1 end
+            for _, cd in pairs(m.cds or {}) do if cd.expires > now then running = running + 1 end end
+            local uf = m.unit and Bars.UnitFrame(m.unit, m.guid)
+            p("%s: unit %s, class %s, known %d, on cd %d, addon %s, seen casts %s, frame %s", key, tostring(m.unit),
+                tostring(m.class), known, running, tostring(m.speaks or false), tostring(m.observed or false),
+                uf and (uf:GetName() or "?") or "-")
+        end
+    end
+    local c = Cooldowns.castDiag or {}
+    p("casts since login: own %d (tracked %d, last id %s), others %d, hidden by the game %d · cooldown reads %d (found %d, hidden %d)",
+        c.own or 0, c.tracked or 0, tostring(c.last), c.other or 0, c.secret or 0, c.scans or 0, c.fromCd or 0, c.hiddenCd or 0)
+    local me = Cooldowns.members[Names.Me() or ""]
+    if me then
+        local ids = {}
+        for id in pairs(me.known or {}) do
+            local spell = Spells.byId[id]
+            local cfg = spell and Spells.Config(spell)
+            local cd = me.cds[id]
+            local left = cd and cd.expires > now and math.floor(cd.expires - now) or 0
+            ids[#ids + 1] = ("%s %s%s"):format(spell and Spells.Name(spell) or id, cfg and cfg.enabled and cfg.display or "off",
+                left > 0 and (" " .. left .. "s") or "")
+        end
+        table.sort(ids)
+        p("your spells (display, time left): %s", table.concat(ids, ", "))
+        local st = me.unit and (ns.Call(UnitIsDeadOrGhost, me.unit) and "dead" or "") or "?"
+        p("you: state '%s', stale %s", st, tostring(isStale(Bars.Display("party") or STYLE_DEFAULTS, me, nil)))
+    end
+    local parked = 0
+    for _ in pairs(Cooldowns.parked or {}) do parked = parked + 1 end
+    if parked > 0 then p("parked (not in the roster): %d", parked) end
+    for _, key in ipairs(Bars.Keys()) do
+        local d = Bars.Display(key)
+        if d.enabled then
+            local n, players = 0, {}
+            for _, list in pairs(entriesFor(key, d)) do
+                for _, e in ipairs(list) do n = n + 1; players[e.member.key] = true end
+            end
+            local who = 0
+            for _ in pairs(players) do who = who + 1 end
+            local f = frames[key]
+            p("display %s: conditions %s, entries %d (%d players), shown %s, onlyMe %s, excludeSelf %s, players '%s', mySubgroup %s, hideIdle %s, hideReady %s, max %s, attach %s, solo/party/raid %s/%s/%s, where %s, combat %s",
+                tostring(d.name), tostring(Bars.ConditionsMet(d)), n, who, tostring(f and f:IsShown() or false),
+                tostring(d.onlyMe or false), tostring(d.excludeSelf or false), tostring(d.players or ""),
+                tostring(d.mySubgroup or false), tostring(d.hideIdle or false), tostring(d.hideReady or false),
+                tostring(d.maxEntries or 0), tostring(d.attach or false), tostring(d.whenSolo), tostring(d.whenParty),
+                tostring(d.whenRaid), tostring(d.where), tostring(d.combat))
+        end
+    end
+end
+
+-- pretends the game blocks addon messages: the test players' entries fade
+function Bars.TestFade(seconds)
+    seconds = seconds or 20
+    Cooldowns.SetPreview(true, seconds)
+    fadeTestUntil = GetTime() + seconds
+    Bars.simBlockedUntil = fadeTestUntil
+    Bars.ResetBlockCheck()
+    Bars.Layout()
+    ns.Print(L.CD_TEST_FADE_STARTED)
+    ns.After(seconds, function()
+        if fadeTestUntil and GetTime() >= fadeTestUntil - 0.5 then Bars.StopFadeTest() end
+    end)
+end

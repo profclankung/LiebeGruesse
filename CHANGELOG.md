@@ -2,6 +2,90 @@
 
 All notable changes to Liebe Grüße – Guild Tools. Newest first.
 
+## [1.0.98] – 2026-12-01
+
+- feat(notifications): every notification type has its own settings – on/off, pop-up, chat line, sound, duration, look, highlight colour, congratulate button and filters
+- feat(notifications): three looks – compact line, card and highlight; max level and Artisan in orange, guild firsts in gold with a light burst and confetti
+- style(notifications): cards and highlights in the new look – the name in big letters, the type icon in colour and the logo as a faint watermark
+- feat(notifications): live preview on the settings page with sample toasts, quick actions and chat lines – updates with every change, "Show samples on screen" fires them at the real spot
+- feat(notifications): group similar notifications (×3), pause on hover, hold during combat, highlights only (or none) in dungeons and raids
+- feat(notifications): layout options – how many at once, grow up or down, spacing, width, scale
+- feat(notifications): chat line format – addon name, type or icon + type
+- feat(notifications): achievements, speedrun records, raid awards and updates follow the per-type settings
+- feat(quick actions): quick actions and notifications share one spot in unlock mode ("Notifications & quick actions") – quick actions above or below, adjustable gap
+- feat(quick actions): own settings page (Settings › Quick actions) with a live preview, "Show samples on screen" and "Place it"
+- feat(quick actions): options per kind of line – guild and whispered questions, answers to post, suggestions: on/off, own time, sound, one click or confirm first, suggestions at most (1–5)
+- feat(quick actions): line height normal/compact, hide in combat; look options (direction, style, lines at most, width, spacing, scale, time line, dismiss button, "+n more") all on the page
+- change(quick actions): Professions › Settings keeps only a link to the new page; unlock mode "Element options" opens it
+- feat(setup): the notification and quick actions steps show the new looks and the shared spot
+- feat(council): loot page organised by session – Session, Looted and Loot history views with search (item or character) and Last raid / All
+- feat(council): loot history shows date, character, need badge, boss and trade state with the trade time left
+- feat(council): loot master list – every item of the session and tonight's awards with winner, trade time left, traded / no award / open answers, tick-off box and "x/y given"
+- feat(council): hand-over list next to the trade window with each won item's trade time and "Add to trade"
+- feat(council): won items go into the trade by themselves when the winner trades you (option, on by default; never in combat, at most six)
+- feat(council): awards are ticked off as traded when the trade completes, and the loot history shows it for the whole guild
+- feat(council): roll button in the answer popup only when the loot master asks you to roll for that item – the roll is your click, nothing rolls by itself any more; and "Pass all"
+- style(council): answer popup and council window in the new look – big numbers for time, items and answers, time bar, colour dots, accent line under your answer
+- change(council): answers can be changed in the popup until the item is given out
+- feat(readycheck): ready check window – every group member with ready state, food, flask/elixirs, weapon oil, missing enchants, raid buffs and durability
+- feat(readycheck): summary row shows at a glance whether everyone has food, flask, enchants and each raid buff
+- feat(readycheck): durability and weapon oil come from each player's own addon; players without it show "Not installed"
+- feat(readycheck): opens for leader/assist or always (setting), closes by itself after the check, movable, resizable, scalable; /lg ready shows the last check
+- feat(readycheck): new page "Ready check" with the last check and its settings; switchable on the Modules page
+- feat(cooldowns): new displays start from a template picker with a small preview – interrupts at party frames, interrupt bars, raid defensives & externals, battle res & soulstones, tank cooldowns, healer cooldowns, crowd control & utility, taunts, immunities, my own cooldowns
+- feat(cooldowns): one-click "Interrupts at party frames" – each party member's interrupt sits left of their unit frame, bright when ready, dark with the seconds left on cooldown (5-man party only)
+- feat(cooldowns): new tracked spells Feral Charge, Taunt, Growl, Mocking Blow, Divine Favor and Reincarnation (only shown where you add them)
+- feat(cooldowns): option to darken icons while on cooldown
+- feat(cooldowns): other players' cooldowns fade while the game blocks addon messages (boss encounters, combat); running timers keep counting, entries brighten again with fresh information – option per display, off by default
+- change(cooldowns): previews (preview button, unlock mode, setup) show only a few sample entries per display
+- change(cooldowns): two displays attached to the same group frame sit side by side instead of on top of each other
+- docs(cooldowns): settings explain how cooldown data arrives and what happens while addon messages are blocked
+- perf(cooldowns): no timer runs while nothing is on cooldown; icons update once a second, only while one is running
+- feat(cooldowns): new default spots – raid cooldowns top left, group icons left of the party frames, interrupts right above them
+- feat(cooldowns): group icons one row per player (name in class colour, larger icons, seconds on cooldown), previews show only a few
+- feat(cooldowns): display options "hide while nothing is on cooldown", "max entries", sort by class; player filters for every display
+- change(cooldowns): solo is a setting of each display (global "show outside of groups" removed); settings grouped into "When to show" and "Players & sorting"
+- feat(blessings): blessing overview for players who are no paladin (raid lead) – one line per class with the planned blessings and how many have them, who gives what and who misses what in the tooltip
+- feat(blessings): the overview minimises to a badge – a tick when every planned blessing is up, otherwise red with the number of missing blessings
+- feat(statistics): "Statistics" button on the character pane – the life statistics open docked to its right side and close with it; drag the window away to detach it, the link button docks it again
+- feat(feed): an icon per kind in front of every line (level, guild first, item in its quality colour, boss, profession, new member), spec icons in front of names, time on the right
+- change(feed): dungeon boss kills no longer land in the feed – only raid bosses
+- change(roster): level in front of the character name (also in the partner guild list)
+- change(armory): players with a name plate on screen count as in sight – the real model with gear shows
+- change(bugs): bug reports and feature requests go out at once – also right when an officer comes online, not once a minute
+- feat(readycheck): every cell has its own tooltip – hovering food shows only the food, buffs only the buffs; only the hovered cell lights up
+- fix(notifications): notifications waiting for the end of a fight could stop with "script ran too long" when the next fight started right away
+- feat(unlock mode): placeholders show the name, the size (width × height) and coordinates while picked or dragged; gear opens the element menu
+- feat(unlock mode): "Previews" switch in the unlock bar – faint previews of the elements in their placeholders (off by default)
+- feat(unlock mode): hold Alt while dropping an element to place it freely without snapping (also with an element's own lock)
+- feat(hud): control strip on hover (minimise, options, lock, close) for run timer, trade timers, loot master list, ready check window, blessing bar, blessing overview, notification bell, bug button and fail-pull vote
+- feat(blessings): blessing bar can be minimised to its header and the Auto button; the overview can be closed until the next group or zone
+- feat(theme): "EUI" theme – uses the accent colour of an installed EllesmereUI and follows live changes; default while EllesmereUI is installed until another theme is picked
+- feat(ui): motion setting (Off / Relaxed / Snappy) with live preview: pages, tabs and on-screen elements fade, menus unroll, bars glide, numbers count – windows open and close at once
+- style(ui): new tooltip look – near-black card, faint 1px edge, addon font; left alone when EllesmereUI skins tooltips
+- feat(readycheck): lock and minimise next to the cross – minimised only "x/y ready" and the countdown stay
+- feat(tests): /lg test perf – memory, frames, running animations and notifications of the addon; run it twice to see what grows
+- fix(notifications): after hiding the interface (Alt+Z) a notification could be used twice
+- feat(greetings): login greetings wait in the quick actions bar – 5 s after a listed character comes online a line shows ("Salty Brown is online – click: “glaun hs”"); your click writes it in guild chat, nothing is sent automatically any more
+- feat(greetings): configurable list in Settings › Quick actions › Login greetings – per greeting on/off, characters (comma-separated or picked from the guild roster), message, delete; "Add greeting" and "Reset to defaults"
+- feat(greetings): new default greeting – Rogslay Rog → "ich liebe die oma"
+- feat(quick actions): new kind of line "Login greetings" with its own on/off, time (default 60 s), sound and sending option; in the live preview with the configured names
+- feat(hud): hold Alt and drag any visible element to move it – no unlock mode needed (saved, no grid snapping, right-click for options)
+- feat(cooldowns): Alt + drag moves cooldown displays
+- change(notifications): no GZ button any more – a click on the notification congratulates or welcomes, the card shows "Sent!" and closes; "Congratulate button" per type is now "Click congratulates"
+- change(notifications): portraits square by default, new option "Round icons"
+- feat(tests): performance card in the test suite – memory, frames, animations, notifications, "Compare" and a stress test that opens every page a few times and shows whether it gets slower
+- fix(tests): /lg test perf no longer stops on protected frames of other addons
+- fix(cooldowns): displays at the party frames no longer stay hidden in a party because of an old solo / party / raid setting
+- fix(tests): opening the test page could stop with "script ran too long" – the performance card only shows the last measurement, measuring is a click on "Compare"
+- fix(tests): the stress test no longer sends a /who on the partner guild page (blocked by the game without a click)
+- fix(cooldowns): your own cooldowns are read from the game when the cast is hidden (e.g. in dungeons with addon restrictions) – icons react again
+- fix(crafting): item links in the game's new colour format stay links – no more broken text like "cnIQ1:Hitem:…" in guild chat answers
+- fix(cooldowns): other players' spell lists survive a /reload – in dungeons where the game blocks addon messages their cooldowns no longer vanish after reloading
+- feat(ui): the number box next to every slider takes typed values – click, type, Enter (Esc keeps the old value)
+- fix(ui): window scale and font size sliders apply when you let go – the window no longer jumps around while dragging
+- feat(tests): /lg test cdinfo – what the cooldown tracker knows about each group member and why each display shows what it shows
+
 ## [1.0.97] – 2026-11-30
 
 - feat(speedruns): the leaderboard is grouped by instance – a header per instance with its number of runs (click: only this instance, top 10), the runs below with gold, silver and bronze trophies

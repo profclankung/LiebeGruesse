@@ -54,8 +54,299 @@ function UI.Icon(parent, name, size, color, layer)
     return t
 end
 
+---------------------------------------------------------------------------
+-- Motion: windows fade, menus unroll, bars glide, numbers count.
+-- Presets (Appearance › Motion): off, relaxed (default), snappy.
+-- Fades are AnimationGroups; glides, counts and unrolls share one driver
+-- frame whose OnUpdate only runs while something moves (it hides itself
+-- when the last tween ends) – nothing runs while the UI is idle.
+---------------------------------------------------------------------------
+local Motion = {}
+UI.Motion = Motion
+-- seconds per kind of motion
+Motion.PRESETS = {
+    relaxed = { fade = 0.18, out = 0.14, page = 0.16, unroll = 0.16, glide = 0.45, count = 0.65 },
+    snappy = { fade = 0.09, out = 0.07, page = 0.08, unroll = 0.08, glide = 0.22, count = 0.3 },
+}
+Motion.ORDER = { "off", "relaxed", "snappy" }
+Motion.DEFAULT = "relaxed"
+
+function Motion.Preset()
+    local t = ns.db and ns.db.settings and ns.db.settings.theme
+    local key = t and t.motion or Motion.DEFAULT
+    if key ~= "off" and not Motion.PRESETS[key] then key = Motion.DEFAULT end
+    return key
+end
+function Motion.On() return Motion.Preset() ~= "off" end
+-- duration of a kind of motion, nil while motion is off (or before the
+-- first frame was drawn: Motion.ready)
+function Motion.Time(kind)
+    if not Motion.ready then return nil end
+    local p = Motion.PRESETS[Motion.Preset()]
+    return p and p[kind or "fade"]
+end
+
+-- tweens[owner][channel] = { from, to, dur, t, apply, done }
+local tweens = setmetatable({}, { __mode = "k" })
+-- The driver (no parent, so it also ticks with the UI hidden) runs one
+-- OnUpdate on the first drawn frame to mark Motion.ready, then hides until
+-- a tween starts.
+local driver = CreateFrame("Frame")
+local function easeOut(p) p = 1 - p; return 1 - p * p * p end
+
+function Motion.Step(elapsed)
+    local list = {}
+    for owner, chans in pairs(tweens) do
+        for channel, tw in pairs(chans) do list[#list + 1] = { owner, channel, tw } end
+    end
+    for _, e in ipairs(list) do
+        local owner, channel, tw = e[1], e[2], e[3]
+        local chans = tweens[owner]
+        if chans and chans[channel] == tw then
+            tw.t = tw.t + (elapsed or 0)
+            local p = tw.dur > 0 and math.min(1, tw.t / tw.dur) or 1
+            local last = p >= 1
+            tw.v = last and tw.to or (tw.from + (tw.to - tw.from) * easeOut(p))
+            if last then
+                chans[channel] = nil
+                if not next(chans) then tweens[owner] = nil end
+            end
+            local ok, err = pcall(tw.apply, owner, tw.v, last, p)
+            if not ok then
+                if chans[channel] == tw then chans[channel] = nil end
+                geterrorhandler()(err)
+            elseif last and tw.done then
+                ns.Safe(tw.done, owner)
+            end
+        end
+    end
+    if not next(tweens) then driver:Hide() end
+end
+driver:SetScript("OnUpdate", function(_, elapsed)
+    Motion.ready = true
+    Motion.Step(elapsed)
+end)
+Motion.driver = driver
+
+-- Runs apply(owner, value, last, progress) every frame from `from` to `to`
+-- (eased out). Without a duration (motion off) the end value is applied at
+-- once. Returns true while it animates.
+function Motion.Tween(owner, channel, from, to, dur, apply, done)
+    if not dur or dur <= 0 or from == to then
+        Motion.Stop(owner, channel)
+        apply(owner, to, true, 1)
+        if done then done(owner) end
+        return false
+    end
+    tweens[owner] = tweens[owner] or {}
+    tweens[owner][channel] = { from = from, to = to, v = from, dur = dur, t = 0, apply = apply, done = done }
+    apply(owner, from, false, 0)
+    driver:Show()
+    return true
+end
+-- finish = true applies the end value now
+function Motion.Stop(owner, channel, finish)
+    local chans = tweens[owner]
+    local tw = chans and chans[channel]
+    if not tw then return end
+    chans[channel] = nil
+    if not next(chans) then tweens[owner] = nil end
+    if finish then pcall(tw.apply, owner, tw.to, true, 1) end
+end
+function Motion.Get(owner, channel)
+    local chans = tweens[owner]
+    return chans and chans[channel]
+end
+function Motion.Busy() return next(tweens) ~= nil end
+function Motion.Count()
+    local n = 0
+    for _, chans in pairs(tweens) do for _ in pairs(chans) do n = n + 1 end end
+    return n
+end
+
+-- fades on a frame: one AnimationGroup per frame, created on first use
+local function fader(frame)
+    local g = frame.lgFader
+    if g then return g end
+    g = frame:CreateAnimationGroup()
+    g.alpha = g:CreateAnimation("Alpha")
+    if g.alpha.SetSmoothing then g.alpha:SetSmoothing("OUT") end
+    g:SetScript("OnFinished", function(self)
+        local fn = self.after
+        self.after = nil
+        if fn then ns.Safe(fn, frame) end
+    end)
+    frame.lgFader = g
+    return g
+end
+local function stopFade(frame)
+    local g = frame.lgFader
+    if g and g.IsPlaying and g:IsPlaying() then g.after = nil; g:Stop() end
+end
+
+-- a frame that was just shown fades in (to the alpha it has)
+function Motion.FadeIn(frame, kind)
+    if not frame then return false end
+    stopFade(frame)
+    local dur = Motion.Time(kind or "fade")
+    if not dur or not frame:IsVisible() then return false end
+    local g = fader(frame)
+    g.alpha:SetFromAlpha(0)
+    g.alpha:SetToAlpha(frame:GetAlpha() or 1)
+    g.alpha:SetDuration(dur)
+    g:Play()
+    return true
+end
+-- fades a shown frame out, then done(frame) (usually its own Hide)
+function Motion.FadeOut(frame, done, kind)
+    stopFade(frame)
+    local dur = Motion.Time(kind or "out")
+    if not dur or not frame:IsVisible() then
+        if done then ns.Safe(done, frame) end
+        return false
+    end
+    local g = fader(frame)
+    g.alpha:SetFromAlpha(frame:GetAlpha() or 1)
+    g.alpha:SetToAlpha(0)
+    g.alpha:SetDuration(dur)
+    g.after = done
+    g:Play()
+    if g.IsPlaying and not g:IsPlaying() then
+        -- the client did not start it: close right away
+        g.after = nil
+        if done then ns.Safe(done, frame) end
+        return false
+    end
+    return true
+end
+-- true while a fade-out runs on the frame
+function Motion.Leaving(frame)
+    local g = frame and frame.lgFader
+    return g ~= nil and g.after ~= nil
+end
+-- calls a fade-out off (the frame stays)
+function Motion.Stay(frame)
+    local g = frame and frame.lgFader
+    if g and g.after then stopFade(frame); return true end
+    return false
+end
+-- hides a frame with a short fade (closing buttons)
+function Motion.Hide(frame)
+    if not frame or not frame:IsShown() then return end
+    if not Motion.FadeOut(frame, function(f) f:Hide() end) then frame:Hide() end
+end
+
+-- a menu laid out at its full height (hung from its TOP points) unrolls downwards
+function Motion.Unroll(frame, height)
+    local dur = Motion.Time("unroll")
+    if not dur or not height or height <= 8 or not frame:IsVisible() then
+        Motion.Stop(frame, "unroll")
+        frame:SetAlpha(1)
+        return false
+    end
+    if frame.SetClipsChildren and not frame.lgClips then frame:SetClipsChildren(true); frame.lgClips = true end
+    local h0 = math.min(8, height)
+    return Motion.Tween(frame, "unroll", h0, height, dur, function(f, v, last, p)
+        f:SetHeight(last and height or v)
+        f:SetAlpha(last and 1 or math.min(1, 0.25 + (p or 0) * 1.5))
+    end)
+end
+
+-- Bar fills: width = full * frac; a new frac glides, a new full (resize) jumps.
+-- key: what the bar shows (pooled rows) – a different key never glides.
+function Motion.GlideWidth(tex, frac, full, minW, key)
+    frac = math.max(0, math.min(1, tonumber(frac) or 0))
+    full, minW = math.max(0, tonumber(full) or 0), minW or 1
+    local old = tex.lgFrac
+    local tw = Motion.Get(tex, "glide")
+    if key ~= nil and tex.lgKey ~= key then old, tw = nil, nil end
+    tex.lgFrac, tex.lgFull, tex.lgMin, tex.lgKey = frac, full, minW, key
+    if tw and tw.to == frac then return true end   -- same target: keeps gliding (with the new width)
+    if tw then old = tw.v end
+    local dur = Motion.Time("glide")
+    if dur and old and math.abs(old - frac) > 0.001 and tex:IsVisible() then
+        return Motion.Tween(tex, "glide", old, frac, dur, function(t, v)
+            t:SetWidth(math.max(t.lgMin or 1, (t.lgFull or 0) * v))
+        end)
+    end
+    Motion.Stop(tex, "glide")
+    tex:SetWidth(math.max(minW, full * frac))
+    return false
+end
+-- StatusBar values glide to the new value
+function Motion.GlideValue(bar, value)
+    local tw = Motion.Get(bar, "value")
+    local old = tw and tw.v or bar:GetValue()
+    local dur = Motion.Time("glide")
+    if dur and old and old ~= value and bar:IsVisible() then
+        return Motion.Tween(bar, "value", old, value, dur, function(b, v) b:SetValue(v) end)
+    end
+    Motion.Stop(bar, "value")
+    bar:SetValue(value)
+    return false
+end
+
+-- numbers in text: "1,234", "12.5", "-250", "45%" (anything else is plain text)
+local function readNumber(text)
+    if type(text) == "number" then text = tostring(text) end
+    if type(text) ~= "string" then return nil end
+    local sign, body, suffix = text:match("^([%+%-]?)(%d[%d,%.]*)(%%?)$")
+    if not body or body:find("[,%.]$") then return nil end
+    local commas = body:find(",", 1, true) ~= nil
+    local plain = body:gsub(",", "")
+    local int, frac = plain:match("^(%d+)%.?(%d*)$")
+    if not int then return nil end
+    local value = tonumber(plain)
+    if not value then return nil end
+    if sign == "-" then value = -value end
+    return value, { decimals = #frac, commas = commas, plus = sign == "+", suffix = suffix }
+end
+local function writeNumber(v, f)
+    local s
+    if f.decimals > 0 then s = ("%." .. f.decimals .. "f"):format(math.abs(v)) else s = tostring(math.floor(math.abs(v) + 0.5)) end
+    if f.commas then
+        local int, rest = s:match("^(%d+)(.*)$")
+        int = int:reverse():gsub("(%d%d%d)", "%1,"):reverse():gsub("^,", "")
+        s = int .. rest
+    end
+    local neg = v < 0 and s:find("[1-9]")
+    return (neg and "-" or (f.plus and "+" or "")) .. s .. f.suffix
+end
+Motion.ReadNumber, Motion.WriteNumber = readNumber, writeNumber
+
+-- A font string whose numbers count to each new value: fs:SetText("1,234")
+-- counts from the number it showed before (only while it is on screen).
+function Motion.CountingText(fs)
+    if fs.lgRawSetText then return fs end
+    local raw = fs.SetText
+    fs.lgRawSetText = raw
+    fs.SetText = function(self, text, ...)
+        local value, f = readNumber(text)
+        local tw = Motion.Get(self, "count")
+        if value == nil then
+            if tw then Motion.Stop(self, "count") end
+            self.lgNum = nil
+            return raw(self, text, ...)
+        end
+        local old = tw and tw.v or self.lgNum
+        self.lgNum, self.lgNumFmt = value, f
+        if tw and tw.to == value then return end
+        local dur = Motion.Time("count")
+        if dur and old and old ~= value and self:IsVisible() then
+            Motion.Tween(self, "count", old, value, dur, function(s, v, last)
+                raw(s, last and writeNumber(value, s.lgNumFmt) or writeNumber(v, s.lgNumFmt))
+            end)
+            return
+        end
+        if tw then Motion.Stop(self, "count") end
+        return raw(self, text, ...)
+    end
+    return fs
+end
+
 -- Separate windows/popups (council window, dialogs, votes): always above
--- the main window, raised when shown or clicked.
+-- the main window, raised when shown or clicked; they open and close at once
+-- (motion only inside the windows).
 function UI.Float(frame, strata)
     frame:SetFrameStrata(strata or "DIALOG")
     frame:SetToplevel(true)
@@ -80,7 +371,7 @@ function UI.StatTile(parent, icon, label)
     t.label:SetPoint("LEFT", t.icon, "RIGHT", 8, 0)
     t.label:SetPoint("RIGHT", t, "RIGHT", -10, 0)
     t.label:SetText(ns.Upper(label or ""))
-    t.value = UI.Text(t, 24, "text", nil, nil, true)
+    t.value = Motion.CountingText(UI.Text(t, 24, "text", nil, nil, true))   -- numbers count (Motion)
     t.value:SetPoint("BOTTOMLEFT", 14, 10)
     t.cmp = UI.Text(t, 11, "accent", "RIGHT")
     t.cmp:SetPoint("BOTTOMRIGHT", -12, 12)
@@ -694,7 +985,9 @@ function UI.SearchMenu(anchor, opts)
         s:SetPoint("TOPRIGHT", anchor, "BOTTOMRIGHT", 0, -4)
     end
     s.catcher:Show()
+    local was = s:IsShown()
     s:Show()
+    if not was then Motion.FadeIn(s) end
     s.edit:SetFocus()
 end
 
@@ -749,6 +1042,7 @@ function UI.OpenMenu(anchor, items, onPick, width, current)
     m:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 0, -2)
     m.catcher:Show()
     m:Show()
+    Motion.Unroll(m, visible * 22 + 2)
 end
 
 function UI.Dropdown(parent, width, items, get, set)
@@ -1107,12 +1401,28 @@ function UI.Slider(parent, label, minV, maxV, step, get, set, fmt)
         local w = s:GetWidth() or 0
         s.fill:SetWidth(math.max(1, w * (v - minV) / math.max(0.0001, maxV - minV)))
     end
-    local updating = false
+    -- f.defer = true: while the knob is dragged only the number changes, the
+    -- value is set on release (sliders that scale their own window would
+    -- otherwise move away under the cursor and jump)
+    local updating, dragging, pending = false, false, nil
     s:SetScript("OnValueChanged", function(_, v)
         if step then v = math.floor(v / step + 0.5) * step end
         show(v)
-        if not updating then ns.Safe(set, v) end
+        if updating then return end
+        if f.defer and dragging then pending = v; return end
+        ns.Safe(set, v)
     end)
+    local function release()
+        dragging = false
+        if pending ~= nil then
+            local v = pending
+            pending = nil
+            ns.Safe(set, v)
+        end
+    end
+    s:HookScript("OnMouseDown", function() dragging = true end)
+    s:HookScript("OnMouseUp", release)
+    s:HookScript("OnHide", release)
     s:SetScript("OnMouseWheel", function(self, delta)
         self:SetValue(math.min(maxV, math.max(minV, self:GetValue() + delta * (step or 1))))
     end)
@@ -1123,6 +1433,47 @@ function UI.Slider(parent, label, minV, maxV, step, get, set, fmt)
         s:SetValue(v)
         show(v)
         updating = false
+    end
+    -- the value box takes typed values: click, type, Enter (Esc keeps the old one);
+    -- percentages are typed as shown ("95" = 95 %)
+    if f.box then
+        -- shown as percent of a fraction (1.4 → "140%"), not a value that is a percent already (volume 0–100)
+        local top = fmt and tonumber((tostring(fmt(maxV) or ""):match("%d+")))
+        local percent = top ~= nil and maxV ~= 0 and math.abs(top - maxV * 100) < 1.5
+        local input = CreateFrame("EditBox", nil, f.box)
+        input:SetAllPoints()
+        input:SetAutoFocus(false)
+        input:SetJustifyH("CENTER")
+        Theme.SetFont(input, Theme.Font(), Theme.FontSize(11), "")
+        input:SetTextColor(Theme.Color("text"))
+        Theme.RegisterText(input, 11, "text", "")
+        input:SetTextInsets(2, 2, 0, 0)
+        input:SetText("")
+        local cancel = false
+        local function plain()
+            local t = tostring(f.value:GetText() or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("%%", "")
+            return tonumber((t:gsub(",", "."))) and t or ""
+        end
+        input:SetScript("OnEditFocusGained", function(self)
+            cancel = false
+            f.value:Hide()
+            self:SetText(plain())
+            self:HighlightText()
+            f.box:SetBackdropBorderColor(Theme.Color("accent"))
+        end)
+        input:SetScript("OnEditFocusLost", function(self)
+            local n = tonumber((tostring(self:GetText() or ""):gsub(",", "."):match("%-?%d+%.?%d*")) or "")
+            self:SetText("")
+            f.value:Show()
+            f.box:SetBackdropBorderColor(Theme.Color("borderDim"))
+            if cancel or not n then return end
+            if percent then n = n / 100 end
+            if step then n = math.floor(n / step + 0.5) * step end
+            s:SetValue(math.min(maxV, math.max(minV, n)))
+        end)
+        input:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
+        input:SetScript("OnEscapePressed", function(self) cancel = true; self:ClearFocus() end)
+        f.input = input
     end
     f.slider = s
     f:Refresh()
@@ -1290,13 +1641,25 @@ function UI.SubTabs(parent, tabs, onSelect)
         return used
     end
     function bar:Select(key)
+        local switching = self.current ~= nil and self.current ~= key and Motion.Time("page")
         self.current = key
         for _, b in ipairs(self.buttons) do
             local on = b.key == key
             b.line:SetShown(on)
             b.tint(b, on and "text" or "textDim")
         end
+        -- tab switch: whatever the new tab shows fades in (frames that were hidden before)
+        local before
+        if switching then
+            before = {}
+            for _, c in ipairs({ parent:GetChildren() }) do before[c] = c:IsShown() end
+        end
         ns.Safe(onSelect, key)
+        if before then
+            for _, c in ipairs({ parent:GetChildren() }) do
+                if c ~= self and not before[c] and c:IsShown() then Motion.FadeIn(c, "page") end
+            end
+        end
     end
     Theme.OnApply(function() if bar.current then
         for _, b in ipairs(bar.buttons) do b.tint(b, b.key == bar.current and "text" or "textDim") end
@@ -1363,6 +1726,12 @@ local function windowPositions()
     return st.windowPos
 end
 function UI.HasWindowPosition(key) return windowPositions()[key] ~= nil end
+-- puts a window back on its saved place (e.g. after it was docked elsewhere)
+function UI.ApplyWindowPosition(frame, key, default)
+    local p = windowPositions()[key] or default or { "CENTER", "CENTER", 0, 0 }
+    frame:ClearAllPoints()
+    frame:SetPoint(p[1], UIParent, p[2], p[3], p[4])
+end
 function UI.RememberPosition(frame, key, default)
     local pos = windowPositions()[key]
     -- older versions kept these windows in the move-elements mode
@@ -1532,6 +1901,7 @@ function UI.Form(parent)
             o = o or {}
             local row = newRow(label, o)
             local s = UI.Slider(row, nil, minV, maxV, step, get, set, o.fmt)
+            s.defer = o.defer
             s:SetWidth(CONTROL_W)
             s:SetPoint("RIGHT", -20, 0)
             return add(row, s, o)
@@ -2089,6 +2459,7 @@ local function openLevel(level, entries, anchor)
         m:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", x / scale + 2, cy / scale - 2)
     end
     m:Show()
+    Motion.Unroll(m, -y + 4)
     return m
 end
 
@@ -2096,4 +2467,173 @@ function UI.ContextMenu(entries)
     UI.CloseContextMenu()
     ctxLevel(1).catcher:Show()
     return openLevel(1, entries)
+end
+
+---------------------------------------------------------------------------
+-- Motion preview (Appearance › Motion): a menu that unrolls, a bar that
+-- glides, a number that counts and a small window that fades – played with
+-- the chosen preset. It replays every few seconds only while it is on screen.
+---------------------------------------------------------------------------
+UI.MOTION_PREVIEW_H = 150
+local PREVIEW_LOOP = 3.2
+function UI.MotionPreview(parent)
+    local L = ns.L
+    local p = CreateFrame("Frame", nil, parent)
+    p:SetHeight(UI.MOTION_PREVIEW_H)
+    p.cells = {}
+    local function cell(title)
+        local c = CreateFrame("Frame", nil, p)
+        c.head = UI.Text(c, 11, "muted", nil, nil, true)
+        c.head:SetPoint("TOPLEFT", 0, -10)
+        c.head:SetText(ns.Upper(title))
+        p.cells[#p.cells + 1] = c
+        return c
+    end
+
+    -- menu: a dropdown box and its list unrolling below it
+    local menuCell = cell(L.MOTION_PV_MENUS)
+    local box = UI.Panel(menuCell, "input", "border")
+    box:SetHeight(24)
+    box:SetPoint("TOPLEFT", 0, -30)
+    box:SetPoint("TOPRIGHT", -16, -30)
+    box.text = UI.Text(box, 12, "text")
+    box.text:SetPoint("LEFT", 8, 0)
+    box.text:SetText(L.MOTION_PV_ITEM_LEVEL)
+    box.arrow = UI.Icon(box, "chevron-down", 10, "textDim")
+    box.arrow:SetPoint("RIGHT", -7, 0)
+    local list = UI.Panel(menuCell, "input", "border")
+    list:SetPoint("TOPLEFT", box, "BOTTOMLEFT", 0, -2)
+    list:SetPoint("TOPRIGHT", box, "BOTTOMRIGHT", 0, -2)
+    local LIST_H = 4 * 18 + 2
+    list:SetHeight(LIST_H)
+    for i, key in ipairs({ "MOTION_PV_QUALITY", "MOTION_PV_ITEM_LEVEL", "MOTION_PV_NAME", "MOTION_PV_TYPE" }) do
+        local row = CreateFrame("Frame", nil, list)
+        row:SetHeight(18)
+        row:SetPoint("TOPLEFT", 1, -1 - (i - 1) * 18)
+        row:SetPoint("TOPRIGHT", -1, -1 - (i - 1) * 18)
+        if i == 2 then
+            local sel = UI.Fill(row, "selected", "BACKGROUND"); sel:SetAllPoints()
+            local bar = UI.Fill(row, "accent", "ARTWORK"); bar:SetPoint("TOPLEFT"); bar:SetPoint("BOTTOMLEFT"); bar:SetWidth(2)
+        end
+        row.text = UI.Text(row, 11, i == 2 and "text" or "textDim")
+        row.text:SetPoint("LEFT", 8, 0)
+        row.text:SetText(L[key])
+    end
+    p.list = list
+
+    -- bar: a name, the track with its fill and the percentage
+    local barCell = cell(L.MOTION_PV_BAR)
+    local name = UI.Text(barCell, 12, "text")
+    name:SetPoint("TOPLEFT", 0, -32)
+    name:SetText(L.MOTION_PV_DUMMY)
+    local track = barCell:CreateTexture(nil, "BACKGROUND")
+    track:SetTexture(WHITE)
+    track:SetVertexColor(0, 0, 0, 0.35)
+    track:SetHeight(10)
+    track:SetPoint("TOPLEFT", name, "BOTTOMLEFT", 0, -6)
+    track:SetPoint("RIGHT", barCell, "RIGHT", -16, 0)
+    local fill = UI.Fill(barCell, "accent", "ARTWORK")
+    fill:SetHeight(10)
+    fill:SetPoint("TOPLEFT", track, "TOPLEFT")
+    fill:SetWidth(1)
+    local pct = Motion.CountingText(UI.Text(barCell, 12, "textDim", "CENTER", nil, true))
+    pct:SetPoint("TOP", track, "BOTTOM", 0, -6)
+    p.fill, p.track, p.pct = fill, track, pct
+
+    -- counting number with a change next to it
+    local numCell = cell(L.MOTION_PV_NUMBERS)
+    local number = Motion.CountingText(UI.Text(numCell, 22, "text", nil, nil, true))
+    number:SetPoint("TOPLEFT", 0, -34)
+    local delta = UI.Text(numCell, 12, "bad", nil, nil, true)
+    delta:SetPoint("LEFT", number, "RIGHT", 8, 0)
+    p.number, p.delta = number, delta
+
+    -- window: a small card with lines that fades in
+    local winCell = cell(L.MOTION_PV_WINDOWS)
+    local win = UI.Panel(winCell, "bg", "borderDim")
+    win:SetPoint("TOPLEFT", 0, -30)
+    win:SetSize(124, 84)
+    for i = 1, 3 do
+        local y = -14 - (i - 1) * 24
+        local a = UI.Fill(win, "accent", "ARTWORK")
+        a:SetHeight(2); a:SetWidth(i == 2 and 62 or 78)
+        a:SetPoint("TOPLEFT", 12, y)
+        local m = UI.Fill(win, "muted", "ARTWORK")
+        m:SetHeight(2); m:SetWidth(i == 3 and 54 or 70)
+        m:SetPoint("TOPLEFT", 20, y - 7)
+    end
+    p.win = win
+
+    local function layout()
+        local w = p:GetWidth() or 0
+        if w <= 0 then return end
+        local cw = w / #p.cells
+        for i, c in ipairs(p.cells) do
+            c:ClearAllPoints()
+            c:SetPoint("TOPLEFT", p, "TOPLEFT", 14 + (i - 1) * cw, 0)
+            c:SetSize(math.max(60, cw - 14), UI.MOTION_PREVIEW_H)
+        end
+        local tw = math.max(20, cw - 14 - 16)
+        Motion.GlideWidth(fill, fill.lgFrac or 0.86, tw, 1)
+    end
+    p:SetScript("OnSizeChanged", layout)
+
+    -- two states the preview swings between
+    p.state = false
+    local function show(state, animate)
+        local tw = p.track:GetWidth() or 0
+        if tw <= 1 then tw = math.max(20, (p:GetWidth() or 400) / 4 - 30) end
+        local frac = state and 0.42 or 0.86
+        if not animate then
+            Motion.Stop(fill, "glide"); fill.lgFrac = nil
+            p.number.lgNum = nil; p.pct.lgNum = nil
+        end
+        Motion.GlideWidth(fill, frac, tw, 1)
+        p.pct:SetText(("%d%%"):format(math.floor(frac * 100 + 0.5)))
+        p.number:SetText(state and "12,595" or "12,345")
+        p.delta:SetText(state and "+250" or "-250")
+        p.delta:SetTextColor(Theme.Color(state and "good" or "bad"))
+        if animate then
+            Motion.Unroll(p.list, LIST_H)
+            Motion.FadeIn(p.win)
+        else
+            Motion.Stop(p.list, "unroll"); p.list:SetHeight(LIST_H); p.list:SetAlpha(1)
+        end
+    end
+    function p:Play()
+        p.state = not p.state
+        show(p.state, true)
+    end
+    -- replay loop: only while the preview is visible and motion is on
+    local token = 0
+    local function loop(my)
+        if my ~= token or not p:IsVisible() or not Motion.On() then return end
+        p:Play()
+        ns.After(PREVIEW_LOOP, function() loop(my) end)
+    end
+    p:SetScript("OnShow", function()
+        layout()
+        show(p.state, false)
+        token = token + 1
+        local my = token
+        ns.After(0.4, function() loop(my) end)
+    end)
+    -- the preset changed: play it now and keep looping (or stand still for "off")
+    function p:Restart()
+        token = token + 1
+        local my = token
+        if Motion.On() then loop(my) else show(p.state, false) end
+    end
+    p:SetScript("OnHide", function() token = token + 1 end)
+    show(false, false)
+    return p
+end
+
+-- /lg test motion
+function Motion.Report()
+    local p = Motion.PRESETS[Motion.Preset()]
+    ns.Print(("Motion: %s%s, idle: %s"):format(Motion.Preset(),
+        p and (" (fade %.2f s, menus %.2f s, bars %.2f s, numbers %.2f s)"):format(p.fade, p.unroll, p.glide, p.count) or "",
+        Motion.Busy() and "animating" or "nothing running"))
+    if ns.Window and ns.Window.ShowSettings then ns.Window.ShowSettings("appearance", ns.L.SET_MOTION) end
 end

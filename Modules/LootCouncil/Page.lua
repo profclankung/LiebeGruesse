@@ -1,4 +1,5 @@
--- Loot council page: history and setup (council roles in game)
+-- Loot council page: the raid's loot by session, what was looted and still
+-- waits for the trade, the guild's loot history, and the setup (council roles in game)
 local _, ns = ...
 local UI, Theme, L, Items, Names, Council = ns.UI, ns.Theme, ns.L, ns.Items, ns.Names, ns.Council
 
@@ -6,12 +7,14 @@ local search = ""
 
 -- Raid evenings and council sessions: a record belongs to the evening of its
 -- date until 6 in the morning; its session is the council session it came from.
-local filter = { evening = "all", session = "all" }
+-- evening: "last" (the newest evening), "all" or an evening key
+local filter = { evening = "last", session = "all", view = "history", query = "", pick = nil }
 local function eveningKey(t) return date("%Y-%m-%d", (t or 0) - 6 * 3600) end
 local function sessionKey(r) return (tostring(r.id):match("^(.*):%d+$")) or tostring(r.id) end
 Council.EveningKey, Council.SessionKey = eveningKey, sessionKey
 
 local function allRecords()
+    if Council.AllRecords then return Council.AllRecords() end
     local out = {}
     for _, r in ipairs(ns.Database.Guild().lootHistory) do out[#out + 1] = r end
     for _, r in ipairs(Council.testHistory or {}) do out[#out + 1] = r end
@@ -24,9 +27,10 @@ end
 local evCache
 local function historyStamp()
     local h, test = ns.Database.Guild().lootHistory, Council.testHistory or {}
+    local extra = ns.CouncilTrade and ns.CouncilTrade.testRecords or {}
     local first, last = h[1], h[#h]
     return tostring(h) .. ":" .. #h .. ":" .. tostring(first and first.id) .. ":" .. tostring(last and last.id)
-        .. ":" .. tostring(last and last.t) .. ":" .. tostring(test) .. ":" .. #test
+        .. ":" .. tostring(last and last.t) .. ":" .. tostring(test) .. ":" .. #test .. ":" .. #extra
 end
 local function evenings()
     local stamp = historyStamp()
@@ -45,7 +49,7 @@ local function evenings()
         if type(r.z) == "string" and r.z ~= "" then e.zones[r.z] = (e.zones[r.z] or 0) + 1 end
         local sk = sessionKey(r)
         local s = e.byS[sk]
-        if not s then s = { key = sk, t = r.t or 0, n = 0 }; e.byS[sk] = s; e.sessions[#e.sessions + 1] = s end
+        if not s then s = { key = sk, t = r.t or 0, n = 0, zone = r.z }; e.byS[sk] = s; e.sessions[#e.sessions + 1] = s end
         s.n = s.n + 1
         s.t = math.min(s.t, r.t or s.t)
     end
@@ -63,10 +67,31 @@ Council.Evenings = evenings
 -- after edits inside a record (zone, winner …) the next call builds anew
 function Council.ForgetEvenings() evCache = nil end
 
+-- the evening the filter stands on ("all" for every evening)
+local function shownEvening()
+    if filter.evening == "last" then
+        local list = evenings()
+        return list[1] and list[1].key or "all"
+    end
+    return filter.evening
+end
+
+-- search: item name or character
+local function matches(r, q)
+    if q == "" then return true end
+    local info = Items.Info(r.i)
+    local name = (info and info.name or tostring(r.i or "")):lower()
+    if name:find(q, 1, true) then return true end
+    local g = r.to and ns.Guild.Find(r.to)
+    local who = Names.Display(g and g.name or r.to or ""):lower()
+    return who:find(q, 1, true) ~= nil
+end
+
 local function inFilter(r)
-    if filter.evening ~= "all" and eveningKey(r.t) ~= filter.evening then return false end
+    local ev = shownEvening()
+    if ev ~= "all" and eveningKey(r.t) ~= ev then return false end
     if filter.session ~= "all" and sessionKey(r) ~= filter.session then return false end
-    return true
+    return matches(r, filter.query)
 end
 
 local function historyRows()
@@ -85,6 +110,198 @@ local function shownRecords()
     for _, row in ipairs(historyRows()) do if not row.r.testOnly then out[#out + 1] = row.r end end
     return out
 end
+Council.ShownRecords = shownRecords
+
+---------------------------------------------------------------------------
+-- Look: response colours, badges, trade state
+---------------------------------------------------------------------------
+-- an inline dot in any colour (the response colours are not theme roles)
+local function dot(c, size)
+    size = size or 10
+    local path, dim = Theme.IconFile("dot", size)
+    return ("|T%s.tga:%d:%d:0:0:%d:%d:0:%d:0:%d:%d:%d:%d|t"):format(path, size, size, dim, dim, dim, dim,
+        math.floor((c[1] or 0.6) * 255), math.floor((c[2] or 0.6) * 255), math.floor((c[3] or 0.6) * 255))
+end
+Council.Dot = dot
+
+-- colour of an awarded answer: the answer key of the setup, else by its text
+local function responseColor(rk, text)
+    if type(rk) == "string" and rk:find("^reason:") then return { 0.75, 0.6, 0.9 } end
+    for _, x in ipairs(Council.Config().responses or {}) do
+        if x.k == rk or (text and x.t == text) then return x.c end
+    end
+    return { 0.6, 0.6, 0.6 }
+end
+Council.ResponseColor = responseColor
+
+-- "● BIS" in the answer's colour
+local function badge(rk, text)
+    if not text or text == "" then return Theme.HexColor("muted", "–") end
+    local c = responseColor(rk, text)
+    return dot(c, 9) .. " " .. ns.Hex(c[1], c[2], c[3], ns.Upper(text))
+end
+Council.ResponseBadge = badge
+
+local function winnerText(r)
+    if not r.to then return Theme.HexColor("muted", L.LMB_NO_AWARD) end
+    local g = ns.Guild.Find(r.to)
+    return ns.ColorName(g and g.name or r.to, g and g.class)
+end
+
+-- trade state of a record: "TRADED", "TRADE · 3:09 h left", "TRADE" or ""
+local function tradeText(r, where)
+    if r.tr then return Theme.HexColor("good", ns.Upper(L.LMB_TRADED)) end
+    if not r.to or Names.Same(r.to, r.by or "") then return "" end
+    if ns.Now() - (r.t or 0) > 6 * 3600 then return "" end
+    local h = where and where[r.id]
+    if h then
+        local left = h.expires - GetTime()
+        return Theme.HexColor(left < 900 and "warn" or "accent", ns.Upper(L.LMB_TRADE)) .. "  " .. Theme.HexColor("textDim", ns.CouncilTrade.LeftText(left))
+    end
+    return Theme.HexColor("muted", ns.Upper(L.LMB_TRADE))
+end
+
+local function tradePlan()
+    if not ns.CouncilTrade then return {} end
+    local _, where = ns.CouncilTrade.Plan()
+    return where
+end
+
+---------------------------------------------------------------------------
+-- Session view: the items of one session and their state
+---------------------------------------------------------------------------
+local function sessionChoices()
+    local out = {}
+    local s = Council.session
+    if s then
+        out[#out + 1] = { value = "live", text = (s.ended and L.LCS_LAST_SESSION or L.LCS_LIVE_SESSION) .. "  ·  " .. L.LC_N_ITEMS:format(#s.items)
+            .. (s.test and ("  ·  " .. L.LC_TEST_TAG) or "") }
+    end
+    local ev = shownEvening()
+    local list = evenings()
+    for _, e in ipairs(list) do
+        if ev == "all" or e.key == ev then
+            for k = #e.sessions, 1, -1 do
+                local x = e.sessions[k]
+                if not (s and x.key == tostring(s.id)) and #out < 40 then
+                    out[#out + 1] = { value = x.key, text = date("%d.%m. %H:%M", x.t) .. (x.zone and ("  ·  " .. x.zone) or "")
+                        .. "  ·  " .. L.LC_N_ITEMS:format(x.n) }
+                end
+            end
+        end
+    end
+    return out
+end
+
+local function currentPick()
+    local choices = sessionChoices()
+    for _, c in ipairs(choices) do if c.value == filter.pick then return filter.pick end end
+    return choices[1] and choices[1].value or nil
+end
+
+local function liveRows(s, where)
+    local rows, recs = {}, {}
+    for _, r in ipairs(allRecords()) do
+        if sessionKey(r) == tostring(s.id) then recs[r.id] = r end
+    end
+    local members = 0
+    for _ in ns.GroupUnits() do members = members + 1 end
+    for i, item in ipairs(s.items) do
+        local row = { key = "live:" .. i, live = true, i = i, s = item.s }
+        local rec = recs[tostring(s.id) .. ":" .. i]
+        row.r = rec
+        local votes, answered = 0, 0
+        for _ in pairs(s.cand[i] or {}) do answered = answered + 1 end
+        if item.awarded then
+            for _ in pairs(s.votes[i] and s.votes[i][item.awarded] or {}) do votes = votes + 1 end
+            local info = Council.ResponseInfo(item.ar, s)
+            row.state, row.order = "awarded", 2
+            row.to, row.rk, row.rt = item.awarded, item.ar, info.t
+            local c = s.cand[i] and s.cand[i][item.awarded]
+            row.class = c and c.c
+        elseif s.ended then
+            row.state, row.order = "noaward", 3
+        else
+            row.state, row.order = "voting", 1
+            row.answered, row.total = answered, math.max(answered, members, s.test and 7 or 0)
+        end
+        row.votes = votes
+        row.trade = rec and tradeText(rec, where) or ((item.awarded and item.lmTraded) and Theme.HexColor("good", ns.Upper(L.LMB_TRADED)) or "")
+        local info = Items.Info(item.s)
+        row.name = info and info.name or ""
+        if matches({ i = item.s, to = item.awarded }, filter.query) then rows[#rows + 1] = row end
+    end
+    return rows
+end
+
+local function sessionRows()
+    local where = tradePlan()
+    local pick = currentPick()
+    if not pick then return {} end
+    if pick == "live" and Council.session then return liveRows(Council.session, where) end
+    local rows = {}
+    for _, r in ipairs(allRecords()) do
+        if sessionKey(r) == pick and matches(r, filter.query) then
+            local info = Items.Info(r.i)
+            rows[#rows + 1] = { key = r.id, r = r, s = r.i, state = "awarded", order = 2, to = r.to, rk = r.rk, rt = r.r, votes = r.v or 0,
+                trade = tradeText(r, where), name = info and info.name or "" }
+        end
+    end
+    return rows
+end
+
+---------------------------------------------------------------------------
+-- Looted view: tonight's loot – handed over, waiting for the trade, still in the bags
+---------------------------------------------------------------------------
+local function lootedRows()
+    local rows = {}
+    local H = ns.CouncilTrade
+    local due, where = {}, {}
+    if H then due, where = H.Plan() end
+    local ev = shownEvening()
+    local me = Names.Me()
+    for _, r in ipairs(allRecords()) do
+        if (ev == "all" or eveningKey(r.t) == ev) and matches(r, filter.query) then
+            local row = { key = r.id, r = r, s = r.i, to = r.to, t = r.t }
+            local h = where[r.id]
+            if r.tr then row.state, row.order = "traded", 4
+            elseif not r.to or Names.Same(r.to, r.by or "") then row.state, row.order = "kept", 5
+            elseif h then row.state, row.order, row.left = "waiting", 1, h.expires - GetTime()
+            elseif Names.Same(r.by or "", me) and ns.Now() - (r.t or 0) < 6 * 3600 then row.state, row.order = "missing", 2
+            elseif ns.Now() - (r.t or 0) < 6 * 3600 then row.state, row.order = "waiting", 1
+            else row.state, row.order = "old", 6 end
+            local info = Items.Info(r.i)
+            row.name = info and info.name or ""
+            rows[#rows + 1] = row
+        end
+    end
+    -- the loot master's tradeable items nobody got yet, and the queue
+    local tonight = ev == "all" or ev == eveningKey(ns.Now())
+    if H and tonight then
+        local matched = {}
+        for _, h in pairs(where) do matched[h] = true end
+        for k, h in ipairs(H.Holdings()) do
+            local info = Items.Info(h.s)
+            if not matched[h] and (info and (info.quality or 0) >= (Council.Config().quality or 4)) and matches({ i = h.s }, filter.query) then
+                rows[#rows + 1] = { key = "bag:" .. k, s = h.s, bag = h, state = "bags", order = 3, left = h.expires - GetTime(),
+                    name = info and info.name or "" }
+            end
+        end
+        for k, s in ipairs(Council.pending) do
+            if matches({ i = s }, filter.query) then
+                local info = Items.Info(s)
+                rows[#rows + 1] = { key = "queue:" .. k, s = s, state = "queued", order = 0, name = info and info.name or "" }
+            end
+        end
+    end
+    return rows
+end
+
+local LOOTED_STATE = {
+    traded = { "good", "LMB_TRADED" }, kept = { "muted", "LMB_KEPT" }, waiting = { "accent", "LCS_WAITING" },
+    missing = { "warn", "LMB_TRADE_NOT_IN_BAGS" }, old = { "muted", "LCS_OLD" }, bags = { "textDim", "LCS_IN_BAGS" },
+    queued = { "gold", "LCS_QUEUED" },
+}
 
 local function namesText(cfg)
     local out = {}
@@ -102,7 +319,21 @@ local function parseNames(text)
 end
 
 local function changed() Council.ConfigChanged() end
-local exportFormat, exportDays = "rclc", 7
+local exportFormat, exportDays = "rclc", -1
+
+-- accent underline under the chosen part of a segmented control
+local function underline(seg)
+    for _, b in ipairs(seg.buttons) do
+        b.line = UI.Fill(b, "accent", "ARTWORK")
+        b.line:SetHeight(2)
+        b.line:SetPoint("BOTTOMLEFT", 6, 1); b.line:SetPoint("BOTTOMRIGHT", -6, 1)
+        b.bg:SetAlpha(0.45)
+    end
+    hooksecurefunc(seg, "Refresh", function(self)
+        for _, b in ipairs(self.buttons) do if b.line then b.line:SetShown(b.bg:IsShown()) end end
+    end)
+    seg:Refresh()
+end
 
 UI.AddPage("council", L.PAGE_COUNCIL, 40, function(content, page)
     local toolbar = UI.Toolbar(content, {
@@ -119,17 +350,50 @@ UI.AddPage("council", L.PAGE_COUNCIL, 40, function(content, page)
     holder:SetPoint("BOTTOMRIGHT")
     local tabs = {}
 
-    -- history
+    -- loot: session / looted / history
     local history = CreateFrame("Frame", nil, holder)
     history:SetAllPoints()
-    -- the history search sits in the page header; this keeps the row of buttons in place
-    local searchBox = CreateFrame("Frame", nil, history)
-    searchBox:SetSize(1, 24)
-    searchBox:SetPoint("TOPLEFT")
+    local lists = {}
+    local layoutTop
+
+    -- row 1: views, search, last raid / all – numbers on the right
+    local views = UI.Segmented(history, 330, {
+        { value = "session", text = L.LCS_VIEW_SESSION }, { value = "looted", text = L.LCS_VIEW_LOOTED },
+        { value = "history", text = L.LC_HISTORY },
+    }, function() return filter.view end, function(v) filter.view = v; history.Refresh() end)
+    views:SetHeight(26)
+    underline(views)
+    local searchBox = UI.EditBox(history, 220, 26, L.LCS_SEARCH)
+    searchBox.onChange = function(_, text)
+        filter.query = (text or ""):lower():gsub("^%s+", ""):gsub("%s+$", "")
+        ns.Debounce("lc-page-search", 0.15, function() history.Refresh() end)
+    end
+    local scope = UI.Segmented(history, 170, { { value = "last", text = L.LCS_LAST_RAID }, { value = "all", text = L.LCS_ALL } },
+        function() return filter.evening end, function(v)
+            filter.evening, filter.session = v, "all"
+            if v ~= "all" then exportDays = -1 elseif exportDays == -1 then exportDays = 7 end
+            history.Refresh()
+        end)
+    scope:SetHeight(26)
+    underline(scope)
+    scope.tip = { L.LCS_SCOPE_TIP }
+    local stats = {}
+    for i, key in ipairs({ "latest", "last", "entries" }) do
+        local c = CreateFrame("Frame", nil, history)
+        c:SetSize(78, 40)
+        c.value = UI.Text(c, 20, "text", "RIGHT", nil, true)
+        c.value:SetPoint("TOPRIGHT", 0, 0)
+        c.label = UI.Text(c, 10, "muted", "RIGHT", nil, true)
+        c.label:SetPoint("TOPRIGHT", c.value, "BOTTOMRIGHT", 0, -3)
+        c.label:SetText(ns.Upper(L["LCS_STAT_" .. key:upper()]))
+        stats[i] = c
+        stats[key] = c
+    end
+
+    -- row 2 (history): evening and session filter, export and share
     local share = UI.Button(history, L.LC_SHARE_HISTORY, 170, 24, function()
         if exportDays == -1 then Council.ShareHistory(shownRecords()) else Council.ShareHistory(exportDays > 0 and exportDays or 3650) end
     end, "users")
-    share:SetPoint("TOPRIGHT")
     share.tip = { L.LC_SHARE_HISTORY_TIP }
     local export = UI.Button(history, L.LC_EXPORT, 120, 24, function()
         local text, n = Council.HistoryExport(exportFormat, exportDays == -1 and shownRecords() or exportDays)
@@ -149,20 +413,18 @@ UI.AddPage("council", L.PAGE_COUNCIL, 40, function(content, page)
         return items
     end, function() return exportDays end, function(v) exportDays = v end)
     range:SetPoint("RIGHT", fmt, "LEFT", -8, 0)
-    -- filter: one raid evening, and within it one council session
-    local list
     local eveningDD, sessionDD
     local function eveningLabel(e)
         return date("%a %d.%m.", e.t) .. (e.zone and ("  ·  " .. e.zone) or "") .. "  ·  " .. L.LC_N_ITEMS:format(e.n)
     end
     local function currentEvening()
-        if filter.evening == "all" then return nil end
+        local ev = shownEvening()
+        if ev == "all" then return nil end
         local _, byKey = evenings()
-        return byKey[filter.evening]
+        return byKey[ev]
     end
-    local layoutTop
-    eveningDD = UI.Dropdown(history, 270, function()
-        local items = { { value = "all", text = L.LC_ALL_EVENINGS } }
+    eveningDD = UI.Dropdown(history, 250, function()
+        local items = { { value = "last", text = L.LCS_LAST_RAID }, { value = "all", text = L.LC_ALL_EVENINGS } }
         for _, e in ipairs(evenings()) do items[#items + 1] = { value = e.key, text = eveningLabel(e) } end
         return items
     end, function() return filter.evening end, function(v)
@@ -181,6 +443,17 @@ UI.AddPage("council", L.PAGE_COUNCIL, 40, function(content, page)
         return items
     end, function() return filter.session end, function(v) filter.session = v; history.Refresh() end)
     sessionDD.tip = { L.LC_SESSION_TIP }
+    -- row 2 (session): which session
+    local pickDD = UI.Dropdown(history, 330, function()
+        local items = sessionChoices()
+        if #items == 0 then items[1] = { value = "none", text = L.LCS_NO_SESSIONS } end
+        return items
+    end, function() return currentPick() or "none" end, function(v) if v ~= "none" then filter.pick = v; history.Refresh() end end)
+    pickDD.tip = { L.LCS_PICK_TIP }
+    local sessionInfo = UI.Text(history, 11, "muted")
+    sessionInfo:SetPoint("LEFT", pickDD, "RIGHT", 12, 0)
+    local openWindow = UI.Button(history, L.LC_OPEN_WINDOW, 150, 24, function() ns.CouncilWindow.Show() end, "scale")
+    local lootedInfo = UI.Text(history, 11, "muted")
 
     -- click on an entry: delete it, its session or its whole evening (for the guild)
     local function deleteMenu(row)
@@ -195,6 +468,11 @@ UI.AddPage("council", L.PAGE_COUNCIL, 40, function(content, page)
         local function run(records)
             local n = Council.RemoveHistory(records)
             if n > 0 then ns.Print(L.LC_DELETED:format(n)) end
+        end
+        -- the loot master ticks an award off as traded (or not)
+        if ns.CouncilTrade and Names.Same(r.by or "", Names.Me()) and r.to and not Names.Same(r.to, r.by or "") then
+            entries[#entries + 1] = { text = r.tr and L.LCS_MARK_UNTRADED or L.LCS_MARK_TRADED,
+                func = function() ns.CouncilTrade.SetTraded({ r }, not r.tr) end }
         end
         local can = Council.CanDeleteRecord(r)
         entries[#entries + 1] = { text = L.LC_DELETE_ENTRY, disabled = not can,
@@ -218,61 +496,227 @@ UI.AddPage("council", L.PAGE_COUNCIL, 40, function(content, page)
                 tip = #ok > 0 and L.LC_DELETE_TIP or L.LC_DELETE_NOT_ALLOWED, func = function() run(ok) end }
         end
         entries[#entries + 1] = { divider = true }
-        entries[#entries + 1] = { text = L.LC_SHOW_EVENING, func = function()
+        entries[#entries + 1] = { text = L.LCS_SHOW_SESSION, func = function()
+            filter.view, filter.pick = "session", sk
             filter.evening, filter.session = ek, "all"
+            history.Refresh()
+        end }
+        entries[#entries + 1] = { text = L.LC_SHOW_EVENING, func = function()
+            filter.view, filter.evening, filter.session = "history", ek, "all"
             exportDays = -1
-            eveningDD:Refresh(); range:Refresh()
             history.Refresh()
         end }
         UI.ContextMenu(entries)
     end
 
-    list = UI.List(history, {
+    local function itemCell(row)
+        local info = Items.Info(row.s or (row.r and row.r.i))
+        return info and info.link or (row.s or (row.r and row.r.i) or "")
+    end
+    local function itemIcon(row) return Items.Icon(row.s or (row.r and row.r.i)) end
+
+    -- the loot history
+    lists.history = UI.List(history, {
         sortKey = "t", sortDesc = true,
         columns = {
-            { key = "t", title = L.COL_DATE, width = 110, text = function(row) return Theme.HexColor("muted", ns.Date(row.r.t)) end,
+            { key = "t", title = L.COL_DATE, width = 84, text = function(row) return Theme.HexColor("muted", date("%a %d.%m.", row.r.t or 0)) end,
               sort = function(row) return row.r.t or 0 end, defaultDesc = true },
-            { key = "item", title = L.COL_ITEM, flex = true,
-              text = function(row) local info = Items.Info(row.r.i); return info and info.link or row.r.i end,
-              icon = function(row) return Items.Icon(row.r.i) end, sort = function(row) return row.name end },
-            { key = "to", title = L.LC_WINNER, width = 160,
-              text = function(row)
-                  local g = ns.Guild.Find(row.r.to)
-                  return ns.ColorName(g and g.name or row.r.to, g and g.class)
-              end, sort = function(row) return row.r.to end },
-            { key = "r", title = L.LC_RESPONSE, width = 100, text = function(row) return row.r.r or "" end },
-            { key = "v", title = L.LC_VOTES, width = 60, align = "CENTER", text = function(row) return tostring(row.r.v or 0) end,
+            { key = "item", title = L.COL_ITEM, flex = true, minWidth = 160, text = itemCell, icon = itemIcon,
+              sort = function(row) return row.name end },
+            { key = "to", title = L.LCS_COL_CHARACTER, width = 140, text = function(row) return winnerText(row.r) end,
+              sort = function(row) return row.r.to or "" end },
+            { key = "r", title = L.LCS_COL_NEED, width = 104, text = function(row) return badge(row.r.rk, row.r.r) end,
+              sort = function(row) return row.r.r or "" end },
+            { key = "boss", title = L.LCS_COL_BOSS, width = 130, optional = 2,
+              text = function(row) return row.r.b and Theme.HexColor("textDim", row.r.b) or Theme.HexColor("muted", row.r.z or "–") end,
+              sort = function(row) return row.r.b or row.r.z or "" end },
+            { key = "trade", title = L.LCS_COL_TRADE, width = 150, optional = 1, text = function(row) return tradeText(row.r, history.where) end,
+              sort = function(row) return row.r.tr and 2 or 1 end },
+            { key = "v", title = L.LC_VOTES, width = 50, align = "CENTER", optional = 3, text = function(row) return tostring(row.r.v or 0) end,
               sort = function(row) return row.r.v or 0 end },
         },
         onEnter = function(frame, row) Items.ShowTooltip(frame, row.r.i) end,
         onClick = function(row) deleteMenu(row) end,
     })
-    list:SetEmptyText(L.LC_HISTORY_EMPTY)
-    -- filters next to the buttons when there is room, otherwise in a row of their own
+    lists.history:SetEmptyText(L.LC_HISTORY_EMPTY)
+
+    -- one session
+    local STATE = { voting = { "accent", "LCS_STATE_VOTING" }, awarded = { "good", "LCS_STATE_AWARDED" }, noaward = { "muted", "LMB_NO_AWARD" } }
+    lists.session = UI.List(history, {
+        sortKey = "order",
+        columns = {
+            { key = "item", title = L.COL_ITEM, flex = true, minWidth = 160, text = itemCell, icon = itemIcon, sort = function(row) return row.name end },
+            { key = "order", title = L.LCS_COL_STATE, width = 150,
+              text = function(row)
+                  local st = STATE[row.state] or STATE.awarded
+                  local t = L[st[2]]
+                  if row.state == "voting" then t = L.LCS_STATE_VOTING:format(row.answered or 0, row.total or 0) end
+                  return Theme.HexColor(st[1], t)
+              end, sort = function(row) return (row.order or 0) * 100 + (row.i or 0) end },
+            { key = "to", title = L.LC_WINNER, width = 140,
+              text = function(row)
+                  if not row.to then return Theme.HexColor("muted", "–") end
+                  local g = ns.Guild.Find(row.to)
+                  return ns.ColorName(g and g.name or row.to, (g and g.class) or row.class)
+              end, sort = function(row) return row.to or "" end },
+            { key = "r", title = L.LCS_COL_NEED, width = 104, text = function(row) return row.to and badge(row.rk, row.rt) or "" end },
+            { key = "v", title = L.LC_VOTES, width = 50, align = "CENTER", optional = 2, text = function(row) return tostring(row.votes or 0) end,
+              sort = function(row) return row.votes or 0 end },
+            { key = "trade", title = L.LCS_COL_TRADE, width = 150, optional = 1, text = function(row) return row.trade or "" end },
+        },
+        onEnter = function(frame, row) Items.ShowTooltip(frame, row.s) end,
+        onClick = function(row)
+            if row.live then ns.CouncilWindow.ShowItem(row.i)
+            elseif row.r then deleteMenu(row) end
+        end,
+    })
+    lists.session:SetEmptyText(L.LCS_SESSION_EMPTY, L.LCS_SESSION_EMPTY_HINT)
+
+    -- tonight's loot
+    lists.looted = UI.List(history, {
+        sortKey = "state",
+        columns = {
+            { key = "item", title = L.COL_ITEM, flex = true, minWidth = 160, text = itemCell, icon = itemIcon, sort = function(row) return row.name end },
+            { key = "to", title = L.LCS_COL_CHARACTER, width = 140,
+              text = function(row) return row.r and winnerText(row.r) or Theme.HexColor("muted", "–") end, sort = function(row) return row.to or "" end },
+            { key = "state", title = L.LCS_COL_STATE, width = 170,
+              text = function(row)
+                  local st = LOOTED_STATE[row.state]
+                  return st and Theme.HexColor(st[1], L[st[2]]) or ""
+              end, sort = function(row) return (row.order or 0) * 1e10 + (row.left or 0) end },
+            { key = "left", title = L.LCS_COL_LEFT, width = 110, optional = 1,
+              text = function(row) return row.left and Theme.HexColor(row.left < 900 and "warn" or "textDim", ns.CouncilTrade.LeftText(row.left)) or "" end,
+              sort = function(row) return row.left or 1e9 end },
+        },
+        onEnter = function(frame, row) Items.ShowTooltip(frame, row.s) end,
+        onClick = function(row)
+            if row.r then deleteMenu(row)
+            elseif row.state == "bags" then
+                UI.ContextMenu({ { title = Items.Link(row.s) or row.s },
+                    { text = L.TT_ADD_LC, func = function() ns.CouncilQueue.Add(row.s) end } })
+            elseif row.state == "queued" then ns.CouncilWindow.ShowQueue() end
+        end,
+    })
+    lists.looted:SetEmptyText(L.LCS_LOOTED_EMPTY, L.LCS_LOOTED_EMPTY_HINT)
+
+    local function currentList() return lists[filter.view] or lists.history end
+
+    -- responsive: what fits in one row, the rest moves down; numbers go first
     layoutTop = function()
-        local e = currentEvening()
-        sessionDD:SetShown(e ~= nil and #e.sessions > 1)
         local w = history:GetWidth() or 900
-        local need = 270 + (sessionDD:IsShown() and 178 or 0) + 16 + 120 + 8 + 110 + 8 + 120 + 8 + 170
-        eveningDD:ClearAllPoints()
-        local top
-        if w >= need then eveningDD:SetPoint("TOPLEFT", 0, 0); top = -34
-        else eveningDD:SetPoint("TOPLEFT", 0, -32); top = -66 end
-        sessionDD:ClearAllPoints()
-        sessionDD:SetPoint("LEFT", eveningDD, "RIGHT", 8, 0)
-        list:ClearAllPoints()
-        list:SetPoint("TOPLEFT", 0, top)
-        list:SetPoint("BOTTOMRIGHT")
+        if w <= 0 then w = 900 end
+        local statsW = 3 * 78 + 2 * 10
+        local viewsW = w < 640 and 260 or 330
+        views:SetWidth(viewsW)
+        local showStats = w >= viewsW + 10 + 160 + 10 + 170 + 20 + statsW
+        for i = 1, 3 do stats[i]:SetShown(showStats) end
+        local room = w - viewsW - 10 - 10 - 170 - (showStats and (20 + statsW) or 0)
+        local twoRows1 = room < 120
+        views:ClearAllPoints(); views:SetPoint("TOPLEFT", 0, 0)
+        searchBox:ClearAllPoints(); scope:ClearAllPoints()
+        local y
+        if twoRows1 then
+            searchBox:SetPoint("TOPLEFT", 0, -32)
+            searchBox:SetWidth(math.max(120, w - 180))
+            scope:SetPoint("LEFT", searchBox, "RIGHT", 10, 0)
+            y = -66
+        else
+            searchBox:SetPoint("LEFT", views, "RIGHT", 10, 0)
+            searchBox:SetWidth(math.min(260, room))
+            scope:SetPoint("LEFT", searchBox, "RIGHT", 10, 0)
+            y = showStats and -46 or -34
+        end
+        stats[1]:ClearAllPoints(); stats[1]:SetPoint("TOPRIGHT", 0, 2)
+        for i = 2, 3 do stats[i]:ClearAllPoints(); stats[i]:SetPoint("RIGHT", stats[i - 1], "LEFT", -10, 0) end
+
+        -- row 2: depends on the view
+        local v = filter.view
+        local hist, sess, loot = v == "history", v == "session", v == "looted"
+        for _, f in ipairs({ share, export, fmt, range, eveningDD }) do f:SetShown(hist) end
+        local e = currentEvening()
+        sessionDD:SetShown(hist and e ~= nil and #e.sessions > 1)
+        pickDD:SetShown(sess); sessionInfo:SetShown(sess and w >= 760); openWindow:SetShown(sess and Council.session ~= nil)
+        lootedInfo:SetShown(loot)
+        eveningDD:ClearAllPoints(); pickDD:ClearAllPoints(); share:ClearAllPoints(); lootedInfo:ClearAllPoints(); openWindow:ClearAllPoints()
+        local listTop
+        if hist then
+            local left = 250 + (sessionDD:IsShown() and 178 or 0)
+            local right = 120 + 8 + 110 + 8 + 120 + 8 + 170
+            if w >= left + 16 + right then
+                eveningDD:SetPoint("TOPLEFT", 0, y)
+                share:SetPoint("TOPRIGHT", 0, y)
+                listTop = y - 34
+            else
+                share:SetPoint("TOPRIGHT", 0, y)
+                eveningDD:SetPoint("TOPLEFT", 0, y - 32)
+                listTop = y - 66
+            end
+            sessionDD:ClearAllPoints()
+            sessionDD:SetPoint("LEFT", eveningDD, "RIGHT", 8, 0)
+        elseif sess then
+            pickDD:SetPoint("TOPLEFT", 0, y)
+            pickDD:SetWidth(math.min(330, math.max(180, w - 170)))
+            openWindow:SetPoint("TOPRIGHT", 0, y)
+            sessionInfo:SetPoint("RIGHT", openWindow, "LEFT", -12, 0)
+            listTop = y - 34
+        else
+            lootedInfo:SetPoint("TOPLEFT", 2, y - 4)
+            lootedInfo:SetPoint("TOPRIGHT", -2, y - 4)
+            listTop = y - 26
+        end
+        for key, list in pairs(lists) do
+            list:SetShown(key == v)
+            list:ClearAllPoints()
+            list:SetPoint("TOPLEFT", 0, listTop)
+            list:SetPoint("BOTTOMRIGHT")
+        end
     end
     history:HookScript("OnSizeChanged", function() layoutTop() end)
+
+    local function refreshStats()
+        local list = evenings()
+        local total = 0
+        for _, e in ipairs(list) do total = total + e.n end
+        stats.entries.value:SetText(tostring(total))
+        stats.last.value:SetText(tostring(list[1] and list[1].n or 0))
+        stats.latest.value:SetText(list[1] and date("%d.%m.", list[1].t - 6 * 3600) or "–")
+    end
+
     function history.Refresh()
         -- a deleted evening or session disappears from the filter
         local e = currentEvening()
-        if filter.evening ~= "all" and not e then filter.evening, filter.session = "all", "all"; if exportDays == -1 then exportDays = 7 end end
+        if filter.evening ~= "all" and filter.evening ~= "last" and not e then
+            filter.evening, filter.session = "last", "all"
+            e = currentEvening()
+        end
         if e and filter.session ~= "all" and not e.byS[filter.session] then filter.session = "all" end
-        eveningDD:Refresh(); sessionDD:Refresh(); range:Refresh()
+        if not e and filter.session ~= "all" then filter.session = "all" end
+        history.where = tradePlan()
+        views:Refresh(); scope:Refresh()
+        eveningDD:Refresh(); sessionDD:Refresh(); range:Refresh(); pickDD:Refresh()
+        refreshStats()
         layoutTop()
-        list:SetRows(historyRows())
+        if filter.view == "session" then
+            local s = Council.session
+            if currentPick() == "live" and s then
+                local given = 0
+                for _, item in ipairs(s.items) do if item.awarded then given = given + 1 end end
+                sessionInfo:SetText(L.LCS_SESSION_INFO:format(given, #s.items, Names.Display(s.ml)))
+            else
+                sessionInfo:SetText("")
+            end
+            lists.session:SetRows(sessionRows())
+        elseif filter.view == "looted" then
+            local rows = lootedRows()
+            local waiting, traded = 0, 0
+            for _, r in ipairs(rows) do
+                if r.state == "waiting" or r.state == "missing" then waiting = waiting + 1 elseif r.state == "traded" then traded = traded + 1 end
+            end
+            lootedInfo:SetText(L.LCS_LOOTED_INFO:format(waiting, traded))
+            lists.looted:SetRows(rows)
+        else
+            lists.history:SetRows(historyRows())
+        end
     end
     layoutTop()
     tabs.history = history
@@ -283,8 +727,12 @@ UI.AddPage("council", L.PAGE_COUNCIL, 40, function(content, page)
     local form = UI.Form(setup)
     page.searchHint = L.LC_SEARCH_PAGE
     -- history and setup are both searched; the tab with hits opens
-    history.SearchHits = function(q) list:SetRows(historyRows()); return list:SearchHits(q) end
-    history.SearchApply = function(q) list:ShowFirstHit(q) end
+    history.SearchHits = function(q)
+        local list = currentList()
+        if list == lists.history then list:SetRows(historyRows()) end
+        return list:SearchHits(q)
+    end
+    history.SearchApply = function(q) currentList():ShowFirstHit(q) end
     page.Search = function(text)
         search = text or ""
         if not ns.CouncilPage or not ns.CouncilPage.bar then return end
@@ -417,25 +865,33 @@ UI.AddPage("council", L.PAGE_COUNCIL, 40, function(content, page)
     local cb = form:Section(L.LCB_TITLE)
     local B = function() return ns.CouncilBar.Settings() end
     local relayout = function() ns.CouncilBar.Layout() end
-    cb:Note(L.LCB_HINT, { col = 0, height = 30 })
+    cb:Note(L.LMB_HINT, { col = 0, height = 30 })
     cb:Toggle(L.LCB_ENABLED, function() return B().enabled end, function(v) B().enabled = v; relayout() end)
     cb:Note(L.LCB_ONLY_ML_NOTE, { col = 2, height = 36 })
     cb:Toggle(L.LCB_DOCK, function() return B().dock end, function(v) B().dock = v; relayout() end, { col = 0, tip = L.LCB_DOCK_TIP })
     cb:Toggle(L.LCB_ONLY_RAID, function() return B().onlyRaid end, function(v) B().onlyRaid = v; relayout() end)
-    cb:Toggle(L.LCB_LABELS, function() return B().labels end, function(v) B().labels = v; relayout() end, { col = 2 })
-    cb:Segment(L.LCB_ORIENTATION, { { value = false, text = L.LCB_HORIZONTAL }, { value = true, text = L.LCB_VERTICAL } },
-        function() return B().vertical end, function(v) B().vertical = v; relayout() end, { width = 200 })
     cb:Slider(L.CD_SCALE, 0.5, 2, 0.05, function() return B().scale end, function(v) B().scale = v; relayout() end,
         { col = 2, fmt = function(v) return ("%d%%"):format(v * 100 + 0.5) end })
-    cb:Slider(L.LCB_BUTTON_WIDTH, 40, 220, 2, function() return B().width end, function(v) B().width = v; relayout() end)
-    cb:Slider(L.LCB_BUTTON_HEIGHT, 14, 48, 1, function() return B().height end, function(v) B().height = v; relayout() end, { col = 2 })
+    cb:Slider(L.LMB_WIDTH, 200, 420, 2, function() return B().listWidth end, function(v) B().listWidth = v; relayout() end,
+        { tip = L.LMB_WIDTH_TIP })
+    cb:Slider(L.LMB_ROWS, 3, 15, 1, function() return B().maxRows end, function(v) B().maxRows = v; relayout() end, { col = 2 })
     cb:Slider(OPACITY or L.OPACITY, 0.2, 1, 0.05, function() return B().alpha end, function(v) B().alpha = v; relayout() end,
         { fmt = function(v) return ("%d%%"):format(v * 100 + 0.5) end })
     for i, def in ipairs(ns.CouncilBar.BUTTONS) do
-        cb:Toggle(L.LCB_SHOW:format(def.text():gsub(" %(%d+%)", "")), function() return B().buttons[def.key] end,
+        local label = def.key == "window" and L.LMB_COUNCIL or def.text():gsub(" %(%d+%)", "")
+        cb:Toggle(L.LCB_SHOW:format(label), function() return B().buttons[def.key] end,
             function(v) B().buttons[def.key] = v; relayout() end, { col = (i % 2 == 0) and 1 or 2 })
     end
-    cb:Buttons({ { L.MOVE_ELEMENTS, function() ns.Window.ToggleMovers() end, width = 170, icon = "move" } }, { col = 0 })
+    cb:Buttons({ { L.MOVE_ELEMENTS, function() ns.Window.ToggleMovers() end, width = 170, icon = "move" },
+        { L.LMB_TEST, function() ns.Test.Bar() end, width = 170, icon = "sparkles" } }, { col = 0 })
+
+    -- handing won items over in the trade window
+    local ho = form:Section(L.LCT_SECTION)
+    local HO = function() return ns.CouncilTrade.Options() end
+    ho:Note(L.LCT_HINT, { col = 0, height = 30 })
+    ho:Toggle(L.LCT_AUTO_OPT, function() return HO().autoAdd end, function(v) HO().autoAdd = v end, { tip = L.LCT_AUTO_OPT_TIP })
+    ho:Toggle(L.LCT_POPUP_OPT, function() return HO().popup end, function(v) HO().popup = v end, { col = 2, tip = L.LCT_POPUP_OPT_TIP })
+    ho:Buttons({ { L.LCT_TEST_BUTTON, function() ns.CouncilTrade.Test() end, width = 190, icon = "sparkles" } }, { col = 0 })
 
     -- trade expiration timers
     local tt = form:Section(L.TT_TITLE)
@@ -499,14 +955,24 @@ UI.AddPage("council", L.PAGE_COUNCIL, 40, function(content, page)
     end
     tabs.setup = setup
 
-    local bar = UI.SubTabs(content, { { key = "history", title = L.LC_HISTORY }, { key = "setup", title = L.SETTINGS_TAB } }, function(key)
+    local bar = UI.SubTabs(content, { { key = "history", title = L.LCS_TAB_LOOT }, { key = "setup", title = L.SETTINGS_TAB } }, function(key)
         for k, t in pairs(tabs) do t:SetShown(k == key) end
         tabs[key].Refresh()
     end)
     bar:SetPoint("TOPLEFT", 0, -36)
     bar:SetPoint("TOPRIGHT", 0, -36)
     bar:Select("history")
-    ns.CouncilPage = { ShowSetup = function() bar:Select("setup") end, ShowHistory = function() bar:Select("history") end, bar = bar }
+    ns.CouncilPage = { ShowSetup = function() bar:Select("setup") end, ShowHistory = function() bar:Select("history") end, bar = bar,
+        -- one of the loot views: "session", "looted", "history"
+        ShowView = function(view)
+            filter.view = view
+            if bar.current ~= "history" then bar:Select("history") else history.Refresh() end
+        end,
+        View = function() return filter.view end, Filter = filter,
+        Rows = function()
+            if filter.view == "session" then return sessionRows() elseif filter.view == "looted" then return lootedRows() end
+            return historyRows()
+        end }
     setup.SearchHits = function(q) return form:Filter(q) end
     setup.SearchApply = function(q) form:Filter(q) end
     form.reveal = ns.CouncilPage.ShowSetup
@@ -541,3 +1007,14 @@ ns.On("LG_ADMIN", recheck)
 ns.On("LG_READY", recheck)
 
 ns.On("LG_ITEMS", function() ns.Window.Refresh("council") end)
+-- a new session: the page shows it (when it is open)
+ns.On("LG_COUNCIL_START", function()
+    filter.view, filter.pick = "session", "live"
+    ns.Debounce("lc-page-session", 0.3, function() ns.Window.Refresh("council") end)
+end)
+ns.On("LG_COUNCIL", function()
+    if filter.view ~= "history" then ns.Debounce("lc-page-session", 0.5, function() ns.Window.Refresh("council") end) end
+end)
+ns.On("LG_TRADE_ITEMS", function()
+    if filter.view ~= "history" then ns.Debounce("lc-page-session", 0.5, function() ns.Window.Refresh("council") end) end
+end)

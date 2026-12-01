@@ -716,9 +716,15 @@ Comm.Register("LRR", function(data, sender)
     if data.to and not Names.Same(data.to, Names.Me()) then return end
     local i = tonumber(data.i)
     if not data.to and i and s.cand[i] and not s.cand[i][Names.Me()] then return end
-    if s.test then return end
-    ns.UI.Toast(L.LC_ROLL_REQUESTED, Items.Link(s.items[i] and s.items[i].s or "") or "", Items.Icon(s.items[i] and s.items[i].s))
-    if RandomRoll then ns.Call(RandomRoll, 1, 100) end
+    if not i or not s.items[i] then return end
+    -- no automatic /roll any more (Ben): the popup shows a Roll button for
+    -- this item for 2 minutes, the roll is your click
+    s.rollAsked = s.rollAsked or {}
+    s.rollAsked[i] = GetTime() + 120
+    ns.UI.Toast(L.LC_ROLL_REQUESTED, Items.Link(s.items[i].s or "") or "", Items.Icon(s.items[i].s), { lines = { L.LCP_ROLL_ASKED } })
+    if ns.CouncilPopup then ns.CouncilPopup.Show() end
+    ns.Fire("LG_COUNCIL")
+    ns.After(121, function() ns.Fire("LG_COUNCIL") end)
 end)
 
 local rollPattern, rollOrder
@@ -1171,6 +1177,8 @@ end)
 ns.On("TRADE_SHOW", function()
     local s = Council.session
     if not s or s.test or not Council.AmML(s) then return end
+    -- the hand-over popup next to the trade window lists the items (Handover.lua)
+    if ns.CouncilTrade and ns.CouncilTrade.Options().popup then return end
     local partner = Names.Key(Names.Unit("NPC") or "")
     if not partner then return end
     local due = {}

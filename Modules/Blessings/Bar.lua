@@ -641,24 +641,26 @@ local function create()
     smart:SetPoint("LEFT", quick, "RIGHT", 3, 0)
     smart.tip, smart.tipLines = L.BLESS_SMART, { L.BLESS_SMART_TIP_SHORT }
     frame.smart = smart
-    local closeX = UI.IconButton(head, "x", 22, function()
-        if inCombat() then ns.Print(L.BLESS_CLOSE_COMBAT); return end
-        Bar.closed = true
-        frame:Hide()
-        ns.Print(L.BLESS_CLOSED)
-    end)
-    closeX:SetPoint("RIGHT")
-    closeX.tip, closeX.tipLines = L.CLOSE, { L.BLESS_CLOSE_TIP }
-    local lock = ns.Movers.LockButton("blessingsBar", frame, head, 22)
-    lock:SetPoint("RIGHT", closeX, "LEFT", -3, 0)   -- top right corner, beside the cross
+    -- control strip just above the bar while the mouse is over it: minimise, lock, close.
+    -- Secure bar: no strip and no changes during combat.
+    frame.ctl = ns.Movers.Controls("blessingsBar", frame, { size = 18, secure = true,
+        close = function()
+            if inCombat() then ns.Print(L.BLESS_CLOSE_COMBAT); return end
+            Bar.closed = true
+            frame:Hide()
+            ns.Print(L.BLESS_CLOSED)
+        end, closeTip = { L.BLESS_CLOSE_TIP },
+        minimize = function() Bar.Update() end, minTip = { L.BLESS_BAR_MIN_TIP } })
+    frame.ctl:Hover(head)
     local narrow = UI.IconButton(head, "arrow-left-right", 22, function()
         if inCombat() then ns.Print(L.BLESS_WHEEL_COMBAT); return end
         opt().compact = not compact()
         Bar.Update()
     end)
-    narrow:SetPoint("RIGHT", lock, "LEFT", -3, 0)
+    narrow:SetPoint("RIGHT")
     narrow.tip, narrow.tipLines = L.BLESS_COMPACT, { L.BLESS_COMPACT_TIP }
     frame.head, frame.open, frame.quick, frame.narrow = head, open, quick, narrow
+    frame.ctl:Hover(narrow)
 
     for _, kind in ipairs({ "aura", "seal", "fury", "oath" }) do makeSelfButton(kind) end
 
@@ -700,6 +702,12 @@ local function create()
     frame.empty = UI.Text(frame, 11, "muted", "CENTER")
     frame.empty:SetWordWrap(true)
     frame.empty:SetText(L.BLESS_BAR_EMPTY)
+    -- the control strip comes out over the whole bar: the panel and its (secure) buttons count as
+    -- "over the bar" (insecure post-hooks only show our own strip, and not during combat)
+    frame:EnableMouse(true)
+    frame.ctl:Hover(auto)
+    for _, r in ipairs(rows) do frame.ctl:Hover(r) end
+    for _, b in pairs(selfButtons) do frame.ctl:Hover(b) end
     ns.Movers.Attach("blessingsBar", frame)
     -- the live strip lives outside the bar frame: hide it with the bar
     frame:HookScript("OnHide", function()
@@ -981,6 +989,7 @@ function Bar.Update()
     auto.label:SetShown(not c)
     auto:ClearAllPoints(); auto:SetPoint("TOPLEFT", 4, -y)
     y = y + 26 + 4
+    local yRows = y
     local n = 0
     local nextCast
     local shortest
@@ -1055,6 +1064,10 @@ function Bar.Update()
             y = y + ROW_H
         end
     end
+    -- minimised (control strip, out of combat only): header and the Auto button; the
+    -- rows keep their secure setup, so "Auto" still casts the next missing blessing
+    local mini = ns.Movers.IsMinimized("blessingsBar") and not ns.Movers.active and not B.test
+    if mini then n, y = 0, yRows end
     for i = n + 1, #B.CLASSES do rows[i]:Hide(); if flies[i] then flies[i]:Hide() end end
     -- live status strip (drawn by the game, also in combat)
     if ns.BlessNative then
@@ -1073,7 +1086,7 @@ function Bar.Update()
     setSecure(auto, { type1 = nextCast and "spell" or nil, spell1 = nextCast and nextCast.spell, unit1 = nextCast and nextCast.unit })
     auto.left:SetText(showTimes() and shortest and fmtLeft(shortest) or "")
     auto.left:SetTextColor(Theme.Color(shortest and shortest < 300 and "warn" or "good"))
-    local empty = n == 0
+    local empty = n == 0 and not mini
     frame.empty:SetShown(empty)
     if empty then
         frame.empty:ClearAllPoints()
@@ -1106,6 +1119,12 @@ ns.On("LG_MOVERS", function() ns.AfterCombat("bless-bar", Bar.Update) end)
 ns.On("PLAYER_REGEN_ENABLED", function() ns.After(0.5, Bar.Update) end)
 ns.On("LG_READY", function()
     Bar.holder = ns.Movers.Anchor("blessingsBar", L.BLESS_BAR, { "RIGHT", "RIGHT", -40, 120 }, WIDTH, 120, nil, { icon = "sparkles", scalable = true,
+        preview = function(kit)
+            for i = 1, 4 do kit:Rect(4 + (i - 1) * 25, 4, 22, 22, i == 3 and "accentDim" or "button", 1) end
+            kit:Rect(4, 30, nil, 26, "button", 1, 4)
+            kit:Icon("zap", 12, 36, 14, "accent")
+            kit:Rows(6, 60, ROW_H - 2, { icon = true, bar = true, right = 26, gap = 2 })
+        end,
         settings = function() ns.Window.ShowSettings("blessings", L.BLESS_BAR) end,
         -- dragged: "auto" may open the pop-outs to the other side now
         onFollow = function() if frame and frame:IsShown() then ns.AfterCombat("bless-bar", Bar.Update) end end })

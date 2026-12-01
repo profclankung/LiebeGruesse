@@ -49,7 +49,8 @@ end
 local function hash(s)
     local h = 5381
     for i = 1, #s do h = (h * 33 + s:byte(i)) % 4294967296 end
-    return ("%08x"):format(h)
+    -- two 16-bit halves: the same text as %08x, safe where integers are only 32-bit
+    return ("%04x%04x"):format(math.floor(h / 65536), math.floor(h % 65536))
 end
 
 local function normalize(text)
@@ -170,16 +171,17 @@ function Bugs.ShowButton()
         b.text = UI.Text(b, 12, "text"); b.text:SetPoint("LEFT", b.icon, "RIGHT", 8, 0); b.text:SetWordWrap(false)
         b.report = UI.Button(b, L.BUG_REPORT_BTN, 110, 22, function() b:Hide(); Bugs.ShowDialog(Bugs.pending) end, "bug")
         b.report:SetPoint("LEFT", b.text, "RIGHT", 10, 0)
-        b.close = UI.IconButton(b, "x", 16, function() b:Hide(); Bugs.dismissed = Bugs.pending end)
-        b.close:SetPoint("LEFT", b.report, "RIGHT", 6, 0)
-        b.close.tip = L.BUG_DISMISS_TIP
         Bugs.button = b
         ns.Movers.Attach("bugButton", b)
+        -- control strip above the button while the mouse is over it: lock, close (until the next error)
+        b.ctl = ns.Movers.Controls("bugButton", b, { size = 16,
+            close = function() b:Hide(); Bugs.dismissed = Bugs.pending end, closeTip = { L.BUG_DISMISS_TIP } })
+        b.close = b.ctl.close
     end
     if Bugs.dismissed == sig then return end
     local b = Bugs.button
     b.text:SetText(L.BUG_BUTTON_TEXT .. Theme.HexColor("muted", ("  (×%d)"):format(e.n)))
-    b:SetWidth(10 + 14 + 8 + (b.text:GetStringWidth() or 160) + 10 + 110 + 6 + 16 + 10)
+    b:SetWidth(10 + 14 + 8 + (b.text:GetStringWidth() or 160) + 10 + 110 + 10)
     b:Show()
 end
 
@@ -415,7 +417,7 @@ function Bugs.Flush(force)
                 if not hasAck(r, key) and not (r.from and Names.Same(key, r.from)) then
                     local out = {}
                     for k, v in pairs(r) do if k ~= "sentAt" and k ~= "acked" and k ~= "queuedAt" then out[k] = v end end
-                    Comm.Send("BR", { r = out }, "WHISPER", { target = name, priority = "bulk" })
+                    Comm.Send("BR", { r = out }, "WHISPER", { target = name, priority = "normal" })
                     any = true
                 end
             end
@@ -442,17 +444,35 @@ Comm.Register("BRA", function(data, sender, channel)
     end
 end)
 
--- an officer comes online (roster update): try again, at most once a minute
-local lastRoster = 0
+-- an officer comes online (roster update): what waits goes out right away
+-- (Ben: reports should arrive instantly) – only when an officer is new online
+local officersOnline = {}
+function Bugs.NewOfficerOnline(store)
+    local _, keys = Bugs.Targets()
+    local now, fresh = {}, false
+    for _, k in ipairs(keys) do
+        now[k] = true
+        if not store[k] then fresh = true end
+    end
+    wipe(store)
+    for k in pairs(now) do store[k] = true end
+    return fresh
+end
 ns.On("LG_ROSTER", function()
-    if #Bugs.Settings().queue == 0 or GetTime() - lastRoster < 60 then return end
-    lastRoster = GetTime()
-    ns.After(5, function() Bugs.Flush() end)
+    local fresh = Bugs.NewOfficerOnline(officersOnline)
+    if fresh and #Bugs.Settings().queue > 0 then
+        ns.Debounce("bug-flush", 3, function() Bugs.Flush(true) end)
+    end
 end)
 ns.On("LG_READY", function()
     ns.Movers.Anchor("bugButton", L.BUG_BUTTON_MOVER, { "BOTTOM", "BOTTOM", 0, 220 }, 360, 32, nil, { icon = "bug",
+        preview = function(kit)
+            kit:Icon("bug", 10, 9, 14, "bad")
+            kit:Rect(32, 14, 150, 4, "text", 0.85)
+            kit:Button(kit.w - 120, 5, 110, 22)
+        end,
         settings = function() ns.Window.ShowSettings("notifications", L.BUG_SECTION) end })
-    ns.After(60, function() Bugs.Flush() end)
+    ns.After(8, function() Bugs.Flush() end)
 end)
 
 -- /lg test bug: a sample error of this addon (caught like a real one, nothing sent)

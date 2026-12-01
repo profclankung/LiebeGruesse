@@ -39,6 +39,12 @@ function UI.AddPage(key, title, order, builder, opts)
 end
 
 function Window.Page(key) return pages[key] end
+-- keys of the pages a player can open, in sidebar order (performance test)
+function Window.PageKeys()
+    local out = {}
+    for _, p in ipairs(pageList) do if Window.PageVisible(p) then out[#out + 1] = p.key end end
+    return out
+end
 
 -- newer addon version confirmed (nil: none): chip next to the version
 local pendingUpdate
@@ -450,10 +456,12 @@ local function create()
         theme.fontScale = v
         ns.Debounce("theme-apply", 0.3, Theme.Apply)
     end)
+    fontS.defer = true
     local scale, scaleLabel = headerSlider(L.HEADER_SCALE, 0.6, 1.4, function() return theme.windowScale or 1 end, function(v)
         theme.windowScale = v
         ns.Debounce("window-scale", 0.25, applyLook)
     end)
+    scale.defer = true   -- applied on release: the window would move under the cursor
     local alpha, alphaLabel = headerSlider(L.OPACITY, 0.3, 1, function() return theme.windowAlpha or 1 end, function(v)
         theme.windowAlpha = v
         applyLook()
@@ -531,6 +539,8 @@ local function create()
     -- the looping animations only run while the window is open
     frame:HookScript("OnHide", function() frame.flashAnim:Stop(); frame.shineAnim:Stop(); Window.ClearMark() end)
     frame:SetScript("OnShow", function()
+        -- EllesmereUI colours (EUI theme) are looked at again whenever the window opens
+        if Theme.EUI and Theme.EUIAvailable() then ns.Safe(Theme.EUI.Refresh) end
         for _, s in ipairs(frame.headerSliders) do s:Refresh() end
         Window.UpdateStatus(true)
         frame.flashAnim:Play()
@@ -968,11 +978,20 @@ function Window.UpdateStatus(animate)
     c3:SetText(L.STATUS_NEW:format(new))
     c3.tipTitle, c3.tip = L.PAGE_FEED, { L.STATUS_NEW_TIP }
     local w = frame.rail:GetWidth() or 0
-    local fillW = math.max(1, total > 0 and w * online / total or 1)
-    frame.railFill:SetWidth(fillW)
-    frame.shineMove:SetOffset(fillW + 40, 0)
+    local frac = total > 0 and online / total or 0
+    local fillW = math.max(1, w * frac)
     frame.railFill:SetShown(online > 0)
-    if animate then frame.railGrow:Stop(); frame.railGrow:Play() end
+    -- opening: the bar grows in once; later changes glide (Motion; off = no animation)
+    if animate then
+        UI.Motion.Stop(frame.railFill, "glide")
+        frame.railFill.lgFrac = frac
+        frame.railFill:SetWidth(fillW)
+        frame.railGrow:Stop()
+        if UI.Motion.Time("glide") then frame.railGrow:Play() end
+    else
+        UI.Motion.GlideWidth(frame.railFill, frac, w, 1)
+    end
+    frame.shineMove:SetOffset(fillW + 40, 0)
 end
 
 ns.On("LG_ROSTER", function() ns.Debounce("lg-status", 1, Window.UpdateStatus) end)
@@ -1379,10 +1398,12 @@ function Window.Show(key)
     local page = pages[key or (current and current.key) or ""] or current or first or pageList[1]
     if not page then return end
     if frame.collapsed then Window.Collapse(false) end
+    local switching = current and current ~= page and frame:IsShown()
     if current and current ~= page and current.frame then current.frame:Hide(); Window.ClearMark() end
     current = page
     build(page)
     page.frame:Show()
+    if switching then UI.Motion.FadeIn(page.frame, "page") end
     Window.UpdateNav()
     Window.Responsive()
     Window.UpdatePageSearch()

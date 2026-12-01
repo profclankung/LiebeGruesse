@@ -226,6 +226,42 @@ UI.AddPage("tests", L.PAGE_TESTS, 97.5, function(content, page)
         total = total + 1
     end
 
+    -- performance: what the addon holds now, compare with the last look, stress test
+    if ns.Perf then
+        local P = ns.Perf
+        local perf = form:Section(L.PERF_SECTION)
+        -- shows the last measurement only; measuring is a click ("Compare")
+        local function value(k) return function()
+            local cur = P.LastLines()
+            return cur and cur[k] or Theme.HexColor("muted", L.PERF_NOT_MEASURED)
+        end end
+        perf:Note(L.PERF_NOTE, { col = 0 })
+        perf:Info(L.PERF_MEM, value("mem"), { tipFn = function() return L.PERF_MEM, { L.PERF_MEM_TIP } end })
+        perf:Info(L.PERF_FRAMES, value("frames"))
+        perf:Info(L.PERF_MOTION, value("motion"))
+        perf:Info(L.PERF_THEME, value("theme"))
+        perf:Info(L.PERF_TOASTS, value("toasts"))
+        perf:Info(L.PERF_STRESS_LAST, function()
+            local r = P.lastStress
+            if not r then return Theme.HexColor("muted", L.PERF_STRESS_NONE) end
+            local slower = r.last > r.first * 1.5 + 20
+            return Theme.HexColor(slower and "bad" or "good", ("%.0f → %.0f ms"):format(r.first, r.last))
+                .. Theme.HexColor("muted", ("  ·  %+d KB  ·  %+d frames"):format(math.floor(r.mem or 0), r.frames or 0))
+        end, { tipFn = function()
+            local r = P.lastStress
+            return L.PERF_STRESS_LAST, { L.PERF_STRESS_TIP, r and (L.PERF_SLOWEST .. ": " .. r.slow) or nil }
+        end })
+        local function refresh() form:Refresh() end
+        perf:Buttons({
+            -- measured on the next frame, apart from the click and the card's refresh
+            { L.PERF_SNAPSHOT, function() ns.After(0, function() P.Report(); ns.After(0, refresh) end) end, width = 170, icon = "rotate-ccw", tip = L.PERF_SNAPSHOT_TIP },
+            { L.PERF_STRESS, function() P.Stress(3, function() ns.Window.Show("tests"); refresh() end) end, width = 170,
+              icon = "timer", tip = L.PERF_STRESS_TIP },
+        })
+        perf.show = function() return query ~= nil or area == "all" or area == "perf" end
+        Suite.areaCards[#Suite.areaCards + 1] = { key = "perf", section = perf, title = L.PERF_SECTION, icon = "timer" }
+    end
+
     for _, key in ipairs(order) do
         local e = guide[key]
         local section = form:Section(key == "start" and L.TESTS_AREA_GENERAL or e.name)
@@ -326,5 +362,11 @@ function Popup.Check()
 end
 
 ns.On("LG_READY", function()
-    ns.Movers.Anchor("testPopup", L.TESTPOP_MOVER, { "TOP", "TOP", 0, -64 }, 300, 64, nil, { icon = "zap" })
+    ns.Movers.Anchor("testPopup", L.TESTPOP_MOVER, { "TOP", "TOP", 0, -64 }, 300, 64, nil, { icon = "zap",
+        preview = function(kit)
+            kit:Icon("zap", 12, 9, 13, "accent")
+            kit:Rect(32, 13, 90, 5, "accent", 0.85)
+            kit:Rect(12, 34, 160, 4, "text", 0.8)
+            kit:Button(kit.w - 114, kit.h - 34, 104, 24)
+        end })
 end)

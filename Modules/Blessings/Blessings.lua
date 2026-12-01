@@ -1580,6 +1580,8 @@ local function wanted()
     if B.test then return true end
     local shown = ns.Window.IsShown("blessings") and true or false
     if not enabled() then return shown end
+    -- the overview for raid leaders without paladin needs the scan too
+    if ns.BlessOverview and ns.BlessOverview.ShouldShow() then return true end
     if isPaladin() then
         local o = B.Settings()
         -- solo: the bar shows your own buffs (only "player" auras get scanned)

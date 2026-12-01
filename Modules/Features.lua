@@ -188,7 +188,7 @@ function Features.Flush(force)
                 if not hasAck(r, key) and not (r.from and Names.Same(key, r.from)) then
                     local out = {}
                     for k, v in pairs(r) do if k ~= "sentAt" and k ~= "acked" and k ~= "queuedAt" then out[k] = v end end
-                    Comm.Send("RQ", { r = out }, "WHISPER", { target = name, priority = "bulk" })
+                    Comm.Send("RQ", { r = out }, "WHISPER", { target = name, priority = "normal" })
                     any = true
                 end
             end
@@ -217,11 +217,13 @@ Comm.Register("RQA", function(data, sender, channel)
     end
 end)
 
-local lastRoster = 0
+-- an officer comes online: waiting ideas go out right away (Ben: instant)
+local officersOnline = {}
 ns.On("LG_ROSTER", function()
-    if #Features.Settings().queue == 0 or GetTime() - lastRoster < 60 then return end
-    lastRoster = GetTime()
-    ns.After(7, function() Features.Flush() end)
+    local fresh = ns.Bugs and ns.Bugs.NewOfficerOnline(officersOnline)
+    if fresh and #Features.Settings().queue > 0 then
+        ns.Debounce("feature-flush", 4, function() Features.Flush(true) end)
+    end
 end)
 
 ---------------------------------------------------------------------------
@@ -455,7 +457,7 @@ end
 ns.On("LG_READY", function()
     -- after the login noise (what's new, setup hint): 45 s, never in combat
     ns.After(45, function() ns.AfterCombat("feature-announce", function() Features.Announce() end) end)
-    ns.After(70, function() Features.Flush() end)
+    ns.After(10, function() Features.Flush() end)
 end)
 
 ---------------------------------------------------------------------------

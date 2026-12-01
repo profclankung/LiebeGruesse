@@ -351,9 +351,6 @@ local function showVoteIcon()
             self:Hide()
             if button ~= "RightButton" and vote then showVote() end
         end)
-        voteIcon.closeX = UI.IconButton(voteIcon, "x", 11, function() voteIcon:Hide() end)
-        voteIcon.closeX:SetPoint("TOPRIGHT", 1, 1)
-        voteIcon.closeX.tip = L.CLOSE
         voteIcon:SetScript("OnEnter", function(self)
             UI.Tooltip(self, vote and L.FP_TITLE:format(vote.boss or "?") or L.MOVER_FAILVOTE, { L.FP_ICON_TIP })
         end)
@@ -367,6 +364,10 @@ local function showVoteIcon()
             if vote then self.time:SetText(math.max(0, math.floor(vote.closes - GetTime()))) else self:Hide() end
         end)
         ns.Movers.Attach("failVoteIcon", voteIcon)
+        -- control strip above the square while the mouse is over it: lock, close (for this vote)
+        voteIcon.ctl = ns.Movers.Controls("failVoteIcon", voteIcon, { size = 14, point = { "BOTTOM", voteIcon, "TOP", 0, 2 },
+            close = function() voteIcon:Hide() end, closeTip = { L.FP_ICON_CLOSE_TIP } })
+        voteIcon.closeX = voteIcon.ctl.close
     end
     voteIcon.time:SetText(vote and math.max(0, math.floor(vote.closes - GetTime())) or "")
     voteIcon:Show()
@@ -391,6 +392,11 @@ showVote = function()
         votePopup.done:SetPoint("BOTTOMLEFT", 14, 12)
         local close = UI.IconButton(votePopup, "x", 22, function() votePopup:Hide() end, true)
         close:SetPoint("TOPRIGHT", -8, -8)
+        -- minimise (hover, beside the cross): back to the small square; the popup moves by dragging itself
+        votePopup.ctl = ns.Movers.Controls("failVote", votePopup, { lock = false, inside = true, size = 18,
+            point = { "RIGHT", close, "LEFT", -4, 0 },
+            minimize = function() votePopup:Hide(); if vote then showVoteIcon() end end,
+            minimized = function() return false end, minTip = { L.FP_MIN_TIP } })
         votePopup.none = UI.Button(votePopup, L.FP_NOBODY, 160, 24, function() castVote("none") end)
         votePopup.none:SetPoint("BOTTOMRIGHT", -12, 8)
         votePopup.buttons = {}
@@ -1280,7 +1286,16 @@ end
 
 ns.On("LG_READY", function()
     ns.Movers.Anchor("failVote", L.MOVER_FAILVOTE, { "TOP", "TOP", 0, -430 }, 580, 150, nil,
-        { icon = "swords", scalable = true, settings = function() ns.Window.ShowSettings("notifications", L.NOTIFY_FAILVOTE) end })
+        { icon = "swords", scalable = true, settings = function() ns.Window.ShowSettings("notifications", L.NOTIFY_FAILVOTE) end,
+          preview = function(kit)
+              kit:Rect(14, 14, 220, 7, "text", 0.9)
+              kit:Rect(14, 28, 150, 4, "textDim", 0.8)
+              for i = 1, 8 do
+                  local col, row = (i - 1) % 4, math.floor((i - 1) / 4)
+                  kit:Button(14 + col * 136, 46 + row * 30, 130, 24)
+              end
+              kit:Button(kit.w - 172, kit.h - 32, 160, 24)
+          end })
     ns.Movers.Anchor("failVoteIcon", L.MOVER_FAILVOTE_ICON, { "TOP", "TOP", 160, -200 }, 36, 36, nil,
-        { icon = "swords", scalable = true, settings = function() ns.Window.ShowSettings("notifications", L.NOTIFY_FAILVOTE) end })
+        { icon = "swords", scalable = true, preview = false, settings = function() ns.Window.ShowSettings("notifications", L.NOTIFY_FAILVOTE) end })
 end)

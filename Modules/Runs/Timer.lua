@@ -24,21 +24,19 @@ local function create()
     frame.title = UI.Text(frame, 11, "bronze", nil, nil, true)
     frame.title:SetPoint("LEFT", frame.icon, "RIGHT", 6, 0)
     frame.title:SetWordWrap(false)
-    frame.gear = UI.IconButton(frame, "settings", 16, function() ns.Window.Show("runs"); if ns.RunsPage then ns.RunsPage.ShowTab("settings") end end)
-    -- cross: hides the timer for this run (tests: ends the test)
-    frame.closeX = UI.IconButton(frame, "x", 16, function()
-        if Timer.test then Timer.Test(true); return end
-        local run = Runs.Active()
-        if run then run.hideTimer = true end
-        Timer.Update()
-        ns.Print(L.RUN_TIMER_CLOSED)
-    end)
-    frame.closeX:SetPoint("TOPRIGHT", -4, -4)
-    frame.closeX.tip = L.CLOSE
-    frame.gear:SetPoint("RIGHT", frame.closeX, "LEFT", -4, 0)
-    frame.gear.tip = L.MOVE_OPTIONS
-    frame.lock = ns.Movers.LockButton("runTimer", frame, frame, 16)
-    frame.lock:SetPoint("RIGHT", frame.gear, "LEFT", -4, 0)
+    -- control strip in the header while the mouse is over the timer: minimise, options, lock, close
+    -- (cross: hides the timer for this run; tests: ends the test)
+    local ctl = ns.Movers.Controls("runTimer", frame, { inside = true, size = 16,
+        settings = function() ns.Window.Show("runs"); if ns.RunsPage then ns.RunsPage.ShowTab("settings") end end,
+        close = function()
+            if Timer.test then Timer.Test(true); return end
+            local run = Runs.Active()
+            if run then run.hideTimer = true end
+            Timer.Update()
+            ns.Print(L.RUN_TIMER_CLOSED)
+        end, closeTip = { L.RUN_TIMER_CLOSE_TIP },
+        minimize = function() Timer.Update() end, minTip = { L.RUN_TIMER_MIN_TIP } })
+    frame.ctl, frame.gear, frame.closeX, frame.lock = ctl, ctl.gear, ctl.close, ctl.lock
     frame.time = UI.Text(frame, 28, "text", "LEFT", nil, true)
     frame.time:SetPoint("TOPLEFT", 10, -30)
     frame.delta = UI.Text(frame, 14, "good", "LEFT", nil, true)
@@ -122,6 +120,12 @@ function Timer.Update()
     frame.fill:SetWidth(math.max(1, (W - 2) * progress))
     local n = 0
     local hideRows = o.hideCombat and ns.InCombat() and not Timer.test and not ns.Movers.active
+    -- minimised (control strip): header and running time only
+    local mini = ns.Movers.IsMinimized("runTimer") and not ns.Movers.active
+    frame.sub:SetShown(not mini)
+    frame.bar:SetShown(not mini)
+    frame.fill:SetShown(not mini)
+    if mini then hideRows = true end
     if o.splits and not hideRows then
         local killed = {}
         for _, sp in ipairs(run.s or {}) do
@@ -166,7 +170,7 @@ function Timer.Update()
     else
         for _, r in ipairs(frame.rows) do r:Hide() end
     end
-    frame:SetHeight(88 + n * ROW + 4)
+    frame:SetHeight(mini and 62 or (88 + n * ROW + 4))
     frame:SetScale(o.scale or 1)
     frame:Show()
     if live and not ticker then
@@ -196,6 +200,14 @@ ns.On("PLAYER_REGEN_DISABLED", function() if Runs.Settings().hideCombat then Tim
 ns.On("PLAYER_REGEN_ENABLED", function() if Runs.Settings().hideCombat then Timer.Update() end end)
 ns.On("LG_READY", function()
     ns.Movers.Anchor("runTimer", L.RUN_TIMER, { "TOPLEFT", "TOPLEFT", 40, -220 }, W, 150, nil, { icon = "flag", scalable = true,
+        preview = function(kit)
+            local y = kit:Head("flag", 24, 3)
+            kit:Text("16:24", 10, y + 4, 26, "text")
+            kit:Text("-0:08", 92, y + 14, 13, "good")
+            kit:Rect(10, y + 38, 150, 4, "textDim", 0.8)
+            kit:Rect(1, y + 56, nil, 2, "accent", 0.9, 120)
+            kit:Rows(4, y + 60, 17, { right = 40 })
+        end,
         settings = function() ns.Window.ShowSettings("runs", L.RUN_SET_TIMER) end })
     ns.After(3, Timer.Update)
 end)

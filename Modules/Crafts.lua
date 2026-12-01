@@ -590,7 +590,7 @@ local ACCENTS = { ["\195\164"] = "a", ["\195\182"] = "o", ["\195\188"] = "u", ["
     ["\195\156"] = "u", ["\195\159"] = "ss", ["é"] = "e", ["è"] = "e", ["à"] = "a", ["ç"] = "c" }
 
 function Crafts.Normalize(text)
-    text = tostring(text or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|H[^|]+|h", ""):gsub("|h", "")
+    text = tostring(text or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|cn[^:|]*:", ""):gsub("|r", ""):gsub("|H[^|]+|h", ""):gsub("|h", "")
     for from, to in pairs(ACCENTS) do text = text:gsub(from, to) end
     text = text:lower():gsub("['`´’]", "")
     text = text:gsub("[^%w\128-\255]+", " ")
@@ -610,7 +610,7 @@ Crafts.Words = words
 local QUOTES = { "\226\128\153", "\226\128\152", "\202\188", "\194\180", "`", "'" }
 local DASHES = { "\226\128\147", "\226\128\148", "\226\136\146" }
 local function fold(text)
-    text = tostring(text or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|H[^|]+|h", ""):gsub("|h", "")
+    text = tostring(text or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|cn[^:|]*:", ""):gsub("|r", ""):gsub("|H[^|]+|h", ""):gsub("|h", "")
     for _, q in ipairs(QUOTES) do text = text:gsub(q, "") end
     for _, d in ipairs(DASHES) do text = text:gsub(d, " ") end
     for from, to in pairs(ACCENTS) do text = text:gsub(from, to) end

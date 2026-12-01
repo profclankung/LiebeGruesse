@@ -50,7 +50,7 @@ local function parseMoney(raw)
     local n = number(raw)
     if n then return n % 1 == 0 and n or nil end
     if type(raw) ~= "string" or #raw > 400 then return nil end
-    local text = raw:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+    local text = raw:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|cn[^:|]*:", ""):gsub("|r", "")
     local units = { gold = "g", silver = "s", copper = "c" }
     local function token(icon, atlas)
         local name = icon:lower():gsub("\\", "/")

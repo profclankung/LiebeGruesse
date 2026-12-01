@@ -190,6 +190,8 @@ function UI.List(parent, opts)
         line.selBar:SetPoint("TOPLEFT"); line.selBar:SetPoint("BOTTOMLEFT"); line.selBar:SetWidth(2)
         line.hl = UI.Fill(line, "hover", "HIGHLIGHT")
         line.hl:SetAllPoints()
+        -- opts.cellTips: tooltip and hover tint per cell (col.tip), not for the whole row
+        if opts.cellTips then line.hl:SetAlpha(0) end
         -- opts.rowMark(row) -> colour role: light tint and a bar on the left (e.g. own characters)
         line.mark = UI.Fill(line, "lapis", "BORDER")
         line.mark:SetAllPoints()
@@ -225,6 +227,18 @@ function UI.List(parent, opts)
                     elseif opts.onEnter then ns.Safe(opts.onEnter, line, line.row) end
                 end)
                 cell:SetScript("OnLeave", function() GameTooltip:Hide() end)
+            elseif opts.cellTips and col.tip then
+                cell:EnableMouse(true)
+                cell.chl = UI.Fill(cell, "hover", "ARTWORK")
+                cell.chl:SetPoint("TOPLEFT", -4, 0); cell.chl:SetPoint("BOTTOMRIGHT", 2, 0)
+                cell.chl:Hide()
+                cell:SetScript("OnEnter", function(f)
+                    if not line.row then return end
+                    f.chl:Show()
+                    local title, lines = col.tip(line.row)
+                    if title then UI.Tooltip(f, title, lines) end
+                end)
+                cell:SetScript("OnLeave", function(f) f.chl:Hide(); GameTooltip:Hide() end)
             end
             -- search hit: soft accent tint behind the cell
             cell.hit = UI.Fill(cell, "accent", "BACKGROUND")
@@ -287,7 +301,7 @@ function UI.List(parent, opts)
         local cache = {}
         for _, row in ipairs(self.rows) do
             local v = getter(row)
-            if type(v) == "string" then v = v:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):lower() end
+            if type(v) == "string" then v = v:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|cn[^:|]*:", ""):gsub("|r", ""):lower() end
             cache[row] = v
         end
         table.sort(self.rows, function(a, b)

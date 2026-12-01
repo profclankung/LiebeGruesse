@@ -263,7 +263,7 @@ end
 -- text without colour codes, links and textures (for searching)
 function ns.PlainText(text)
     text = tostring(text or "")
-    text = text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|H.-|h", ""):gsub("|h", ""):gsub("|T.-|t", ""):gsub("|A.-|a", "")
+    text = text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|cn[^:|]*:", ""):gsub("|r", ""):gsub("|H.-|h", ""):gsub("|h", ""):gsub("|T.-|t", ""):gsub("|A.-|a", "")
     return text
 end
 
@@ -610,15 +610,51 @@ end
 -- Tooltip anchor for the whole addon: at the mouse cursor (setting, default on),
 -- otherwise next to the element. fixed = true keeps the element anchor (used
 -- where the cursor position makes no sense, e.g. the talent tree popup).
--- Addon tooltips get the window look: flat dark card, 1px border, bronze
--- corners. Drawn on the tooltip's own background frame and removed again as
--- soon as anything else uses the tooltip.
+-- Addon tooltips: a near-black card (92 % opaque), a faint 1px white edge
+-- with softened corners, title and lines in the addon font. Drawn on the
+-- tooltip's own background frame and removed again (fonts restored) as soon
+-- as anything else uses the tooltip. When EllesmereUI already skins the game
+-- tooltip, the tooltip is left to it.
+local TIP_BG, TIP_BG_A, TIP_EDGE_A = 0.067, 0.92, 0.18
+local TIP_TITLE, TIP_LINE = 14, 12
 local tipSkin
+local tipFonts = {}   -- font string -> its own font object (or font) while restyled
 local function tipBackground()
     return GameTooltip.NineSlice or GameTooltip
 end
+local function tipLines(fn)
+    local name = GameTooltip.GetName and GameTooltip:GetName()
+    if not name then return end
+    for i = 1, (GameTooltip.NumLines and GameTooltip:NumLines()) or 0 do
+        local left, right = _G[name .. "TextLeft" .. i], _G[name .. "TextRight" .. i]
+        if left then fn(left, i) end
+        if right then fn(right, i) end
+    end
+end
+local function restoreTipFonts()
+    for fs, saved in pairs(tipFonts) do
+        if type(saved) == "table" and saved.GetFont and fs.SetFontObject then
+            pcall(fs.SetFontObject, fs, saved)
+        elseif type(saved) == "table" and saved[1] then
+            pcall(fs.SetFont, fs, saved[1], saved[2], saved[3])
+        end
+        tipFonts[fs] = nil
+    end
+end
+local function applyTipFonts()
+    local Theme = ns.Theme
+    local text, head = Theme.Font(), Theme.Font(true)
+    tipLines(function(fs, i)
+        if tipFonts[fs] == nil then
+            local obj = fs.GetFontObject and fs:GetFontObject()
+            tipFonts[fs] = obj or { fs:GetFont() }
+        end
+        Theme.SetFont(fs, i == 1 and head or text, Theme.FontSize(i == 1 and TIP_TITLE or TIP_LINE), "")
+    end)
+end
 local function skinTooltip(on)
     local Theme = ns.Theme
+    if on and Theme.EUISkinsTooltips and Theme.EUISkinsTooltips() then on = false end
     local host = tipBackground()
     if on and not tipSkin then
         tipSkin = {}
@@ -628,37 +664,38 @@ local function skinTooltip(on)
             tipSkin[#tipSkin + 1] = t
             return t
         end
+        -- background inset by one pixel, edges stop short of the corners and a
+        -- single pixel inside each corner closes the line: a softly rounded card
         local bg = fill("BACKGROUND", 7)
-        bg:SetPoint("TOPLEFT", GameTooltip, "TOPLEFT", 0, 0)
-        bg:SetPoint("BOTTOMRIGHT", GameTooltip, "BOTTOMRIGHT", 0, 0)
+        bg:SetPoint("TOPLEFT", GameTooltip, "TOPLEFT", 1, -1)
+        bg:SetPoint("BOTTOMRIGHT", GameTooltip, "BOTTOMRIGHT", -1, 1)
         tipSkin.bg = bg
         tipSkin.edges = {}
-        for _, e in ipairs({ { "TOPLEFT", "TOPRIGHT", nil, 1 }, { "BOTTOMLEFT", "BOTTOMRIGHT", nil, 1 }, { "TOPLEFT", "BOTTOMLEFT", 1 }, { "TOPRIGHT", "BOTTOMRIGHT", 1 } }) do
+        for _, e in ipairs({ { "TOPLEFT", "TOPRIGHT", 2, 0, -2, 0, "h" }, { "BOTTOMLEFT", "BOTTOMRIGHT", 2, 0, -2, 0, "h" },
+                { "TOPLEFT", "BOTTOMLEFT", 0, -2, 0, 2, "v" }, { "TOPRIGHT", "BOTTOMRIGHT", 0, -2, 0, 2, "v" } }) do
             local t = fill("BORDER", 7)
-            t:SetPoint(e[1], GameTooltip, e[1]); t:SetPoint(e[2], GameTooltip, e[2])
-            if e[3] then t:SetWidth(1) else t:SetHeight(1) end
+            t:SetPoint(e[1], GameTooltip, e[1], e[3], e[4]); t:SetPoint(e[2], GameTooltip, e[2], e[5], e[6])
+            if e[7] == "v" then t:SetWidth(1) else t:SetHeight(1) end
             tipSkin.edges[#tipSkin.edges + 1] = t
         end
-        tipSkin.corners = {}
-        for _, c in ipairs({ { "TOPLEFT", -1, 1 }, { "TOPRIGHT", 1, 1 }, { "BOTTOMLEFT", -1, -1 }, { "BOTTOMRIGHT", 1, -1 } }) do
-            local h = fill("ARTWORK", 7); h:SetSize(7, 1); h:SetPoint(c[1], GameTooltip, c[1], c[2], c[3])
-            local v = fill("ARTWORK", 7); v:SetSize(1, 7); v:SetPoint(c[1], GameTooltip, c[1], c[2], c[3])
-            tipSkin.corners[#tipSkin.corners + 1] = h
-            tipSkin.corners[#tipSkin.corners + 1] = v
+        for _, c in ipairs({ { "TOPLEFT", 1, -1 }, { "TOPRIGHT", -1, -1 }, { "BOTTOMLEFT", 1, 1 }, { "BOTTOMRIGHT", -1, 1 } }) do
+            local t = fill("BORDER", 7)
+            t:SetSize(1, 1)
+            t:SetPoint(c[1], GameTooltip, c[1], c[2], c[3])
+            tipSkin.edges[#tipSkin.edges + 1] = t
         end
     end
     if not tipSkin then return end
     for _, t in ipairs(tipSkin) do t:SetShown(on) end
     local ns9 = GameTooltip.NineSlice
     if on then
-        local r, g, b = Theme.Color("panel")
-        tipSkin.bg:SetVertexColor(r, g, b, 0.97)
-        for _, t in ipairs(tipSkin.edges) do t:SetVertexColor(Theme.Color("borderDim")) end
-        for _, t in ipairs(tipSkin.corners) do t:SetVertexColor(Theme.Color("bronze")) end
+        tipSkin.bg:SetVertexColor(TIP_BG, TIP_BG, TIP_BG, TIP_BG_A)
+        for _, t in ipairs(tipSkin.edges) do t:SetVertexColor(1, 1, 1, TIP_EDGE_A) end
         if ns9 and ns9.SetCenterColor then ns9:SetCenterColor(0, 0, 0, 0); ns9:SetBorderColor(0, 0, 0, 0) end
         tipSkin.active = true
     elseif tipSkin.active then
         tipSkin.active = false
+        restoreTipFonts()
         if ns9 and ns9.SetCenterColor then
             local bgc, bc = TOOLTIP_DEFAULT_BACKGROUND_COLOR, TOOLTIP_DEFAULT_COLOR
             if bgc then ns9:SetCenterColor(bgc.r, bgc.g, bgc.b, 1) else ns9:SetCenterColor(0.09, 0.09, 0.19, 1) end
@@ -666,12 +703,21 @@ local function skinTooltip(on)
         end
     end
 end
-local tipHooked
+local tipHooked, tipRelayout
 local function hookTooltip()
     if tipHooked then return end
     tipHooked = true
     GameTooltip:HookScript("OnHide", function() skinTooltip(false) end)
     hooksecurefunc(GameTooltip, "SetOwner", function() skinTooltip(false) end)
+    -- our tooltip is filled and shown: its lines take the addon font, then it
+    -- is shown once more so the size fits the new font
+    hooksecurefunc(GameTooltip, "Show", function(self)
+        if tipRelayout or not (tipSkin and tipSkin.active) then return end
+        tipRelayout = true
+        ns.Safe(applyTipFonts)
+        pcall(self.Show, self)
+        tipRelayout = false
+    end)
 end
 
 function ns.TipOwner(owner, anchor, fixed)

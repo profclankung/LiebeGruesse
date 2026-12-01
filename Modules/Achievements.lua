@@ -155,7 +155,7 @@ local function fillCard(c, b, w)
     c.name:SetWidth(math.min(inner - 70, (c.name:GetStringWidth() or 100) + 4))
     local p, next = progressOf(def, tier, b.value)
     c.track:SetWidth(inner)
-    c.fill:SetWidth(math.max(1, (inner - 2) * p))
+    UI.Motion.GlideWidth(c.fill, p, inner - 2, 1, def.id)   -- glides when the progress changes
     c.fill:SetShown(p > 0)
     local top = #def.tiers
     if b.value then

@@ -79,9 +79,10 @@ UI.AddPage("appearance", L.PAGE_APPEARANCE, 95, function(content, page)
     local w = form:Section(L.SET_LOOK)
     w:Dropdown(L.SET_THEME, function()
         local list = {}
-        for _, p in ipairs(Theme.PRESETS) do list[#list + 1] = { value = p.key, text = Theme.PresetLabel(p) } end
+        for _, p in ipairs(Theme.Presets()) do list[#list + 1] = { value = p.key, text = Theme.PresetLabel(p) } end
         return list
-    end, function() return theme.preset end, function(v) Theme.SetPreset(v) end, { width = 260 })
+    end, function() return Theme.ActiveKey() end, function(v) Theme.SetPreset(v) end,
+        { width = 260, tip = Theme.EUIAvailable() and L.SET_THEME_EUI_TIP or nil })
     w:Dropdown(L.FONT, function() return Theme.Fonts() end, function() return theme.font end,
         function(v) theme.font = v; Theme.Apply() end)
     w:Segment(L.SET_FONT_WEIGHT, { { value = "normal", text = L.SET_WEIGHT_NORMAL }, { value = "strong", text = L.SET_WEIGHT_STRONG }, { value = "bold", text = L.SET_WEIGHT_BOLD } },
@@ -89,15 +90,25 @@ UI.AddPage("appearance", L.PAGE_APPEARANCE, 95, function(content, page)
         { tip = L.SET_WEIGHT_TIP, show = function() return theme.font == "Barlow" or (theme.font == "Expressway" and not Theme.HasExpressway()) end })
     w:Slider(L.SET_FONT_SCALE, 0.8, 1.4, 0.05, function() return theme.fontScale end,
         function(v) theme.fontScale = v; ns.Debounce("theme-apply", 0.25, Theme.Apply) end,
-        { col = 2, fmt = function(v) return ("%d%%"):format(v * 100 + 0.5) end })
+        { col = 2, defer = true, fmt = function(v) return ("%d%%"):format(v * 100 + 0.5) end })
     w:Toggle(L.SET_HEADER_MAPS, function() return theme.headerMaps ~= false end,
         function(v) theme.headerMaps = v; ns.Window.UpdateMap() end, { tip = L.SET_HEADER_MAPS_TIP })
     w:Slider(L.SCALE, 0.6, 1.4, 0.05, function() return theme.windowScale end,
         function(v) theme.windowScale = v; ns.Debounce("theme-apply", 0.25, Theme.Apply) end,
-        { col = 2, fmt = function(v) return ("%d%%"):format(v * 100 + 0.5) end })
+        { col = 2, defer = true, fmt = function(v) return ("%d%%"):format(v * 100 + 0.5) end })
     w:Slider(L.OPACITY, 0.3, 1, 0.05, function() return theme.windowAlpha end,
         function(v) theme.windowAlpha = v; ns.Debounce("theme-apply", 0.1, Theme.Apply) end,
         { col = 2, fmt = function(v) return ("%d%%"):format(v * 100 + 0.5) end })
+
+    -- Motion: how windows, menus, bars and numbers move (live preview below)
+    local mo = form:Section(L.SET_MOTION)
+    local preview
+    mo:Segment(L.SET_MOTION, { { value = "off", text = L.MOTION_OFF }, { value = "relaxed", text = L.MOTION_RELAXED },
+            { value = "snappy", text = L.MOTION_SNAPPY } },
+        function() return UI.Motion.Preset() end,
+        function(v) theme.motion = v; if preview then preview:Restart() end end, { tip = L.SET_MOTION_TIP, width = 260 })
+    preview = UI.MotionPreview(content)
+    mo:Custom(preview, UI.MOTION_PREVIEW_H)
 
     local c = form:Section(L.SET_COLORS)
     c:Note(L.SET_COLORS_HINT)
@@ -106,7 +117,7 @@ UI.AddPage("appearance", L.PAGE_APPEARANCE, 95, function(content, page)
         c:Color(L[entry[2]], function() return Theme.Color(role) end,
             function(r, g, b, a) Theme.SetColor(role, r, g, b, a) end, { col = (i % 2 == 1) and 1 or 2, alpha = true })
     end
-    c:Buttons({ { L.SET_RESET_COLORS, function() Theme.SetPreset(theme.preset) end, width = 220, icon = "rotate-ccw" } })
+    c:Buttons({ { L.SET_RESET_COLORS, function() Theme.SetPreset(Theme.ActiveKey()) end, width = 220, icon = "rotate-ccw" } })
 
     form:Layout()
     page.OnShow = function() form:Refresh() end

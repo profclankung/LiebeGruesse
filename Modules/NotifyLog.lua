@@ -24,7 +24,7 @@ end
 
 local function strip(text)
     text = tostring(text or "")
-    return text:gsub("|T.-|t", ""):gsub("|H.-|h(.-)|h", "%1"):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+    return text:gsub("|T.-|t", ""):gsub("|H.-|h(.-)|h", "%1"):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|cn[^:|]*:", ""):gsub("|r", "")
 end
 
 -- the module (Modules page): off = no history, no bell, no log window
@@ -46,7 +46,7 @@ function Log.Add(kicker, title, text, opts)
     if kicker:find(strip(L.TEST_TAG), 1, true) == 1 and not Log.keepTests then return end
     local list = o.list
     local e = { t = ns.Now(), k = kicker:sub(1, 40), h = strip(title):sub(1, 120), x = strip(text):sub(1, 200),
-        p = opts and opts.page or nil, read = false }
+        p = opts and opts.page or nil, n = opts and opts.kind or nil, read = false }
     local re = opts and opts.react
     if type(re) == "table" and type(re.m) == "string" and (re.c == "GUILD" or (re.c == "WHISPER" and type(re.to) == "string")) then
         e.re = { m = re.m:sub(1, 250), c = re.c, to = re.to, b = re.b, t = re.t }
@@ -90,6 +90,15 @@ function UI.Toast(title, text, icon, opts)
     opts = opts or {}
     if not opts._logged then
         opts._logged = true
+        -- a notification type that is switched off completely: no toast, no chat line, not in the history
+        local N = ns.Notify
+        if N and N.KindOf then
+            local okKind, kind = pcall(N.KindOf, title, opts)
+            if okKind then
+                opts.kind = kind
+                if not opts.sample and not opts.force and not N.KindOn(kind) then opts._blocked = true; return end
+            end
+        end
         local ok, e = pcall(Log.Add, opts.kicker or title, (opts.kicker and title ~= opts.kicker) and title or text,
             (opts.kicker and title ~= opts.kicker) and text or ((opts.lines and opts.lines[1]) or ""), opts)
         -- answered on the toast: no second reaction from the log
@@ -111,7 +120,9 @@ end
 local bell, win
 local ICONS = {}
 
-local function iconFor(kind)
+local function iconFor(kind, typ)
+    local d = typ and ns.Notify and ns.Notify.DEF and ns.Notify.DEF[typ]
+    if d and typ ~= "other" then return d.icon end
     local k = (kind or ""):lower()
     if k:find("record") or k:find("best") then return "trophy" end
     if k:find("achiev") then return "star" end
@@ -223,7 +234,7 @@ function Log.Refresh()
             r.e = e
             r:ClearAllPoints(); r:SetPoint("TOPLEFT", 0, -(n - 1) * ROW_H); r:SetWidth(w)
             r.bg:SetShown(not e.read); r.bar:SetShown(not e.read)
-            Theme.SetIcon(r.icon, iconFor(e.k))
+            Theme.SetIcon(r.icon, iconFor(e.k, e.n))
             r.icon:SetVertexColor(Theme.Color(e.read and "muted" or "accent"))
             r.kind:SetText(ns.Upper(e.k or "")); r.kind:SetWidth(w - 46 - 70)
             r.ago:SetText(ns.Ago(e.t))
@@ -278,28 +289,23 @@ local function createBell()
     bell:SetScript("OnClick", function(_, button)
         if button == "RightButton" then Log.MarkAllRead() else Log.Toggle() end
     end)
-    -- small cross while the mouse is over the bell: hides it (Settings › Notifications brings it back)
-    bell.closeX = UI.IconButton(bell, "x", 12, function()
-        Log.Settings().bell = false
-        Log.Layout()
-        ns.Print(L.NLOG_BELL_HIDDEN)
-    end)
-    bell.closeX:SetPoint("TOPLEFT", -7, 7)
-    bell.closeX:SetFrameLevel(bell:GetFrameLevel() + 6)
-    bell.closeX.tip = L.NLOG_BELL_HIDE
-    bell.closeX:SetAlpha(0)
-    bell.closeX:HookScript("OnEnter", function(self) self:SetAlpha(1) end)
-    bell.closeX:HookScript("OnLeave", function(self) if not bell:IsMouseOver() then self:SetAlpha(0) end end)
     bell:SetScript("OnEnter", function(self)
         self:SetBackdropBorderColor(Theme.Color("accent"))
-        self.closeX:SetAlpha(1)
         UI.Tooltip(self, L.NLOG_TITLE, { L.NLOG_BELL_TIP:format(Log.Unread()) })
     end)
     bell:SetScript("OnLeave", function(self)
         self:SetBackdropBorderColor(Theme.Color("bronzeDim")); GameTooltip:Hide()
-        if not self.closeX:IsMouseOver() then self.closeX:SetAlpha(0) end
     end)
     ns.Movers.Attach("notifyBell", bell)
+    -- control strip above the bell while the mouse is over it: lock, close
+    -- (hidden: Settings › Notifications brings it back)
+    bell.ctl = ns.Movers.Controls("notifyBell", bell, { size = 14, point = { "BOTTOMLEFT", bell, "TOPLEFT", -4, 9 },
+        close = function()
+            Log.Settings().bell = false
+            Log.Layout()
+            ns.Print(L.NLOG_BELL_HIDDEN)
+        end, closeTip = { L.NLOG_BELL_HIDE } })
+    bell.closeX = bell.ctl.close
 end
 
 function Log.Layout()
@@ -321,7 +327,7 @@ ns.On("LG_NOTIFYLOG", function() ns.Debounce("notify-log", 0.1, Log.Refresh) end
 ns.On("LG_MOVERS", function() Log.Layout() end)
 ns.On("LG_MODULES", function() Log.Layout() end)
 ns.On("LG_READY", function()
-    ns.Movers.Anchor("notifyBell", L.NLOG_TITLE, { "TOPRIGHT", "TOPRIGHT", -240, -20 }, 32, 32, nil, { icon = "bell", scalable = true,
+    ns.Movers.Anchor("notifyBell", L.NLOG_TITLE, { "TOPRIGHT", "TOPRIGHT", -240, -20 }, 32, 32, nil, { icon = "bell", scalable = true, preview = false,
         settings = function() ns.Window.ShowSettings("notifications", L.NLOG_SECTION) end })
     ns.After(2, Log.Layout)
 end)

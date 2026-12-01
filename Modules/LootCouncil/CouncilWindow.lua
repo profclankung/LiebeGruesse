@@ -215,8 +215,12 @@ local function refresh()
     local prep = prepVisible()
     frame.prep:SetShown(prep)
     list:SetShown(not prep)
-    for _, region in ipairs({ frame.itemIcon, frame.itemName, frame.itemInfo, frame.itemMenu }) do region:SetShown(not prep) end
+    for _, region in ipairs({ frame.itemIcon, frame.itemName, frame.itemInfo, frame.itemMenu, frame.track, frame.timeBar,
+        frame.stats[1], frame.stats[2], frame.stats[3] }) do region:SetShown(not prep) end
     frame.itemMenu:SetShown(not prep and s ~= nil)
+    -- the time left counts down only while a session runs and the window is open
+    local ticking = s and not s.ended and not prep
+    frame:SetScript("OnUpdate", ticking and CouncilWindow.Tick or nil)
     if prep then
         for _, tab in ipairs(frame.tabs) do tab:Hide() end
         frame.titleText:SetText(L.LC_PREP_TITLE)
@@ -224,6 +228,7 @@ local function refresh()
         updateButtons()
         return
     end
+    CouncilWindow.UpdateStats()
     -- item tabs
     for _, tab in ipairs(frame.tabs) do tab:Hide() end
     if s then
@@ -241,7 +246,8 @@ local function refresh()
             tab:SetPoint("TOP", 0, -8 - (i - 1) * 46)
             tab:SetItem(item.s)
             tab.check:SetShown(item.awarded ~= nil)
-            if i == state.item then tab:SetBackdropBorderColor(Theme.Color("gold")) end
+            if i == state.item then tab:SetBackdropBorderColor(Theme.Color("accent")) end
+            tab:SetAlpha((item.awarded and i ~= state.item) and 0.6 or 1)
             tab:RegisterForClicks("LeftButtonUp", "RightButtonUp")
             tab:SetScript("OnClick", function(_, button)
                 state.item = i; state.selected = nil; refresh()
@@ -264,9 +270,12 @@ local function refresh()
             for _ in pairs(s.cand[state.item] or {}) do answers = answers + 1 end
             status = L.LC_ANSWERS:format(answers)
         end
-        frame.itemInfo:SetText(("%s  %s  ·  %s"):format(info and info.equipLoc and _G[info.equipLoc] or "",
-            info and info.level and (L.ITEM_LEVEL_SHORT .. " " .. info.level) or "", status))
-        frame.titleText:SetText(L.LC_WINDOW_TITLE:format(Names.Display(s.ml)) .. (s.test and (" " .. Theme.HexColor("warn", L.LC_TEST_TAG)) or ""))
+        local parts = {}
+        if info and info.equipLoc and _G[info.equipLoc] and _G[info.equipLoc] ~= "" then parts[#parts + 1] = ns.Upper(_G[info.equipLoc]) end
+        if info and info.level then parts[#parts + 1] = ns.Upper(L.ITEM_LEVEL_SHORT .. " " .. info.level) end
+        parts[#parts + 1] = status
+        frame.itemInfo:SetText(table.concat(parts, "  ·  "))
+        frame.titleText:SetText(L.LCP_FROM:format(Names.Display(s.ml)) .. (s.test and (" " .. Theme.HexColor("warn", L.LC_TEST_TAG)) or ""))
     else
         frame.itemIcon:SetItem(nil)
         frame.itemName:SetText(L.LC_NO_SESSION)
@@ -288,6 +297,39 @@ local function refresh()
     updateButtons()
 end
 CouncilWindow.Refresh = refresh
+
+-- big numbers in the head: time left, items given / all, answers for this item
+function CouncilWindow.UpdateStats()
+    if not frame then return end
+    local s = Council.session
+    local st = frame.stats
+    if not s then
+        st.time.value:SetText("–"); st.items.value:SetText("–"); st.answered.value:SetText("–")
+        frame.timeBar:SetWidth(1)
+        return
+    end
+    local left = s.ended and 0 or math.max(0, s.timeout - (GetTime() - s.receivedAt))
+    st.time.value:SetText(s.ended and "–" or ns.Duration(left))
+    local given = 0
+    for _, item in ipairs(s.items) do if item.awarded then given = given + 1 end end
+    st.items.value:SetText(("%d/%d"):format(given, #s.items))
+    local answers, members = 0, 0
+    for _ in pairs(s.cand[state.item] or {}) do answers = answers + 1 end
+    for _ in ns.GroupUnits() do members = members + 1 end
+    st.answered.value:SetText(("%d/%d"):format(answers, math.max(answers, members, s.test and 7 or 0)))
+    local w = frame.track:GetWidth() or 0
+    frame.timeBar:SetWidth(math.max(1, w * math.min(1, left / math.max(1, s.timeout or 120))))
+    frame.timeBar:SetVertexColor(Theme.Color((left < 20 and not s.ended) and "warn" or "accent"))
+end
+
+function CouncilWindow.Tick(self, elapsed)
+    self.acc = (self.acc or 0) + elapsed
+    if self.acc < 1 then return end
+    self.acc = 0
+    local s = Council.session
+    if not s or s.ended then self:SetScript("OnUpdate", nil) end
+    CouncilWindow.UpdateStats()
+end
 
 function CouncilWindow.ConfirmAward(i, key, reason)
     local s = Council.session
@@ -322,29 +364,63 @@ local function create()
     tinsert(UISpecialFrames, "LiebeGruesseCouncilWindow")
     _G.LiebeGruesseCouncilWindow = frame
 
+    -- head: crest, "LOOT COUNCIL", who distributes
     local crest = frame:CreateTexture(nil, "OVERLAY")
     crest:SetTexture(ns.media .. "icon")
-    crest:SetSize(30, 30)
-    crest:SetPoint("TOPLEFT", 8, -6)
-    frame.titleText = UI.Text(frame, 14, "gold")
-    frame.titleText:SetPoint("LEFT", crest, "RIGHT", 8, 0)
+    crest:SetSize(20, 20)
+    crest:SetPoint("TOPLEFT", 10, -8)
+    frame.kicker = UI.Text(frame, 12, "text", nil, nil, true)
+    frame.kicker:SetPoint("LEFT", crest, "RIGHT", 8, 0)
+    frame.kicker:SetText(ns.Upper(L.LCT_KICKER))
+    frame.sep = UI.Fill(frame, "borderDim", "ARTWORK")
+    frame.sep:SetSize(1, 12)
+    frame.sep:SetPoint("LEFT", frame.kicker, "RIGHT", 9, 0)
+    frame.titleText = UI.Text(frame, 11, "muted")
+    frame.titleText:SetPoint("LEFT", frame.sep, "RIGHT", 9, 0)
     local close = UI.CloseX(frame, nil, 20)
+    frame.headRule = UI.Fill(frame, "borderDim", "ARTWORK")
+    frame.headRule:SetHeight(1)
+    frame.headRule:SetPoint("TOPLEFT", 0, -36); frame.headRule:SetPoint("TOPRIGHT", 0, -36)
 
     frame.side = UI.Panel(frame, "panel", "borderDim")
-    frame.side:SetPoint("TOPLEFT", 8, -42)
+    frame.side:SetPoint("TOPLEFT", 8, -44)
     frame.side:SetPoint("BOTTOMLEFT", 8, 8)
     frame.side:SetWidth(56)
     frame.tabs = {}
 
+    -- the item: icon, name, slot · item level · state; time, items and answers as big numbers
     frame.itemIcon = UI.ItemIcon(frame, 40)
-    frame.itemIcon:SetPoint("TOPLEFT", frame.side, "TOPRIGHT", 10, 0)
-    frame.itemName = UI.Text(frame, 15, "text")
-    frame.itemName:SetPoint("TOPLEFT", frame.itemIcon, "TOPRIGHT", 10, -2)
-    frame.itemName:SetPoint("TOPRIGHT", -150, -44)
+    frame.itemIcon:SetPoint("TOPLEFT", frame.side, "TOPRIGHT", 12, -4)
+    frame.stats = {}
+    for k, key in ipairs({ "answered", "items", "time" }) do
+        local c = CreateFrame("Frame", nil, frame)
+        c:SetSize(80, 42)
+        if k == 1 then c:SetPoint("TOPRIGHT", -12, -44) else c:SetPoint("RIGHT", frame.stats[k - 1], "LEFT", -8, 0) end
+        c.value = UI.Text(c, 20, "text", "CENTER", nil, true)
+        c.value:SetPoint("TOP", 0, 0)
+        c.label = UI.Text(c, 10, "muted", "CENTER", nil, true)
+        c.label:SetPoint("TOP", c.value, "BOTTOM", 0, -3)
+        c.label:SetText(ns.Upper(L["LCP_STAT_" .. key:upper()]))
+        frame.stats[k], frame.stats[key] = c, c
+    end
     frame.itemMenu = UI.Button(frame, L.LC_ITEM_MENU, 130, 22, function() itemMenu(state.item) end, "chevron-down")
-    frame.itemMenu:SetPoint("TOPRIGHT", -8, -48)
-    frame.itemInfo = UI.Text(frame, 11, "muted")
+    frame.itemMenu:SetPoint("RIGHT", frame.stats.time, "LEFT", -12, -2)
+    frame.itemName = UI.Text(frame, 17, "text", nil, nil, true)
+    frame.itemName:SetPoint("TOPLEFT", frame.itemIcon, "TOPRIGHT", 10, -1)
+    frame.itemName:SetPoint("RIGHT", frame.itemMenu, "LEFT", -12, 0)
+    frame.itemName:SetWordWrap(false)
+    frame.itemInfo = UI.Text(frame, 10, "muted", nil, nil, true)
     frame.itemInfo:SetPoint("TOPLEFT", frame.itemName, "BOTTOMLEFT", 0, -5)
+    frame.itemInfo:SetPoint("RIGHT", frame.itemMenu, "LEFT", -12, 0)
+    frame.itemInfo:SetWordWrap(false)
+    -- time bar under the item head (drains while the session runs)
+    frame.track = UI.Fill(frame, "borderDim", "ARTWORK")
+    frame.track:SetHeight(2)
+    frame.track:SetPoint("TOPLEFT", frame.itemIcon, "BOTTOMLEFT", 0, -7)
+    frame.track:SetPoint("RIGHT", frame, "RIGHT", -12, 0)
+    frame.timeBar = UI.Fill(frame, "accent", "OVERLAY")
+    frame.timeBar:SetHeight(2)
+    frame.timeBar:SetPoint("TOPLEFT", frame.track, "TOPLEFT")
 
     frame.vote = UI.Button(frame, L.LC_VOTE, 130, 24, function()
         local s = Council.session
@@ -460,8 +536,10 @@ local function create()
                       .. (r.c.changed and Theme.HexColor("muted", " *") or "")
               end,
               sort = function(r) return r.key end },
-            { key = "resp", title = L.LC_RESPONSE, width = 110,
-              text = function(r) return ns.Hex(r.info.c[1], r.info.c[2], r.info.c[3], r.info.t) end,
+            { key = "resp", title = L.LC_RESPONSE, width = 120,
+              text = function(r)
+                  return (Council.Dot and Council.Dot(r.info.c, 9) .. " " or "") .. ns.Hex(r.info.c[1], r.info.c[2], r.info.c[3], r.info.t)
+              end,
               sort = function(r) return r.order * 1000 - r.votes end },
             { key = "il", title = L.COL_ILVL, width = 50, align = "CENTER",
               text = function(r) return r.c.il and ("%.1f"):format(r.c.il) or "–" end, sort = function(r) return r.c.il or 0 end, defaultDesc = true },
@@ -536,7 +614,7 @@ local function create()
     frame.outsider:HookScript("OnShow", function() answerAgain:Show() end)
     frame.outsider:HookScript("OnHide", function() answerAgain:Hide() end)
     answerAgain:Hide()
-    list:SetPoint("TOPLEFT", frame.itemIcon, "BOTTOMLEFT", 0, -12)
+    list:SetPoint("TOPLEFT", frame.itemIcon, "BOTTOMLEFT", 0, -16)
     list:SetPoint("BOTTOMRIGHT", -8, 40)
     list:SetEmptyText(L.LC_NO_ANSWERS)
     frame:HookScript("OnShow", refresh)
@@ -556,6 +634,15 @@ function CouncilWindow.ShowQueue()
     state.prep = true
     CouncilWindow.Show()
 end
+
+-- Opens the window on one item of the session (loot master list, page)
+function CouncilWindow.ShowItem(i)
+    local s = Council.session
+    if s and s.items[i] then state.item, state.selected, state.prep = i, nil, false end
+    CouncilWindow.Show()
+end
+
+function CouncilWindow.Frame() return frame end
 
 function CouncilWindow.Toggle()
     if frame and frame:IsShown() then frame:Hide() else CouncilWindow.Show() end

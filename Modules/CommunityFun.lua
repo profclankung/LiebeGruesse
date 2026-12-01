@@ -135,20 +135,21 @@ local waiting = {}       -- [greeting key] = GetTime() of the login line
 ns.On("CHAT_MSG_SYSTEM", function(_, text)
     if ns.IsSecret(text) or not ns.Greet then return end
     local g = ns.Greet.For(ns.Greet.OnlineName(text))
-    if g then waiting[g.key] = GetTime() end
+    if g then waiting[g.id] = GetTime() end
 end)
 
 ns.On("CHAT_MSG_GUILD", function(_, text, sender)
     if ns.IsSecret(text) or ns.IsSecret(sender) or type(text) ~= "string" or type(sender) ~= "string" or not ns.Greet then return end
     local lower = text:lower()
-    for _, g in ipairs(ns.Greet.LIST) do
-        local since = waiting[g.key]
-        if since and lower == g.text and GetTime() - since < 180 then
-            waiting[g.key] = nil
+    -- the configured greetings (Settings › Quick actions › Login greetings); ids of the old fixed list stay
+    for _, g in ipairs(ns.Greet.List()) do
+        local since = waiting[g.id]
+        if since and lower == g.text:lower() and GetTime() - since < 180 then
+            waiting[g.id] = nil
             if on() then
                 local now = ns.Now()
-                Community.AddEvent({ id = ("g1:%s:%s"):format(g.key, date("%Y%m%d", now)), t = now, k = "greet1",
-                    who = Names.Key(sender), d = { g = g.key } }, false)
+                Community.AddEvent({ id = ("g1:%s:%s"):format(g.id, date("%Y%m%d", now)), t = now, k = "greet1",
+                    who = Names.Key(sender), d = { g = g.id } }, false)
             end
         end
     end

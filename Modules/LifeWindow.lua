@@ -18,6 +18,9 @@ local function settings()
     if s.life.autoInspect == nil then s.life.autoInspect = true end
     if s.life.compare == nil then s.life.compare = false end
     if s.life.filter == nil then s.life.filter = "guild" end
+    -- character pane: button on it, window docked to its right side until dragged away
+    if s.life.paneButton == nil then s.life.paneButton = true end
+    if s.life.dock == nil then s.life.dock = true end
     return s.life
 end
 Win.Settings = settings
@@ -44,7 +47,7 @@ local function myHex()
 end
 local function mineText(text)
     if not text or text == "" then return "" end
-    return ("|c%s%s|r"):format(myHex(), (text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")))
+    return ("|c%s%s|r"):format(myHex(), (text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|cn[^:|]*:", ""):gsub("|r", "")))
 end
 Win.MineText = mineText
 
@@ -150,7 +153,7 @@ local function newCard(parent, icon, title)
             r.mine:SetText(mineText(data[4]))
             r.tip = data[6]
             if data[5] then
-                r.bar:SetWidth(math.max(1, ((self:GetWidth() or 200) - 16) * math.min(1, data[5])))
+                UI.Motion.GlideWidth(r.bar, data[5], (self:GetWidth() or 200) - 16, 1, data[1])
                 r.bar:Show()
             else
                 r.bar:Hide()
@@ -452,9 +455,14 @@ local function create()
     frame:SetMovable(true)
     frame:SetClampedToScreen(true)
     frame:RegisterForDrag("LeftButton")
-    frame:SetScript("OnDragStart", frame.StartMoving)
+    -- dragging a docked window detaches it from the character pane
+    frame:SetScript("OnDragStart", function(self)
+        if Win.docked then Win.docked = nil; settings().dock = false; Win.PaintDock() end
+        self:StartMoving()
+    end)
     frame:SetScript("OnDragStop", frame.StopMovingOrSizing)
     UI.RememberPosition(frame, "lifeWindow", { "CENTER", "CENTER", 0, 0 })
+    frame:HookScript("OnHide", function() Win.docked = nil end)
     -- resizable: drag the corner; the layout follows (3 / 2 / 1 columns)
     frame:SetResizable(true)
     if frame.SetResizeBounds then frame:SetResizeBounds(MIN_W, MIN_H, 1800, 1300)
@@ -501,6 +509,15 @@ local function create()
     frame.since:SetPoint("TOPRIGHT", frame.updated, "BOTTOMRIGHT", 0, -4)
     local close = UI.IconButton(frame, "x", 26, function() frame:Hide() end)
     close:SetPoint("TOPRIGHT", -14, -14)
+    -- dock to / detach from the character pane
+    frame.dockBtn = UI.IconButton(frame, "link", 26, function()
+        local o = settings()
+        o.dock = not Win.docked
+        if o.dock then Win.Dock() else Win.Undock() end
+    end)
+    frame.dockBtn:SetPoint("RIGHT", close, "LEFT", -6, 0)
+    frame.updated:ClearAllPoints()
+    frame.updated:SetPoint("TOPRIGHT", -88, -16)
 
     -- tabs and buttons
     frame.tabs = UI.SubTabs(frame, {
@@ -602,6 +619,9 @@ local function create()
     frame.compare = UI.Check(frame, L.LIFE_COMPARE, function() return settings().compare end,
         function(v) settings().compare = v; Win.Render() end)
     frame.compare:SetPoint("BOTTOMLEFT", 280, 12)
+    frame.pane = UI.Check(frame, L.LIFE_PANE_BUTTON, function() return settings().paneButton ~= false end,
+        function(v) settings().paneButton = v; if Win.PaneButtonRefresh then Win.PaneButtonRefresh() end end, L.LIFE_PANE_BUTTON_TIP)
+    frame.pane:SetPoint("BOTTOMLEFT", 470, 12)
     frame.legend = UI.Text(frame, 11, "accent", "RIGHT")
     frame.legend:SetPoint("BOTTOMRIGHT", -24, 16)
     frame.tabs:Select("overview")
@@ -707,17 +727,93 @@ end
 function Win.Show(key, nearInspect)
     if not frame then create() end
     state.key = key or state.key or Names.Me()
+    local wasShown = frame:IsShown()
     if nearInspect and InspectFrame and InspectFrame:IsShown() and not UI.HasWindowPosition("lifeWindow") then
         frame:ClearAllPoints()
         frame:SetPoint("TOPLEFT", InspectFrame, "TOPRIGHT", 12, 0)
+    elseif not wasShown then
+        local p = _G.CharacterFrame
+        if settings().dock and p and p:IsShown() then
+            Win.docked = true
+            frame:ClearAllPoints()
+            frame:SetPoint("TOPLEFT", p, "TOPRIGHT", 4, 0)
+        else
+            -- it may still hang on the (closed) character pane: back to its own place
+            Win.docked = nil
+            UI.ApplyWindowPosition(frame, "lifeWindow", { "CENTER", "CENTER", 0, 0 })
+        end
     end
     frame:Show()
+    if Win.PaintDock then Win.PaintDock() end
     if state.tab == "chars" then frame.tabs:Select("overview") else Win.Render() end
 end
 
 function Win.Toggle()
     if frame and frame:IsShown() then frame:Hide() else Win.Show() end
 end
+
+---------------------------------------------------------------------------
+-- Character pane: a "Statistics" button toggles the window; it sits docked
+-- to the pane's right side and follows it, until it is dragged away.
+-- Only OnShow/OnHide hooks – nothing runs while the pane is closed.
+---------------------------------------------------------------------------
+local function pane() return _G.CharacterFrame end
+function Win.PaintDock()
+    if not frame or not frame.dockBtn then return end
+    local b = frame.dockBtn
+    b.icon:SetVertexColor(Theme.Color(Win.docked and "accent" or "textDim"))
+    b.tip = Win.docked and L.LIFE_DOCKED or L.LIFE_DOCK
+    b.tipLines = { Theme.HexColor("muted", Win.docked and L.LIFE_DOCKED_TIP or L.LIFE_DOCK_TIP) }
+end
+function Win.Dock()
+    local p = pane()
+    if not frame then create() end
+    settings().dock = true
+    if p and p:IsShown() then
+        Win.docked = true
+        frame:ClearAllPoints()
+        frame:SetPoint("TOPLEFT", p, "TOPRIGHT", 4, 0)
+    elseif frame:IsShown() then
+        -- no pane open: stays where it is, docks next time the pane opens
+        Win.docked = nil
+    end
+    Win.PaintDock()
+end
+function Win.Undock()
+    settings().dock = false
+    Win.docked = nil
+    if frame then UI.ApplyWindowPosition(frame, "lifeWindow", { "CENTER", "CENTER", 0, 0 }) end
+    Win.PaintDock()
+end
+-- the button on the character pane
+function Win.PaneToggle()
+    if frame and frame:IsShown() and Win.fromPane then frame:Hide(); return end
+    Win.fromPane = true
+    Win.Show(Names.Me())
+    if settings().dock then Win.Dock() end
+    Win.PaintDock()
+    Life.Inspect("player")
+end
+local function hookPane()
+    local p = pane()
+    if Win.paneHooked or not p then return end
+    Win.paneHooked = true
+    local b = UI.Button(p, L.LIFE_STATS_BUTTON, 96, 22, function() Win.PaneToggle() end, "badge-check")
+    b:SetPoint("TOPRIGHT", p, "BOTTOMRIGHT", -18, 0)
+    b:SetScript("OnEnter", function(self) UI.Tooltip(self, L.LIFE_WINDOW, { L.LIFE_PANE_TIP }) end)
+    b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    Win.paneButton = b
+    local function showButton() b:SetShown(settings().paneButton ~= false and ns.Database.Settings().modules.stats ~= false) end
+    showButton()
+    Win.PaneButtonRefresh = showButton
+    p:HookScript("OnShow", showButton)
+    -- the pane closes: a window opened from it closes along (detached windows stay)
+    p:HookScript("OnHide", function()
+        if frame and frame:IsShown() and Win.docked then frame:Hide() end
+        Win.fromPane = nil
+    end)
+end
+Win.HookPane = hookPane
 
 function Win.Refresh()
     local key = state.key or Names.Me()
@@ -758,4 +854,5 @@ end
 ns.On("ADDON_LOADED", function(_, name) if name == "Blizzard_InspectUI" then hookInspect() end end)
 ns.On("LG_READY", function()
     hookInspect()
+    hookPane()
 end)

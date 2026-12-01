@@ -41,10 +41,12 @@ local BASES = {
     },
 }
 
+-- baseKey: a key of BASES or a table of colors; accent: "#rrggbb" or { r, g, b }
 local function build(baseKey, accentHex)
-    local base, accent = BASES[baseKey], hex(accentHex)
+    local base = type(baseKey) == "table" and baseKey or BASES[baseKey]
+    local accent = type(accentHex) == "table" and { accentHex[1], accentHex[2], accentHex[3], 1 } or hex(accentHex)
     local c = {}
-    for role, value in pairs(base) do c[role] = hex(value) end
+    for role, value in pairs(base) do c[role] = type(value) == "table" and { value[1], value[2], value[3], 1 } or hex(value) end
     c.gold, c.accent = accent, accent
     c.accentDim = mix(c.panel, accent, 0.22)
     c.selected = { accent[1], accent[2], accent[3], 0.16 }
@@ -76,6 +78,95 @@ for _, p in ipairs(Theme.PRESETS) do presetByKey[p.key] = p end
 Theme.DEFAULT = "tide"
 
 Theme.colors = presetByKey[Theme.DEFAULT].colors
+
+---------------------------------------------------------------------------
+-- "EUI" theme: the accent (and panel tone) of an installed EllesmereUI.
+-- Read through its public skinning API (EllesmereUI.RegisterSkin -> S.GetAccentColor,
+-- S.GetPanelColor, S.OnLooksChanged); without that callback (skinning for this
+-- addon turned off there) its shared accent table is read instead. Only offered
+-- while EllesmereUI is loaded; nothing runs without it.
+---------------------------------------------------------------------------
+local EUI = { accent = { 0.047, 0.824, 0.616 }, panel = { 0.08, 0.08, 0.08 } }
+Theme.EUI = EUI
+Theme.EUI_KEY = "eui"
+
+local function euiAddon()
+    local e = _G.EllesmereUI
+    return type(e) == "table" and e or nil
+end
+function Theme.EUIAvailable() return euiAddon() ~= nil end
+
+-- a neutral graphite base around the panel tone EllesmereUI uses
+local function euiBase(p)
+    local function tone(d)
+        local function ch(v) return math.max(0, math.min(1, v + d)) end
+        return { ch(p[1]), ch(p[2]), ch(p[3]) }
+    end
+    return {
+        bg = tone(0), sidebar = tone(-0.022), header = tone(0.012), panel = tone(0.03), row = tone(0.03),
+        rowAlt = tone(0.012), input = tone(-0.026), border = tone(0.15), borderDim = tone(0.085),
+        text = "#f2f2f2", textDim = "#a9a9a9", muted = "#7a7a7a", button = tone(0.04), buttonHot = tone(0.075),
+    }
+end
+
+local function num01(v)
+    v = tonumber(v)
+    if not v or v ~= v then return nil end
+    return math.max(0, math.min(1, v))
+end
+
+-- reads the current colors; true when they changed
+function EUI.Read()
+    local e = euiAddon()
+    if not e then return false end
+    local r, g, b, pr, pg, pb
+    local skin = EUI.skin
+    if skin and skin.GetAccentColor then
+        local ok, a1, a2, a3 = pcall(skin.GetAccentColor)
+        if ok then r, g, b = num01(a1), num01(a2), num01(a3) end
+    end
+    if not (r and g and b) and type(e.ELLESMERE_GREEN) == "table" then
+        local c = e.ELLESMERE_GREEN
+        r, g, b = num01(c.r), num01(c.g), num01(c.b)
+    end
+    if skin and skin.GetPanelColor then
+        local ok, p1, p2, p3 = pcall(skin.GetPanelColor)
+        if ok then pr, pg, pb = num01(p1), num01(p2), num01(p3) end
+    end
+    local changed = false
+    local a, p = EUI.accent, EUI.panel
+    if r and g and b and (math.abs(r - a[1]) + math.abs(g - a[2]) + math.abs(b - a[3])) > 0.002 then
+        EUI.accent = { r, g, b }; changed = true
+    end
+    -- keep the base dark: a light custom panel color would wash out the text
+    if pr and pg and pb and math.max(pr, pg, pb) <= 0.3 and (math.abs(pr - p[1]) + math.abs(pg - p[2]) + math.abs(pb - p[3])) > 0.002 then
+        EUI.panel = { pr, pg, pb }; changed = true
+    end
+    if changed then EUI.version = (EUI.version or 0) + 1 end
+    return changed
+end
+
+function EUI.Preset()
+    if not EUI.readOnce then EUI.readOnce = true; EUI.Read() end
+    local p = presetByKey[Theme.EUI_KEY]
+    if not p then
+        p = { key = Theme.EUI_KEY, name = "EUI", desc = "Your EllesmereUI accent", eui = true }
+        presetByKey[p.key] = p
+    end
+    if not p.colors or p.built ~= (EUI.version or 0) then
+        p.colors = build(euiBase(EUI.panel), EUI.accent)
+        p.built = EUI.version or 0
+    end
+    return p
+end
+
+-- every preset on offer: EUI first while EllesmereUI is loaded
+function Theme.Presets()
+    if not Theme.EUIAvailable() then return Theme.PRESETS end
+    local list = { EUI.Preset() }
+    for _, p in ipairs(Theme.PRESETS) do list[#list + 1] = p end
+    return list
+end
 
 ---------------------------------------------------------------------------
 -- Media: client fonts/textures plus LibSharedMedia when another addon has it
@@ -384,9 +475,24 @@ function Theme.Migrate4()
     if s.font == "Arial Narrow" or not s.font then s.font = "Expressway" end
 end
 
+-- The preset in use. With EllesmereUI loaded, "EUI" replaces the default
+-- theme until a theme is picked here (s.euiPicked); without it, a stored
+-- "eui" falls back to the default.
+function Theme.ActiveKey()
+    local s = settings()
+    local key = s and s.preset or Theme.DEFAULT
+    if Theme.EUIAvailable() then
+        if key == Theme.DEFAULT and not (s and s.euiPicked) then key = Theme.EUI_KEY end
+        if key == Theme.EUI_KEY then EUI.Preset() end
+    elseif key == Theme.EUI_KEY then
+        key = Theme.DEFAULT
+    end
+    return presetByKey[key] and key or Theme.DEFAULT
+end
+
 function Theme.Load()
     local s = settings()
-    local base = presetByKey[s and s.preset or Theme.DEFAULT] or presetByKey[Theme.DEFAULT]
+    local base = presetByKey[Theme.ActiveKey()] or presetByKey[Theme.DEFAULT]
     local colors = {}
     for _, role in ipairs(Theme.ROLES) do
         local c = (s and s.colors and s.colors[role]) or base.colors[role]
@@ -429,6 +535,14 @@ end
 function Theme.RegisterText(fs, size, role, flags, head) texts[fs] = { size, role, flags, head } end
 -- fn() is called after every theme change (for widgets with own color logic)
 function Theme.OnApply(fn) hooks[#hooks + 1] = fn end
+-- /lg test perf: how many frames/textures/texts the theme keeps and how many repaint hooks
+function Theme.Stats()
+    local s, f, x = 0, 0, 0
+    for _ in pairs(skins) do s = s + 1 end
+    for _ in pairs(fills) do f = f + 1 end
+    for _ in pairs(texts) do x = x + 1 end
+    return s, f, x, #hooks
+end
 
 function Theme.Apply()
     Theme.Load()
@@ -451,8 +565,55 @@ end
 function Theme.SetPreset(key)
     local s = settings()
     s.preset = key
+    -- a theme picked while EllesmereUI is loaded is kept (also the default one)
+    if Theme.EUIAvailable() then s.euiPicked = true end
     s.colors = {}
     Theme.Apply()
+end
+
+-- EllesmereUI changed its looks (or we just looked): re-read, repaint when the
+-- EUI theme is in use. Runs on its change callback, at login and when the
+-- window opens; never on a timer.
+local euiPending
+function EUI.Refresh()
+    if not Theme.EUIAvailable() then return end
+    local changed = EUI.Read()
+    if changed and settings() and Theme.ActiveKey() == Theme.EUI_KEY then Theme.Apply() end
+end
+function EUI.Changed()
+    -- a colour picker fires many times in a row: one repaint per 0.15 s at most
+    if euiPending then return end
+    euiPending = true
+    ns.After(0.15, function() euiPending = false; EUI.Refresh() end)
+end
+
+local function euiRegister()
+    local e = euiAddon()
+    if not e or EUI.registered or type(e.RegisterSkin) ~= "function" then return end
+    EUI.registered = true
+    -- we only read the colors; none of our frames are handed to EllesmereUI
+    pcall(e.RegisterSkin, "LiebeGruesse", function(S)
+        EUI.skin = S
+        if type(S) == "table" and S.OnLooksChanged then pcall(S.OnLooksChanged, EUI.Changed) end
+        EUI.Changed()
+    end)
+end
+euiRegister()
+if ns.On then
+    ns.On("PLAYER_LOGIN", function()
+        euiRegister()
+        -- its class/custom accent resolves at login: read once everything is up
+        ns.After(0, EUI.Refresh)
+    end)
+end
+
+-- EllesmereUI draws GameTooltip in its own style: our tooltips then leave it alone
+function Theme.EUISkinsTooltips()
+    if not Theme.EUIAvailable() then return false end
+    local loaded = C_AddOns and C_AddOns.IsAddOnLoaded and C_AddOns.IsAddOnLoaded("EllesmereUIBlizzardSkin")
+    if not loaded then return false end
+    local db = _G.EllesmereUIDB
+    return not (type(db) == "table" and db.customTooltips == false)
 end
 
 function Theme.SetColor(role, r, g, b, a)
@@ -460,4 +621,17 @@ function Theme.SetColor(role, r, g, b, a)
     s.colors = s.colors or {}
     s.colors[role] = { r, g, b, a or 1 }
     Theme.Apply()
+end
+
+-- /lg test eui
+function Theme.EUIReport()
+    if not Theme.EUIAvailable() then ns.Print("EllesmereUI: not loaded - the EUI theme is not offered.") return end
+    EUI.Read()
+    local a = EUI.accent
+    local s = settings()
+    ns.Print(("EllesmereUI: loaded, accent via %s: %s"):format(EUI.skin and "skinning API" or "shared accent table",
+        ns.Hex(a[1], a[2], a[3], ("#%02x%02x%02x"):format(math.floor(a[1] * 255 + 0.5), math.floor(a[2] * 255 + 0.5), math.floor(a[3] * 255 + 0.5)))))
+    ns.Print(("  theme in use: %s (stored %s, picked here: %s), live updates: %s"):format(Theme.ActiveKey(), tostring(s and s.preset),
+        tostring(s and s.euiPicked or false), EUI.skin and "yes" or "on login / window open"))
+    ns.Print("  game tooltip skinned by EllesmereUI: " .. (Theme.EUISkinsTooltips() and "yes (ours stay off)" or "no (ours draw their own look)"))
 end

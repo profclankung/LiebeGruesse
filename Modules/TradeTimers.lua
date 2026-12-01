@@ -25,7 +25,7 @@ local UNITS = { { "^h", 3600 }, { "^std", 3600 }, { "^hour", 3600 }, { "^stu", 3
 function TT.ParseTime(text)
     if type(text) ~= "string" then return nil end
     -- colour codes and textures would add digits of their own
-    text = text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|T.-|t", "")
+    text = text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|cn[^:|]*:", ""):gsub("|r", ""):gsub("|T.-|t", "")
     -- clock format "1:02:03" / "2:03"
     local h, m, sec = text:match("(%d+):(%d%d):(%d%d)")
     if h then return tonumber(h) * 3600 + tonumber(m) * 60 + tonumber(sec) end
@@ -41,30 +41,32 @@ function TT.ParseTime(text)
 end
 
 TT.items = {}   -- { s, link, icon, quality, expires (GetTime based) }
+TT.all = {}     -- every tradeable item read (also below the display quality) – loot council hand-over
 TT.test = nil
 
-function TT.Scan()
-    if not TT.Settings().enabled and not TT.test then TT.items = {}; TT.Layout(); return end
+-- Reads the bags: every item of at least minQuality that can still be traded,
+-- with the time left from the rendered bag tooltip. Costly (one tooltip per
+-- slot): only after bag changes or on demand, never periodically.
+function TT.ReadBags(minQuality)
     local Queue = ns.CouncilQueue
-    if not Queue or not Queue.ContainerAPI then return end
+    if not Queue or not Queue.ContainerAPI then return {} end
     local numSlots, itemLink = Queue.ContainerAPI()
     local pattern = Queue.TradePattern()
-    if not numSlots or not itemLink or not pattern then return end
-    local o = TT.Settings()
+    if not numSlots or not itemLink or not pattern then return {} end
     local list, now = {}, GetTime()
     for bag = 0, (NUM_BAG_SLOTS or 4) do
         for slot = 1, (ns.Call(numSlots, bag) or 0) do
             local link = ns.Call(itemLink, bag, slot)
             local s = Items.String(link)
             local info = s and Items.Info(s)
-            if info and (info.quality or 0) >= o.minQuality then
+            if info and (info.quality or 0) >= (minQuality or 0) then
                 for _, text in ipairs(Queue.TooltipLines(bag, slot)) do
                     local rest = text:match(pattern)
                     if rest then
                         local left = TT.ParseTime(rest)
                         if left then
                             if left > TOTAL then TOTAL = math.min(left, 6 * 3600) end
-                            list[#list + 1] = { s = s, link = info.link or link, icon = Items.Icon(s), quality = info.quality or 1,
+                            list[#list + 1] = { s = s, id = Items.ID(s), link = info.link or link, icon = Items.Icon(s), quality = info.quality or 1,
                                 name = info.name, expires = now + left, bag = bag, slot = slot, raw = rest, readAt = now }
                         end
                         break
@@ -74,8 +76,29 @@ function TT.Scan()
         end
     end
     table.sort(list, function(a, b) return a.expires < b.expires end)
-    TT.items = list
+    return list
+end
+
+-- the loot council hand-over needs the bags also while the display is off
+local function handoverWants()
+    return ns.CouncilTrade ~= nil and ns.CouncilTrade.WantsBags ~= nil and ns.CouncilTrade.WantsBags() == true
+end
+TT.HandoverWants = handoverWants
+
+function TT.Scan()
+    local o = TT.Settings()
+    local display = o.enabled or TT.test
+    if not display and not handoverWants() then TT.items = {}; TT.all = {}; TT.Layout(); return end
+    local lcQuality = ns.Council and ns.Council.Config().quality or 4
+    local all = TT.ReadBags(math.min(o.minQuality or 2, lcQuality))
+    local list = {}
+    for _, item in ipairs(all) do
+        if (item.quality or 0) >= o.minQuality then list[#list + 1] = item end
+    end
+    TT.all, TT.allAt = all, GetTime()
+    TT.items = o.enabled and list or {}
     TT.Layout()
+    ns.Fire("LG_TRADE_ITEMS")
 end
 
 local function fmt(sec)
@@ -96,17 +119,13 @@ local function create()
     frame.title = UI.Text(frame, 12, "text")
     frame.title:SetPoint("TOPLEFT", 8, -6)
     frame.title:SetText(L.TT_TITLE)
-    frame.gear = UI.IconButton(frame, "settings", 16, function()
-        ns.Window.Show("council"); if ns.CouncilPage then ns.CouncilPage.ShowSetup() end
-    end)
-    -- close: hides the list until a new tradeable item appears
-    frame.close = UI.IconButton(frame, "x", 16, function() TT.Dismiss() end)
-    frame.close:SetPoint("TOPRIGHT", -4, -3)
-    frame.close.tip = L.TT_CLOSE_TIP
-    frame.gear:SetPoint("RIGHT", frame.close, "LEFT", -4, 0)
-    frame.gear.tip = L.MOVE_OPTIONS
-    frame.lock = ns.Movers.LockButton("tradeTimers", frame, frame, 16)
-    frame.lock:SetPoint("RIGHT", frame.gear, "LEFT", -4, 0)
+    -- control strip in the header while the mouse is over the list: minimise, options, lock, close
+    -- (close: hides the list until a new tradeable item appears)
+    local ctl = ns.Movers.Controls("tradeTimers", frame, { inside = true, size = 16, point = { "TOPRIGHT", frame, "TOPRIGHT", -4, -3 },
+        settings = function() ns.Window.Show("council"); if ns.CouncilPage then ns.CouncilPage.ShowSetup() end end,
+        close = function() TT.Dismiss() end, closeTip = { L.TT_CLOSE_TIP },
+        minimize = function() TT.Layout() end, minTip = { L.TT_MIN_TIP } })
+    frame.ctl, frame.gear, frame.close, frame.lock = ctl, ctl.gear, ctl.close, ctl.lock
     -- the title ends before the buttons (width set in Layout)
     frame.title:SetJustifyH("LEFT")
     frame.title:SetWordWrap(false)
@@ -216,7 +235,15 @@ function TT.Layout()
         end
     end
     for i = n + 1, #frame.rows do frame.rows[i]:Hide() end
-    frame:SetSize(o.width, 26 + math.max(1, n) * (h + 1))
+    -- minimised (control strip): the title with the number of items only
+    local mini = ns.Movers.IsMinimized("tradeTimers") and not ns.Movers.active
+    frame.title:SetText(mini and L.TT_TITLE_N:format(L.TT_TITLE, n) or L.TT_TITLE)
+    if mini then
+        for i = 1, n do frame.rows[i]:Hide() end
+        frame:SetSize(o.width, 24)
+    else
+        frame:SetSize(o.width, 26 + math.max(1, n) * (h + 1))
+    end
     frame.title:SetWidth(math.max(20, o.width - 8 - 3 * 20 - 8))
     frame:SetScale(o.scale)
     frame:SetShown(n > 0 or ns.Movers.active)
@@ -296,7 +323,8 @@ function TT.Test()
 end
 
 ns.On("BAG_UPDATE_DELAYED", function()
-    if not TT.Settings().enabled or ns.Database.Settings().modules.council == false then return end
+    if ns.Database.Settings().modules.council == false then return end
+    if not TT.Settings().enabled and not handoverWants() then return end
     ns.Debounce("tt-scan", 2, TT.Scan)
 end)
 ns.On("LG_MOVERS", function() TT.Layout() end)
@@ -306,6 +334,10 @@ for _, e in ipairs({ "PARTY_LOOT_METHOD_CHANGED", "GROUP_ROSTER_UPDATE" }) do
 end
 ns.On("LG_READY", function()
     ns.Movers.Anchor("tradeTimers", L.TT_TITLE, { "RIGHT", "RIGHT", -260, 80 }, 250, 110, nil, { icon = "timer",
+        preview = function(kit)
+            local y = kit:Head(nil, 20, 3)
+            kit:Rows(5, y + 2, 18, { icon = true, bar = true, right = 30 })
+        end,
         onFollow = function() if ns.CouncilBar then ns.CouncilBar.Layout() end end,
         settings = function() ns.Window.ShowSettings("council", L.TT_TITLE) end,
         sizes = {

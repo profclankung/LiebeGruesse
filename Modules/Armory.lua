@@ -146,6 +146,14 @@ local function visibleUnit(key)
             if name and Names.Same(Names.Key(name), key) then return u end
         end
     end
+    -- anyone with a name plate on screen is in sight too
+    for i = 1, 40 do
+        local u = "nameplate" .. i
+        if ns.Call(UnitExists, u) and ns.Call(UnitIsPlayer, u) then
+            local name = Names.Unit(u)
+            if name and Names.Same(Names.Key(name), key) then return u end
+        end
+    end
 end
 Armory.VisibleUnit = visibleUnit
 -- the member's group unit (raid/party), visible or not; never "player"
@@ -422,7 +430,7 @@ local function fillRows(c, entries, width)
         r.track:SetShown(bar)
         r.fill:SetShown(bar and e.bar > 0)
         if bar then
-            r.fill:SetWidth(math.max(1, (width - 24) * math.min(1, e.bar)))
+            UI.Motion.GlideWidth(r.fill, e.bar, width - 24, 1, e.label)
             r.fill:SetVertexColor(Theme.Color(e.highlight and "accent" or "textDim"))
         end
         r:SetHeight(bar and 28 or 22)
@@ -883,5 +891,65 @@ local function sightChanged()
 end
 ns.On("PLAYER_TARGET_CHANGED", sightChanged)
 ns.On("PLAYER_FOCUS_CHANGED", sightChanged)
+-- a name plate appears: only that one plate is looked at, and only while the armory is open
+ns.On("NAME_PLATE_UNIT_ADDED", function(_, unit)
+    if not (Armory.IsOpen() and state.key and type(unit) == "string") then return end
+    if not ns.Call(UnitIsPlayer, unit) then return end
+    local name = Names.Unit(unit)
+    if name and Names.Same(Names.Key(name), state.key) then ns.Debounce("armory-fill", 0.3, Armory.Fill) end
+end)
+
+-- /lg test modelkeep [show]: does a model the game drew once stay correct
+-- after the player is out of sight? Loads your target into a hidden model;
+-- "show" (later, target gone) shows it and reports what the client says.
+-- Decides whether a per-session cache of seen models can work.
+local keep
+function Armory.ModelKeepTest(arg)
+    if not keep then
+        keep = UI.Panel(UIParent, "bg", "accent")
+        UI.Float(keep)
+        keep:SetSize(240, 320)
+        keep:SetPoint("CENTER", 300, 0)
+        keep:EnableMouse(true)
+        keep:SetMovable(true)
+        keep:RegisterForDrag("LeftButton")
+        keep:SetScript("OnDragStart", keep.StartMoving)
+        keep:SetScript("OnDragStop", keep.StopMovingOrSizing)
+        keep.title = UI.Text(keep, 12, "text")
+        keep.title:SetPoint("TOPLEFT", 8, -8)
+        UI.CloseX(keep)
+        local ok, model = pcall(CreateFrame, "DressUpModel", nil, keep)
+        if ok and model then
+            model:SetPoint("TOPLEFT", 4, -28)
+            model:SetPoint("BOTTOMRIGHT", -4, 4)
+            keep.model = model
+        end
+        keep:Hide()
+    end
+    local model = keep.model
+    if not model then ns.Print(L.TEST_TAG .. " no DressUpModel on this client"); return end
+    if (arg or ""):lower():find("show") then
+        local okId, id = pcall(function() return model.GetModelFileID and model:GetModelFileID() end)
+        local still = keep.unitName and visibleUnit(Names.Key(keep.unitName))
+        ns.Print(L.TEST_TAG .. (" model of %s: file id %s, still in sight: %s – is face, hair, skin and gear right?")
+            :format(tostring(keep.unitName), okId and tostring(id) or "error", tostring(still ~= nil)))
+        keep.title:SetText(tostring(keep.unitName))
+        keep:Show()
+        return
+    end
+    if not (ns.Call(UnitIsPlayer, "target") and ns.Call(UnitIsVisible, "target")) then
+        ns.Print(L.TEST_TAG .. " target a player in sight first, then /lg test modelkeep")
+        return
+    end
+    keep.unitName = Names.Unit("target")
+    keep:Hide()
+    pcall(function()
+        if model.ClearModel then model:ClearModel() end
+        model:SetUnit("target")
+        if model.Dress then model:Dress() end
+    end)
+    ns.Print(L.TEST_TAG .. (" %s loaded into a hidden model. Clear the target and move away until the player is out of sight, then type /lg test modelkeep show")
+        :format(tostring(keep.unitName)))
+end
 ns.On("LG_PROFILE", function() if Armory.IsOpen() then ns.Debounce("armory-fill", 0.5, Armory.Fill) end end)
 ns.On("LG_ITEMS", function() if Armory.IsOpen() then ns.Debounce("armory-fill", 0.5, Armory.Fill) end end)

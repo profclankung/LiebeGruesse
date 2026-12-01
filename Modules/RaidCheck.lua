@@ -27,24 +27,37 @@ local function has(name, words)
     return false
 end
 
+-- helpful auras of a unit: { name, id, icon, exp (GetTime based, nil/0 = no end) }
+-- (secret values come back as nil through ns.Call)
 local function auras(unit)
     local list = {}
     for i = 1, 40 do
-        local name, id
+        local name, id, icon, exp
         if C_UnitAuras and C_UnitAuras.GetAuraDataByIndex then
             local a = ns.Call(C_UnitAuras.GetAuraDataByIndex, unit, i, "HELPFUL")
             if not a then break end
-            name, id = a.name, a.spellId
+            name, id, icon, exp = a.name, a.spellId, a.icon, a.expirationTime
         elseif UnitBuff then
             local r = { ns.Call(UnitBuff, unit, i) }
             if not r[1] then break end
-            name, id = r[1], r[10]
+            name, id, icon, exp = r[1], r[10], r[2], r[6]
         else
             break
         end
-        if name or id then list[#list + 1] = { name = name, id = id } end
+        if type(name) ~= "string" then name = nil end
+        if not ns.Num(id) then id = nil end
+        if not ns.Num(exp) then exp = nil end
+        if name or id then list[#list + 1] = { name = name, id = id, icon = icon, exp = exp } end
     end
     return list
+end
+RaidCheck.Auras = auras
+
+-- "flask" | "elixir" | "food" | nil for one aura of RaidCheck.Auras
+function RaidCheck.Kind(a)
+    if (a.id and FLASK_IDS[a.id]) or has(a.name, FLASK_WORDS) then return "flask" end
+    if (a.id and ELIXIR_IDS[a.id]) or has(a.name, ELIXIR_WORDS) then return "elixir" end
+    if (a.id and FOOD_IDS[a.id]) or has(a.name, FOOD_WORDS) then return "food" end
 end
 
 -- { flask = name|nil, elixirs = { names }, food = bool, scanned = bool }
@@ -53,11 +66,12 @@ function RaidCheck.ScanUnit(unit)
     if not UnitExists(unit) or ns.Call(UnitIsConnected, unit) == false then return out end
     out.scanned = true
     for _, a in ipairs(auras(unit)) do
-        if (a.id and FLASK_IDS[a.id]) or has(a.name, FLASK_WORDS) then
+        local kind = RaidCheck.Kind(a)
+        if kind == "flask" then
             out.flask = a.name or tostring(a.id)
-        elseif (a.id and ELIXIR_IDS[a.id]) or has(a.name, ELIXIR_WORDS) then
+        elseif kind == "elixir" then
             out.elixirs[#out.elixirs + 1] = a.name or tostring(a.id)
-        elseif (a.id and FOOD_IDS[a.id]) or has(a.name, FOOD_WORDS) then
+        elseif kind == "food" then
             out.food = true
         end
     end

@@ -39,6 +39,194 @@ local function opts(list)
 end
 
 ---------------------------------------------------------------------------
+-- Template picker: one card per template with a small sample of its look
+---------------------------------------------------------------------------
+local SAMPLE_NAMES = { WARRIOR = "Borin", PALADIN = "Lia", DRUID = "Finn", PRIEST = "Arwen", MAGE = "Celia",
+    ROGUE = "Dorn", SHAMAN = "Elara", WARLOCK = "Mira", HUNTER = "Tarek", ALL = "Salty" }
+local SAMPLE_LEFT = { 0, 0.62, 0, 0.3 }   -- share of the cooldown left per sample row (0 = ready)
+
+local function classRGB(class)
+    local c = Bars().WA_CLASS[class]
+    if c then return c[1], c[2], c[3] end
+    return 0.6, 0.6, 0.6
+end
+
+-- a few spells of different classes first (the sample shows several players)
+local function sampleSpells(key, n)
+    local all, out, used = Bars().TemplateSpells(key), {}, {}
+    for _, s in ipairs(all) do
+        if #out < n and not used[s.class] then used[s.class] = true; out[#out + 1] = s end
+    end
+    for _, s in ipairs(all) do
+        if #out >= n then break end
+        local dup = false
+        for _, o in ipairs(out) do if o == s then dup = true end end
+        if not dup then out[#out + 1] = s end
+    end
+    return out
+end
+
+local function sampleIcon(box, spell, x, y, size, left)
+    local bg = box:CreateTexture(nil, "BACKGROUND")
+    bg:SetColorTexture(0, 0, 0, 1)
+    bg:SetSize(size, size)
+    bg:SetPoint("TOPLEFT", x, -y)
+    local t = box:CreateTexture(nil, "ARTWORK")
+    t:SetTexture(Spells.Icon(spell))
+    t:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    t:SetPoint("TOPLEFT", bg, "TOPLEFT", 1, -1)
+    t:SetPoint("BOTTOMRIGHT", bg, "BOTTOMRIGHT", -1, 1)
+    if left > 0 then
+        t:SetVertexColor(0.4, 0.4, 0.4)
+        local n = UI.Text(box, 10, "text", "CENTER", "OUTLINE", true)
+        n:SetPoint("CENTER", bg, "CENTER", 0, 0)
+        n:SetText(tostring(math.floor(Spells.Cooldown(spell) * left + 0.5)))
+    end
+end
+
+-- draws the sample of one template into box (92 x 62)
+local function drawSample(box, key)
+    local kind = Bars().TemplateKind(key)
+    local W = 92
+    if kind == "empty" then
+        local plus = UI.Text(box, 24, "accent", "CENTER")
+        plus:SetPoint("CENTER")
+        plus:SetText("+")
+        return
+    end
+    if kind == "attach" then
+        -- mock party frames with the member's icon right next to them
+        for i, spell in ipairs(sampleSpells(key, 3)) do
+            local y = (i - 1) * 21
+            local fr = box:CreateTexture(nil, "BORDER")
+            local r, g, b = classRGB(spell.class)
+            fr:SetColorTexture(r, g, b, 0.6)
+            fr:SetSize(48, 19)
+            fr:SetPoint("TOPRIGHT", box, "TOPRIGHT", 0, -y)
+            local name = UI.Text(box, 9, "text", "CENTER", "OUTLINE")
+            name:SetPoint("CENTER", fr, "CENTER")
+            name:SetText(SAMPLE_NAMES[spell.class] or "")
+            sampleIcon(box, spell, W - 48 - 2 - 19, y, 19, SAMPLE_LEFT[i] or 0)
+        end
+        return
+    end
+    if kind == "icons" then
+        for i, spell in ipairs(sampleSpells(key, 4)) do
+            local x, y = ((i - 1) % 3) * 30 + 2, math.floor((i - 1) / 3) * 31 + 2
+            sampleIcon(box, spell, x, y, 28, SAMPLE_LEFT[i] or 0)
+        end
+        return
+    end
+    -- bars: icon, class-coloured bar, name and time
+    for i, spell in ipairs(sampleSpells(key, 3)) do
+        local y = (i - 1) * 20 + 2
+        local ic = box:CreateTexture(nil, "ARTWORK")
+        ic:SetTexture(Spells.Icon(spell))
+        ic:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+        ic:SetSize(17, 17)
+        ic:SetPoint("TOPLEFT", 0, -y)
+        local bg = box:CreateTexture(nil, "BACKGROUND")
+        bg:SetColorTexture(0, 0, 0, 0.6)
+        bg:SetSize(W - 18, 17)
+        bg:SetPoint("TOPLEFT", 18, -y)
+        local left = SAMPLE_LEFT[i] or 0
+        local fill = box:CreateTexture(nil, "BORDER")
+        local r, g, b = classRGB(spell.class)
+        fill:SetColorTexture(r, g, b, 0.9)
+        fill:SetSize(math.max(1, (W - 18) * (1 - left)), 17)
+        fill:SetPoint("TOPRIGHT", bg, "TOPRIGHT")
+        local name = UI.Text(box, 9, "text", nil, "OUTLINE")
+        name:SetPoint("LEFT", bg, "LEFT", 3, 0)
+        name:SetText(SAMPLE_NAMES[spell.class] or "")
+        if left > 0 then
+            local t = UI.Text(box, 9, "text", "RIGHT", "OUTLINE")
+            t:SetPoint("RIGHT", bg, "RIGHT", -3, 0)
+            t:SetText(ns.Duration(Spells.Cooldown(spell) * left))
+        end
+    end
+end
+
+local picker
+local CARD_W, CARD_H, PER_ROW = 250, 92, 3
+local function showTemplates(onPick)
+    if not picker then
+        local order = Bars().TEMPLATE_ORDER
+        local rows = math.ceil(#order / PER_ROW)
+        picker = UI.Panel(UIParent, "bg", "border")
+        UI.Float(picker, "DIALOG")
+        picker:SetSize(PER_ROW * (CARD_W + 8) + 24, rows * (CARD_H + 8) + 84)
+        picker:SetPoint("CENTER")
+        picker:EnableMouse(true)
+        picker:SetMovable(true)
+        picker:RegisterForDrag("LeftButton")
+        picker:SetScript("OnDragStart", picker.StartMoving)
+        picker:SetScript("OnDragStop", picker.StopMovingOrSizing)
+        picker.title = UI.Text(picker, 16, "text", nil, nil, true)
+        picker.title:SetPoint("TOPLEFT", 16, -16)
+        picker.title:SetText(L.CD_TPL_PICK_TITLE)
+        picker.sub = UI.Text(picker, 11, "muted")
+        picker.sub:SetPoint("TOPLEFT", 16, -40)
+        picker.sub:SetText(L.CD_TPL_PICK_HINT)
+        picker.close = UI.IconButton(picker, "x", 18, function() picker:Hide() end)
+        picker.close:SetPoint("TOPRIGHT", -10, -10)
+        picker.cards = {}
+        for i, key in ipairs(order) do
+            local c = CreateFrame("Button", nil, picker, "BackdropTemplate")
+            c:SetSize(CARD_W, CARD_H)
+            c:SetBackdrop({ bgFile = Theme.WHITE, edgeFile = Theme.WHITE, edgeSize = 1 })
+            c:SetBackdropColor(Theme.Color("panel"))
+            c:SetBackdropBorderColor(Theme.Color("borderDim"))
+            c:SetPoint("TOPLEFT", 12 + ((i - 1) % PER_ROW) * (CARD_W + 8), -66 - math.floor((i - 1) / PER_ROW) * (CARD_H + 8))
+            c.key = key
+            c.box = CreateFrame("Frame", nil, c)
+            c.box:SetSize(92, 62)
+            c.box:SetPoint("LEFT", 10, 0)
+            drawSample(c.box, key)
+            c.name = UI.Text(c, 13, "text")
+            c.name:SetPoint("TOPLEFT", 114, -12)
+            c.name:SetWidth(CARD_W - 124)
+            c.name:SetText(L["CD_TPL_" .. key])
+            c.tip = UI.Text(c, 11, "muted")
+            c.tip:SetPoint("TOPLEFT", c.name, "BOTTOMLEFT", 0, -4)
+            c.tip:SetWidth(CARD_W - 124)
+            c.tip:SetHeight(CARD_H - 38)
+            c.tip:SetWordWrap(true)
+            c.tip:SetJustifyV("TOP")
+            c.tip:SetText(L["CD_TPL_" .. key .. "_TIP"])
+            c:SetScript("OnEnter", function(self)
+                self:SetBackdropBorderColor(Theme.Color("accent"))
+                local names = {}
+                for _, s in ipairs(Bars().TemplateSpells(self.key)) do
+                    if #names < 14 then names[#names + 1] = Spells.Name(s) end
+                end
+                local lines = { L["CD_TPL_" .. self.key .. "_TIP"] }
+                if #names > 0 then lines[2] = L.CD_TPL_SPELLS:format(table.concat(names, ", ")) end
+                lines[#lines + 1] = L.CD_TPL_CLICK
+                UI.Tooltip(self, L["CD_TPL_" .. self.key], lines)
+            end)
+            c:SetScript("OnLeave", function(self)
+                self:SetBackdropBorderColor(Theme.Color("borderDim"))
+                GameTooltip:Hide()
+            end)
+            c:SetScript("OnClick", function(self)
+                GameTooltip:Hide()
+                picker:Hide()
+                if picker.onPick then picker.onPick(self.key) end
+            end)
+            picker.cards[i] = c
+        end
+    end
+    picker.onPick = onPick
+    picker:Show()
+    return picker
+end
+
+-- template picker from anywhere (test command): picking creates the display and opens it
+function ns.CooldownsPage.ShowTemplates(onPick)
+    return showTemplates(onPick or function(t) ns.CooldownsPage.Open(Bars().AddDisplay(t)) end)
+end
+
+---------------------------------------------------------------------------
 -- Displays tab
 ---------------------------------------------------------------------------
 local function buildDisplays(parent)
@@ -74,13 +262,9 @@ local function buildDisplays(parent)
     list:SetPoint("TOPLEFT", 0, -32)
     list:SetPoint("BOTTOMRIGHT", 0, 40)
     local add = UI.Button(left, L.CD_ADD_DISPLAY, 112, 28, function()
-        local entries = { { title = L.CD_NEW_BAR_TITLE } }
-        for _, t in ipairs(Bars().TEMPLATE_ORDER) do
-            entries[#entries + 1] = { text = L["CD_TPL_" .. t], tip = L["CD_TPL_" .. t .. "_TIP"],
-                func = function() state.display = Bars().AddDisplay(t); tab.Refresh() end }
-        end
-        UI.ContextMenu(entries)
+        showTemplates(function(t) state.display = Bars().AddDisplay(t); tab.Refresh() end)
     end)
+    add.tip = { L.CD_ADD_DISPLAY_TIP }
     add:SetPoint("BOTTOMLEFT")
     local remove = UI.Button(left, L.CD_REMOVE_DISPLAY, 110, 28, function()
         if Bars().RemoveDisplay(state.display) then state.display = "raid"; tab.Refresh() else ns.Print(L.CD_CANNOT_REMOVE) end
@@ -99,16 +283,21 @@ local function buildDisplays(parent)
     local function set(field) return function(v) sel()[field] = v; relayout() end end
     local function isBars() return sel().mode ~= "icons" end
     local function isIcons() return sel().mode == "icons" end
+    local function isRows() return isIcons() and sel().byPlayer == true end
+    local function notRows() return not isRows() end
     local function color(field) return function() local c = sel()[field]; return c[1], c[2], c[3], c[4] end end
     local function setColor(field) return function(r, g, b, a) sel()[field] = { r, g, b, a or 1 }; relayout() end end
     local pct = function(v) return ("%d%%"):format(v * 100 + 0.5) end
 
     local tracker = form:Section(L.CD_TRACKER)
     tracker:Toggle(L.CD_ENABLED, function() return cd().enabled end, function(v) cd().enabled = v; relayout() end)
-    tracker:Toggle(L.CD_SHOW_SOLO, function() return cd().showSolo end, function(v) cd().showSolo = v; relayout() end)
     tracker:Toggle(L.CD_OBSERVE, function() return cd().observe ~= false end, function(v) cd().observe = v end, { tip = L.CD_OBSERVE_TIP })
     tracker:Toggle(L.CD_LOCKED, function() return cd().locked end, function(v) cd().locked = v; relayout() end,
         { col = 2, tip = L.CD_LOCKED_TIP })
+
+    -- where the data comes from and what happens while addon messages are blocked
+    local how = form:Section(L.CD_HOW_TITLE)
+    how:Note(L.CD_HOW_TEXT, { col = 0, height = 96 })
 
     local actions = function() return opts({ { "whisper", L.CD_ACTION_WHISPER }, { "call", L.CD_ACTION_CALL }, { "none", L.CD_ACTION_NONE } }) end
     local click = form:Section(L.CD_CLICK_ACTIONS)
@@ -130,10 +319,6 @@ local function buildDisplays(parent)
     own:Toggle(L.CD_PICK, function() return sel().pick == true end, function(v)
         sel().pick = v; sel().picks = sel().picks or {}; relayout(); tab.Refresh()
     end, { tip = L.CD_PICK_TIP, show = isCustom })
-    own:Toggle(L.CD_ONLY_ME, get("onlyMe"), set("onlyMe"), { col = 2, show = isCustom, tip = L.CD_ONLY_ME_TIP })
-    own:Toggle(L.CD_MY_GROUP, get("mySubgroup"), set("mySubgroup"), { show = isCustom, tip = L.CD_MY_GROUP_TIP })
-    own:Edit(L.CD_PLAYERS, function() return sel().players or "" end, function(v) sel().players = v; relayout() end,
-        { col = 2, width = 230, placeholder = L.CD_PLAYERS_PH, show = isCustom, tip = L.CD_PLAYERS_TIP })
 
     -- spell checklist (search + list)
     local pickFrame = CreateFrame("Frame", nil, form.body)
@@ -191,33 +376,45 @@ local function buildDisplays(parent)
         pickCount:SetText(L.CD_PICK_COUNT:format(n))
     end
 
-    local cond = form:Section(L.CD_CONDITIONS)
+    -- when the selected display shows: on/off, solo / party / raid, place, combat, idle
+    local cond = form:Section(L.CD_VISIBILITY)
     cond:Note(L.CD_CONDITIONS_HINT, { col = 0, height = 30 })
-    local function free() return not sel().attach end
-    cond:Note(L.CD_ATTACH_PARTY_ONLY, { col = 0, height = 30, show = function() return sel().attach end })
-    cond:Toggle(L.CD_WHEN_SOLO, get("whenSolo"), set("whenSolo"), { show = free })
+    cond:Toggle(L.CD_DISPLAY_ENABLED, get("enabled"), function(v) sel().enabled = v; relayout(); list:Draw() end)
+    local function free() return not (sel().attach and sel().mode == "icons") end
+    cond:Note(L.CD_ATTACH_PARTY_ONLY, { col = 0, height = 30, show = function() return not free() end })
+    cond:Toggle(L.CD_WHEN_SOLO, get("whenSolo"), set("whenSolo"), { show = free, tip = L.CD_WHEN_SOLO_TIP })
     cond:Toggle(L.CD_WHEN_PARTY, get("whenParty"), set("whenParty"), { show = free })
     cond:Toggle(L.CD_WHEN_RAID, get("whenRaid"), set("whenRaid"), { show = free })
+    cond:Toggle(L.CD_HIDE_IDLE, get("hideIdle"), set("hideIdle"), { tip = L.CD_HIDE_IDLE_TIP })
     cond:Dropdown(L.CD_WHERE, function() return opts({ { "any", L.CD_WHERE_ANY }, { "instance", L.CD_WHERE_INSTANCE },
         { "dungeon", L.CD_WHERE_DUNGEON }, { "raid", L.CD_WHERE_RAID }, { "world", L.CD_WHERE_WORLD } }) end,
         get("where"), set("where"), { col = 2 })
     cond:Segment(L.CD_COMBAT_COND, opts({ { "any", L.CD_COMBAT_ANY }, { "combat", L.CD_COMBAT_IN }, { "nocombat", L.CD_COMBAT_OUT } }),
         get("combat"), set("combat"), { col = 2, width = 240 })
 
+    -- whose cooldowns, how many and in which order
+    local who = form:Section(L.CD_PLAYERS_SECTION)
+    who:Dropdown(L.CD_SORT, function() return opts({ { "name", L.CD_SORT_NAME }, { "class", L.CD_SORT_CLASS },
+        { "ready", L.CD_SORT_READY }, { "remaining", L.CD_SORT_REMAINING } }) end, get("sort"), set("sort"))
+    who:Toggle(L.CD_HIDE_READY, get("hideReady"), set("hideReady"), { tip = L.CD_HIDE_READY_TIP })
+    who:Toggle(L.CD_EXCLUDE_SELF, get("excludeSelf"), function(v) sel().excludeSelf = v; if v then sel().onlyMe = false end; relayout(); form:Refresh() end)
+    who:Toggle(L.CD_ONLY_ME, get("onlyMe"), function(v) sel().onlyMe = v; if v then sel().excludeSelf = false end; relayout(); form:Refresh() end,
+        { tip = L.CD_ONLY_ME_TIP })
+    who:Toggle(L.CD_MY_GROUP, get("mySubgroup"), set("mySubgroup"), { col = 2, tip = L.CD_MY_GROUP_TIP })
+    who:Edit(L.CD_PLAYERS, function() return sel().players or "" end, function(v) sel().players = v; relayout() end,
+        { col = 2, width = 230, placeholder = L.CD_PLAYERS_PH, tip = L.CD_PLAYERS_TIP })
+    who:Slider(L.CD_MAX_ENTRIES, 0, 40, 1, function() return sel().maxEntries or 0 end, set("maxEntries"),
+        { col = 2, tip = L.CD_MAX_ENTRIES_TIP, fmt = function(v) return v == 0 and L.CD_MAX_ALL or tostring(v) end })
+
     local layout = form:Section(L.CD_STYLE_LAYOUT)
     layout:Edit(L.CD_DISPLAY_NAME, get("name"), function(v) if v ~= "" then sel().name = v; relayout(); list:Draw() end end)
-    layout:Toggle(L.CD_DISPLAY_ENABLED, get("enabled"), function(v) sel().enabled = v; relayout(); list:Draw() end)
     layout:Segment(L.CD_MODE, opts({ { "bars", L.CD_MODE_BARS }, { "icons", L.CD_MODE_ICONS } }), get("mode"),
         function(v) sel().mode = v; relayout(); list:Draw() end, { width = 180 })
     layout:Segment(L.CD_GROW, opts({ { "DOWN", L.CD_GROW_DOWN }, { "UP", L.CD_GROW_UP } }), get("grow"), set("grow"), { width = 180 })
-    layout:Dropdown(L.CD_SORT, function() return opts({ { "name", L.CD_SORT_NAME }, { "ready", L.CD_SORT_READY }, { "remaining", L.CD_SORT_REMAINING } }) end,
-        get("sort"), set("sort"))
-    layout:Toggle(L.CD_COLLAPSE, get("collapse"), set("collapse"), { tip = L.CD_COLLAPSE_TIP })
-    layout:Toggle(L.CD_HIDE_READY, get("hideReady"), set("hideReady"))
-    layout:Toggle(L.CD_EXCLUDE_SELF, get("excludeSelf"), set("excludeSelf"))
+    layout:Toggle(L.CD_COLLAPSE, get("collapse"), set("collapse"), { tip = L.CD_COLLAPSE_TIP, show = notRows })
     layout:Toggle(L.CD_NAME_ABOVE, get("nameAbove"), set("nameAbove"), { tip = L.CD_NAME_ABOVE_TIP })
     layout:Slider(L.CD_PICK_COLUMNS, 0, 8, 1, function() return sel().pickColumns or (sel().pick and 1 or 0) end, set("pickColumns"),
-        { col = 2, tip = L.CD_PICK_COLUMNS_TIP, fmt = function(v) return v == 0 and L.CD_COLUMNS_MANUAL or tostring(v) end })
+        { col = 2, show = notRows, tip = L.CD_PICK_COLUMNS_TIP, fmt = function(v) return v == 0 and L.CD_COLUMNS_MANUAL or tostring(v) end })
     layout:Slider(L.CD_SCALE, 0.5, 2, 0.05, get("scale"), set("scale"), { col = 2, fmt = pct })
     layout:Slider(L.CD_BAR_WIDTH, 40, 400, 1, get("width"), set("width"), { col = 2, show = isBars })
     layout:Slider(L.CD_BAR_HEIGHT, 8, 48, 1, get("height"), set("height"), { col = 2, show = isBars })
@@ -226,6 +423,10 @@ local function buildDisplays(parent)
     layout:Segment(L.CD_ICON_BORDER, opts({ { "none", L.CD_BORDER_NONE }, { "black", L.CD_BORDER_BLACK }, { "class", L.CD_BORDER_CLASS } }),
         get("iconBorder"), set("iconBorder"), { width = 240, show = isIcons })
     layout:Slider(L.CD_ICONS_PER_ROW, 1, 12, 1, get("iconsPerRow"), set("iconsPerRow"), { col = 2, show = isIcons })
+    -- icons: one row per player with the name in front
+    layout:Toggle(L.CD_BY_PLAYER, get("byPlayer"), function(v) sel().byPlayer = v; relayout(); form:Refresh() end,
+        { show = isIcons, tip = L.CD_BY_PLAYER_TIP })
+    layout:Slider(L.CD_NAME_WIDTH, 30, 140, 1, function() return sel().nameWidth or 64 end, set("nameWidth"), { col = 2, show = isRows })
     -- hang the icons at the group's unit frames 
     local function isAttached() return isIcons() and sel().attach == true end
     layout:Toggle(L.CD_ATTACH, get("attach"), set("attach"), { show = isIcons, tip = L.CD_ATTACH_TIP })
@@ -246,7 +447,7 @@ local function buildDisplays(parent)
         end
     end } }, { show = isAttached })
     layout:Slider(L.CD_SPACING, 0, 20, 1, get("spacing"), set("spacing"), { col = 2 })
-    layout:Slider(L.CD_COL_SPACING, 0, 60, 1, get("colSpacing"), set("colSpacing"), { col = 2 })
+    layout:Slider(L.CD_COL_SPACING, 0, 60, 1, get("colSpacing"), set("colSpacing"), { col = 2, show = notRows })
 
     local text = form:Section(L.CD_STYLE_TEXT)
     text:Dropdown(L.FONT, function() return Theme.Fonts() end, get("font"), set("font"))
@@ -257,7 +458,7 @@ local function buildDisplays(parent)
         { "name_spell", L.CD_TEXT_NAME_SPELL }, { "spell_name", L.CD_TEXT_SPELL_NAME }, { "spell", L.CD_TEXT_SPELL }, { "none", L.CD_TEXT_NONE } }) end,
         get("textFormat"), set("textFormat"), { col = 2, show = isBars })
     text:Toggle(L.CD_SHOW_TIME, get("showTime"), set("showTime"), { col = 2 })
-    text:Toggle(L.CD_SHOW_NAMES, get("showNames"), set("showNames"), { col = 2, show = isIcons })
+    text:Toggle(L.CD_SHOW_NAMES, get("showNames"), set("showNames"), { col = 2, show = function() return isIcons() and not sel().byPlayer end })
     text:Toggle(L.CD_HIDE_READY_TIME, get("hideReadyTime"), set("hideReadyTime"), { col = 2, show = isBars, tip = L.CD_HIDE_READY_TIME_TIP })
     text:Edit(L.CD_READY_TEXT_SHORT, get("readyText"), set("readyText"), { col = 2, placeholder = L.CD_READY,
         show = function() return isBars() and not sel().hideReadyTime end })
@@ -275,6 +476,10 @@ local function buildDisplays(parent)
     look:Toggle(L.CD_REVERSE, get("reverse"), set("reverse"), { show = isBars, tip = L.CD_REVERSE_TIP })
     look:Toggle(L.CD_FADE_READY, get("fadeReady"), set("fadeReady"), { tip = L.CD_FADE_READY_TIP })
     look:Slider(L.CD_FADE_ALPHA, 0, 1, 0.05, get("fadeAlpha"), set("fadeAlpha"), { fmt = pct, show = function() return sel().fadeReady end })
+    look:Toggle(L.CD_DIM_CD, get("iconDimCd"), set("iconDimCd"), { show = isIcons, tip = L.CD_DIM_CD_TIP })
+    look:Toggle(L.CD_FADE_STALE, function() return sel().fadeStale ~= false end, set("fadeStale"), { tip = L.CD_FADE_STALE_TIP })
+    look:Slider(L.CD_STALE_ALPHA, 0.1, 1, 0.05, get("staleAlpha"), set("staleAlpha"),
+        { fmt = pct, show = function() return sel().fadeStale ~= false end })
     look:Dropdown(L.CD_COLOR_MODE, function() return opts({ { "wa", L.CD_COLOR_WA }, { "class", L.CD_COLOR_CLASS }, { "custom", L.CD_COLOR_CUSTOM } }) end,
         get("colorMode"), set("colorMode"), { col = 2 })
     look:Color(L.CD_BAR_COLOR, color("barColor"), setColor("barColor"), { col = 2, alpha = true, show = function() return sel().colorMode == "custom" end })

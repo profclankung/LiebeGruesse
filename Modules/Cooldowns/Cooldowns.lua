@@ -318,14 +318,21 @@ local function observeOther(unit, spellID)
     m.cds[id].observedAt = now
 end
 
+-- what arrives of casts (for /lg test cdinfo): own and others', hidden ids, tracked
+local castDiag = { own = 0, other = 0, secret = 0, tracked = 0, last = nil }
+Cooldowns.castDiag = castDiag
+
 ns.On("UNIT_SPELLCAST_SUCCEEDED", function(_, unit, _, spellID)
-    if ns.IsSecret(unit) or ns.IsSecret(spellID) then return end
+    if ns.IsSecret(unit) or ns.IsSecret(spellID) then castDiag.secret = castDiag.secret + 1; return end
+    if unit == "player" then castDiag.own = castDiag.own + 1 else castDiag.other = castDiag.other + 1 end
     if unit ~= "player" then
         if type(unit) == "string" and type(spellID) == "number" then observeOther(unit, spellID) end
         return
     end
     local id = Spells.Resolve(spellID)
+    castDiag.last = spellID
     if not id then return end
+    castDiag.tracked = castDiag.tracked + 1
     local castAt = GetTime()
     ns.After(0.3, function()
         local duration, remaining = readCooldown(spellID, castAt)
@@ -334,9 +341,73 @@ ns.On("UNIT_SPELLCAST_SUCCEEDED", function(_, unit, _, spellID)
             remaining = duration - (GetTime() - castAt)
         end
         local me = members[Names.Me() or ""]
+        -- already picked up from the cooldown itself (below): no second message
+        local old = me and me.cds[id]
+        if old and old.fromCd and math.abs(old.expires - (GetTime() + remaining)) < 1.5 then return end
         record(me, id, duration, remaining)
         sendCast(id, duration, GetTime() + remaining)
     end)
+end)
+
+-- Own cooldowns read from the game: in some places (e.g. dungeons with addon
+-- restrictions) the cast events hide the spell, while the cooldown the game
+-- shows on the action bar is still readable. SPELL_UPDATE_COOLDOWN is
+-- throttled (it fires very often in combat); only our own tracked spells are read.
+local function readOne(spell)
+    local start, duration
+    if C_Spell and C_Spell.GetSpellCooldown then
+        local info = ns.Call(C_Spell.GetSpellCooldown, spell)
+        if type(info) == "table" then start, duration = info.startTime, info.duration end
+    elseif GetSpellCooldown then
+        start, duration = ns.Call(GetSpellCooldown, spell)
+    end
+    if not ns.Num(start) or not ns.Num(duration) then return nil end   -- hidden
+    if duration <= 2 or start <= 0 then return 0 end                   -- ready (or only the global cooldown)
+    return math.max(0, start + duration - GetTime()), duration
+end
+-- by id, and by name for the rank the player really has
+local function readOwn(id)
+    local left, duration = readOne(id)
+    if left and left > 0 then return left, duration end
+    local name = Spells.byId[id] and Spells.Name(Spells.byId[id])
+    if name then
+        local l2, d2 = readOne(name)
+        if l2 and l2 > 0 then return l2, d2 end
+        left = left or l2
+    end
+    return left, duration
+end
+
+local function scanOwn()
+    local me = members[Names.Me() or ""]
+    if not me then return end
+    castDiag.scans = (castDiag.scans or 0) + 1
+    local now = GetTime()
+    for id in pairs(myKnown) do
+        local left, duration = readOwn(id)
+        local cd = me.cds[id]
+        if left == nil then
+            castDiag.hiddenCd = (castDiag.hiddenCd or 0) + 1
+        elseif left > 0.5 and duration and duration <= 3600 then
+            if not cd or math.abs(cd.expires - (now + left)) > 1.5 then
+                record(me, id, duration, left)
+                me.cds[id].fromCd = true
+                castDiag.fromCd = (castDiag.fromCd or 0) + 1
+                sendCast(id, duration, now + left)
+            end
+        elseif left == 0 and cd and cd.expires > now + 1.5 then
+            -- reset early (e.g. Preparation, Cold Snap)
+            me.cds[id] = nil
+            changed()
+        end
+    end
+end
+
+local scanPending = false
+ns.On("SPELL_UPDATE_COOLDOWN", function()
+    if scanPending or not next(myKnown) then return end
+    scanPending = true
+    ns.After(0.2, function() scanPending = false; scanOwn() end)
 end)
 
 ---------------------------------------------------------------------------
@@ -446,8 +517,13 @@ local function snapshot(key, m, now, server, out)
     end
     local seen = {}
     for id in pairs(m.seen or {}) do seen[#seen + 1] = id end
-    if not next(cds) and #seen == 0 then return end
-    out[key] = { cds = cds, seen = seen, guid = m.guid, class = m.class, speaks = m.speaks or nil, observed = m.observed or nil }
+    -- the spells their addon listed: in places where the game blocks addon
+    -- messages (dungeons) a /reload could otherwise not get them back
+    local known = {}
+    if m.speaks then for id in pairs(m.known or {}) do known[#known + 1] = id end end
+    if not next(cds) and #seen == 0 and #known == 0 then return end
+    out[key] = { cds = cds, seen = seen, known = known, guid = m.guid, class = m.class, speaks = m.speaks or nil,
+        observed = m.observed or nil }
 end
 
 ns.On("PLAYER_LOGOUT", function()
@@ -482,8 +558,12 @@ local function restore()
             if cd.u and cd.u > server then data.cds[id] = { expires = now + (cd.u - server), dur = cd.d } end
         end
         for _, id in ipairs(e.seen or {}) do data.seen[id] = true end
+        for _, id in ipairs(e.known or {}) do
+            local r = Spells.Resolve(tonumber(id))
+            if r then data.known[r] = true end
+        end
         data.guid, data.class, data.speaks, data.observed = e.guid, e.class, e.speaks, e.observed
-        if next(data.cds) or next(data.seen) then
+        if next(data.cds) or next(data.seen) or next(data.known) then
             local m = members[key]
             if not m then
                 for k, other in pairs(members) do
@@ -518,6 +598,7 @@ local FAKE = {
     { "Elara Stormcall", "SHAMAN", "HEALER" }, { "Mira Ashvale", "WARLOCK", "DAMAGER" },
     { "Tarek Hawkeye", "HUNTER", "DAMAGER" }, { "Salty Brown", "WARRIOR", "DAMAGER" },
 }
+Cooldowns.FAKE = FAKE
 local previewUntil
 
 local function randomCd(m, spell)
