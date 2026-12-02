@@ -2,6 +2,19 @@
 
 All notable changes to Liebe Grüße – Guild Tools. Newest first.
 
+## [1.0.99] – 2026-12-02
+
+- feat(cooldowns): Divine Protection is tracked (from Numen Cooldown Tracker 1.0.1)
+- change(cooldowns): settings ordered by importance – new "General" tab for tracker on/off, click actions and how data arrives; each display goes display → when to show → size & position → players → text → colours → fine-tuning
+- change(notifications): settings ordered by importance – general, which types, per type, chat lines, look & behaviour, position, samples; bug reports, ideas, update reminders and announcements at the end
+- change(council): loot council settings start with the shared guild setup (members, rules, answer buttons, announcing), your own options follow
+- change(blessings): blessing bar and its layout in one block; raid-lead overview below the paladin settings
+- change(settings): General, Appearance and Quick actions pages ordered by importance – your characters and role first, the shared spot before the look
+- change(tests): the test suite opens on "Most important" – one or two tests per area with a short line on what each checks; everything else under "All tests"
+- feat(tests): /lg test talents – what the game's talent and cooldown functions return for your character, in a window to copy
+- fix(cooldowns): your own cooldowns follow talents (e.g. Improved Shield Wall, Sacred Duty) while the game hides the real value; the last value read from the game is remembered per character until talents change
+- fix(cooldowns): cast messages with impossible times are ignored
+
 ## [1.0.98] – 2026-12-01
 
 - feat(notifications): every notification type has its own settings – on/off, pop-up, chat line, sound, duration, look, highlight colour, congratulate button and filters

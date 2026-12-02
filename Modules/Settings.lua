@@ -19,18 +19,9 @@ UI.AddPage("general", L.PAGE_GENERAL, 1, function(content, page)
     form.scroll:SetPoint("TOPLEFT")
     form.scroll:SetPoint("BOTTOMRIGHT", -8, 0)
 
-    local s = form:Section(L.SET_INTERFACE)
-    s:Toggle(L.SET_MINIMAP, function() return not settings.minimap.hide end,
-        function(v) settings.minimap.hide = not v; UI.UpdateMinimap() end)
-    s:Toggle(L.WN_SETTING, function() return ns.WhatsNew.Settings().whatsNew end,
-        function(v) ns.WhatsNew.Settings().whatsNew = v end, { tip = L.WN_SETTING_TIP })
-    s:Toggle(L.SETUP_AUTO, function() return ns.Setup.AutoEnabled() end,
-        function(v) ns.Database.Settings().setupHint = v end, { tip = L.SETUP_AUTO_TIP })
-    s:Buttons({ { L.SETUP_TITLE, function() ns.Setup.Show() end, width = 170, icon = "badge-check", tip = L.SETUP_BUTTON_TIP } })
-    s:Buttons({ { L.WN_OPEN, function() ns.Window.Show("patchnotes") end, width = 170, icon = "scroll-text" },
-        { L.PAGE_MODULES, function() ns.Window.Show("modules") end, width = 150, icon = "badge-check", tip = L.SET_MODULES_MOVED },
-        { L.TIPS_OPEN, function() ns.Window.Show("tooltips") end, width = 170, icon = "message-circle" } })
-
+    -- most important first: who you are (main, alts, guild, role), then the
+    -- interface switches, then sharing settings
+    -- (title kept: the setup assistant jumps here by it)
     local chars = form:Section(L.SET_CHARACTERS)
     chars:Edit(L.SET_MAIN_SHORT, function() return ns.Database.Char().main end, function(v)
         local old = ns.Database.Char().main
@@ -45,13 +36,24 @@ UI.AddPage("general", L.PAGE_GENERAL, 1, function(content, page)
     end, { tip = L.SET_HOME_GUILD_TIP })
     chars:Note(L.SET_ACCOUNT_CHARS:format(#ns.Account.Alts() + 1, ns.Names.Display(ns.Account.Main() or ns.Names.Me())),
         { height = 26, show = function() return ns.Account.Settings().autoAlts end })
-
-    local group = form:Section(L.SET_GROUP)
-    group:Dropdown(L.ROLE_AUTO, function()
+    -- group role (was its own one-line "Group" section)
+    chars:Dropdown(L.ROLE_AUTO, function()
         return { { value = "auto", text = L.ROLE_FROM_TALENTS }, { value = "TANK", text = L.ROLE_TANK },
             { value = "HEALER", text = L.ROLE_HEALER }, { value = "DAMAGER", text = L.ROLE_DAMAGE }, { value = "off", text = L.OFF } }
     end, function() return ns.QoL.Setting() end, function(v) ns.Database.Char().role = v; ns.QoL.Resume(); ns.QoL.ApplyRole(true) end,
         { tip = L.ROLE_AUTO_TIP })
+
+    local s = form:Section(L.SET_INTERFACE)
+    s:Toggle(L.SET_MINIMAP, function() return not settings.minimap.hide end,
+        function(v) settings.minimap.hide = not v; UI.UpdateMinimap() end)
+    s:Toggle(L.WN_SETTING, function() return ns.WhatsNew.Settings().whatsNew end,
+        function(v) ns.WhatsNew.Settings().whatsNew = v end, { tip = L.WN_SETTING_TIP })
+    s:Toggle(L.SETUP_AUTO, function() return ns.Setup.AutoEnabled() end,
+        function(v) ns.Database.Settings().setupHint = v end, { tip = L.SETUP_AUTO_TIP })
+    s:Buttons({ { L.SETUP_TITLE, function() ns.Setup.Show() end, width = 170, icon = "badge-check", tip = L.SETUP_BUTTON_TIP } })
+    s:Buttons({ { L.WN_OPEN, function() ns.Window.Show("patchnotes") end, width = 170, icon = "scroll-text" },
+        { L.PAGE_MODULES, function() ns.Window.Show("modules") end, width = 150, icon = "badge-check", tip = L.SET_MODULES_MOVED },
+        { L.TIPS_OPEN, function() ns.Window.Show("tooltips") end, width = 170, icon = "message-circle" } })
 
     local share = form:Section(L.SET_SHARE)
     share:Note(L.SET_SHARE_HINT)
@@ -76,6 +78,7 @@ UI.AddPage("appearance", L.PAGE_APPEARANCE, 95, function(content, page)
     form.scroll:SetPoint("TOPLEFT")
     form.scroll:SetPoint("BOTTOMRIGHT", -8, 0)
 
+    -- left column: theme and font; right column: window size, transparency, text size
     local w = form:Section(L.SET_LOOK)
     w:Dropdown(L.SET_THEME, function()
         local list = {}
@@ -83,8 +86,14 @@ UI.AddPage("appearance", L.PAGE_APPEARANCE, 95, function(content, page)
         return list
     end, function() return Theme.ActiveKey() end, function(v) Theme.SetPreset(v) end,
         { width = 260, tip = Theme.EUIAvailable() and L.SET_THEME_EUI_TIP or nil })
+    w:Slider(L.SCALE, 0.6, 1.4, 0.05, function() return theme.windowScale end,
+        function(v) theme.windowScale = v; ns.Debounce("theme-apply", 0.25, Theme.Apply) end,
+        { col = 2, defer = true, fmt = function(v) return ("%d%%"):format(v * 100 + 0.5) end })
     w:Dropdown(L.FONT, function() return Theme.Fonts() end, function() return theme.font end,
         function(v) theme.font = v; Theme.Apply() end)
+    w:Slider(L.OPACITY, 0.3, 1, 0.05, function() return theme.windowAlpha end,
+        function(v) theme.windowAlpha = v; ns.Debounce("theme-apply", 0.1, Theme.Apply) end,
+        { col = 2, fmt = function(v) return ("%d%%"):format(v * 100 + 0.5) end })
     w:Segment(L.SET_FONT_WEIGHT, { { value = "normal", text = L.SET_WEIGHT_NORMAL }, { value = "strong", text = L.SET_WEIGHT_STRONG }, { value = "bold", text = L.SET_WEIGHT_BOLD } },
         function() return theme.weight or "strong" end, function(v) theme.weight = v; Theme.Apply() end,   -- weights exist for Barlow only
         { tip = L.SET_WEIGHT_TIP, show = function() return theme.font == "Barlow" or (theme.font == "Expressway" and not Theme.HasExpressway()) end })
@@ -93,12 +102,6 @@ UI.AddPage("appearance", L.PAGE_APPEARANCE, 95, function(content, page)
         { col = 2, defer = true, fmt = function(v) return ("%d%%"):format(v * 100 + 0.5) end })
     w:Toggle(L.SET_HEADER_MAPS, function() return theme.headerMaps ~= false end,
         function(v) theme.headerMaps = v; ns.Window.UpdateMap() end, { tip = L.SET_HEADER_MAPS_TIP })
-    w:Slider(L.SCALE, 0.6, 1.4, 0.05, function() return theme.windowScale end,
-        function(v) theme.windowScale = v; ns.Debounce("theme-apply", 0.25, Theme.Apply) end,
-        { col = 2, defer = true, fmt = function(v) return ("%d%%"):format(v * 100 + 0.5) end })
-    w:Slider(L.OPACITY, 0.3, 1, 0.05, function() return theme.windowAlpha end,
-        function(v) theme.windowAlpha = v; ns.Debounce("theme-apply", 0.1, Theme.Apply) end,
-        { col = 2, fmt = function(v) return ("%d%%"):format(v * 100 + 0.5) end })
 
     -- Motion: how windows, menus, bars and numbers move (live preview below)
     local mo = form:Section(L.SET_MOTION)

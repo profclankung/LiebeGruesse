@@ -56,6 +56,11 @@ local strings = {
     CD_BY_PLAYER_TIP = "Each player gets a row: the name in class colour, then their icons.",
     CD_NAME_WIDTH = "Name width",
     CD_ATTACH_BOX_TIP = "The icons hang at the group frames. This box only shows players without a visible group frame.",
+    -- settings page order (most important first)
+    CD_TAB_GENERAL = "General",
+    CD_SECTION_BASICS = "Display",
+    CD_SECTION_SIZE = "Size & position",
+    CD_SECTION_ADVANCED = "Fine-tuning",
     -- tests
     CD_TEST_KICKS_STARTED = "Test: interrupts at five sample party frames for 30 seconds (nothing is sent).",
     CD_TEST_FADE_STARTED = "Test: the game pretends to block addon messages for 20 seconds – the test players' entries fade, running timers keep counting.",

@@ -336,8 +336,11 @@ ns.On("UNIT_SPELLCAST_SUCCEEDED", function(_, unit, _, spellID)
     local castAt = GetTime()
     ns.After(0.3, function()
         local duration, remaining = readCooldown(spellID, castAt)
-        if not duration then
-            duration = Spells.Cooldown(Spells.byId[id])
+        if duration then
+            Spells.Learn(id, duration)
+        else
+            -- hidden by the game: last value read, own setting, talents, base
+            duration = Spells.OwnCooldown(Spells.byId[id])
             remaining = duration - (GetTime() - castAt)
         end
         local me = members[Names.Me() or ""]
@@ -389,6 +392,7 @@ local function scanOwn()
         if left == nil then
             castDiag.hiddenCd = (castDiag.hiddenCd or 0) + 1
         elseif left > 0.5 and duration and duration <= 3600 then
+            Spells.Learn(id, duration)
             if not cd or math.abs(cd.expires - (now + left)) > 1.5 then
                 record(me, id, duration, left)
                 me.cds[id].fromCd = true
@@ -497,7 +501,11 @@ Comm.Listen(PREFIX, function(text, channel, sender)
         local spellId = Spells.Resolve(tonumber(id))
         local m = senderEntry(sender)
         if m then m.speaks = true end
-        if spellId and m then record(m, spellId, tonumber(duration), tonumber(remaining)) end
+        duration, remaining = tonumber(duration), tonumber(remaining)
+        -- same limits as the other trackers: nothing over an hour, never more left than the whole cooldown
+        if not duration or not remaining or duration <= 0 or duration > 3600
+            or remaining <= 0 or remaining > duration + 0.01 then return end
+        if spellId and m then record(m, spellId, duration, remaining) end
     end
 end)
 
@@ -781,6 +789,11 @@ ns.On("GROUP_ROSTER_UPDATE", function() scheduleRoster(0.5, afterRosterChange) e
 ns.On("GROUP_LEFT", function() scheduleRoster(0.5) end)
 ns.On("SPELLS_CHANGED", function() ns.Debounce("cd-known", 2, function() Cooldowns.UpdateKnown(false) end) end)
 ns.On("PLAYER_LEVEL_UP", function() ns.Debounce("cd-known", 2, function() Cooldowns.UpdateKnown(false) end) end)
+-- talents change the own cooldowns: forget talent ranks and learned durations
+for _, event in ipairs({ "CHARACTER_POINTS_CHANGED", "PLAYER_TALENT_UPDATE", "TRAIT_CONFIG_UPDATED",
+    "ACTIVE_TALENT_GROUP_CHANGED", "ACTIVE_COMBAT_CONFIG_CHANGED" }) do
+    ns.On(event, Spells.TalentsChanged)
+end
 ns.On("SPELL_DATA_LOAD_RESULT", function() ns.Debounce("cd-index", 1, Spells.Index) end)
 ns.On("UNIT_CONNECTION", function() changed() end)
 -- dead/offline state is read by the bars' own timer while they are shown; no

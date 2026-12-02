@@ -33,19 +33,8 @@ UI.AddPage("blessings", L.PAGE_BLESSINGS, 33, function(root, page)
         bar:Toggle(L.BLESS_SOLO, function() return o().solo end, function(v) o().solo = v; barUpdate() end, { tip = L.BLESS_SOLO_TIP })
         bar:Toggle(L.BLESS_LIVE, function() return o().live ~= false end, function(v) o().live = v; barUpdate() end, { tip = L.BLESS_LIVE_TIP })
         bar:Toggle(L.BLESS_AUTO_NEW, function() return o().autoNew ~= false end, function(v) o().autoNew = v end, { tip = L.BLESS_AUTO_NEW_TIP })
-        -- overview for players who are no paladin (raid lead): read-only, can be minimised to a badge
-        local ovUpdate = function() if ns.BlessOverview then ns.BlessOverview.Update(); if ns.BlessOverview.ShouldShow() then B.RosterChanged() end end end
-        local ov = form:Section(L.BLESS_OV_SECTION)
-        ov:Note(L.BLESS_OV_NOTE, { col = 0 })
-        ov:Segment(L.BLESS_OV_MODE, { { value = "off", text = L.BLESS_OV_MODE_OFF }, { value = "lead", text = L.BLESS_OV_MODE_LEAD },
-            { value = "always", text = L.BLESS_OV_MODE_ALWAYS } },
-            function() return o().overview or "off" end, function(v) o().overview = v; ovUpdate() end, { width = 240, tip = L.BLESS_OV_MODE_TIP })
-        ov:Toggle(L.BLESS_OV_MIN, function() return o().overviewMin == true end, function(v) o().overviewMin = v or nil; ovUpdate() end,
-            { tip = L.BLESS_OV_MIN_TIP })
-        ov:Slider(L.BLESS_OPT_SCALE, 0.6, 1.6, 0.05, function() return ns.Movers.Scale("blessOverview") end,
-            function(v) ns.Movers.SetScale("blessOverview", v) end, { fmt = function(v) return ("%d%%"):format(math.floor(v * 100 + 0.5)) end })
-        ov:Buttons({ { L.BLESS_OV_TRY, function() ns.BlessOverview.Test() end, width = 170, icon = "eye" } })
-        local look = form:Section(L.BLESS_LOOK)
+        -- bar and its layout in one card (fewer headers, less scrolling)
+        local look = bar
         look:Toggle(L.BLESS_COMPACT, function() return o().compact == true end, function(v) o().compact = v; barUpdate() end, { tip = L.BLESS_COMPACT_TIP })
         look:Toggle(L.BLESS_OPT_PLAYERS, function() return o().players ~= false end, function(v) o().players = v; barUpdate() end, { tip = L.BLESS_OPT_PLAYERS_TIP })
         look:Segment(L.BLESS_OPT_SIDE, { { value = "auto", text = L.BLESS_SIDE_AUTO }, { value = "left", text = L.BLESS_SIDE_LEFT }, { value = "right", text = L.BLESS_SIDE_RIGHT } },
@@ -121,6 +110,18 @@ UI.AddPage("blessings", L.PAGE_BLESSINGS, 33, function(root, page)
             { L.BLESS_PRIO_SHARE, function(self) Prios.ShareMenu(self) end, width = 150, icon = "share-2", tip = L.BLESS_PRIO_SHARE_TIP },
             { L.BLESS_PRIO_RESET, function() Prios.Reset(); form:Refresh() end, width = 160, icon = "rotate-ccw", tip = L.BLESS_PRIO_RESET_TIP },
         })
+        -- overview for players who are no paladin (raid lead): read-only, can be minimised to a badge
+        local ovUpdate = function() if ns.BlessOverview then ns.BlessOverview.Update(); if ns.BlessOverview.ShouldShow() then B.RosterChanged() end end end
+        local ov = form:Section(L.BLESS_OV_SECTION)
+        ov:Note(L.BLESS_OV_NOTE, { col = 0 })
+        ov:Segment(L.BLESS_OV_MODE, { { value = "off", text = L.BLESS_OV_MODE_OFF }, { value = "lead", text = L.BLESS_OV_MODE_LEAD },
+            { value = "always", text = L.BLESS_OV_MODE_ALWAYS } },
+            function() return o().overview or "off" end, function(v) o().overview = v; ovUpdate() end, { width = 240, tip = L.BLESS_OV_MODE_TIP })
+        ov:Toggle(L.BLESS_OV_MIN, function() return o().overviewMin == true end, function(v) o().overviewMin = v or nil; ovUpdate() end,
+            { tip = L.BLESS_OV_MIN_TIP })
+        ov:Slider(L.BLESS_OPT_SCALE, 0.6, 1.6, 0.05, function() return ns.Movers.Scale("blessOverview") end,
+            function(v) ns.Movers.SetScale("blessOverview", v) end, { fmt = function(v) return ("%d%%"):format(math.floor(v * 100 + 0.5)) end })
+        ov:Buttons({ { L.BLESS_OV_TRY, function() ns.BlessOverview.Test() end, width = 170, icon = "eye" } })
         local msgs = form:Section(L.MSG_SECTION, { wide = true })
         ns.Messages.Rows(msgs, { "blessWhisper" })
     end)
