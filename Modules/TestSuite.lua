@@ -2,6 +2,9 @@
 -- (the guide's topics), with a Run button – or a switch for tests that keep
 -- running (registry fields toggle/active/stop/duration in Core/Slash.lua).
 -- Built from the registry, so new tests show up here without changes.
+-- Opens on "Most important": the tests marked important = true in the
+-- registry (one or two per area, with a short "brief" line); "All tests" and
+-- the area tabs show every test.
 local _, ns = ...
 local UI, Theme, L = ns.UI, ns.Theme, ns.L
 
@@ -90,7 +93,8 @@ UI.AddPage("tests", L.PAGE_TESTS, 97.5, function(content, page)
     form.scroll:SetPoint("BOTTOMRIGHT", -8, 0)
     -- area tabs below the top row (built after the sections, see below);
     -- a search looks through every area and counts the hits per tab
-    local area, query, bar = "all", nil, nil
+    local area, query, bar = "important", nil, nil
+    local function importantView() return area == "important" and query == nil end
     Suite.areaCards = {}
     page.Search = function(text)
         query = (text or ""):lower():gsub("^%s+", ""):gsub("%s+$", "")
@@ -109,6 +113,15 @@ UI.AddPage("tests", L.PAGE_TESTS, 97.5, function(content, page)
                 bar:SetHits(ac.key, query and n or nil)
             end
             bar:SetHits("all", query and all or nil)
+            local imp = 0
+            if query then
+                for _, ac in ipairs(Suite.areaCards) do
+                    for _, row in ipairs(ac.section.rows) do
+                        if row.important and ns.SearchMatch(row.searchText or "", query) then imp = imp + 1 end
+                    end
+                end
+            end
+            bar:SetHits("important", query and imp or nil)
         end
         return r
     end
@@ -128,11 +141,12 @@ UI.AddPage("tests", L.PAGE_TESTS, 97.5, function(content, page)
         if byArea[e.key] then order[#order + 1] = e.key end
     end
 
-    local switches, total = {}, 0
+    local switches, total, important = {}, 0, 0
     local function refreshTop()
         local running = 0
         for _, c in ipairs(switches) do if Suite.IsActive(c) then running = running + 1 end end
-        top.text:SetText(L.TESTS_COUNT:format(total) .. "  ·  "
+        local count = area == "important" and L.TESTS_IMPORTANT_COUNT:format(important, total) or L.TESTS_COUNT:format(total)
+        top.text:SetText(count .. "  ·  "
             .. (running > 0 and Theme.HexColor("accent", L.TESTS_RUNNING_N:format(running)) or L.TESTS_NONE_RUNNING))
     end
     function Suite.Refresh()
@@ -160,7 +174,8 @@ UI.AddPage("tests", L.PAGE_TESTS, 97.5, function(content, page)
         f.desc:SetPoint("TOPLEFT", 16, -25)
         f.desc:SetWordWrap(true)
         f.desc:SetJustifyV("TOP")
-        f.desc:SetText(c.desc or "")
+        local function desc() return importantView() and c.brief or c.desc or "" end
+        f.desc:SetText(desc())
         f.name:SetText(text)
         local control
         if c.toggle then
@@ -210,6 +225,7 @@ UI.AddPage("tests", L.PAGE_TESTS, 97.5, function(content, page)
         f:SetScript("OnLeave", function(self) self.hover:Hide(); GameTooltip:Hide() end)
         -- name and description wrap to the card width (called by the form layout)
         function f:Flow(width)
+            self.desc:SetText(desc())
             local w = math.max(60, width - 16 - CONTROL_W - 14 - (self.chat and 30 or 0))
             self.name:SetWidth(w)
             self.desc:SetWidth(w)
@@ -217,9 +233,12 @@ UI.AddPage("tests", L.PAGE_TESTS, 97.5, function(content, page)
         end
         function f:Highlight(q)
             self.name:SetText(q and ns.Highlight(text, q, "text") or text)
-            self.desc:SetText(q and ns.Highlight(c.desc or "", q) or (c.desc or ""))
+            self.desc:SetText(q and ns.Highlight(c.desc or "", q) or desc())
         end
-        local _, r = section:Custom(f, ROW_MIN)
+        -- "Most important" shows only the marked tests (a search shows all)
+        local _, r = section:Custom(f, ROW_MIN, { show = function() return not importantView() or c.important == true end })
+        r.important = c.important == true
+        if r.important then important = important + 1 end
         r.searchTitle = text
         r.searchText = text .. " " .. (c.desc or "")
         r.control = control
@@ -268,24 +287,28 @@ UI.AddPage("tests", L.PAGE_TESTS, 97.5, function(content, page)
         for _, c in ipairs(byArea[key]) do row(section, c) end
         -- cards may sit in two columns when the window is wide
         section.wide = nil
-        section.show = function() return query ~= nil or area == "all" or area == key end
+        local hasImportant = false
+        for _, c in ipairs(byArea[key]) do if c.important then hasImportant = true end end
+        section.show = function() return query ~= nil or area == "all" or area == key or (area == "important" and hasImportant) end
         Suite.areaCards[#Suite.areaCards + 1] = { key = key, section = section,
             title = key == "start" and L.TESTS_TAB_GENERAL or e.name, icon = e.icon }
     end
 
     -- tabs: All · one per area
-    local tabs = { { key = "all", title = L.HELP_AREA_ALL } }
+    -- tabs: Most important · All tests · one per area
+    local tabs = { { key = "important", title = L.TESTS_TAB_IMPORTANT, icon = "star" }, { key = "all", title = L.TESTS_TAB_ALL } }
     for _, ac in ipairs(Suite.areaCards) do tabs[#tabs + 1] = { key = ac.key, title = ac.title, icon = ac.icon } end
     bar = UI.SubTabs(content, tabs, function(key)
         area = key
         form:Layout()
+        refreshTop()
         form.scroll:SetVerticalScroll(0)
     end)
     bar:SetPoint("TOPLEFT", 0, -36)
     bar:SetPoint("TOPRIGHT", content, "TOPRIGHT", -8, -36)
     if bar.SetClipsChildren then bar:SetClipsChildren(true) end
     bar:SetScript("OnSizeChanged", function(self, w) if w and w > 0 then self:Fit(w) end end)
-    bar:Select("all")
+    bar:Select("important")
     Suite.tabs = bar
 
     -- switches follow tests started elsewhere (chat, other pages)

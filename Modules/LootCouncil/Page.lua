@@ -757,11 +757,7 @@ UI.AddPage("council", L.PAGE_COUNCIL, 40, function(content, page)
         { L.PAGE_ADMIN, function() ns.Window.Show("admin") end, width = 150, icon = "shield", tip = L.ADM_OPEN_TIP },
     }, { locked = readOnly, lockTip = L.ADM_LC_ONLY })
 
-    -- your own popup (raiders): not part of the shared council setup
-    local mine = form:Section(L.LC_MY_POPUP)
-    mine:Toggle(L.LC_AUTOPASS, function() return ns.Database.Settings().lcAutoPass end,
-        function(v) ns.Database.Settings().lcAutoPass = v end, { tip = L.LC_AUTOPASS_TIP })
-
+    -- shared guild setup first, then what is only for you
     local who = form:Section(L.LC_ROLES, LOCK)
     who:Dropdown(L.LC_COUNCIL_RANK, function()
         local items = {}
@@ -810,13 +806,6 @@ UI.AddPage("council", L.PAGE_COUNCIL, 40, function(content, page)
         changed()
     end, { col = 0, width = 360, tip = L.LC_REASONS_TIP })
 
-    local itemsSec = form:Section(L.LC_ITEMS_SECTION)
-    local q = ns.CouncilQueue.Options
-    itemsSec:Toggle(L.LC_ALT_CLICK, function() return q().altClick end, function(v) q().altClick = v end, { tip = L.LC_ALT_CLICK_TIP })
-    itemsSec:Toggle(L.LC_AUTO_ADD, function() return q().autoAdd end, function(v) q().autoAdd = v end, { col = 2, tip = L.LC_AUTO_ADD_TIP })
-    itemsSec:Toggle(L.LC_BAG_BOE, function() return q().boe end, function(v) q().boe = v end, { tip = L.LC_BAG_BOE_TIP })
-    itemsSec:Buttons({ { L.LC_OPEN_QUEUE, function() ns.CouncilWindow.ShowQueue() end } }, { col = 2 })
-
     local answers = form:Section(L.LC_RESPONSES, LOCK)
     answers:Note(L.LC_RESPONSES_HINT, { unlocked = true })
     for i = 1, 8 do
@@ -861,6 +850,54 @@ UI.AddPage("council", L.PAGE_COUNCIL, 40, function(content, page)
         { L.LC_ADD_BUTTON, function() Council.AddResponse(); setup.Refresh() end, width = 170, icon = "sparkles" },
     })
 
+    -- announcing awards
+    local ann = form:Section(L.LC_ANNOUNCE_SECTION)
+    ann:Segment(L.LC_ANNOUNCE_CHANNEL, { { value = "RAID", text = L.LC_CH_RAID }, { value = "RAID_WARNING", text = L.LC_CH_RW },
+        { value = "NONE", text = L.LC_CH_NONE } }, function() return cfg().announce == false and "NONE" or (cfg().announceChannel or "RAID") end,
+        function(v) cfg().announce = v ~= "NONE"; cfg().announceChannel = v; changed() end, { col = 0, width = 330, tip = L.LC_ANNOUNCE_CHANNEL_TIP,
+            locked = readOnly, lockTip = L.ADM_LC_ONLY })
+    ns.Messages.Rows(ann, { "lcAward", "lcRoll" })
+
+    -- only for you (every raider): your answer popup and how items get into the queue
+    local mine = form:Section(L.LC_PERSONAL_SECTION)
+    mine:Toggle(L.LC_AUTOPASS, function() return ns.Database.Settings().lcAutoPass end,
+        function(v) ns.Database.Settings().lcAutoPass = v end, { tip = L.LC_AUTOPASS_TIP })
+    local q = ns.CouncilQueue.Options
+    mine:Toggle(L.LC_ALT_CLICK, function() return q().altClick end, function(v) q().altClick = v end, { tip = L.LC_ALT_CLICK_TIP })
+    mine:Toggle(L.LC_AUTO_ADD, function() return q().autoAdd end, function(v) q().autoAdd = v end, { col = 2, tip = L.LC_AUTO_ADD_TIP })
+    mine:Toggle(L.LC_BAG_BOE, function() return q().boe end, function(v) q().boe = v end, { tip = L.LC_BAG_BOE_TIP })
+    mine:Buttons({ { L.LC_OPEN_QUEUE, function() ns.CouncilWindow.ShowQueue() end } }, { col = 2 })
+
+    -- loot master options (personal)
+    local ml = form:Section(L.LC_ML_SECTION)
+    local o = Council.MLOptions
+    ml:Note(L.LC_ML_HINT, { col = 0, height = 30 })
+    ml:Toggle(L.LC_IGNORE_LEGENDARY, function() return o().ignoreLegendary end, function(v) o().ignoreLegendary = v end)
+    ml:Toggle(L.LC_IGNORE_BOP, function() return o().ignoreBoP end, function(v) o().ignoreBoP = v end, { col = 2, tip = L.LC_IGNORE_BOP_TIP })
+    ml:Toggle(L.LC_IGNORE_BOE, function() return o().ignoreBoE end, function(v) o().ignoreBoE = v end)
+    ml:Edit(L.LC_IGNORE_LIST, function() return o().ignore end, function(v) o().ignore = v or "" end,
+        { col = 2, width = 220, placeholder = L.LC_IGNORE_LIST_PH, tip = L.LC_IGNORE_LIST_TIP })
+    ml:Toggle(L.LC_AUTO_ASSIGN, function() return o().autoAssign end, function(v) o().autoAssign = v end, { col = 0, tip = L.LC_AUTO_ASSIGN_TIP })
+    for q = 0, 5 do
+        local c = ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[q]
+        local qname = (c and c.hex or "") .. (_G["ITEM_QUALITY" .. q .. "_DESC"] or tostring(q)) .. "|r"
+        ml:Edit(L.LC_ASSIGN_QUALITY:format(qname), function() return o().assign[q] or "" end, function(v)
+            v = (v or ""):gsub("^%s+", ""):gsub("%s+$", "")
+            local lower = v:lower()
+            if lower == "ich" or lower == "me" or lower == "mir" then v = "me" end
+            o().assign[q] = v
+        end, { col = (q % 2 == 0) and 1 or 2, width = 160, placeholder = L.LC_ASSIGN_PH,
+            show = function() return o().autoAssign end, tip = L.LC_ASSIGN_TIP })
+    end
+
+    -- handing won items over in the trade window
+    local ho = form:Section(L.LCT_SECTION)
+    local HO = function() return ns.CouncilTrade.Options() end
+    ho:Note(L.LCT_HINT, { col = 0, height = 30 })
+    ho:Toggle(L.LCT_AUTO_OPT, function() return HO().autoAdd end, function(v) HO().autoAdd = v end, { tip = L.LCT_AUTO_OPT_TIP })
+    ho:Toggle(L.LCT_POPUP_OPT, function() return HO().popup end, function(v) HO().popup = v end, { col = 2, tip = L.LCT_POPUP_OPT_TIP })
+    ho:Buttons({ { L.LCT_TEST_BUTTON, function() ns.CouncilTrade.Test() end, width = 190, icon = "sparkles" } }, { col = 0 })
+
     -- companion bar for the loot master
     local cb = form:Section(L.LCB_TITLE)
     local B = function() return ns.CouncilBar.Settings() end
@@ -885,14 +922,6 @@ UI.AddPage("council", L.PAGE_COUNCIL, 40, function(content, page)
     cb:Buttons({ { L.MOVE_ELEMENTS, function() ns.Window.ToggleMovers() end, width = 170, icon = "move" },
         { L.LMB_TEST, function() ns.Test.Bar() end, width = 170, icon = "sparkles" } }, { col = 0 })
 
-    -- handing won items over in the trade window
-    local ho = form:Section(L.LCT_SECTION)
-    local HO = function() return ns.CouncilTrade.Options() end
-    ho:Note(L.LCT_HINT, { col = 0, height = 30 })
-    ho:Toggle(L.LCT_AUTO_OPT, function() return HO().autoAdd end, function(v) HO().autoAdd = v end, { tip = L.LCT_AUTO_OPT_TIP })
-    ho:Toggle(L.LCT_POPUP_OPT, function() return HO().popup end, function(v) HO().popup = v end, { col = 2, tip = L.LCT_POPUP_OPT_TIP })
-    ho:Buttons({ { L.LCT_TEST_BUTTON, function() ns.CouncilTrade.Test() end, width = 190, icon = "sparkles" } }, { col = 0 })
-
     -- trade expiration timers
     local tt = form:Section(L.TT_TITLE)
     local T = function() return ns.TradeTimers.Settings() end
@@ -912,36 +941,6 @@ UI.AddPage("council", L.PAGE_COUNCIL, 40, function(content, page)
     tt:Slider(L.TT_WIDTH, 160, 420, 2, function() return T().width end, function(v) T().width = v; ttRelayout() end, { col = 2 })
     tt:Buttons({ { L.TT_TEST, function() ns.TradeTimers.Test() end, width = 170 },
         { L.MOVE_ELEMENTS, function() ns.Window.ToggleMovers() end, width = 170, icon = "move" } }, { col = 0 })
-
-    -- announcing awards
-    local ann = form:Section(L.LC_ANNOUNCE_SECTION)
-    ann:Segment(L.LC_ANNOUNCE_CHANNEL, { { value = "RAID", text = L.LC_CH_RAID }, { value = "RAID_WARNING", text = L.LC_CH_RW },
-        { value = "NONE", text = L.LC_CH_NONE } }, function() return cfg().announce == false and "NONE" or (cfg().announceChannel or "RAID") end,
-        function(v) cfg().announce = v ~= "NONE"; cfg().announceChannel = v; changed() end, { col = 0, width = 330, tip = L.LC_ANNOUNCE_CHANNEL_TIP,
-            locked = readOnly, lockTip = L.ADM_LC_ONLY })
-    ns.Messages.Rows(ann, { "lcAward", "lcRoll" })
-
-    -- loot master options (personal)
-    local ml = form:Section(L.LC_ML_SECTION)
-    local o = Council.MLOptions
-    ml:Note(L.LC_ML_HINT, { col = 0, height = 30 })
-    ml:Toggle(L.LC_IGNORE_LEGENDARY, function() return o().ignoreLegendary end, function(v) o().ignoreLegendary = v end)
-    ml:Toggle(L.LC_IGNORE_BOP, function() return o().ignoreBoP end, function(v) o().ignoreBoP = v end, { col = 2, tip = L.LC_IGNORE_BOP_TIP })
-    ml:Toggle(L.LC_IGNORE_BOE, function() return o().ignoreBoE end, function(v) o().ignoreBoE = v end)
-    ml:Edit(L.LC_IGNORE_LIST, function() return o().ignore end, function(v) o().ignore = v or "" end,
-        { col = 2, width = 220, placeholder = L.LC_IGNORE_LIST_PH, tip = L.LC_IGNORE_LIST_TIP })
-    ml:Toggle(L.LC_AUTO_ASSIGN, function() return o().autoAssign end, function(v) o().autoAssign = v end, { col = 0, tip = L.LC_AUTO_ASSIGN_TIP })
-    for q = 0, 5 do
-        local c = ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[q]
-        local qname = (c and c.hex or "") .. (_G["ITEM_QUALITY" .. q .. "_DESC"] or tostring(q)) .. "|r"
-        ml:Edit(L.LC_ASSIGN_QUALITY:format(qname), function() return o().assign[q] or "" end, function(v)
-            v = (v or ""):gsub("^%s+", ""):gsub("%s+$", "")
-            local lower = v:lower()
-            if lower == "ich" or lower == "me" or lower == "mir" then v = "me" end
-            o().assign[q] = v
-        end, { col = (q % 2 == 0) and 1 or 2, width = 160, placeholder = L.LC_ASSIGN_PH,
-            show = function() return o().autoAssign end, tip = L.LC_ASSIGN_TIP })
-    end
 
     function setup.Refresh()
         local members = {}

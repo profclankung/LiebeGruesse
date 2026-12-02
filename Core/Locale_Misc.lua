@@ -47,3 +47,10 @@ for k, v in pairs({
     PERF_STRESS_START = "Stress test: %d pages, %d rounds – one page every 0.05 s, please wait.",
     PERF_STRESS_DONE = "Stress test done: first round %.0f ms, last round %.0f ms · memory %+d KB · frames %+d · slowest: %s",
 }) do L[k] = v end
+
+-- test suite: "Most important" view
+for k, v in pairs({
+    TESTS_TAB_IMPORTANT = "Most important",
+    TESTS_TAB_ALL = "All tests",
+    TESTS_IMPORTANT_COUNT = "%d most important tests (of %d)",
+}) do L[k] = v end

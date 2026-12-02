@@ -78,5 +78,7 @@ local strings = {
     LCP_NOTHING_EQUIPPED = "Nothing equipped",
     LCP_ROLL_TIP = "Rolls 1-100 in chat; the roll goes to the council with your answer.",
     LCP_ROLLED = "Roll %d", LCP_ROLLED_TIP = "Your roll – it went to the council with your answer.",
+    -- settings tab: your own options below the shared guild setup
+    LC_PERSONAL_SECTION = "Only for you: popup & adding items",
 }
 for k, v in pairs(strings) do L[k] = v end

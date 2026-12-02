@@ -340,30 +340,8 @@ UI.AddPage("quick", L.QB_TITLE, 91.5, function(content, page)
         if key == "greet" then QP.GreetList(form, s, changed, usable) end
     end
 
-    -- Look
-    local look = form:Section(L.QB_LOOK, { grid = true, show = on })
-    look:Dropdown(L.QB_GROW, function()
-        local list = {}
-        for _, g in ipairs({ "auto", "down", "up", "right", "left" }) do list[#list + 1] = { value = g, text = L["QB_GROW_" .. g] } end
-        return list
-    end, get("grow"), set("grow"), { tip = L.QB_GROW_TIP })
-    look:Segment(L.QB_STYLE, { { value = "full", text = L.QB_STYLE_full }, { value = "text", text = L.QB_STYLE_text },
-        { value = "icons", text = L.QB_STYLE_icons } }, get("style"), set("style"), { width = 240, tip = L.QB_STYLE_TIP })
-    look:Segment(L.QK_SIZE, { { value = "normal", text = L.QK_SIZE_normal }, { value = "compact", text = L.QK_SIZE_compact } },
-        get("size"), set("size"), { width = 220, tip = L.QK_SIZE_TIP })
-    look:Segment(L.QB_ORDER, { { value = "newest", text = L.QB_ORDER_NEWEST }, { value = "oldest", text = L.QB_ORDER_OLDEST } },
-        get("order"), set("order"), { width = 220, tip = L.QB_ORDER_TIP })
-    look:Slider(L.QB_MAX, 1, 8, 1, get("max"), set("max"), { tip = L.QK_MAX_TIP, fmt = function(v) return ("%d"):format(v) end })
-    look:Slider(L.QB_WIDTH, QB.MIN_W, QB.MAX_W, 10, get("width"), set("width"),
-        { fmt = px, show = function() return q().style ~= "icons" end })
-    look:Slider(L.CD_SPACING, 0, 16, 1, get("gap"), set("gap"), { fmt = px })
-    look:Slider(L.CD_SCALE, 0.6, 1.6, 0.05, get("scale"), set("scale"), { fmt = pct })
-    look:Toggle(L.QB_SHOW_TIMER, get("timer"), set("timer"), { tip = L.QB_SHOW_TIMER_TIP })
-    look:Toggle(L.QB_SHOW_CLOSE, get("close"), set("close"),
-        { tip = L.QB_SHOW_CLOSE_TIP, show = function() return q().style ~= "icons" end })
-    look:Toggle(L.QB_SHOW_MORE, get("more"), set("more"), { tip = L.QB_SHOW_MORE_TIP })
-
-    -- Spot: shared with the notifications (the same values as Notifications › Notifications & quick actions)
+    -- Spot (where the lines appear) comes before the look: shared with the
+    -- notifications (the same values as Notifications › Notifications & quick actions)
     local spot = form:Section(L.NTF_STACK, { show = on })
     local function st() return ns.Notify.Settings().stack end
     local function docked() return st().docked == true end
@@ -378,6 +356,29 @@ UI.AddPage("quick", L.QB_TITLE, 91.5, function(content, page)
     spot:Buttons({ { L.NTF_PLACE, function() ns.Window.ToggleMovers() end, width = 150, icon = "move", tip = L.QK_PLACE_TIP },
         { L.QK_NOTIFY_OPTIONS, function() ns.Window.ShowSettings("notifications", L.NTF_STACK) end, width = 210, icon = "newspaper" } },
         { col = 0 })
+
+    -- Look: style, size and how many first; then direction, order, spacing and extras
+    local look = form:Section(L.QB_LOOK, { grid = true, show = on })
+    look:Segment(L.QB_STYLE, { { value = "full", text = L.QB_STYLE_full }, { value = "text", text = L.QB_STYLE_text },
+        { value = "icons", text = L.QB_STYLE_icons } }, get("style"), set("style"), { width = 240, tip = L.QB_STYLE_TIP })
+    look:Segment(L.QK_SIZE, { { value = "normal", text = L.QK_SIZE_normal }, { value = "compact", text = L.QK_SIZE_compact } },
+        get("size"), set("size"), { width = 220, tip = L.QK_SIZE_TIP })
+    look:Slider(L.QB_MAX, 1, 8, 1, get("max"), set("max"), { tip = L.QK_MAX_TIP, fmt = function(v) return ("%d"):format(v) end })
+    look:Slider(L.CD_SCALE, 0.6, 1.6, 0.05, get("scale"), set("scale"), { fmt = pct })
+    look:Slider(L.QB_WIDTH, QB.MIN_W, QB.MAX_W, 10, get("width"), set("width"),
+        { fmt = px, show = function() return q().style ~= "icons" end })
+    look:Dropdown(L.QB_GROW, function()
+        local list = {}
+        for _, g in ipairs({ "auto", "down", "up", "right", "left" }) do list[#list + 1] = { value = g, text = L["QB_GROW_" .. g] } end
+        return list
+    end, get("grow"), set("grow"), { tip = L.QB_GROW_TIP })
+    look:Segment(L.QB_ORDER, { { value = "newest", text = L.QB_ORDER_NEWEST }, { value = "oldest", text = L.QB_ORDER_OLDEST } },
+        get("order"), set("order"), { width = 220, tip = L.QB_ORDER_TIP })
+    look:Slider(L.CD_SPACING, 0, 16, 1, get("gap"), set("gap"), { fmt = px })
+    look:Toggle(L.QB_SHOW_TIMER, get("timer"), set("timer"), { tip = L.QB_SHOW_TIMER_TIP })
+    look:Toggle(L.QB_SHOW_CLOSE, get("close"), set("close"),
+        { tip = L.QB_SHOW_CLOSE_TIP, show = function() return q().style ~= "icons" end })
+    look:Toggle(L.QB_SHOW_MORE, get("more"), set("more"), { tip = L.QB_SHOW_MORE_TIP })
 
     -- Test
     local test = form:Section(L.NOTIFY_TEST)

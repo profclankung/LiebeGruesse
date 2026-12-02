@@ -738,7 +738,7 @@ UI.AddPage("notifications", L.PAGE_NOTIFY, 91, function(content, page)
     local function get(k) return function() return n()[k] end end
     local function set(k) return function(v) n()[k] = v; changed() end end
 
-    -- General
+    -- 1. General: on/off, sound, when
     local general = form:Section(L.NOTIFY_GENERAL)
     general:Note(L.NOTIFY_HINT, { col = 0, height = 30 })
     general:Toggle(L.NOTIFY_ENABLED, function() return ns.Database.Settings().toasts end,
@@ -748,39 +748,23 @@ UI.AddPage("notifications", L.PAGE_NOTIFY, 91, function(content, page)
         function(v) ns.Database.Settings().soundVolume = v end,
         { tip = L.SOUND_VOLUME_TIP, fmt = function(v) return v == 0 and L.SOUND_OFF or (v .. " %") end })
     general:Buttons({ { L.SOUND_TEST, function() ns.Sound("milestone") end } }, { col = 2 })
-    general:Toggle(L.NTF_PAUSE, get("pause"), set("pause"), { tip = L.NTF_PAUSE_TIP })
-    general:Toggle(L.NTF_GROUP, get("group"), set("group"), { col = 2, tip = L.NTF_GROUP_TIP })
-    general:Toggle(L.NTF_FX, get("fx"), set("fx"), { tip = L.NTF_FX_TIP })
     general:Segment(L.NTF_COMBAT, { { value = "hold", text = L.NTF_COMBAT_HOLD }, { value = "show", text = L.NTF_COMBAT_SHOW } },
         get("combat"), set("combat"), { width = 220, tip = L.NTF_COMBAT_TIP })
     general:Segment(L.NTF_INSTANCE, { { value = "show", text = L.NTF_INSTANCE_SHOW }, { value = "important", text = L.NTF_INSTANCE_IMPORTANT },
         { value = "hide", text = L.NTF_INSTANCE_HIDE } }, get("instance"), set("instance"), { width = 300, tip = L.NTF_INSTANCE_TIP })
 
-    -- Layout of the stack
-    local lay = form:Section(L.NTF_LAYOUT, { grid = true })
-    lay:Slider(L.NTF_MAX, 1, 6, 1, get("max"), set("max"), { fmt = function(v) return ("%d"):format(v) end, tip = L.NTF_MAX_TIP })
-    lay:Segment(L.NTF_GROW, { { value = "down", text = L.NTF_GROW_DOWN }, { value = "up", text = L.NTF_GROW_UP } },
-        get("grow"), set("grow"), { width = 180, tip = L.NTF_GROW_TIP })
-    lay:Slider(L.NTF_SPACING, 0, 24, 1, get("spacing"), set("spacing"), { fmt = function(v) return ("%d px"):format(v) end })
-    lay:Slider(L.NTF_WIDTH, 280, 520, 10, get("width"), set("width"), { fmt = function(v) return ("%d px"):format(v) end })
-    lay:Slider(L.MOVE_SCALE, 0.6, 1.6, 0.05, UI.ToastScale, function(v) ns.Database.Settings().movers.toastScale = v; changed() end,
-        { fmt = function(v) return ("%d%%"):format(math.floor(v * 100 + 0.5)) end })
-    lay:Toggle(L.NTF_ROUND_ICONS, get("roundIcons"), set("roundIcons"), { tip = L.NTF_ROUND_ICONS_TIP })
+    -- 2. every type at a glance (on/off), plus the fail-pull vote
+    local what = form:Section(L.NOTIFY_WHAT, { grid = true })
+    for _, def in ipairs(KINDS) do
+        what:Toggle(L[def.label], function() return Notify.KindOn(def.key) end, function(v) Notify.SetKindOn(def.key, v); changed() end,
+            { tip = def.key == "announce" and L.NOTIFY_ANNOUNCE_TIP or def.key == "update" and L.NOTIFY_UPDATE_TIP
+                or def.key == "awards" and L.NOTIFY_AWARDS_TIP or def.key == "profcd" and L.NOTIFY_PROFCD_TIP
+                or def.key == "loot" and L.NOTIFY_LOOT_TIP or L.NTF_GLANCE_TIP })
+    end
+    what:Toggle(L.NOTIFY_FAILVOTE, function() return ns.Database.Settings().community.failVote == true end,
+        function(v) ns.Database.Settings().community.failVote = v end, { tip = L.NOTIFY_FAILVOTE_TIP })
 
-    -- Notifications & quick actions: one anchor
-    local stack = form:Section(L.NTF_STACK)
-    local function st() return n().stack end
-    stack:Note(L.NTF_STACK_NOTE, { col = 0, height = 30 })
-    stack:Toggle(L.NTF_DOCK, function() return st().docked end, function(v) Notify.SetDocked(v); pv.Update() end, { tip = L.NTF_DOCK_TIP })
-    stack:Segment(L.NTF_ORDER, { { value = "above", text = L.NTF_ORDER_ABOVE }, { value = "below", text = L.NTF_ORDER_BELOW } },
-        function() return st().order end, function(v) st().order = v; changed() end,
-        { width = 260, tip = L.NTF_ORDER_TIP, show = function() return st().docked end })
-    stack:Slider(L.NTF_STACK_GAP, 0, 40, 1, function() return st().gap end, function(v) st().gap = v; changed() end,
-        { fmt = function(v) return ("%d px"):format(v) end, show = function() return st().docked end })
-    stack:Buttons({ { L.NTF_PLACE, function() ns.Window.ToggleMovers() end, width = 150, icon = "move", tip = L.NTF_PLACE_TIP },
-        { L.NTF_QB_OPTIONS, function() ns.Window.ShowSettings("quick") end, width = 190, icon = "zap" } }, { col = 0 })
-
-    -- Per type
+    -- 3. Per type
     local kinds = form:Section(L.NTF_KINDS)
     local function d() return Notify.Def(sel()) end
     local function kc() return Notify.Kind(sel()) end
@@ -837,11 +821,9 @@ UI.AddPage("notifications", L.PAGE_NOTIFY, 91, function(content, page)
     kinds:Buttons({
         { L.NTF_SHOW_ONE, function() Notify.ShowSamples({ sel() == "lvl" and "lvl:60" or sel() }) end, width = 170, icon = "sparkles", tip = L.NTF_SHOW_ONE_TIP },
         { L.NTF_RESET_KIND, function() Notify.ResetKind(sel()); form:Refresh(); changed() end, width = 150, icon = "rotate-ccw" },
-        { L.NTF_CHAT_ALL_ON, function() for _, def in ipairs(KINDS) do Notify.Kind(def.key).chat = true end; form:Refresh(); changed() end, width = 150 },
-        { L.NTF_CHAT_ALL_OFF, function() for _, def in ipairs(KINDS) do Notify.Kind(def.key).chat = def.chat or false end; form:Refresh(); changed() end, width = 150 },
     }, { col = 0 })
 
-    -- Chat line format
+    -- 4. Chat lines: format, all types at once
     local chat = form:Section(L.NTF_CHAT)
     chat:Segment(L.NTF_CHAT_FMT, { { value = "tag", text = L.NTF_CHAT_FMT_tag }, { value = "kicker", text = L.NTF_CHAT_FMT_kicker },
         { value = "icon", text = L.NTF_CHAT_FMT_icon } }, get("chatFmt"), set("chatFmt"), { width = 300, tip = L.NTF_CHAT_FMT_TIP })
@@ -849,19 +831,56 @@ UI.AddPage("notifications", L.PAGE_NOTIFY, 91, function(content, page)
         local title, text = Notify.SampleToast(sel())
         return Notify.ChatText(sel(), title, text)
     end, { labelWidth = 110, col = 0 })
+    chat:Buttons({
+        { L.NTF_CHAT_ALL_ON, function() for _, def in ipairs(KINDS) do Notify.Kind(def.key).chat = true end; form:Refresh(); changed() end, width = 150 },
+        { L.NTF_CHAT_ALL_OFF, function() for _, def in ipairs(KINDS) do Notify.Kind(def.key).chat = def.chat or false end; form:Refresh(); changed() end, width = 150 },
+    }, { col = 0 })
 
-    -- every type at a glance (on/off), plus the fail-pull vote
-    local what = form:Section(L.NOTIFY_WHAT, { grid = true })
-    for _, def in ipairs(KINDS) do
-        what:Toggle(L[def.label], function() return Notify.KindOn(def.key) end, function(v) Notify.SetKindOn(def.key, v); changed() end,
-            { tip = def.key == "announce" and L.NOTIFY_ANNOUNCE_TIP or def.key == "update" and L.NOTIFY_UPDATE_TIP
-                or def.key == "awards" and L.NOTIFY_AWARDS_TIP or def.key == "profcd" and L.NOTIFY_PROFCD_TIP
-                or def.key == "loot" and L.NOTIFY_LOOT_TIP or L.NTF_GLANCE_TIP })
-    end
-    what:Toggle(L.NOTIFY_FAILVOTE, function() return ns.Database.Settings().community.failVote == true end,
-        function(v) ns.Database.Settings().community.failVote = v end, { tip = L.NOTIFY_FAILVOTE_TIP })
+    -- 5. Look & layout of the stack, and how notifications behave
+    local lay = form:Section(L.NTF_LOOK_LAYOUT, { grid = true })
+    lay:Slider(L.NTF_MAX, 1, 6, 1, get("max"), set("max"), { fmt = function(v) return ("%d"):format(v) end, tip = L.NTF_MAX_TIP })
+    lay:Segment(L.NTF_GROW, { { value = "down", text = L.NTF_GROW_DOWN }, { value = "up", text = L.NTF_GROW_UP } },
+        get("grow"), set("grow"), { width = 180, tip = L.NTF_GROW_TIP })
+    lay:Slider(L.NTF_SPACING, 0, 24, 1, get("spacing"), set("spacing"), { fmt = function(v) return ("%d px"):format(v) end })
+    lay:Slider(L.NTF_WIDTH, 280, 520, 10, get("width"), set("width"), { fmt = function(v) return ("%d px"):format(v) end })
+    lay:Slider(L.MOVE_SCALE, 0.6, 1.6, 0.05, UI.ToastScale, function(v) ns.Database.Settings().movers.toastScale = v; changed() end,
+        { fmt = function(v) return ("%d%%"):format(math.floor(v * 100 + 0.5)) end })
+    lay:Toggle(L.NTF_ROUND_ICONS, get("roundIcons"), set("roundIcons"), { tip = L.NTF_ROUND_ICONS_TIP })
+    lay:Toggle(L.NTF_PAUSE, get("pause"), set("pause"), { tip = L.NTF_PAUSE_TIP })
+    lay:Toggle(L.NTF_GROUP, get("group"), set("group"), { tip = L.NTF_GROUP_TIP })
+    lay:Toggle(L.NTF_FX, get("fx"), set("fx"), { tip = L.NTF_FX_TIP })
 
-    -- history of every notification, the bell on screen
+    -- 6. Notifications & quick actions: one anchor
+    local stack = form:Section(L.NTF_STACK)
+    local function st() return n().stack end
+    stack:Note(L.NTF_STACK_NOTE, { col = 0, height = 30 })
+    stack:Toggle(L.NTF_DOCK, function() return st().docked end, function(v) Notify.SetDocked(v); pv.Update() end, { tip = L.NTF_DOCK_TIP })
+    stack:Segment(L.NTF_ORDER, { { value = "above", text = L.NTF_ORDER_ABOVE }, { value = "below", text = L.NTF_ORDER_BELOW } },
+        function() return st().order end, function(v) st().order = v; changed() end,
+        { width = 260, tip = L.NTF_ORDER_TIP, show = function() return st().docked end })
+    stack:Slider(L.NTF_STACK_GAP, 0, 40, 1, function() return st().gap end, function(v) st().gap = v; changed() end,
+        { fmt = function(v) return ("%d px"):format(v) end, show = function() return st().docked end })
+    stack:Buttons({ { L.NTF_PLACE, function() ns.Window.ToggleMovers() end, width = 150, icon = "move", tip = L.NTF_PLACE_TIP },
+        { L.NTF_QB_OPTIONS, function() ns.Window.ShowSettings("quick") end, width = 190, icon = "zap" } }, { col = 0 })
+
+    -- 7. samples and tests
+    local test = form:Section(L.NOTIFY_TEST)
+    test:Buttons({
+        { L.NTF_SHOW_SAMPLES, function() Notify.ShowSamples() end, width = 170, icon = "sparkles" },
+        { L.NOTIFY_TEST_LEVEL, function() Notify.Test("lvl") end, width = 170 },
+        { L.NOTIFY_TEST_LOOT, function() Notify.Test("loot") end, width = 170 },
+        { L.NOTIFY_TEST_JOIN, function() Notify.Test("join") end, width = 170 },
+        { L.NTF_TEST_GROUP, function() Notify.Test("group") end, width = 170 },
+        { L.NOTIFY_TEST_ANNOUNCE, function() Notify.TestAnnounce() end, width = 170 },
+        { L.MOVE_ELEMENTS, function() ns.Window.ToggleMovers() end, width = 170, icon = "move" },
+    }, { col = 0 })
+
+    -- 8. what the congratulation clicks write (placeholders)
+    local msgs = form:Section(L.MSG_SECTION, { wide = true })
+    msgs:Note(L.MSG_HINT, { col = 0, height = 30 })
+    ns.Messages.Rows(msgs, { "gratzLevel", "gratzLoot", "gratzProf", "welcome" })
+
+    -- 9. history of every notification, the bell on screen
     local logCard = form:Section(L.NLOG_SECTION, { show = function() return ns.NotifyLog.ModuleOn() end })
     local function lg() return ns.NotifyLog.Settings() end
     logCard:Toggle(L.NLOG_ENABLED, function() return lg().enabled end, function(v) lg().enabled = v; ns.NotifyLog.Layout() end,
@@ -873,6 +892,7 @@ UI.AddPage("notifications", L.PAGE_NOTIFY, 91, function(content, page)
     logCard:Buttons({ { L.NLOG_OPEN, function() ns.NotifyLog.Show() end, width = 150, icon = "bell" },
         { L.NLOG_CLEAR, function() ns.NotifyLog.Clear() end, width = 150, icon = "trash-2" } }, { col = 0 })
 
+    -- 10. not about notifications themselves: bug reports, ideas, update reminders, announcements
     -- bug reports (errors of this addon)
     local bugs = form:Section(L.BUG_SECTION)
     local function bg() return ns.Bugs.Settings() end
@@ -909,21 +929,6 @@ UI.AddPage("notifications", L.PAGE_NOTIFY, 91, function(content, page)
         { col = 2, fmt = function(v) return v .. " min" end, locked = function() return not ns.Versions.CanNudge() end,
           lockTip = L.NUDGE_ONLY_OFFICERS, tip = L.NUDGE_SET_COOLDOWN_TIP })
 
-    -- what the congratulation clicks write (placeholders)
-    local msgs = form:Section(L.MSG_SECTION, { wide = true })
-    msgs:Note(L.MSG_HINT, { col = 0, height = 30 })
-    ns.Messages.Rows(msgs, { "gratzLevel", "gratzLoot", "gratzProf", "welcome" })
-
-    local test = form:Section(L.NOTIFY_TEST)
-    test:Buttons({
-        { L.NTF_SHOW_SAMPLES, function() Notify.ShowSamples() end, width = 170, icon = "sparkles" },
-        { L.NOTIFY_TEST_LEVEL, function() Notify.Test("lvl") end, width = 170 },
-        { L.NOTIFY_TEST_LOOT, function() Notify.Test("loot") end, width = 170 },
-        { L.NOTIFY_TEST_JOIN, function() Notify.Test("join") end, width = 170 },
-        { L.NTF_TEST_GROUP, function() Notify.Test("group") end, width = 170 },
-        { L.NOTIFY_TEST_ANNOUNCE, function() Notify.TestAnnounce() end, width = 170 },
-        { L.MOVE_ELEMENTS, function() ns.Window.ToggleMovers() end, width = 170, icon = "move" },
-    }, { col = 0 })
     -- announcement composer (guild master and officers)
     local ann = form:Section(L.ANNOUNCE_SECTION, { wide = true })
     local officer = function() return Notify.CanAnnounce() end

@@ -23,7 +23,7 @@ local strings = {
     NTF_INSTANCE_TIP = "Inside an instance only the highlight notifications (or none) pop up. Chat lines and the history still get everything.",
 
     -- layout
-    NTF_LAYOUT = "Layout", NTF_MAX = "Notifications at once", NTF_MAX_TIP = "More wait in line and follow when one goes.",
+    NTF_LAYOUT = "Layout", NTF_LOOK_LAYOUT = "Look & behaviour", NTF_MAX = "Notifications at once", NTF_MAX_TIP = "More wait in line and follow when one goes.",
     NTF_GROW = "New ones go", NTF_GROW_DOWN = "Down", NTF_GROW_UP = "Up",
     NTF_GROW_TIP = "Down: the stack starts at the top of the anchor. Up: at its bottom (good above the chat window).",
     NTF_SPACING = "Spacing", NTF_WIDTH = "Width",

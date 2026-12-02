@@ -289,34 +289,20 @@ local function buildDisplays(parent)
     local function setColor(field) return function(r, g, b, a) sel()[field] = { r, g, b, a or 1 }; relayout() end end
     local pct = function(v) return ("%d%%"):format(v * 100 + 0.5) end
 
-    local tracker = form:Section(L.CD_TRACKER)
-    tracker:Toggle(L.CD_ENABLED, function() return cd().enabled end, function(v) cd().enabled = v; relayout() end)
-    tracker:Toggle(L.CD_OBSERVE, function() return cd().observe ~= false end, function(v) cd().observe = v end, { tip = L.CD_OBSERVE_TIP })
-    tracker:Toggle(L.CD_LOCKED, function() return cd().locked end, function(v) cd().locked = v; relayout() end,
-        { col = 2, tip = L.CD_LOCKED_TIP })
-
-    -- where the data comes from and what happens while addon messages are blocked
-    local how = form:Section(L.CD_HOW_TITLE)
-    how:Note(L.CD_HOW_TEXT, { col = 0, height = 96 })
-
-    local actions = function() return opts({ { "whisper", L.CD_ACTION_WHISPER }, { "call", L.CD_ACTION_CALL }, { "none", L.CD_ACTION_NONE } }) end
-    local click = form:Section(L.CD_CLICK_ACTIONS)
-    click:Dropdown(L.CD_KEY_LEFT, actions, function() return cd().clickLeft end, function(v) cd().clickLeft = v end)
-    click:Dropdown(L.CD_KEY_SHIFT, actions, function() return cd().clickShift end, function(v) cd().clickShift = v end)
-    click:Dropdown(L.CD_KEY_RIGHT, actions, function() return cd().clickRight end, function(v) cd().clickRight = v end)
-    click:Toggle(L.CD_ONLY_READY, function() return cd().onlyReady end, function(v) cd().onlyReady = v end, { tip = L.CD_ONLY_READY_TIP })
-    click:Edit(L.CD_WHISPER_TEXT, function() return cd().whisperText or L.CD_WHISPER_DEFAULT end,
-        function(v) cd().whisperText = (v ~= "" and v ~= L.CD_WHISPER_DEFAULT) and v or nil end, { col = 2, width = 230, tip = L.CD_TOKENS })
-    click:Edit(L.CD_CALL_TEXT, function() return cd().callText or L.CD_CALL_DEFAULT end,
-        function(v) cd().callText = (v ~= "" and v ~= L.CD_CALL_DEFAULT) and v or nil end, { col = 2, width = 230, tip = L.CD_TOKENS })
-    click:Note(L.CD_TOKENS, { col = 2 })
-
-    -- own bars: own spell selection and player filters
+    -- Order: most important first – the display itself, when it shows, size and
+    -- place, whose cooldowns, text, colours, fine-tuning. Tracker-wide settings
+    -- (on/off, click actions) live on the "General" tab.
     local function isCustom() return not Bars().IsBuiltin(state.display) end
     local function isPick() return isCustom() and sel().pick == true end
-    local own = form:Section(L.CD_OWN_BAR)
-    own:Note(L.CD_OWN_BAR_HINT, { col = 0, height = 30, show = isCustom })
-    own:Toggle(L.CD_PICK, function() return sel().pick == true end, function(v)
+
+    -- 1. the display: name, on/off, bars or icons, own spell selection
+    local basics = form:Section(L.CD_SECTION_BASICS)
+    basics:Toggle(L.CD_DISPLAY_ENABLED, get("enabled"), function(v) sel().enabled = v; relayout(); list:Draw() end)
+    basics:Segment(L.CD_MODE, opts({ { "bars", L.CD_MODE_BARS }, { "icons", L.CD_MODE_ICONS } }), get("mode"),
+        function(v) sel().mode = v; relayout(); list:Draw() end, { width = 180 })
+    basics:Edit(L.CD_DISPLAY_NAME, get("name"), function(v) if v ~= "" then sel().name = v; relayout(); list:Draw() end end, { col = 2 })
+    basics:Note(L.CD_OWN_BAR_HINT, { col = 0, height = 30, show = isCustom })
+    basics:Toggle(L.CD_PICK, function() return sel().pick == true end, function(v)
         sel().pick = v; sel().picks = sel().picks or {}; relayout(); tab.Refresh()
     end, { tip = L.CD_PICK_TIP, show = isCustom })
 
@@ -354,7 +340,7 @@ local function buildDisplays(parent)
     pickList:SetPoint("TOPLEFT", 0, -32)
     pickList:SetPoint("BOTTOMRIGHT")
     pickSearch.onChange = function(_, text) pickQuery = (text or ""):lower(); tab.RefreshPicks() end
-    own:Custom(pickFrame, 300, { col = 0, show = isPick })
+    basics:Custom(pickFrame, 300, { col = 0, show = isPick })
     function tab.RefreshPicks()
         if not isPick() then return end
         local rows, n = {}, 0
@@ -376,10 +362,8 @@ local function buildDisplays(parent)
         pickCount:SetText(L.CD_PICK_COUNT:format(n))
     end
 
-    -- when the selected display shows: on/off, solo / party / raid, place, combat, idle
+    -- 2. when the display shows: solo / party / raid, place, combat, idle
     local cond = form:Section(L.CD_VISIBILITY)
-    cond:Note(L.CD_CONDITIONS_HINT, { col = 0, height = 30 })
-    cond:Toggle(L.CD_DISPLAY_ENABLED, get("enabled"), function(v) sel().enabled = v; relayout(); list:Draw() end)
     local function free() return not (sel().attach and sel().mode == "icons") end
     cond:Note(L.CD_ATTACH_PARTY_ONLY, { col = 0, height = 30, show = function() return not free() end })
     cond:Toggle(L.CD_WHEN_SOLO, get("whenSolo"), set("whenSolo"), { show = free, tip = L.CD_WHEN_SOLO_TIP })
@@ -391,8 +375,30 @@ local function buildDisplays(parent)
         get("where"), set("where"), { col = 2 })
     cond:Segment(L.CD_COMBAT_COND, opts({ { "any", L.CD_COMBAT_ANY }, { "combat", L.CD_COMBAT_IN }, { "nocombat", L.CD_COMBAT_OUT } }),
         get("combat"), set("combat"), { col = 2, width = 240 })
+    cond:Note(L.CD_CONDITIONS_HINT, { col = 0, height = 30 })
 
-    -- whose cooldowns, how many and in which order
+    -- 3. size and place: scale, bar / icon size, at the group frames
+    local size = form:Section(L.CD_SECTION_SIZE)
+    local function isAttached() return isIcons() and sel().attach == true end
+    size:Segment(L.CD_GROW, opts({ { "DOWN", L.CD_GROW_DOWN }, { "UP", L.CD_GROW_UP } }), get("grow"), set("grow"), { width = 180 })
+    size:Toggle(L.CD_BY_PLAYER, get("byPlayer"), function(v) sel().byPlayer = v; relayout(); form:Refresh() end,
+        { show = isIcons, tip = L.CD_BY_PLAYER_TIP })
+    size:Toggle(L.CD_ATTACH, get("attach"), set("attach"), { show = isIcons, tip = L.CD_ATTACH_TIP })
+    size:Segment(L.CD_ATTACH_SIDE, opts({ { "LEFT", L.CD_SIDE_LEFT }, { "RIGHT", L.CD_SIDE_RIGHT }, { "TOP", L.CD_SIDE_TOP }, { "BOTTOM", L.CD_SIDE_BOTTOM } }),
+        get("attachSide"), set("attachSide"), { width = 240, show = isAttached })
+    size:Segment(L.CD_ATTACH_ALIGN, opts({ { "TOP", L.CD_ALIGN_START }, { "CENTER", L.CD_ALIGN_CENTER }, { "BOTTOM", L.CD_ALIGN_END } }),
+        get("attachAlign"), set("attachAlign"), { width = 240, show = isAttached, tip = L.CD_ATTACH_ALIGN_TIP })
+    size:Slider(L.CD_SCALE, 0.5, 2, 0.05, get("scale"), set("scale"), { col = 2, fmt = pct })
+    size:Slider(L.CD_BAR_WIDTH, 40, 400, 1, get("width"), set("width"), { col = 2, show = isBars })
+    size:Slider(L.CD_BAR_HEIGHT, 8, 48, 1, get("height"), set("height"), { col = 2, show = isBars })
+    size:Slider(L.CD_ICON_WIDTH, 12, 80, 1, get("iconWidth"), set("iconWidth"), { col = 2, show = isIcons })
+    size:Slider(L.CD_ICON_HEIGHT, 12, 80, 1, get("iconHeight"), set("iconHeight"), { col = 2, show = isIcons })
+    size:Slider(L.CD_ICONS_PER_ROW, 1, 12, 1, get("iconsPerRow"), set("iconsPerRow"), { col = 2, show = isIcons })
+    size:Slider(L.CD_NAME_WIDTH, 30, 140, 1, function() return sel().nameWidth or 64 end, set("nameWidth"), { col = 2, show = isRows })
+    size:Slider(L.CD_ATTACH_GAP, -20, 60, 1, get("attachX"), set("attachX"), { col = 2, show = isAttached })
+    size:Slider(L.CD_ATTACH_SHIFT, -60, 60, 1, get("attachY"), set("attachY"), { col = 2, show = isAttached })
+
+    -- 4. whose cooldowns, how many and in which order
     local who = form:Section(L.CD_PLAYERS_SECTION)
     who:Dropdown(L.CD_SORT, function() return opts({ { "name", L.CD_SORT_NAME }, { "class", L.CD_SORT_CLASS },
         { "ready", L.CD_SORT_READY }, { "remaining", L.CD_SORT_REMAINING } }) end, get("sort"), set("sort"))
@@ -406,49 +412,7 @@ local function buildDisplays(parent)
     who:Slider(L.CD_MAX_ENTRIES, 0, 40, 1, function() return sel().maxEntries or 0 end, set("maxEntries"),
         { col = 2, tip = L.CD_MAX_ENTRIES_TIP, fmt = function(v) return v == 0 and L.CD_MAX_ALL or tostring(v) end })
 
-    local layout = form:Section(L.CD_STYLE_LAYOUT)
-    layout:Edit(L.CD_DISPLAY_NAME, get("name"), function(v) if v ~= "" then sel().name = v; relayout(); list:Draw() end end)
-    layout:Segment(L.CD_MODE, opts({ { "bars", L.CD_MODE_BARS }, { "icons", L.CD_MODE_ICONS } }), get("mode"),
-        function(v) sel().mode = v; relayout(); list:Draw() end, { width = 180 })
-    layout:Segment(L.CD_GROW, opts({ { "DOWN", L.CD_GROW_DOWN }, { "UP", L.CD_GROW_UP } }), get("grow"), set("grow"), { width = 180 })
-    layout:Toggle(L.CD_COLLAPSE, get("collapse"), set("collapse"), { tip = L.CD_COLLAPSE_TIP, show = notRows })
-    layout:Toggle(L.CD_NAME_ABOVE, get("nameAbove"), set("nameAbove"), { tip = L.CD_NAME_ABOVE_TIP })
-    layout:Slider(L.CD_PICK_COLUMNS, 0, 8, 1, function() return sel().pickColumns or (sel().pick and 1 or 0) end, set("pickColumns"),
-        { col = 2, show = notRows, tip = L.CD_PICK_COLUMNS_TIP, fmt = function(v) return v == 0 and L.CD_COLUMNS_MANUAL or tostring(v) end })
-    layout:Slider(L.CD_SCALE, 0.5, 2, 0.05, get("scale"), set("scale"), { col = 2, fmt = pct })
-    layout:Slider(L.CD_BAR_WIDTH, 40, 400, 1, get("width"), set("width"), { col = 2, show = isBars })
-    layout:Slider(L.CD_BAR_HEIGHT, 8, 48, 1, get("height"), set("height"), { col = 2, show = isBars })
-    layout:Slider(L.CD_ICON_WIDTH, 12, 80, 1, get("iconWidth"), set("iconWidth"), { col = 2, show = isIcons })
-    layout:Slider(L.CD_ICON_HEIGHT, 12, 80, 1, get("iconHeight"), set("iconHeight"), { col = 2, show = isIcons })
-    layout:Segment(L.CD_ICON_BORDER, opts({ { "none", L.CD_BORDER_NONE }, { "black", L.CD_BORDER_BLACK }, { "class", L.CD_BORDER_CLASS } }),
-        get("iconBorder"), set("iconBorder"), { width = 240, show = isIcons })
-    layout:Slider(L.CD_ICONS_PER_ROW, 1, 12, 1, get("iconsPerRow"), set("iconsPerRow"), { col = 2, show = isIcons })
-    -- icons: one row per player with the name in front
-    layout:Toggle(L.CD_BY_PLAYER, get("byPlayer"), function(v) sel().byPlayer = v; relayout(); form:Refresh() end,
-        { show = isIcons, tip = L.CD_BY_PLAYER_TIP })
-    layout:Slider(L.CD_NAME_WIDTH, 30, 140, 1, function() return sel().nameWidth or 64 end, set("nameWidth"), { col = 2, show = isRows })
-    -- hang the icons at the group's unit frames 
-    local function isAttached() return isIcons() and sel().attach == true end
-    layout:Toggle(L.CD_ATTACH, get("attach"), set("attach"), { show = isIcons, tip = L.CD_ATTACH_TIP })
-    layout:Segment(L.CD_ATTACH_SIDE, opts({ { "LEFT", L.CD_SIDE_LEFT }, { "RIGHT", L.CD_SIDE_RIGHT }, { "TOP", L.CD_SIDE_TOP }, { "BOTTOM", L.CD_SIDE_BOTTOM } }),
-        get("attachSide"), set("attachSide"), { width = 240, show = isAttached })
-    layout:Segment(L.CD_ATTACH_ALIGN, opts({ { "TOP", L.CD_ALIGN_START }, { "CENTER", L.CD_ALIGN_CENTER }, { "BOTTOM", L.CD_ALIGN_END } }),
-        get("attachAlign"), set("attachAlign"), { width = 240, show = isAttached, tip = L.CD_ATTACH_ALIGN_TIP })
-    layout:Slider(L.CD_ATTACH_GAP, -20, 60, 1, get("attachX"), set("attachX"), { col = 2, show = isAttached })
-    layout:Slider(L.CD_ATTACH_SHIFT, -60, 60, 1, get("attachY"), set("attachY"), { col = 2, show = isAttached })
-    layout:Edit(L.CD_FRAME_HINT, function() return cd().frameHint or "" end,
-        function(v) cd().frameHint = v; ns.CooldownBars.RescanFrames(); relayout() end,
-        { show = isAttached, placeholder = L.CD_FRAME_HINT_PH, tip = L.CD_FRAME_HINT_TIP })
-    layout:Buttons({ { L.CD_FRAME_CHECK, function()
-        local found = ns.CooldownBars.FoundFrames()
-        if #found == 0 then ns.Print(L.CD_FRAME_NONE) end
-        for _, e in ipairs(found) do
-            ns.Print(("%s → %s"):format(e.name or "?", e.frame or Theme.HexColor("bad", L.CD_FRAME_MISSING)))
-        end
-    end } }, { show = isAttached })
-    layout:Slider(L.CD_SPACING, 0, 20, 1, get("spacing"), set("spacing"), { col = 2 })
-    layout:Slider(L.CD_COL_SPACING, 0, 60, 1, get("colSpacing"), set("colSpacing"), { col = 2, show = notRows })
-
+    -- 5. text
     local text = form:Section(L.CD_STYLE_TEXT)
     text:Dropdown(L.FONT, function() return Theme.Fonts() end, get("font"), set("font"))
     text:Slider(L.FONT_SIZE, 6, 24, 1, get("fontSize"), set("fontSize"))
@@ -462,14 +426,15 @@ local function buildDisplays(parent)
     text:Toggle(L.CD_HIDE_READY_TIME, get("hideReadyTime"), set("hideReadyTime"), { col = 2, show = isBars, tip = L.CD_HIDE_READY_TIME_TIP })
     text:Edit(L.CD_READY_TEXT_SHORT, get("readyText"), set("readyText"), { col = 2, placeholder = L.CD_READY,
         show = function() return isBars() and not sel().hideReadyTime end })
-    text:Slider(L.CD_LABEL_OFFSET, 0, 20, 1, get("labelOffset"), set("labelOffset"), { show = isBars })
 
+    -- 6. colours and effects
     local look = form:Section(L.CD_STYLE_LOOK)
     look:Dropdown(L.CD_TEXTURE, function() return Theme.Textures() end, get("texture"), set("texture"), { show = isBars })
     look:Toggle(L.CD_SHOW_ICON, get("showIcon"), set("showIcon"), { show = isBars })
     look:Segment(L.CD_ICON_SIDE, opts({ { "LEFT", L.LEFT_SIDE }, { "RIGHT", L.RIGHT_SIDE } }), get("iconSide"), set("iconSide"),
         { width = 160, show = isBars })
-    look:Slider(L.CD_ICON_ZOOM, 0, 0.9, 0.05, get("iconZoom"), set("iconZoom"), { fmt = pct, show = isBars })
+    look:Segment(L.CD_ICON_BORDER, opts({ { "none", L.CD_BORDER_NONE }, { "black", L.CD_BORDER_BLACK }, { "class", L.CD_BORDER_CLASS } }),
+        get("iconBorder"), set("iconBorder"), { width = 240, show = isIcons })
     look:Toggle(L.CD_BORDER, get("border"), set("border"))
     look:Segment(L.CD_FILL, opts({ { "drain", L.CD_FILL_DRAIN }, { "fill", L.CD_FILL_FILL } }), get("fill"), set("fill"),
         { width = 180, show = isBars })
@@ -493,6 +458,27 @@ local function buildDisplays(parent)
     look:Color(L.CD_TEXT_COLOR, color("textColor"), setColor("textColor"), { col = 2 })
     look:Color(L.CD_READY_COLOR, color("readyColor"), setColor("readyColor"), { col = 2, show = isBars })
 
+    -- 7. fine-tuning: spacing, columns, offsets, frame search; resets at the end
+    local fine = form:Section(L.CD_SECTION_ADVANCED)
+    fine:Toggle(L.CD_COLLAPSE, get("collapse"), set("collapse"), { tip = L.CD_COLLAPSE_TIP, show = notRows })
+    fine:Toggle(L.CD_NAME_ABOVE, get("nameAbove"), set("nameAbove"), { tip = L.CD_NAME_ABOVE_TIP })
+    fine:Slider(L.CD_ICON_ZOOM, 0, 0.9, 0.05, get("iconZoom"), set("iconZoom"), { fmt = pct, show = isBars })
+    fine:Slider(L.CD_LABEL_OFFSET, 0, 20, 1, get("labelOffset"), set("labelOffset"), { show = isBars })
+    fine:Edit(L.CD_FRAME_HINT, function() return cd().frameHint or "" end,
+        function(v) cd().frameHint = v; ns.CooldownBars.RescanFrames(); relayout() end,
+        { show = isAttached, placeholder = L.CD_FRAME_HINT_PH, tip = L.CD_FRAME_HINT_TIP })
+    fine:Buttons({ { L.CD_FRAME_CHECK, function()
+        local found = ns.CooldownBars.FoundFrames()
+        if #found == 0 then ns.Print(L.CD_FRAME_NONE) end
+        for _, e in ipairs(found) do
+            ns.Print(("%s → %s"):format(e.name or "?", e.frame or Theme.HexColor("bad", L.CD_FRAME_MISSING)))
+        end
+    end } }, { show = isAttached })
+    fine:Slider(L.CD_PICK_COLUMNS, 0, 8, 1, function() return sel().pickColumns or (sel().pick and 1 or 0) end, set("pickColumns"),
+        { col = 2, show = notRows, tip = L.CD_PICK_COLUMNS_TIP, fmt = function(v) return v == 0 and L.CD_COLUMNS_MANUAL or tostring(v) end })
+    fine:Slider(L.CD_SPACING, 0, 20, 1, get("spacing"), set("spacing"), { col = 2 })
+    fine:Slider(L.CD_COL_SPACING, 0, 60, 1, get("colSpacing"), set("colSpacing"), { col = 2, show = notRows })
+
     local reset = form:Section(L.CD_RESET)
     reset:Buttons({
         { L.CD_RESET_POSITION, function() Bars().ResetPosition(state.display) end, width = 190, icon = "move" },
@@ -505,9 +491,46 @@ local function buildDisplays(parent)
         for _, key in ipairs(Bars().Keys()) do rows[#rows + 1] = { key = key } end
         list:SetRows(rows)
         if tab.RefreshPicks then tab.RefreshPicks() end
-        layout.head.text:SetText(ns.Upper(L.CD_STYLE_LAYOUT) .. "  " .. Theme.HexColor("muted", "· " .. sel().name))
+        basics.head.text:SetText(ns.Upper(L.CD_SECTION_BASICS) .. "  " .. Theme.HexColor("muted", "· " .. sel().name))
         form:Refresh()
     end
+    tab.form = form
+    return tab
+end
+
+---------------------------------------------------------------------------
+-- General tab: settings for the whole tracker (not one display)
+---------------------------------------------------------------------------
+local function buildGeneral(parent)
+    local tab = CreateFrame("Frame", nil, parent)
+    tab:SetAllPoints()
+    local form = UI.Form(tab)
+    form.scroll:SetPoint("TOPLEFT")
+    form.scroll:SetPoint("BOTTOMRIGHT", -8, 0)
+
+    local tracker = form:Section(L.CD_TRACKER)
+    tracker:Toggle(L.CD_ENABLED, function() return cd().enabled end, function(v) cd().enabled = v; relayout() end)
+    tracker:Toggle(L.CD_OBSERVE, function() return cd().observe ~= false end, function(v) cd().observe = v end, { tip = L.CD_OBSERVE_TIP })
+    tracker:Toggle(L.CD_LOCKED, function() return cd().locked end, function(v) cd().locked = v; relayout() end,
+        { col = 2, tip = L.CD_LOCKED_TIP })
+
+    local actions = function() return opts({ { "whisper", L.CD_ACTION_WHISPER }, { "call", L.CD_ACTION_CALL }, { "none", L.CD_ACTION_NONE } }) end
+    local click = form:Section(L.CD_CLICK_ACTIONS)
+    click:Dropdown(L.CD_KEY_LEFT, actions, function() return cd().clickLeft end, function(v) cd().clickLeft = v end)
+    click:Dropdown(L.CD_KEY_SHIFT, actions, function() return cd().clickShift end, function(v) cd().clickShift = v end)
+    click:Dropdown(L.CD_KEY_RIGHT, actions, function() return cd().clickRight end, function(v) cd().clickRight = v end)
+    click:Toggle(L.CD_ONLY_READY, function() return cd().onlyReady end, function(v) cd().onlyReady = v end, { tip = L.CD_ONLY_READY_TIP })
+    click:Edit(L.CD_WHISPER_TEXT, function() return cd().whisperText or L.CD_WHISPER_DEFAULT end,
+        function(v) cd().whisperText = (v ~= "" and v ~= L.CD_WHISPER_DEFAULT) and v or nil end, { col = 2, width = 230, tip = L.CD_TOKENS })
+    click:Edit(L.CD_CALL_TEXT, function() return cd().callText or L.CD_CALL_DEFAULT end,
+        function(v) cd().callText = (v ~= "" and v ~= L.CD_CALL_DEFAULT) and v or nil end, { col = 2, width = 230, tip = L.CD_TOKENS })
+    click:Note(L.CD_TOKENS, { col = 2 })
+
+    -- background: where the data comes from and what happens while addon messages are blocked
+    local how = form:Section(L.CD_HOW_TITLE)
+    how:Note(L.CD_HOW_TEXT, { col = 0, height = 96 })
+
+    function tab.Refresh() form:Refresh() end
     tab.form = form
     return tab
 end
@@ -1132,8 +1155,9 @@ UI.AddPage("cooldowns", L.PAGE_COOLDOWNS, 50, function(content, page)
     tabs.board = buildBoard(holder)
     tabs.displays = buildDisplays(holder)
     tabs.spells = buildSpells(holder)
+    tabs.general = buildGeneral(holder)
     local bar = UI.SubTabs(content, { { key = "board", title = L.CD_TAB_BOARD }, { key = "displays", title = L.CD_TAB_DISPLAYS },
-        { key = "spells", title = L.CD_TAB_SPELLS } }, function(key)
+        { key = "spells", title = L.CD_TAB_SPELLS }, { key = "general", title = L.CD_TAB_GENERAL } }, function(key)
         for k, t in pairs(tabs) do t:SetShown(k == key) end
         tabs[key].Refresh()
     end)
@@ -1148,6 +1172,9 @@ UI.AddPage("cooldowns", L.PAGE_COOLDOWNS, 50, function(content, page)
     -- display settings and the spell list are searched (nothing is hidden); the tab with hits opens
     tabs.displays.SearchHits = function(q) return tabs.displays.form:Filter(q) end
     tabs.displays.SearchApply = function(q) tabs.displays.form:Filter(q) end
+    tabs.general.form.reveal = function() bar:Select("general") end
+    tabs.general.SearchHits = function(q) return tabs.general.form:Filter(q) end
+    tabs.general.SearchApply = function(q) tabs.general.form:Filter(q) end
     tabs.spells.SearchHits = function(q) tabs.spells.Refresh(); return tabs.spells.list:SearchHits(q) end
     tabs.spells.SearchApply = function(q) tabs.spells.Refresh(); tabs.spells.list:ShowFirstHit(q) end
     page.Search = function(text) return UI.TabSearch(bar, tabs, text) end

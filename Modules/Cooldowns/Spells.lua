@@ -101,7 +101,36 @@ local LIST = {
     { 6795, "DRUID", 10, "tank", "none", "Growl" },
     { 20216, "PALADIN", 120, "util", "none", "Divine Favor" },
     { 20608, "SHAMAN", 3600, "util", "none", "Reincarnation" },
+    { 498, "PALADIN", 300, "defensive", "off", "Divine Protection" },
 }
+
+-- Talents that shorten a cooldown in WoW Forever:
+-- [spell id] = { talent name (English), cooldown at rank 1, rank 2, ... }
+-- Only used for our own casts while the game hides the real cooldown; other
+-- players' addons send their exact value.
+local TALENTS = {
+    [122] = { "Improved Frost Nova", 23, 21 },
+    [498] = { "Sacred Duty", 270, 240 },
+    [642] = { "Sacred Duty", 270, 240 },
+    [740] = { "Improved Tranquility", 210, 120 },
+    [853] = { "Improved Hammer of Justice", 55, 50, 45 },
+    [871] = { "Improved Shield Wall", 570, 240 },
+    [1022] = { "Guardian's Favor", 240, 180 },
+    [1311015] = { "Sacred Duty", 270, 240 },
+    [1499] = { "Survivalist's Discipline", 24, 18 },
+    [13809] = { "Survivalist's Discipline", 24, 18 },
+    [19263] = { "Survivalist's Discipline", 240, 180 },
+    [1856] = { "Elusiveness", 255, 210 },
+    [2094] = { "Elusiveness", 255, 210 },
+    [2983] = { "Endurance", 210, 120 },
+    [5277] = { "Endurance", 210, 120 },
+    [3045] = { "Rapid Killing", 240, 180 },
+    [5211] = { "Brutal Impact", 45, 30 },
+    [8042] = { "Reverberation", 5.8, 5.6, 5.4, 5.2, 5 },
+    [8122] = { "Improved Psychic Scream", 28, 26 },
+    [8177] = { "Guardian Totems", 14, 13 },
+}
+Spells.TALENTS = TALENTS
 
 Spells.list = {}
 Spells.byId = {}
@@ -233,6 +262,99 @@ end
 
 function Spells.Cooldown(spell)
     return Spells.Config(spell).cd or spell.cd
+end
+
+---------------------------------------------------------------------------
+-- Own cooldowns while the game hides the real value
+---------------------------------------------------------------------------
+-- Talent ranks by talent name (localized, as the game returns it).
+-- Cached until the talents change; an empty result (talent data not loaded
+-- yet) is not cached.
+local talentRanks
+function Spells.TalentRanks()
+    if talentRanks then return talentRanks end
+    local ranks = {}
+    local function note(name, rank)
+        if type(name) == "string" and name ~= "" and ns.Num(rank) and rank > (ranks[name] or 0) then ranks[name] = rank end
+    end
+    if C_ClassTalents and C_ClassTalents.GetActiveConfigID and C_Traits and C_Traits.GetConfigInfo then
+        local configID = ns.Call(C_ClassTalents.GetActiveConfigID)
+        local info = ns.Num(configID) and ns.Call(C_Traits.GetConfigInfo, configID)
+        local treeID = type(info) == "table" and type(info.treeIDs) == "table" and info.treeIDs[1]
+        local nodes = ns.Num(treeID) and ns.Call(C_Traits.GetTreeNodes, treeID)
+        for _, nodeID in ipairs(type(nodes) == "table" and nodes or {}) do
+            local node = ns.Call(C_Traits.GetNodeInfo, configID, nodeID)
+            if type(node) == "table" and ns.Num(node.ranksPurchased) and node.ranksPurchased > 0 then
+                local entryID = type(node.activeEntry) == "table" and node.activeEntry.entryID
+                if not ns.Num(entryID) and type(node.entryIDs) == "table" then entryID = node.entryIDs[1] end
+                local entry = ns.Num(entryID) and ns.Call(C_Traits.GetEntryInfo, configID, entryID)
+                local defID = type(entry) == "table" and entry.definitionID
+                local def = ns.Num(defID) and ns.Call(C_Traits.GetDefinitionInfo, defID)
+                local spellID = type(def) == "table" and def.spellID
+                if ns.Num(spellID) then
+                    local name = C_Spell and C_Spell.GetSpellName and ns.Call(C_Spell.GetSpellName, spellID)
+                    note(name, node.ranksPurchased)
+                end
+            end
+        end
+    end
+    -- classic talent API
+    if not next(ranks) and GetNumTalentTabs and GetNumTalents and GetTalentInfo then
+        for tab = 1, ns.Call(GetNumTalentTabs) or 0 do
+            for i = 1, ns.Call(GetNumTalents, tab) or 0 do
+                local name, _, _, _, rank = ns.Call(GetTalentInfo, tab, i)
+                note(name, rank)
+            end
+        end
+    end
+    if next(ranks) then talentRanks = ranks end
+    return ranks
+end
+
+-- The talent names are English; on other client languages they do not match
+-- and the learned value below (read from the game) covers the talent instead.
+local function talentRank(name)
+    local ranks = Spells.TalentRanks()
+    if ranks[name] then return ranks[name] end
+    local key = name:lower()
+    for n, r in pairs(ranks) do if n:lower() == key then return r end end
+    return 0
+end
+
+-- Durations read from the game for our own spells (per character, reset when
+-- the talents change): the best guess once the game hides the cooldown
+-- again, and right on every client language.
+local function learnedTable()
+    if not ns.db then return {} end
+    local char = ns.Database.Char()
+    char.cdLearned = char.cdLearned or {}
+    return char.cdLearned
+end
+
+function Spells.Learn(id, duration)
+    if not Spells.byId[id] or not ns.Num(duration) or duration <= 2 or duration > 3600 then return end
+    learnedTable()[id] = duration
+end
+
+function Spells.TalentsChanged()
+    talentRanks = nil
+    if ns.db then ns.Database.Char().cdLearned = nil end
+end
+
+-- Cooldown of our own cast when the game does not show it: last value read
+-- from the game, then the player's own setting, then the talent table, then
+-- the base cooldown.
+function Spells.OwnCooldown(spell)
+    local learned = learnedTable()[spell.id]
+    if learned then return learned end
+    local o = ns.db and settings().spells[spell.id]
+    if o and o.cd then return o.cd end
+    local t = TALENTS[spell.id]
+    if t then
+        local rank = math.min(talentRank(t[1]), #t - 1)
+        if rank > 0 then return t[rank + 1] end
+    end
+    return Spells.Cooldown(spell)
 end
 
 function Spells.AddCustom(id, class)
