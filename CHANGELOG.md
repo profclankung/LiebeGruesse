@@ -2,6 +2,19 @@
 
 All notable changes to Liebe Grüße – Guild Tools. Newest first.
 
+## [1.1.1] – 2026-12-02
+
+- change(cooldowns): one page instead of four tabs – pick the display on top (with on/off, new, delete), its spells on the left, and one panel on the right that shows what you clicked: the display's settings, a spell's settings, the spells to add or the tracker settings
+- feat(cooldowns): a spell can be in several displays at once – the group icons now hold every class's own cooldowns (raid cooldowns and interrupts included), one column per class
+- feat(cooldowns): adding spells takes one click – click a spell in "Add spells", or type a spell ID into its search and press Enter (also spells that are not in the list yet)
+- feat(cooldowns): the layout keeps every spell's name – columns wrap into rows under each other instead of getting narrow; columns of one class show the class as their title
+- feat(cooldowns): double-click a spell in the layout to hide it on screen – it stays greyed out in its place, double-click shows it again; hover + x removes it from the display
+- feat(cooldowns): icon displays can be horizontal or vertical – at the group frames, one row (or column) per player and the plain grid; "Icons per line" sets where it wraps
+- feat(cooldowns): spell settings show which talent shortens the cooldown and its value per rank
+- fix(cooldowns): icons count down in tenths in the last 10 seconds (they jumped a whole second before)
+- fix(cooldowns): own spells added by ID no longer sit at row 99 – they go to the end of their column
+- change(cooldowns): own displays from a template are arranged like every other display (their own spell list is carried over)
+
 ## [1.1.0] – 2026-12-02
 
 - fix(cooldowns): cooldowns of other players with the addon show up again – addon messages were held back during any combat, so casts in a fight never reached the group; now only a real lockdown of the game (e.g. a boss fight) holds them, and they go out right after

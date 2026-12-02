@@ -47,6 +47,8 @@ Share.PARTS = {
         set = function(v)
             local cd = ns.Database.Settings().cd
             for k, val in pairs(v) do cd[k] = val end
+            -- settings from before 1.1: spell places are carried over on rebuild
+            if v.placesV2 == nil then cd.placesV2 = nil end
             ns.CooldownSpells.Rebuild()
             ns.Fire("LG_COOLDOWNS")
         end,

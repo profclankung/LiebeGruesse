@@ -43,6 +43,9 @@ local STYLE_DEFAULTS = {
     maxEntries = 0,
     -- icons: one row per player (name in class colour, then their icons)
     byPlayer = false, nameWidth = 64,
+    -- icons: "H" = lines side by side (wrap after "icons per line" into the next row),
+    -- "V" = stacked (wrap into the next column)
+    orient = "H",
 }
 
 -- Bar colours (slightly different from the default class colours)
@@ -113,6 +116,7 @@ function Bars.Display(key)
     return d
 end
 
+local mergePicks   -- defined with the templates below
 function Bars.Keys()
     local cd = settings()
     if (cd.styleVersion or 0) < 2 then
@@ -121,6 +125,7 @@ function Bars.Keys()
         cd.styleVersion = 2
     end
     for key in pairs(BUILTIN_DISPLAYS) do Bars.Display(key) end
+    mergePicks()
     if not Bars.tempCleaned then
         -- a test display left over from a /reload during the test
         Bars.tempCleaned = true
@@ -236,8 +241,8 @@ function Bars.TemplateKind(template)
     return t.kind or "bars"
 end
 
--- Creates a display. Own bars ("pick") show their own selection of spells,
--- independent of where the spells are placed in the main displays.
+-- Creates a display with the template's spells in one column (arranged like
+-- any other display on the cooldowns page).
 -- key (optional): a fixed key, e.g. for the test display
 function Bars.AddDisplay(template, key)
     local n = 1
@@ -245,11 +250,11 @@ function Bars.AddDisplay(template, key)
     key = key or ("custom" .. n)
     local t = TEMPLATES[template or "empty"] or TEMPLATES.empty
     local d = { name = template and template ~= "empty" and L["CD_TPL_" .. template] or L.CD_NEW_DISPLAY:format(n),
-        order = 10 + n, pick = true, picks = {}, onlyMe = t.onlyMe or false, mySubgroup = t.mySubgroup or false,
+        order = 10 + n, onlyMe = t.onlyMe or false, mySubgroup = t.mySubgroup or false,
         players = "", width = 150, height = 18, fontSize = 11, template = template }
     for k, v in pairs(t.style or {}) do d[k] = copyValue(v) end
-    for _, spell in ipairs(Bars.TemplateSpells(template)) do d.picks[spell.id] = true end
     settings().displays[key] = d
+    for row, spell in ipairs(Bars.TemplateSpells(template)) do Spells.SetPlace(spell, key, 1, row) end
     Bars.Display(key)
     Bars.Layout()
     return key
@@ -257,19 +262,31 @@ end
 
 function Bars.IsBuiltin(key) return BUILTIN_DISPLAYS[key] ~= nil end
 
-function Bars.TogglePick(key, id, on)
-    local d = settings().displays[key]
-    if not d then return end
-    d.picks = d.picks or {}
-    d.picks[id] = on and true or nil
-    Bars.Layout()
+-- Before 1.1 own displays had their own spell list ("pick"): now their spells
+-- are placed like in every other display (column 1, in list order; "Columns"
+-- keeps spreading them as before).
+function mergePicks()
+    local cd = settings()
+    if cd.picksMerged or #Spells.list == 0 then return end
+    cd.picksMerged = true
+    for key, d in pairs(cd.displays) do
+        if d.pick then
+            local row = 0
+            for _, spell in ipairs(Spells.list) do
+                if d.picks and d.picks[spell.id] then row = row + 1; Spells.SetPlace(spell, key, 1, row) end
+            end
+            if d.pickColumns == nil then d.pickColumns = 1 end
+        end
+        d.pick, d.picks = nil, nil
+    end
 end
+Bars.MergePicks = mergePicks
 
 function Bars.RemoveDisplay(key)
     if BUILTIN_DISPLAYS[key] then return false end
     settings().displays[key] = nil
     settings().pos[key] = nil
-    for id, o in pairs(settings().spells) do if o.display == key then o.display = "off" end end
+    for _, o in pairs(settings().spells) do if o.places then o.places[key] = nil end end
     if frames[key] then frames[key]:Hide() end
     Bars.Layout()
     return true
@@ -349,15 +366,10 @@ local function collectEntries(key, style)
     local me, now = Names.Me(), GetTime()
     local spells = {}
     for _, spell in ipairs(Spells.list) do
-        local cfg = Spells.Config(spell)
-        if style.pick then
-            if style.picks and style.picks[spell.id] then
-                local own = {}
-                for k, v in pairs(cfg) do own[k] = v end
-                own.col, own.row = 1, spell.order
-                spells[#spells + 1] = { spell = spell, cfg = own }
-            end
-        elseif cfg.enabled and cfg.display == key then
+        local col, row, hidden = Spells.Place(spell, key)
+        if col and not hidden then
+            local cfg = Spells.Config(spell)
+            cfg.col, cfg.row = col, row
             spells[#spells + 1] = { spell = spell, cfg = cfg }
         end
     end
@@ -392,7 +404,7 @@ local function collectEntries(key, style)
     end
     -- "Columns" setting: spread all entries evenly over n columns
     -- (own bars default 1; built-in displays default 0 = columns from the arrangement)
-    local n = math.floor(style.pickColumns or (style.pick and 1 or 0))
+    local n = math.floor(style.pickColumns or 0)
     if n >= 1 then
         local all, spread = {}, {}
         local keys = {}
@@ -1041,6 +1053,18 @@ local ATTACH_POINTS = {
     TOP = { "BOTTOM", "TOP", 0, 1 }, BOTTOM = { "TOP", "BOTTOM", 0, -1 },
 }
 
+-- grid spot of the slot-th icon (0-based): column, row; and the block size in icons
+local function gridSpot(slot, per, vertical)
+    if vertical then return math.floor(slot / per), slot % per end
+    return slot % per, math.floor(slot / per)
+end
+local function gridSize(count, per, vertical)
+    local along, across = math.min(per, count), math.ceil(count / per)
+    if vertical then return across, along end
+    return along, across
+end
+Bars.GridSpot, Bars.GridSize = gridSpot, gridSize
+
 -- Icons of one member next to that member's unit frame
 -- stack: [frame][side] = space already taken by earlier displays at that frame
 -- (screen units), so two attached displays sit side by side instead of on top
@@ -1070,8 +1094,8 @@ local function layoutHolder(f, holder, uf, style, list, stack)
     local gapX, shift = (style.attachX or 0) + taken / scale, style.attachY or 0
     if horizontal then holder:SetPoint(hp, uf, fp, gapX * ATTACH_POINTS[side][3], shift)
     else holder:SetPoint(hp, uf, fp, shift, gapX * ATTACH_POINTS[side][4]) end
-    local rows = math.ceil(#list / perRow)
-    local cols = math.min(perRow, #list)
+    local vertical = style.orient == "V"
+    local cols, rows = gridSize(#list, perRow, vertical)
     local w, h = math.max(1, cols * (iw + gap) - gap), math.max(1, rows * (ih + gap) - gap)
     holder:SetSize(w, h)
     stack[uf][side] = taken + ((style.attachX or 0) + (horizontal and w or h) + gap) * scale
@@ -1081,8 +1105,7 @@ local function layoutHolder(f, holder, uf, style, list, stack)
         if not item then item = createIcon(holder); item.mode = "icons"; holder.items[i] = item end
         styleIcon(item, style)
         item.left:SetShown(false)
-        local slot = i - 1
-        local c, r = slot % perRow, math.floor(slot / perRow)
+        local c, r = gridSpot(i - 1, perRow, vertical)
         item:ClearAllPoints()
         -- the first icon sits next to the frame, the rest grow away from it
         if side == "LEFT" then item:SetPoint("TOPRIGHT", holder, "TOPRIGHT", -c * (iw + gap), -r * (ih + gap))
@@ -1242,7 +1265,81 @@ local function playerRows(style, columns)
 end
 Bars.PlayerRows = playerRows
 
+local function nameLabel(f, used, style)
+    local label = f.rowNames[used]
+    if not label then
+        label = f:CreateFontString(nil, "OVERLAY")
+        label:SetWordWrap(false)
+        f.rowNames[used] = label
+    end
+    local font, flags = Theme.FontPath(style.font), style.outline == "NONE" and "" or style.outline
+    Theme.SetFont(label, font, math.max(8, style.fontSize or 10), flags)
+    label:SetShadowColor(0, 0, 0, 1)
+    label:SetShadowOffset(1, -1)
+    return label
+end
+
+local function placeIcon(f, n, style, e)
+    local item = f.items[n]
+    if item and item.mode ~= "icons" then item:Hide(); item = nil end
+    if not item then item = createIcon(f); item.mode = "icons"; f.items[n] = item end
+    styleIcon(item, style)
+    item.left:SetShown(false)
+    item:ClearAllPoints()
+    item.entry = e
+    item.icon:SetTexture(Spells.Icon(e.spell))
+    item.left:SetText("")
+    return item
+end
+
+-- vertical: one column per player – the name on top (below when growing up),
+-- that player's icons stacked under it (wrapping into the next column)
+local function layoutColumns(f, style, columns, maxPlayers, maxIcons)
+    local iw, ih, gap = style.iconWidth or style.iconSize, style.iconHeight or style.iconSize, style.spacing or 2
+    local per = math.max(1, style.iconsPerRow or 4)
+    local nameH = math.max(8, style.fontSize or 10) + 4
+    f.rowNames = f.rowNames or {}
+    local n, x, height, used = 0, 0, 0, 0
+    local up = style.grow == "UP"
+    for _, row in ipairs(playerRows(style, columns)) do
+        if maxPlayers and used >= maxPlayers then break end
+        used = used + 1
+        local count = #row.list
+        if maxIcons then count = math.min(count, maxIcons) end
+        local cols, lines = gridSize(count, per, true)
+        local blockW = math.max(iw, cols * (iw + gap) - gap)
+        local colW = math.max(blockW, math.min(math.max(30, style.nameWidth or 64), blockW + 2 * (iw + gap)))
+        local label = nameLabel(f, used, style)
+        label:SetJustifyH("CENTER")
+        label:SetWidth(colW)
+        local r, g, b = ns.ClassColor(row.member.class)
+        label:SetTextColor(r or 1, g or 1, b or 1, 1)
+        label:SetText(Names.Display(row.member.name):match("^(%S+)") or "?")
+        label:ClearAllPoints()
+        if up then label:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", x, 0)
+        else label:SetPoint("TOPLEFT", f, "TOPLEFT", x, 0) end
+        label:Show()
+        local ox = x + math.floor((colW - blockW) / 2)
+        for i = 1, count do
+            n = n + 1
+            local item = placeIcon(f, n, style, row.list[i])
+            local c, rr = gridSpot(i - 1, per, true)
+            local cx, cy = ox + c * (iw + gap), nameH + rr * (ih + gap)
+            if up then item:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", cx, cy)
+            else item:SetPoint("TOPLEFT", f, "TOPLEFT", cx, -cy) end
+            update(item, style)
+            item:Show()
+        end
+        height = math.max(height, nameH + lines * (ih + gap) - gap)
+        x = x + colW + gap + 4   -- a little air between players
+    end
+    for i = n + 1, #f.items do f.items[i]:Hide(); f.items[i].entry = nil end
+    f.rowsUsed = used
+    return n, math.max(iw, x - gap - 4), height
+end
+
 local function layoutRows(f, style, columns, maxPlayers, maxIcons)
+    if style.orient == "V" then return layoutColumns(f, style, columns, maxPlayers, maxIcons) end
     local iw, ih, gap = style.iconWidth or style.iconSize, style.iconHeight or style.iconSize, style.spacing or 2
     local perRow = math.max(1, style.iconsPerRow or 4)
     local nameW = math.max(30, style.nameWidth or 64)
@@ -1259,9 +1356,9 @@ local function layoutRows(f, style, columns, maxPlayers, maxIcons)
         if not label then
             label = f:CreateFontString(nil, "OVERLAY")
             label:SetWordWrap(false)
-            label:SetJustifyH("RIGHT")
             f.rowNames[used] = label
         end
+        label:SetJustifyH("RIGHT")
         Theme.SetFont(label, font, math.max(8, style.fontSize or 10), flags)
         label:SetShadowColor(0, 0, 0, 1)
         label:SetShadowOffset(1, -1)
@@ -1383,6 +1480,7 @@ function Bars.Layout()
             local itemW = style.mode == "icons" and (style.iconWidth or style.iconSize) or (style.width + (style.showIcon and style.height or 0))
             local itemH = style.mode == "icons" and ((style.iconHeight or style.iconSize) + (style.showNames and style.fontSize + 2 or 0)) or style.height
             local perRow = style.mode == "icons" and math.max(1, style.iconsPerRow) or 1
+            local vertical = style.mode == "icons" and style.orient == "V"
             local colWidth = style.mode == "icons" and (perRow * (itemW + style.spacing) - style.spacing) or itemW
             local maxCol = 0
             for c in pairs(columns) do maxCol = math.max(maxCol, c) end
@@ -1390,6 +1488,11 @@ function Bars.Layout()
             for c = 1, maxCol do
                 local list = columns[c]
                 if list and #list > 0 or not style.collapse then
+                    -- vertical: as wide as the columns of icons it needs
+                    if vertical then
+                        local cols = gridSize(math.max(1, #(list or {})), perRow, true)
+                        colWidth = cols * (itemW + style.spacing) - style.spacing
+                    end
                     for i, e in ipairs(list or {}) do
                         n = n + 1
                         local item = f.items[n]
@@ -1400,9 +1503,9 @@ function Bars.Layout()
                             f.items[n] = item
                         end
                         if style.mode == "icons" then styleIcon(item, style) else styleBar(item, style) end
-                        local slot = i - 1
-                        local cx = x + (slot % perRow) * (itemW + style.spacing)
-                        local cy = math.floor(slot / perRow) * (itemH + style.spacing)
+                        local gc, gr = gridSpot(i - 1, perRow, vertical)
+                        local cx = x + gc * (itemW + style.spacing)
+                        local cy = gr * (itemH + style.spacing)
                         item:ClearAllPoints()
                         if style.grow == "UP" then item:SetPoint("BOTTOMLEFT", f, "TOPLEFT", cx, cy)
                         else item:SetPoint("TOPLEFT", f, "TOPLEFT", cx, -cy) end
@@ -1429,7 +1532,8 @@ end
 
 -- Timer: hidden (no OnUpdate at all) while every entry on screen is ready.
 -- Icons only change their number once a second (the swipe is drawn by the
--- game's Cooldown frame); bars refresh 10x a second while one is running.
+-- game's Cooldown frame) until the last 10 seconds, which count down in
+-- tenths; bars refresh 10x a second while one is running.
 local ticker = CreateFrame("Frame")
 ticker:Hide()
 Bars.ticker = ticker
@@ -1438,7 +1542,10 @@ local function running(item)
     if not e then return false end
     if item.flash and GetTime() - item.flash < 0.6 then return true, 0.1 end
     local cd = e.member.cds[e.spell.id]
-    return cd ~= nil and cd.expires > GetTime()
+    local left = cd and cd.expires - GetTime() or 0
+    if left <= 0 then return false end
+    if left < 10 then return true, 0.1 end
+    return true
 end
 function Bars.UpdateTicker()
     local rate
@@ -1664,10 +1771,9 @@ function Bars.Report()
         local ids = {}
         for id in pairs(me.known or {}) do
             local spell = Spells.byId[id]
-            local cfg = spell and Spells.Config(spell)
             local cd = me.cds[id]
             local left = cd and cd.expires > now and math.floor(cd.expires - now) or 0
-            ids[#ids + 1] = ("%s %s%s"):format(spell and Spells.Name(spell) or id, cfg and cfg.enabled and cfg.display or "off",
+            ids[#ids + 1] = ("%s %s%s"):format(spell and Spells.Name(spell) or id, spell and table.concat(Spells.Displays(spell), "+") or "off",
                 left > 0 and (" " .. left .. "s") or "")
         end
         table.sort(ids)

@@ -139,19 +139,48 @@ Spells.builtin = {}
 
 local DEFAULT_COLUMN = { util = 1, immune = 2, external = 3, tank = 4, raid = 5 }
 local CLASS_COLUMN = { WARRIOR = 1, PALADIN = 2, DRUID = 3, PRIEST = 4, SHAMAN = 5, MAGE = 6, WARLOCK = 7, ROGUE = 8, HUNTER = 9 }
+Spells.CLASS_COLUMN = CLASS_COLUMN
+
+-- Group icons: every class's own cooldowns, in this order per class (one
+-- column per class). Raid cooldowns and interrupts are part of it, too.
+local PARTY = {
+    WARRIOR = { 871, 12975, 1719, 12328, 20230, 1161, 5246, 6552 },
+    PALADIN = { 642, 1022, 1044, 633, 19752, 853, 1311015, 1310994 },
+    DRUID = { 5209, 22812, 29166, 22842, 740, 20484, 5211, 17116 },
+    PRIEST = { 10060, 6346, 8122, 13908, 15487, 14751, 1277370, 1277462, 1277455, 1277326 },
+    SHAMAN = { 16188, 16190, 16166, 8177, 425336, 437009 },
+    MAGE = { 12042, 11958, 12472, 11129, 11426, 12043, 12051, 122 },
+    WARLOCK = { 20707, 6789, 5484, 18708, 17877, 17962, 18288 },
+    ROGUE = { 5277, 1856, 2983, 2094, 408, 1766, 13750, 13877, 14185 },
+    HUNTER = { 19577, 3045, 19574, 1499, 13809, 19263, 5384 },
+}
 
 do
-    local rowsByKey = {}
+    local partyAt = {}
+    for class, ids in pairs(PARTY) do
+        for row, id in ipairs(ids) do partyAt[id] = { col = CLASS_COLUMN[class], row = row } end
+    end
+    local rowsByKey, oldRows = {}, {}
     for order, e in ipairs(LIST) do
         local spell = { id = e[1], class = e[2], cd = e[3], cat = e[4], group = e[5], fallback = e[6], order = order, builtin = true }
         -- default placement: raid cooldowns in one column per category,
-        -- interrupts in one column, everything else per class in the party icons
+        -- interrupts in one column, and the group icons per class (see PARTY).
+        -- A spell can be in several displays at once.
+        local places = {}
+        local function add(key, col)
+            rowsByKey[key .. col] = (rowsByKey[key .. col] or 0) + 1
+            places[key] = { col = col, row = rowsByKey[key .. col] }
+        end
+        if spell.group == "raid" then add("raid", DEFAULT_COLUMN[spell.cat] or 1) end
+        if spell.group == "kick" then add("kick", 1) end
+        if partyAt[spell.id] then places.party = { col = partyAt[spell.id].col, row = partyAt[spell.id].row } end
+        spell.defaults = { places = places }
+        -- the single placement before 1.1 (only to carry old settings over)
         local display = (spell.group == "raid" and "raid") or (spell.group == "kick" and "kick")
             or (spell.group == "none" and "off") or "party"
         local col = display == "raid" and (DEFAULT_COLUMN[spell.cat] or 1) or (display == "party" and CLASS_COLUMN[spell.class] or 1)
-        local rowKey = display .. col
-        rowsByKey[rowKey] = (rowsByKey[rowKey] or 0) + 1
-        spell.defaults = { enabled = true, display = display, col = col, row = rowsByKey[rowKey] }
+        oldRows[display .. col] = (oldRows[display .. col] or 0) + 1
+        spell.old = { display = display, col = col, row = oldRows[display .. col] }
         Spells.builtin[#Spells.builtin + 1] = spell
     end
 end
@@ -172,12 +201,13 @@ function Spells.Rebuild()
         if not Spells.byId[id] then
             order = order + 1
             local spell = { id = id, class = c.class or "ALL", cd = c.cd or 60, cat = "custom", fallback = c.name or ("Spell " .. id),
-                order = order, custom = true, defaults = { enabled = true, display = "raid", col = 1, row = 99 } }
+                order = order, custom = true, defaults = { places = {} }, old = { display = "raid", col = 1, row = 99 } }
             Spells.list[#Spells.list + 1] = spell
             Spells.byId[id] = spell
         end
     end
     Spells.Index()
+    if ns.db then Spells.MigratePlaces() end
 end
 
 function Spells.Name(spell)
@@ -226,18 +256,135 @@ function Spells.Resolve(id)
     return name and Spells.byName[name]
 end
 
+-- Before 1.1 a spell sat in one display (display/col/row, enabled = shown
+-- there). Now each display has its own place (places[key] = { col, row },
+-- false = taken out of a default display). Old settings are carried over once.
+function Spells.MigratePlaces()
+    local cd = settings()
+    if cd.placesV2 then return end
+    cd.placesV2 = true
+    for id, o in pairs(cd.spells) do
+        local spell = Spells.byId[id]
+        if spell and (o.display ~= nil or o.col ~= nil or o.row ~= nil or o.enabled == false) then
+            local old = spell.old
+            local display = o.display or old.display
+            local places = {}
+            if old.display ~= "off" and old.display ~= display then places[old.display] = false end
+            if display ~= "off" then
+                -- hidden before: stays in the layout, greyed out, not on screen
+                places[display] = { col = o.col or old.col, row = math.min(o.row or old.row, 98), hidden = o.enabled == false or nil }
+            end
+            -- custom spells have no default place any more: only keep where they are
+            if spell.custom then for k, v in pairs(places) do if v == false then places[k] = nil end end end
+            o.display, o.col, o.row, o.enabled = nil, nil, nil, nil
+            if next(places) then o.places = places end
+            if not next(o) then cd.spells[id] = nil end
+        elseif spell and spell.custom and not o.places then
+            -- untouched custom spell: it used to show in the raid cooldowns
+            o.places = { raid = { col = 1, row = 98 } }
+        end
+    end
+    -- custom spells without any setting used to show in the raid cooldowns, too
+    for id in pairs(cd.custom or {}) do
+        if not cd.spells[id] then cd.spells[id] = { places = { raid = { col = 1, row = 98 } } } end
+    end
+    -- they sat at row 99: now right after the other spells of their column
+    for id in pairs(cd.custom or {}) do
+        local o, spell = cd.spells[id], Spells.byId[id]
+        for key, p in pairs(spell and o and o.places or {}) do
+            if p and p.row >= 98 then
+                local last = 0
+                for _, s in ipairs(Spells.list) do
+                    local c, r = Spells.Place(s, key)
+                    if c == p.col and s ~= spell and r < 98 and r > last then last = r end
+                end
+                p.row = last + 1
+            end
+        end
+    end
+end
+
+-- Place of a spell in a display: col, row or nil (not in it)
+function Spells.Place(spell, key)
+    local o = settings().spells[spell.id]
+    local p = o and o.places and o.places[key]
+    if p == nil then p = spell.defaults.places[key] end
+    if not p then return nil end
+    return p.col, p.row, p.hidden == true
+end
+
+-- Puts a spell into a display (col, row) or takes it out (col = nil).
+-- hidden: kept in the layout (greyed out) but not shown on screen; nil keeps
+-- what it was.
+function Spells.SetPlace(spell, key, col, row, hidden)
+    local all = settings().spells
+    if hidden == nil and col then
+        local _, _, was = Spells.Place(spell, key)
+        hidden = was
+    end
+    all[spell.id] = all[spell.id] or {}
+    local o = all[spell.id]
+    o.places = o.places or {}
+    local d = spell.defaults.places[key]
+    if col then
+        if d and d.col == col and d.row == row and not hidden then o.places[key] = nil
+        else o.places[key] = { col = col, row = row, hidden = hidden or nil } end
+    else
+        -- a default place is switched off with false, any other is just dropped
+        if d then o.places[key] = false else o.places[key] = nil end
+    end
+    if not next(o.places) then o.places = nil end
+    if not next(o) then all[spell.id] = nil end
+end
+
+-- Hides a spell in one display (or shows it again); it keeps its place
+function Spells.SetHidden(spell, key, on)
+    local col, row = Spells.Place(spell, key)
+    if not col then return end
+    Spells.SetPlace(spell, key, col, row, on and true or false)
+    ns.Fire("LG_COOLDOWNS")
+end
+
+-- Keys of the displays a spell is in
+function Spells.Displays(spell)
+    local out = {}
+    local o = settings().spells[spell.id]
+    for key in pairs(spell.defaults.places) do if Spells.Place(spell, key) then out[#out + 1] = key end end
+    for key, p in pairs(o and o.places or {}) do
+        if p and not spell.defaults.places[key] then out[#out + 1] = key end
+    end
+    table.sort(out)
+    return out
+end
+
+-- Where a spell goes when it is added to a display without a target:
+-- its default spot, its class column in the group icons, else column 1
+function Spells.DefaultColumn(spell, key)
+    local d = spell.defaults.places[key]
+    if d then return d.col end
+    if key == "party" then return CLASS_COLUMN[spell.class] or 1 end
+    return 1
+end
+
+-- Adds a spell at the end of a column (default: see DefaultColumn)
+function Spells.AddTo(spell, key, col)
+    col = col or Spells.DefaultColumn(spell, key)
+    local last = 0
+    for _, s in ipairs(Spells.list) do
+        local c, r = Spells.Place(s, key)
+        if c == col and s ~= spell and r > last then last = r end
+    end
+    Spells.SetPlace(spell, key, col, last + 1)
+    ns.Fire("LG_COOLDOWNS")
+end
+
 -- Effective configuration of a spell: defaults plus the player's overrides
 function Spells.Config(spell)
     local o = settings().spells[spell.id] or {}
-    local d = spell.defaults
     local c = {
-        enabled = o.enabled, display = o.display, col = o.col, row = o.row, cd = o.cd, filter = o.filter,
+        cd = o.cd, filter = o.filter,
         tank = o.tank, healer = o.healer, damage = o.damage, color = o.color, label = o.label,
     }
-    if c.enabled == nil then c.enabled = d.enabled end
-    c.display = c.display or d.display
-    c.col = c.col or d.col
-    c.row = c.row or d.row
     c.cd = c.cd or spell.cd
     if c.tank == nil then c.tank = true end
     if c.healer == nil then c.healer = true end
@@ -255,8 +402,10 @@ function Spells.Set(spell, field, value)
     ns.Fire("LG_COOLDOWNS")
 end
 
+-- back to the default settings; where the spell is shown stays (that is the layout)
 function Spells.Reset(spell)
-    settings().spells[spell.id] = nil
+    local o = settings().spells[spell.id]
+    settings().spells[spell.id] = o and o.places and { places = o.places } or nil
     ns.Fire("LG_COOLDOWNS")
 end
 
