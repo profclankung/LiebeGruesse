@@ -381,7 +381,7 @@ local ROW_H = 40
 local function qualityHex(s)
     local info = Items.Info(s)
     local c = info and info.quality and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[info.quality]
-    return (c and c.hex or "|cffffffff"), info
+    return (c and ns.QHex(c) or "|cffffffff"), info
 end
 
 local function buildRow(i)

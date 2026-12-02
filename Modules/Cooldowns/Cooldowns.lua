@@ -273,16 +273,53 @@ local function record(m, id, duration, remaining)
     changed()
 end
 
-local function sendCast(id, duration, expires)
-    groupSend(nil, {
-        priority = "alert",
-        build = function()
-            local remaining = expires - GetTime()
-            if remaining < 0.5 then return nil end
-            return ("3;%d;%.3f;%.3f;%.3f"):format(id, duration, remaining, 1)
-        end,
-    })
+
+-- Cast messages go out at once, straight to the game
+-- – no queue, no waiting. Only during a boss fight they are held
+-- and sent when it ends (with the time left then).
+local heldCasts = {}   -- [id] = { duration, expires }
+local function sendNow(id, duration, expires)
+    local diag = Cooldowns.castDiag
+    local remaining = expires - GetTime()
+    if remaining < 0.5 then
+        if diag then diag.sendLate = (diag.sendLate or 0) + 1 end
+        return
+    end
+    local channel = ns.GroupChannel()
+    if not channel or not (C_ChatInfo and C_ChatInfo.SendAddonMessage) then return end
+    local ok, result = pcall(C_ChatInfo.SendAddonMessage, PREFIX,
+        ("3;%d;%.3f;%.3f;%.3f"):format(id, duration, remaining, 1), channel)
+    if diag then
+        diag.sent = (diag.sent or 0) + 1
+        diag.lastResult = ok and tostring(result) or ("error: " .. tostring(result))
+    end
 end
+
+local function sendCast(id, duration, expires)
+    if not IsInGroup() then return end
+    if ns.EncounterInProgress() then
+        heldCasts[id] = { duration = duration, expires = expires }
+        local diag = Cooldowns.castDiag
+        if diag then diag.held = (diag.held or 0) + 1 end
+        return
+    end
+    sendNow(id, duration, expires)
+end
+
+local function flushHeld()
+    if not next(heldCasts) or ns.EncounterInProgress() then return end
+    local ids = {}
+    for id in pairs(heldCasts) do ids[#ids + 1] = id end
+    table.sort(ids)
+    for _, id in ipairs(ids) do
+        local h = heldCasts[id]
+        heldCasts[id] = nil
+        sendNow(id, h.duration, h.expires)
+    end
+end
+ns.On("ENCOUNTER_END", function() ns.After(0.5, flushHeld) end)
+ns.On("PLAYER_REGEN_ENABLED", function() ns.After(0.5, flushHeld) end)
+
 
 -- Group members without the addon: their casts are seen
 -- through UNIT_SPELLCAST_SUCCEEDED (when the game does not hide them) and
@@ -322,7 +359,12 @@ end
 local castDiag = { own = 0, other = 0, secret = 0, tracked = 0, last = nil }
 Cooldowns.castDiag = castDiag
 
-ns.On("UNIT_SPELLCAST_SUCCEEDED", function(_, unit, _, spellID)
+-- Own casts: a spell of the fixed table
+-- (Spells.lua: base cooldown, shortened by talent ranks) is recorded and sent
+-- right at the cast – the game's cooldown is not read. Only own spells added
+-- by hand (not in the table) read the cooldown from the game a moment later.
+local lastCast = {}
+local function onCast(_, unit, _, spellID)
     if ns.IsSecret(unit) or ns.IsSecret(spellID) then castDiag.secret = castDiag.secret + 1; return end
     if unit == "player" then castDiag.own = castDiag.own + 1 else castDiag.other = castDiag.other + 1 end
     if unit ~= "player" then
@@ -332,30 +374,49 @@ ns.On("UNIT_SPELLCAST_SUCCEEDED", function(_, unit, _, spellID)
     local id = Spells.Resolve(spellID)
     castDiag.last = spellID
     if not id then return end
+    local now = GetTime()
+    -- the same cast reported twice
+    if lastCast[id] and now - lastCast[id] < 0.5 then return end
+    lastCast[id] = now
     castDiag.tracked = castDiag.tracked + 1
-    local castAt = GetTime()
+    local spell = Spells.byId[id]
+    local fixed = spell and Spells.FixedCooldown(spell)
+    if fixed then
+        record(members[Names.Me() or ""], id, fixed, fixed)
+        sendCast(id, fixed, now + fixed)
+        return
+    end
     ns.After(0.3, function()
-        local duration, remaining = readCooldown(spellID, castAt)
-        if duration then
-            Spells.Learn(id, duration)
-        else
-            -- hidden by the game: last value read, own setting, talents, base
-            duration = Spells.OwnCooldown(Spells.byId[id])
-            remaining = duration - (GetTime() - castAt)
+        local duration, remaining = readCooldown(spellID, now)
+        if not duration then
+            duration = spell and Spells.Cooldown(spell)
+            if not duration then return end
+            remaining = duration - (GetTime() - now)
         end
-        local me = members[Names.Me() or ""]
-        -- already picked up from the cooldown itself (below): no second message
-        local old = me and me.cds[id]
-        if old and old.fromCd and math.abs(old.expires - (GetTime() + remaining)) < 1.5 then return end
-        record(me, id, duration, remaining)
+        record(members[Names.Me() or ""], id, duration, remaining)
         sendCast(id, duration, GetTime() + remaining)
     end)
-end)
+end
 
--- Own cooldowns read from the game: in some places (e.g. dungeons with addon
--- restrictions) the cast events hide the spell, while the cooldown the game
--- shows on the action bar is still readable. SPELL_UPDATE_COOLDOWN is
--- throttled (it fires very often in combat); only our own tracked spells are read.
+-- Own casts come from an event registered for the player unit only:
+-- in dungeons the game may not deliver the
+-- unfiltered event to addons. Other group members still use the unfiltered one.
+local ownCastFrame = CreateFrame("Frame")
+if ownCastFrame.RegisterUnitEvent and pcall(ownCastFrame.RegisterUnitEvent, ownCastFrame, "UNIT_SPELLCAST_SUCCEEDED", "player") then
+    ownCastFrame:SetScript("OnEvent", function(_, event, ...)
+        castDiag.unitEvents = (castDiag.unitEvents or 0) + 1
+        ns.Safe(onCast, event, ...)
+    end)
+    ns.On("UNIT_SPELLCAST_SUCCEEDED", function(event, unit, ...)
+        if not ns.IsSecret(unit) and unit == "player" then castDiag.globalOwn = (castDiag.globalOwn or 0) + 1; return end
+        onCast(event, unit, ...)
+    end)
+else
+    ns.On("UNIT_SPELLCAST_SUCCEEDED", onCast)
+end
+
+-- A cooldown reset early (Preparation, Cold Snap): read on the game's cooldown
+-- event, throttled, only for running own cooldowns – nothing is sent.
 local function readOne(spell)
     local start, duration
     if C_Spell and C_Spell.GetSpellCooldown then
@@ -366,53 +427,39 @@ local function readOne(spell)
     end
     if not ns.Num(start) or not ns.Num(duration) then return nil end   -- hidden
     if duration <= 2 or start <= 0 then return 0 end                   -- ready (or only the global cooldown)
-    return math.max(0, start + duration - GetTime()), duration
-end
--- by id, and by name for the rank the player really has
-local function readOwn(id)
-    local left, duration = readOne(id)
-    if left and left > 0 then return left, duration end
-    local name = Spells.byId[id] and Spells.Name(Spells.byId[id])
-    if name then
-        local l2, d2 = readOne(name)
-        if l2 and l2 > 0 then return l2, d2 end
-        left = left or l2
-    end
-    return left, duration
+    return math.max(0, start + duration - GetTime())
 end
 
-local function scanOwn()
+local function checkResets()
     local me = members[Names.Me() or ""]
     if not me then return end
     castDiag.scans = (castDiag.scans or 0) + 1
     local now = GetTime()
-    for id in pairs(myKnown) do
-        local left, duration = readOwn(id)
-        local cd = me.cds[id]
-        if left == nil then
-            castDiag.hiddenCd = (castDiag.hiddenCd or 0) + 1
-        elseif left > 0.5 and duration and duration <= 3600 then
-            Spells.Learn(id, duration)
-            if not cd or math.abs(cd.expires - (now + left)) > 1.5 then
-                record(me, id, duration, left)
-                me.cds[id].fromCd = true
-                castDiag.fromCd = (castDiag.fromCd or 0) + 1
-                sendCast(id, duration, now + left)
+    for id, cd in pairs(me.cds) do
+        if cd.expires > now + 1.5 then
+            local left = readOne(id)
+            local spell = Spells.byId[id]
+            if left == 0 and spell then left = readOne(Spells.Name(spell)) end
+            if left == nil then
+                castDiag.hiddenCd = (castDiag.hiddenCd or 0) + 1
+            elseif left == 0 and now - (cd.at or 0) > 1.5 then
+                me.cds[id] = nil
+                changed()
             end
-        elseif left == 0 and cd and cd.expires > now + 1.5 then
-            -- reset early (e.g. Preparation, Cold Snap)
-            me.cds[id] = nil
-            changed()
         end
     end
 end
 
 local scanPending = false
 ns.On("SPELL_UPDATE_COOLDOWN", function()
-    if scanPending or not next(myKnown) then return end
+    castDiag.cdEvents = (castDiag.cdEvents or 0) + 1
+    if scanPending then return end
+    local me = members[Names.Me() or ""]
+    if not me or not next(me.cds) then return end
     scanPending = true
-    ns.After(0.2, function() scanPending = false; scanOwn() end)
+    ns.After(0.5, function() scanPending = false; checkResets() end)
 end)
+
 
 ---------------------------------------------------------------------------
 -- Receiving 
@@ -498,6 +545,7 @@ Comm.Listen(PREFIX, function(text, channel, sender)
     end
     local id, duration, remaining = text:match("^3;(%d+);([%d%.]+);([%d%.]+)")
     if id then
+        castDiag.got = (castDiag.got or 0) + 1
         local spellId = Spells.Resolve(tonumber(id))
         local m = senderEntry(sender)
         if m then m.speaks = true end

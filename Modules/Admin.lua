@@ -287,7 +287,7 @@ end
 
 local function qualityText(q)
     local c = ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[q]
-    return (c and c.hex or "") .. (_G["ITEM_QUALITY" .. tostring(q) .. "_DESC"] or tostring(q)) .. "|r"
+    return (c and ns.QHex(c) or "") .. (_G["ITEM_QUALITY" .. tostring(q) .. "_DESC"] or tostring(q)) .. "|r"
 end
 
 local function votingText(cfg)
@@ -504,7 +504,11 @@ UI.AddPage("admin", L.PAGE_ADMIN, 32, function(root, page)
     inbox:SetAllPoints()
     local ideas = ns.FeatureInbox.Build(holder)
     ideas:SetAllPoints()
-    local tabs = { overview = content, bugs = inbox, features = ideas }
+    -- manual announcement to the guild (guild master and officers)
+    local announce = ns.Notify.BuildAnnounceTab(holder)
+    announce:SetPoint("TOPLEFT", 0, -4)
+    announce:SetPoint("BOTTOMRIGHT", -8, 0)
+    local tabs = { overview = content, bugs = inbox, features = ideas, announce = announce }
     content.Refresh = function() form:Refresh() end
     content.SearchHits = function(q) return form:Filter(q) end
     content.SearchApply = function(q) form:Filter(q) end
@@ -523,14 +527,17 @@ UI.AddPage("admin", L.PAGE_ADMIN, 32, function(root, page)
     local function tabAllowed(key)
         if key == "bugs" then return ns.Bugs.IsReceiver() end
         if key == "features" then return ns.Features.IsReceiver() and ns.Features.On() end
+        if key == "announce" then return ns.Notify.CanAnnounce() end
         return true
     end
-    local bar = UI.SubTabs(root, { { key = "overview", title = L.ADM_TAB_OVERVIEW }, { key = "bugs", title = L.BUG_TAB_N:format(99) },
+    local bar = UI.SubTabs(root, { { key = "overview", title = L.ADM_TAB_OVERVIEW },
+        { key = "announce", title = L.ANNOUNCE_TAB, icon = "megaphone" }, { key = "bugs", title = L.BUG_TAB_N:format(99) },
         { key = "features", title = L.FEAT_TAB_N:format(99) } }, function(key)
         if not tabAllowed(key) then key = "overview" end
         content:SetShown(key == "overview")
         inbox:SetShown(key == "bugs")
         ideas:SetShown(key == "features")
+        announce:SetShown(key == "announce")
         tabs[key].Refresh()
     end)
     bar:SetPoint("TOPLEFT")
@@ -543,6 +550,8 @@ UI.AddPage("admin", L.PAGE_ADMIN, 32, function(root, page)
             elseif b.key == "features" then
                 b.text:SetText(featureTitle())
                 b:SetShown(tabAllowed("features"))
+            elseif b.key == "announce" then
+                b:SetShown(tabAllowed("announce"))
             end
         end
     end
@@ -550,6 +559,7 @@ UI.AddPage("admin", L.PAGE_ADMIN, 32, function(root, page)
     bar:Select("overview")
     ns.BugInbox.ShowTab = function() if ns.Bugs.IsReceiver() then bar:Select("bugs") end end
     ns.FeatureInbox.ShowTab = function() if tabAllowed("features") then titles(); bar:Select("features") end end
+    Admin.ShowAnnounce = function() if tabAllowed("announce") then titles(); bar:Select("announce") end end
     page.Search = function(text)
         page.query = text
         return UI.TabSearch(bar, tabs, text)

@@ -111,6 +111,13 @@ Comm.Register("BR", function(data, sender, channel, raw)
         list[#list + 1] = now
         recent[sender] = list
     end
+    -- reports from an older version than the newest known are refused: the
+    -- reporter is told to update (the bug may be fixed already)
+    local newer = ns.Bugs.NewerVersion(type(r.v) == "string" and r.v or "0")
+    if newer then
+        Comm.Send("BRA", { id = r.id, old = newer }, "WHISPER", { target = raw, priority = "normal" })
+        return
+    end
     local b, dup = Inbox.Receive(r, from)
     if not b then return end
     Comm.Send("BRA", { id = r.id }, "WHISPER", { target = raw, priority = "normal" })

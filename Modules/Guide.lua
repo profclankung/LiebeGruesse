@@ -262,7 +262,6 @@ Guide.LIST = {
       },
       where = { { "page", "Page", "Professions & world › Professions" }, { "chat", "Chat", "!lg <item or link> – guild chat or whisper" },
           { "shopping-cart", "Shopping list", "Professions › Shopping list – or the cart button at the top" },
-          { "timer", "Cooldowns", "Profession cooldowns (transmutes …)" },
           { "zap", "HUD", "Quick actions bar: \"X asked for [Item] – click to post\" (Move elements)" } },
       tips = { "!lg answers only from English clients – that keeps the answer short and single.",
           "Asked by an addon user? The answer shows in the chat window of every addon user (not in guild chat) – “[Post]” behind it or /lg post puts it into guild chat.",
@@ -339,7 +338,7 @@ Guide.LIST = {
       steps = {
           { "Choose what matters", "Settings › Notifications: which events, sound and volume." },
           { "Toasts appear", "Hover pauses them, a click opens the details." },
-          { "Announcements", "Officers write one message – everyone gets a big toast for 20 s plus a chat line." },
+          { "Announcements", "Officers write one message in Guild admin › Announcement – everyone gets a big toast for 20 s plus a chat line." },
           { "Place them", "Move elements › drag the toast anchor where you like." },
       },
       where = { { "page", "Page", "Settings › Notifications" }, { "toast", "HUD", "Toasts – movable" },

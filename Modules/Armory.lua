@@ -99,7 +99,7 @@ local function makeSlot(parent, mirrored)
         local q = info and info.quality
         local c = q and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[q]
         local name = info and info.name or ("item " .. (Items.ID(item) or "?"))
-        self.name:SetText(c and (c.hex .. name .. "|r") or name)
+        self.name:SetText(c and (ns.QHex(c) .. name .. "|r") or name)
         local parts = {}
         local level = Items.Level(item)
         if level and slotId ~= 4 and slotId ~= 19 then parts[#parts + 1] = L.ARM_ILVL:format(level) end

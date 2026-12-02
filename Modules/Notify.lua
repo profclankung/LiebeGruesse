@@ -48,7 +48,6 @@ local KINDS = {
       get = function() return ns.Database.Settings().community.awards ~= false end,
       set = function(v) ns.Database.Settings().community.awards = v end },
     { key = "update", label = "NOTIFY_UPDATE", icon = "circle-arrow-up", on = "update", style = "card", color = "accent", sound = "default" },
-    { key = "profcd", label = "NOTIFY_PROFCD", icon = "timer", on = "profcd", style = "compact", color = "accent", sound = "none", group = true },
     { key = "other", label = "NTF_K_OTHER", icon = "bell", style = "card", color = "accent", sound = "default" },
 }
 local DEF = {}
@@ -62,7 +61,7 @@ function Notify.Settings()
     s.notify = s.notify or {}
     local n = s.notify
     local defaults = { level = true, levelMin = 10, levelStep = 10, loot = true, lootQuality = 4, boss = true, dungeonBoss = false,
-        prof = true, first = true, join = true, leave = false, lc = false, profcd = true, sound = true, chat = false, gratz = true,
+        prof = true, first = true, join = true, leave = false, lc = false, sound = true, chat = false, gratz = true,
         announce = true, annSound = true, update = true,
         -- 1.0.97: layout and behaviour of the toasts
         max = 3, grow = "down", spacing = 6, width = 360, pause = true, combat = "hold", instance = "show",
@@ -137,7 +136,7 @@ function Notify.KindOf(title, opts)
     if not kickerMap then
         kickerMap = {}
         local map = { ACH_NEW = "ach", BADGE_NEW = "ach", RUN_NEW_GUILD = "runs", RUN_NEW_PB = "runs", AWARDS_KICKER = "awards",
-            UPDATE_KICKER = "update", ANNOUNCE_KICKER = "announce", PCD_TOAST_TITLE = "profcd", NOTIFY_MAX_LEVEL = "lvl",
+            UPDATE_KICKER = "update", ANNOUNCE_KICKER = "announce", NOTIFY_MAX_LEVEL = "lvl",
             NOTIFY_MILESTONE = "lvl", NTF_LEVEL_UP = "lvl", NTF_ARTISAN = "prof", NOTIFY_EPIC = "loot", NOTIFY_BOSS = "boss",
             NOTIFY_FIRST = "first", NOTIFY_JOIN = "join" }
         for lk, kind in pairs(map) do
@@ -401,8 +400,6 @@ function Notify.SampleToast(spec)
     elseif kind == "update" then
         title, text, icon = L.UPDATE_KICKER, L.UPDATE_TEXT:format("9.9.9", ns.version or "1.0"), ns.media .. "icon"
         o.big = true
-    elseif kind == "profcd" then
-        title, text, icon = L.PCD_TOAST_TITLE, L.PCD_TOAST:format(L.NTF_SAMPLE_CD), ICONS.prof
     else
         title, text, icon = ns.title, L.NTF_SAMPLE_OTHER, ns.media .. "icon"
     end
@@ -538,7 +535,23 @@ local function senderName(key)
     return class and ns.ColorName(g and g.name or key, class) or display(key)
 end
 
+-- the last announcements of the guild (sent and received), for Guild admin › Announcement
+local HISTORY_MAX = 20
+local function announceHistory()
+    local g = ns.Database.Guild and ns.Database.Guild()
+    if type(g) ~= "table" then return {} end
+    g.announces = g.announces or {}
+    return g.announces
+end
+Notify.AnnounceHistory = announceHistory
+
 local function showAnnouncement(title, text, from, sound, test)
+    if not test then
+        local h = announceHistory()
+        table.insert(h, 1, { h = title ~= "" and title or nil, x = text, f = from, t = ns.Now() })
+        while #h > HISTORY_MAX do table.remove(h) end
+        ns.Fire("LG_ANNOUNCE")
+    end
     if not test and not Notify.KindOn("announce") then return end
     local kicker = title ~= "" and title or L.ANNOUNCE_KICKER
     if test then kicker = L.TEST_TAG .. " " .. kicker end
@@ -589,6 +602,228 @@ end)
 function Notify.TestAnnounce(text)
     showAnnouncement(L.ANNOUNCE_TEST_TITLE, (text and text ~= "") and tidy(text, ANNOUNCE_MAX) or L.ANNOUNCE_TEST_TEXT,
         Names.Me(), true, true)
+end
+
+---------------------------------------------------------------------------
+-- Guild admin › Announcement: write it, see it live as everyone will, send
+-- it; below, the last announcements of the guild. Built by Modules/Admin.lua.
+---------------------------------------------------------------------------
+local function announceDraft()
+    local s = ns.Database.Settings()
+    s.announceDraft = s.announceDraft or { sound = true }
+    return s.announceDraft
+end
+
+-- opens Guild admin › Announcement
+function Notify.OpenAnnounce()
+    if not Notify.CanAnnounce() then ns.Print(L.ANNOUNCE_ONLY_OFFICERS); return end
+    ns.Window.Show("admin")
+    if ns.Admin and ns.Admin.ShowAnnounce then ns.Admin.ShowAnnounce() end
+end
+
+function Notify.BuildAnnounceTab(parent)
+    local f = CreateFrame("Frame", nil, parent)
+    local GAP, PAD = 12, 16
+
+    local function card(title)
+        local c = UI.Panel(f, "panel", "borderDim")
+        c.title = UI.CardTitle(c, title)
+        return c
+    end
+    local function label(p, text)
+        local fs = UI.Text(p, 12, "textDim")
+        fs:SetText(text)
+        return fs
+    end
+
+    -- compose ------------------------------------------------------------
+    local comp = card(L.ANNOUNCE_COMPOSE)
+    comp.hint = UI.Text(comp, 12, "muted"); comp.hint:SetWordWrap(true); comp.hint:SetJustifyH("LEFT")
+    comp.hint:SetText(L.ANNOUNCE_HINT)
+    comp.hint:SetPoint("TOPLEFT", PAD, -34); comp.hint:SetPoint("TOPRIGHT", -PAD, -34)
+
+    comp.titleLabel = label(comp, L.ANNOUNCE_TITLE)
+    comp.titleLabel:SetPoint("TOPLEFT", comp.hint, "BOTTOMLEFT", 0, -14)
+    comp.titleEdit = UI.EditBox(comp, 200, 30, L.ANNOUNCE_KICKER)
+    comp.titleEdit:SetPoint("TOPLEFT", comp.titleLabel, "BOTTOMLEFT", 0, -6)
+    comp.titleEdit:SetPoint("RIGHT", comp, "RIGHT", -PAD, 0)
+    if comp.titleEdit.SetMaxLetters then comp.titleEdit:SetMaxLetters(ANNOUNCE_TITLE_MAX) end
+
+    comp.textLabel = label(comp, L.ANNOUNCE_TEXT)
+    comp.textLabel:SetPoint("TOPLEFT", comp.titleEdit, "BOTTOMLEFT", 0, -14)
+    comp.counter = UI.Text(comp, 11, "muted", "RIGHT")
+    comp.counter:SetPoint("BOTTOMRIGHT", comp.textLabel, "BOTTOMRIGHT", 0, 0)
+    comp.counter:SetPoint("RIGHT", comp, "RIGHT", -PAD, 0)
+    -- message: a multi-line box (wraps instead of running out of the field)
+    local box = UI.Panel(comp, "input", "border")
+    box:SetPoint("TOPLEFT", comp.textLabel, "BOTTOMLEFT", 0, -6)
+    box:SetPoint("RIGHT", comp, "RIGHT", -PAD, 0)
+    box:SetHeight(96)
+    local text = CreateFrame("EditBox", nil, box)
+    text:SetMultiLine(true); text:SetAutoFocus(false)
+    text:SetPoint("TOPLEFT", 10, -8); text:SetPoint("BOTTOMRIGHT", -10, 8)
+    Theme.SetFont(text, Theme.Font(), Theme.FontSize(13), "")
+    Theme.RegisterText(text, 13, nil, "")
+    text:SetTextColor(Theme.Color("text"))
+    text:SetMaxLetters(ANNOUNCE_MAX)
+    text.placeholder = UI.Text(box, 13, "muted"); text.placeholder:SetPoint("TOPLEFT", 10, -9)
+    text.placeholder:SetText(L.ANNOUNCE_TEXT_PH)
+    text:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+    text:SetScript("OnEditFocusGained", function() box:SetBackdropBorderColor(Theme.Color("accent")) end)
+    text:SetScript("OnEditFocusLost", function() box:SetBackdropBorderColor(Theme.Color("border")) end)
+    box:EnableMouse(true)
+    box:SetScript("OnMouseDown", function() text:SetFocus() end)
+    comp.text = text
+
+    comp.sound = UI.Toggle(comp, function() return announceDraft().sound ~= false end,
+        function(v) announceDraft().sound = v; f.UpdatePreview() end)
+    comp.sound:SetPoint("TOPLEFT", box, "BOTTOMLEFT", 0, -14)
+    comp.soundLabel = label(comp, L.ANNOUNCE_SOUND)
+    comp.soundLabel:SetPoint("LEFT", comp.sound, "RIGHT", 10, 0)
+
+    comp.send = UI.Button(comp, L.ANNOUNCE_SEND, 170, 30, function() f.Send() end, "megaphone")
+    comp.send:SetPoint("BOTTOMRIGHT", -PAD, PAD)
+    comp.send.tip = { L.ANNOUNCE_SEND_TIP }
+    comp.test = UI.Button(comp, L.ANNOUNCE_PREVIEW, 150, 30, function() f.ShowOnScreen() end, "sparkles")
+    comp.test:SetPoint("RIGHT", comp.send, "LEFT", -8, 0)
+    comp.test.tip = { L.ANNOUNCE_PREVIEW_TIP }
+    comp.status = UI.Text(comp, 11, "muted"); comp.status:SetPoint("BOTTOMLEFT", PAD, PAD + 8)
+    comp.status:SetPoint("RIGHT", comp.test, "LEFT", -10, 0); comp.status:SetJustifyH("LEFT")
+
+    comp.locked = UI.Text(comp, 13, "textDim"); comp.locked:SetWordWrap(true)
+    comp.locked:SetPoint("TOPLEFT", PAD, -40); comp.locked:SetPoint("TOPRIGHT", -PAD, -40)
+    comp.locked:SetText(L.ANNOUNCE_NOT_OFFICER)
+
+    -- live preview -------------------------------------------------------
+    local prev = card(L.ANNOUNCE_LIVE)
+    prev.note = UI.Text(prev, 11, "muted"); prev.note:SetWordWrap(true)
+    prev.note:SetPoint("BOTTOMLEFT", PAD, PAD); prev.note:SetPoint("BOTTOMRIGHT", -PAD, PAD)
+    prev.note:SetText(L.ANNOUNCE_LIVE_NOTE)
+    prev.toast = UI.ToastPreview(prev)
+
+    -- recent announcements -----------------------------------------------
+    local hist = card(L.ANNOUNCE_HISTORY)
+    hist.rows = {}
+    hist.empty = UI.Text(hist, 12, "muted"); hist.empty:SetPoint("TOPLEFT", PAD, -40)
+    hist.empty:SetText(L.ANNOUNCE_HISTORY_EMPTY)
+
+    local function current()
+        local d = announceDraft()
+        d.title, d.text = comp.titleEdit:GetText() or "", text:GetText() or ""
+        return d
+    end
+
+    function f.UpdatePreview()
+        local d = current()
+        local body = tidy(d.text, ANNOUNCE_MAX)
+        local title = tidy(d.title, ANNOUNCE_TITLE_MAX)
+        local kicker = title ~= "" and title or L.ANNOUNCE_KICKER
+        local w = math.floor(math.max(260, math.min(UI.ToastWidth(), (prev:GetWidth() or 400) - 2 * PAD)))
+        local opts = Notify.Style("announce", { kicker = kicker, big = true, wrap = 6, width = w,
+            lines = { L.ANNOUNCE_FROM:format(senderName(Names.Me())) } })
+        UI.ToastFill(prev.toast, kicker, body ~= "" and body or L.ANNOUNCE_TEXT_PH, nil, opts)
+        prev.toast:ClearAllPoints()
+        prev.toast:SetPoint("CENTER", prev, "CENTER", 0, 4)
+        prev.toast:Show()
+        text.placeholder:SetShown(text:GetText() == "")
+        comp.counter:SetText(("%d / %d"):format(#(text:GetText() or ""), ANNOUNCE_MAX))
+        local wait = ANNOUNCE_GAP - (GetTime() - lastAnnounce)
+        comp.send:SetEnabled(body ~= "" and wait <= 0)
+        comp.status:SetText(wait > 0 and L.ANNOUNCE_WAIT:format(math.ceil(wait)) or "")
+    end
+
+    function f.ShowOnScreen()
+        local d = current()
+        local body = tidy(d.text, ANNOUNCE_MAX)
+        showAnnouncement(tidy(d.title, ANNOUNCE_TITLE_MAX), body ~= "" and body or L.ANNOUNCE_TEST_TEXT,
+            Names.Me(), d.sound ~= false, true)
+    end
+
+    function f.Send()
+        local d = current()
+        if Notify.Announce(d.text, d.title, d.sound ~= false) then
+            d.text = ""
+            text:SetText("")
+            text:ClearFocus()
+            comp.status:SetText(L.ANNOUNCE_SENT)
+            f.Refresh()
+            -- the send button waits out the gap between two announcements
+            ns.After(ANNOUNCE_GAP + 0.1, function() if f:IsVisible() then f.UpdatePreview() end end)
+        end
+    end
+
+    text:SetScript("OnTextChanged", function() f.UpdatePreview() end)
+    comp.titleEdit.onChange = function() f.UpdatePreview() end
+
+    local function historyRow(i)
+        local r = hist.rows[i]
+        if r then return r end
+        r = CreateFrame("Frame", nil, hist)
+        r:SetHeight(44)
+        r.bg = UI.Fill(r, "input", "BACKGROUND"); r.bg:SetAllPoints(); r.bg:SetAlpha(i % 2 == 0 and 0.35 or 0)
+        r.icon = UI.Icon(r, "megaphone", 14, "accent"); r.icon:SetPoint("TOPLEFT", 10, -8)
+        r.head = UI.Text(r, 12, "text", nil, nil, true); r.head:SetPoint("TOPLEFT", 34, -6)
+        r.when = UI.Text(r, 11, "muted", "RIGHT"); r.when:SetPoint("TOPRIGHT", -10, -7)
+        r.head:SetPoint("RIGHT", r.when, "LEFT", -10, 0); r.head:SetWordWrap(false)
+        r.body = UI.Text(r, 12, "textDim"); r.body:SetPoint("TOPLEFT", 34, -24); r.body:SetPoint("RIGHT", -10, 0)
+        r.body:SetWordWrap(false)
+        hist.rows[i] = r
+        return r
+    end
+
+    local function layout()
+        local w = f:GetWidth() or 800
+        local wide = w >= 760
+        local top = 8
+        local compH = 22 + 34 + (comp.hint:GetStringHeight() or 14) + 14 + 18 + 30 + 14 + 18 + 96 + 14 + 20 + 16 + 30 + PAD
+        comp:ClearAllPoints(); prev:ClearAllPoints()
+        if wide then
+            local half = math.floor((w - GAP) / 2)
+            comp:SetPoint("TOPLEFT", 0, -top); comp:SetSize(half, compH)
+            prev:SetPoint("TOPLEFT", comp, "TOPRIGHT", GAP, 0); prev:SetSize(w - half - GAP, compH)
+        else
+            comp:SetPoint("TOPLEFT", 0, -top); comp:SetSize(w, compH)
+            prev:SetPoint("TOPLEFT", comp, "BOTTOMLEFT", 0, -GAP); prev:SetSize(w, 220)
+        end
+        hist:ClearAllPoints()
+        hist:SetPoint("TOPLEFT", wide and comp or prev, "BOTTOMLEFT", 0, -GAP)
+        hist:SetPoint("RIGHT", f, "RIGHT", 0, 0)
+        hist:SetPoint("BOTTOM", f, "BOTTOM", 0, 0)
+    end
+
+    function f.Refresh()
+        local officer = Notify.CanAnnounce()
+        for _, e in ipairs({ comp.hint, comp.titleLabel, comp.titleEdit, comp.textLabel, comp.counter, box, comp.sound,
+            comp.soundLabel, comp.send, comp.test, comp.status }) do e:SetShown(officer) end
+        comp.locked:SetShown(not officer)
+        local d = announceDraft()
+        if not comp.titleEdit:HasFocus() then comp.titleEdit:SetText(d.title or "") end
+        if not text:HasFocus() then text:SetText(d.text or "") end
+        comp.sound:Refresh()
+        layout()
+        f.UpdatePreview()
+        -- history
+        local list = announceHistory()
+        local avail = math.max(0, (hist:GetHeight() or 200) - 40)
+        local fit = math.max(1, math.floor(avail / 44))
+        for i, r in ipairs(hist.rows) do r:Hide() end
+        for i = 1, math.min(#list, fit) do
+            local e = list[i]
+            local r = historyRow(i)
+            r:ClearAllPoints()
+            r:SetPoint("TOPLEFT", hist, "TOPLEFT", 6, -34 - (i - 1) * 44)
+            r:SetPoint("RIGHT", hist, "RIGHT", -6, 0)
+            r.head:SetText((e.h or L.ANNOUNCE_KICKER) .. Theme.HexColor("muted", "  ·  " .. L.ANNOUNCE_FROM:format(senderName(e.f or "?"))))
+            r.when:SetText(e.t and date("%d.%m. %H:%M", e.t) or "")
+            r.body:SetText(e.x or "")
+            r:Show()
+        end
+        hist.empty:SetShown(#list == 0)
+    end
+
+    f:SetScript("OnSizeChanged", function() if f:IsVisible() then f.Refresh() end end)
+    ns.On("LG_ANNOUNCE", function() if f:IsVisible() then f.Refresh() end end)
+    return f
 end
 
 ---------------------------------------------------------------------------
@@ -758,7 +993,7 @@ UI.AddPage("notifications", L.PAGE_NOTIFY, 91, function(content, page)
     for _, def in ipairs(KINDS) do
         what:Toggle(L[def.label], function() return Notify.KindOn(def.key) end, function(v) Notify.SetKindOn(def.key, v); changed() end,
             { tip = def.key == "announce" and L.NOTIFY_ANNOUNCE_TIP or def.key == "update" and L.NOTIFY_UPDATE_TIP
-                or def.key == "awards" and L.NOTIFY_AWARDS_TIP or def.key == "profcd" and L.NOTIFY_PROFCD_TIP
+                or def.key == "awards" and L.NOTIFY_AWARDS_TIP
                 or def.key == "loot" and L.NOTIFY_LOOT_TIP or L.NTF_GLANCE_TIP })
     end
     what:Toggle(L.NOTIFY_FAILVOTE, function() return ns.Database.Settings().community.failVote == true end,
@@ -898,8 +1133,6 @@ UI.AddPage("notifications", L.PAGE_NOTIFY, 91, function(content, page)
     local function bg() return ns.Bugs.Settings() end
     bugs:Toggle(L.BUG_SET_ENABLED, function() return bg().enabled end, function(v) bg().enabled = v end, { tip = L.BUG_SET_ENABLED_TIP })
     bugs:Toggle(L.BUG_SET_BUTTON, function() return bg().button end, function(v) bg().button = v end, { col = 2, tip = L.BUG_SET_BUTTON_TIP })
-    bugs:Segment(L.BUG_SET_SEND, { { value = "ask", text = L.BUG_SET_SEND_ASK }, { value = "auto", text = L.BUG_SET_SEND_AUTO } },
-        function() return bg().send end, function(v) bg().send = v end, { width = 200, tip = L.BUG_SET_SEND_TIP })
     bugs:Info(L.BUG_SET_QUEUE, function() return L.BUG_SET_QUEUE_N:format(#bg().queue) end)
     bugs:Toggle(L.BUG_SET_INBOX_TOAST, function() return bg().inboxToast end, function(v) bg().inboxToast = v end,
         { show = function() return ns.Bugs.IsReceiver() end, tip = L.BUG_SET_INBOX_TOAST_TIP })
@@ -929,52 +1162,11 @@ UI.AddPage("notifications", L.PAGE_NOTIFY, 91, function(content, page)
         { col = 2, fmt = function(v) return v .. " min" end, locked = function() return not ns.Versions.CanNudge() end,
           lockTip = L.NUDGE_ONLY_OFFICERS, tip = L.NUDGE_SET_COOLDOWN_TIP })
 
-    -- announcement composer (guild master and officers)
-    local ann = form:Section(L.ANNOUNCE_SECTION, { wide = true })
-    local officer = function() return Notify.CanAnnounce() end
-    local draft = function()
-        local s = ns.Database.Settings()
-        s.announceDraft = s.announceDraft or { sound = true }
-        return s.announceDraft
-    end
-    ann:Note(L.ANNOUNCE_HINT, { col = 0, height = 30, show = officer })
-    ann:Note(L.ANNOUNCE_NOT_OFFICER, { col = 0, height = 30, show = function() return not officer() end })
-    local titleEdit = ann:Edit(L.ANNOUNCE_TITLE, function() return draft().title end,
-        function(v) draft().title = v end, { width = 260, placeholder = L.ANNOUNCE_KICKER, show = officer })
-    local textEdit, textRow = ann:Edit(L.ANNOUNCE_TEXT, function() return draft().text end,
-        function(v) draft().text = v end, { width = 420, placeholder = L.ANNOUNCE_TEXT_PH, show = officer,
-            tip = L.ANNOUNCE_TEXT_TIP:format(ANNOUNCE_MAX) })
-    if textEdit.SetMaxLetters then textEdit:SetMaxLetters(ANNOUNCE_MAX) end
-    -- the message box grows with the card, but leaves room for its label
-    textRow:HookScript("OnSizeChanged", function(row)
-        local w = math.floor(math.max(160, math.min(420, (row:GetWidth() or 0) - 140)))
-        textEdit:SetWidth(w)
-        if row.label then row.label:SetPoint("RIGHT", row, "RIGHT", -(w + 24), 0) end
-    end)
-    if titleEdit.SetMaxLetters then titleEdit:SetMaxLetters(ANNOUNCE_TITLE_MAX) end
-    ann:Toggle(L.ANNOUNCE_SOUND, function() return draft().sound ~= false end, function(v) draft().sound = v end,
-        { show = officer, tip = L.ANNOUNCE_SOUND_TIP })
-    -- the edit boxes may still have focus: read them directly
-    local function current()
-        local dr = draft()
-        dr.title, dr.text = titleEdit:GetText() or "", textEdit:GetText() or ""
-        return dr
-    end
-    ann:Buttons({
-        { L.ANNOUNCE_PREVIEW, function()
-            local dr = current()
-            showAnnouncement(tidy(dr.title, ANNOUNCE_TITLE_MAX), tidy(dr.text, ANNOUNCE_MAX) ~= "" and tidy(dr.text, ANNOUNCE_MAX)
-                or L.ANNOUNCE_TEST_TEXT, Names.Me(), dr.sound ~= false, true)
-        end, width = 150, icon = "sparkles", tip = L.ANNOUNCE_PREVIEW_TIP },
-        { L.ANNOUNCE_SEND, function()
-            local dr = current()
-            if Notify.Announce(dr.text, dr.title, dr.sound ~= false) then
-                dr.text = ""
-                textEdit:SetText("")
-                textEdit:ClearFocus()
-            end
-        end, width = 170, icon = "megaphone", tip = L.ANNOUNCE_SEND_TIP },
-    }, { col = 0, show = officer })
+    -- announcements are written in Guild admin › Announcement (officers); here only a link
+    local ann = form:Section(L.ANNOUNCE_SECTION)
+    ann:Note(L.ANNOUNCE_MOVED, { col = 0, height = 30 })
+    ann:Buttons({ { L.ANNOUNCE_OPEN, function() Notify.OpenAnnounce() end, width = 200, icon = "megaphone" } },
+        { col = 0, show = function() return Notify.CanAnnounce() end })
 
     -- every change (also sliders, which do not refresh the form) updates the preview
     local baseRefresh = form.Refresh

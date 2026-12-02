@@ -125,7 +125,7 @@ function Crafts.ColoredName(id)
     local name = Crafts.Name(id)
     local q = Crafts.Quality(id)
     local c = q and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[q]
-    if c and c.hex then return c.hex .. name .. "|r" end
+    if c and ns.QHex(c) then return ns.QHex(c) .. name .. "|r" end
     return Theme.HexColor("text", name)
 end
 

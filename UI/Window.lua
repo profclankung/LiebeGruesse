@@ -1275,7 +1275,7 @@ function Window.SearchEntries(q)
     -- commands
     list = {}
     for _, g in ipairs(ns.Commands or {}) do
-        for _, c in ipairs(g.commands) do
+        for _, c in ipairs(g.key == "test" and not ns.CanTest() and {} or g.commands) do
             local text = ns.CommandText(c, g)
             local sc = score(c.cmd, q) or score(text, q)
             if not sc and #q >= 3 and (c.desc or ""):lower():find(q, 1, true) then sc = 3 end

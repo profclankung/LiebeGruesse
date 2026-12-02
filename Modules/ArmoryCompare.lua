@@ -154,7 +154,7 @@ local function gearSide(parent, mirrored)
         local q = info and info.quality
         local c = q and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[q]
         local name = info and info.name or ("item " .. (Items.ID(item) or "?"))
-        self.name:SetText(c and (c.hex .. name .. "|r") or name)
+        self.name:SetText(c and (ns.QHex(c) .. name .. "|r") or name)
         local parts = {}
         local level = Items.Level(item)
         if level then parts[#parts + 1] = "iLvl " .. Theme.HexColor(better and "good" or "textDim", tostring(level)) end

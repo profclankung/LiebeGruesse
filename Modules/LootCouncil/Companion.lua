@@ -372,7 +372,7 @@ function Bar.Layout()
         r.icon:SetTexture(Items.Icon(row.s) or 134400)
         local info = Items.Info(row.s)
         local c = info and info.quality and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[info.quality]
-        r.name:SetText((c and c.hex or "|cffffffff") .. (info and info.name or (Items.Link(row.s) or row.s)) .. "|r")
+        r.name:SetText((c and ns.QHex(c) or "|cffffffff") .. (info and info.name or (Items.Link(row.s) or row.s)) .. "|r")
         r.name:SetWidth(math.max(40, w - 26 - 6 - 7 - 34))
         r.status:SetText(statusText(row))
         r.status:SetWidth(math.max(40, w - 26 - 6 - 7 - 34))

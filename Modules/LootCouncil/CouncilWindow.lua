@@ -259,7 +259,7 @@ local function refresh()
         frame.itemIcon:SetItem(item and item.s)
         local q = info and info.quality
         local c = q and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[q]
-        frame.itemName:SetText(info and ((c and c.hex or "") .. info.name .. "|r") or L.LOADING)
+        frame.itemName:SetText(info and ((c and ns.QHex(c) or "") .. info.name .. "|r") or L.LOADING)
         local status
         if item and item.awarded then
             status = Theme.HexColor("good", L.LC_AWARDED_TO:format(Names.Display(item.awarded)))

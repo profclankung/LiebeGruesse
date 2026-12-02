@@ -516,10 +516,6 @@ UI.AddPage("professions", L.PAGE_PROFESSIONS, 60, function(content, page)
     shop:SetAllPoints()
     tabs.shop = shop
 
-    local cds = ns.ProfCD.Build(holder)
-    cds:SetAllPoints()
-    tabs.cds = cds
-
     -- settings of the module: "!lg" answers and profession sync
     local settingsTab = UI.SettingsPane(holder, function(form)
         local function st() return ns.Database.Settings() end
@@ -546,12 +542,12 @@ UI.AddPage("professions", L.PAGE_PROFESSIONS, 60, function(content, page)
 
     local bar = UI.SubTabs(content, {
         { key = "guild", title = L.PROF_TAB_GUILD, icon = "users" }, { key = "mine", title = L.PROF_TAB_MINE, icon = "scroll-text" },
-        { key = "shop", title = L.SHOP_TAB, icon = "shopping-cart" }, { key = "cds", title = L.PCD_TAB, icon = "timer" },
+        { key = "shop", title = L.SHOP_TAB, icon = "shopping-cart" },
         { key = "settings", title = L.SETTINGS_TAB, icon = "settings", iconOnly = true },
     }, function(key)
         for k, t in pairs(tabs) do t:SetShown(k == key) end
         toolbar:SetShown(key == "mine")
-        local prices = key ~= "cds" and key ~= "settings"
+        local prices = key ~= "settings"
         source:SetShown(prices and not source.noRoom); sourceLabel:SetShown(prices and not source.compact and not source.noRoom)
         cart:SetShown(prices and key ~= "shop" and not cart.noRoom)
         tabs[key].Refresh()
@@ -572,8 +568,8 @@ UI.AddPage("professions", L.PAGE_PROFESSIONS, 60, function(content, page)
         if cart.noRoom then free = free + cart:GetWidth() + 10 end
         -- and below the minimum width the price source too (it would cover a tab); wider window = back
         source.noRoom = free < 30
-        source:SetShown(not source.noRoom and key ~= nil and key ~= "cds" and key ~= "settings")
-        cart:SetShown(not cart.noRoom and key ~= nil and key ~= "cds" and key ~= "shop" and key ~= "settings")
+        source:SetShown(not source.noRoom and key ~= nil and key ~= "settings")
+        cart:SetShown(not cart.noRoom and key ~= nil and key ~= "shop" and key ~= "settings")
         local lw = (sourceLabel.GetUnboundedStringWidth and sourceLabel:GetUnboundedStringWidth()) or sourceLabel:GetStringWidth() or 40
         source.compact = nil
         source.label:Show()

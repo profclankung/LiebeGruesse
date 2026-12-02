@@ -46,8 +46,8 @@ local GROUPS = {
           run = function(rest) ns.Window.OpenSearch(rest) end, aliases = { "f" } },
         { cmd = "commands", desc = "Help & commands page in the window",
           run = function() ns.Window.Show("help") end },
-        { cmd = "tests", desc = "Test suite: try every feature alone, see and stop running tests",
-          run = function() ns.Window.Show("tests") end },
+        { cmd = "tests", desc = "Test suite: try every feature alone, see and stop running tests (officers)",
+          run = function() if ns.CanTest() then ns.Window.Show("tests") else ns.Print(L.TESTS_OFFICERS_ONLY) end end },
         { cmd = "guide", args = "[module]", desc = "Guide: how every module works",
           run = function(rest) ns.Guide.Open(rest) end },
         { cmd = "setup", desc = "Setup assistant: what is still open for this character (professions, main, role …)",
@@ -102,9 +102,9 @@ local GROUPS = {
     { key = "roster", title = "Roster & guild", commands = {
         { cmd = "roster", desc = "Guild roster with gear, enchants and professions",
           run = function() ns.Window.Show("roster") end },
-        { cmd = "announce", args = "<text>", desc = "Guild master/officers: pops a notification for everyone in the guild (no text: opens the composer)",
+        { cmd = "announce", args = "<text>", desc = "Guild master/officers: pops a notification for everyone in the guild (no text: opens Guild admin › Announcement)",
           run = function(rest)
-              if (rest or "") == "" then ns.Window.Show("notifications") else ns.Notify.Announce(rest, nil, true) end
+              if (rest or "") == "" then ns.Notify.OpenAnnounce() else ns.Notify.Announce(rest, nil, true) end
           end },
         { cmd = "admin", desc = "Guild admin: officer ranks, loot council setup, craft prefix, who may do what (guild master, officers, council)",
           run = function() ns.Window.Show("admin") end },
@@ -218,8 +218,6 @@ local GROUPS = {
           run = function() ns.Window.Show("professions"); ns.Professions.ShowTab("shop") end, aliases = { "shopping", "cart" } },
         { cmd = "shop clear", desc = "Empties your shopping list (and the Auctionator list)",
           run = function() ns.Shopping.Clear() end },
-        { cmd = "profcd", desc = "Guild profession cooldowns (Mooncloth, transmutes, salt …)",
-          run = function() ns.Window.Show("professions"); ns.Professions.ShowTab("cds") end },
     } },
     { key = "partner", title = "Partner guild", commands = {
         { cmd = "partner", desc = "Who of the partner guild is online (asks /who)",
@@ -457,7 +455,6 @@ local GROUPS = {
           run = function() ns.NotifyLog.Test() end, area = "notify" },
         { cmd = "test greet", desc = "Lists the login greetings and shows a sample greeting line in the quick actions bar (a click only prints, nothing sent)",
           run = function() ns.Greet.Test() end },
-        { cmd = "test profcd", important = true, brief = "Profession cooldowns list with sample entries", desc = "Profession cooldowns with sample entries", run = function() ns.Test.ProfCooldowns() end },
         { cmd = "test trade", important = true, brief = "Trade timers on sample items", args = "[raw]", desc = "Trade expiration timers with sample items (1 min); raw: prints the tooltip lines of your bags",
           run = function(rest) if (rest or ""):lower():find("raw") then ns.TradeTimers.Debug() else ns.Test.Trade() end end,
           toggle = true, active = function() return ns.Test.TradeActive() end, stop = function() ns.Test.StopTrade() end, duration = 60 },
@@ -488,6 +485,17 @@ local GROUPS = {
 }
 ns.Commands = GROUPS
 
+-- The test module (test suite page and every /lg test command) is only for the
+-- guild master and officers.
+function ns.CanTest()
+    return IsInGuild() and ns.Guild and ns.Guild.IsOfficer(ns.Names.Me()) == true or false
+end
+local function testsLocked()
+    if ns.CanTest() then return false end
+    ns.Print(L.TESTS_OFFICERS_ONLY)
+    return true
+end
+
 -- every test: afterwards the small "test running" popup checks whether one keeps running
 for _, g in ipairs(GROUPS) do
     if g.key == "test" then
@@ -495,6 +503,7 @@ for _, g in ipairs(GROUPS) do
             local run = c.run
             if run then
                 c.run = function(...)
+                    if testsLocked() then return end
                     run(...)
                     if ns.TestPopup then ns.After(0.3, ns.TestPopup.Check) end
                 end
@@ -527,6 +536,7 @@ end
 
 local printGroup
 function ns.PrintTests()
+    if not ns.CanTest() then ns.Print(L.TESTS_OFFICERS_ONLY); return end
     for _, g in ipairs(GROUPS) do if g.key == "test" then printGroup(g) end end
 end
 
@@ -549,6 +559,7 @@ end
 
 local function help(rest)
     local g = findGroup(arg1(rest))
+    if g and g.key == "test" and not ns.CanTest() then g = nil end
     if g then
         ns.Print("Commands – " .. g.title)
         printGroup(g)
@@ -559,7 +570,11 @@ local function help(rest)
         print(("  %s – %s"):format(ns.Theme.HexColor("text", ns.CommandText(c)), c.desc))
     end
     local keys = {}
-    for i = 2, #GROUPS do keys[#keys + 1] = ns.Theme.HexColor("text", "/lg help " .. GROUPS[i].key) .. " (" .. GROUPS[i].title .. ")" end
+    for i = 2, #GROUPS do
+        if GROUPS[i].key ~= "test" or ns.CanTest() then
+            keys[#keys + 1] = ns.Theme.HexColor("text", "/lg help " .. GROUPS[i].key) .. " (" .. GROUPS[i].title .. ")"
+        end
+    end
     print("  " .. "More: " .. table.concat(keys, ", "))
 end
 for _, c in ipairs(GROUPS[1].commands) do if c.cmd == "help" then c.run = help; register(c) end end

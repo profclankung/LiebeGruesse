@@ -780,7 +780,7 @@ UI.AddPage("council", L.PAGE_COUNCIL, 40, function(content, page)
         for q = 2, 5 do
             local c = ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[q]
             local name = _G["ITEM_QUALITY" .. q .. "_DESC"] or tostring(q)
-            items[#items + 1] = { value = q, text = (c and c.hex or "") .. name .. "|r" }
+            items[#items + 1] = { value = q, text = (c and ns.QHex(c) or "") .. name .. "|r" }
         end
         return items
     end, function() return cfg().quality end, function(v) cfg().quality = v; changed() end)
@@ -880,7 +880,7 @@ UI.AddPage("council", L.PAGE_COUNCIL, 40, function(content, page)
     ml:Toggle(L.LC_AUTO_ASSIGN, function() return o().autoAssign end, function(v) o().autoAssign = v end, { col = 0, tip = L.LC_AUTO_ASSIGN_TIP })
     for q = 0, 5 do
         local c = ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[q]
-        local qname = (c and c.hex or "") .. (_G["ITEM_QUALITY" .. q .. "_DESC"] or tostring(q)) .. "|r"
+        local qname = (c and ns.QHex(c) or "") .. (_G["ITEM_QUALITY" .. q .. "_DESC"] or tostring(q)) .. "|r"
         ml:Edit(L.LC_ASSIGN_QUALITY:format(qname), function() return o().assign[q] or "" end, function(v)
             v = (v or ""):gsub("^%s+", ""):gsub("%s+$", "")
             local lower = v:lower()
@@ -934,7 +934,7 @@ UI.AddPage("council", L.PAGE_COUNCIL, 40, function(content, page)
         local list = {}
         for q = 2, 5 do
             local c = ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[q]
-            list[#list + 1] = { value = q, text = (c and c.hex or "") .. (_G["ITEM_QUALITY" .. q .. "_DESC"] or tostring(q)) .. "|r" }
+            list[#list + 1] = { value = q, text = (c and ns.QHex(c) or "") .. (_G["ITEM_QUALITY" .. q .. "_DESC"] or tostring(q)) .. "|r" }
         end
         return list
     end, function() return T().minQuality end, function(v) T().minQuality = v; ns.TradeTimers.Scan() end)

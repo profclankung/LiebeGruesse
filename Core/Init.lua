@@ -208,6 +208,24 @@ function ns.CommsRestricted()
     return false
 end
 
+-- Only for addon messages: does the game block them right now? Unlike
+-- CommsRestricted (made for chat lines), an active restriction such as
+-- "Combat" does not count – addon messages still go out in combat, and holding
+-- them back there meant nobody ever saw a cooldown being used. The game's own
+-- lockdown check decides; a send the game refuses pauses the queue (Comm.lua).
+function ns.AddonMessagesBlocked()
+    if ns.Comm and ns.Comm.lockedUntil and GetTime() < ns.Comm.lockedUntil then return true, "lockdown" end
+    if C_ChatInfo and C_ChatInfo.InChatMessagingLockdown then
+        local locked = ns.Call(C_ChatInfo.InChatMessagingLockdown)
+        if locked ~= nil then
+            if locked == true then return true, "chat" end
+            return false
+        end
+    end
+    if ns.EncounterInProgress() then return true, "encounter" end
+    return false
+end
+
 -- Sends a chat message safely: only boss
 -- encounters block it. Returns true when the message was handed to the game.
 function ns.SendChat(text, chatType, target)

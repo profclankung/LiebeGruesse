@@ -816,8 +816,8 @@ local function classColor(style, e)
 end
 
 ---------------------------------------------------------------------------
--- Stale data: while the game blocks addon messages (boss encounters, combat
--- and other restricted situations, ns.CommsRestricted) nobody can send their
+-- Stale data: while the game blocks addon messages (boss encounters and
+-- other lockdowns, ns.AddonMessagesBlocked) nobody can send their
 -- cooldowns. Running timers keep counting down from what we knew; other
 -- players' entries fade until fresh information arrives (a cast the game
 -- shows during the block counts as fresh). Checked at most twice a second,
@@ -829,7 +829,7 @@ local function commsBlocked()
     if now - blockCheckAt >= 0.5 then
         blockCheckAt = now
         local on = (Bars.simBlockedUntil and now < Bars.simBlockedUntil)
-            or (ns.CommsRestricted and ns.CommsRestricted()) or false
+            or (ns.AddonMessagesBlocked and ns.AddonMessagesBlocked()) or false
         if on and not blocked then blockedSince = now end
         blocked = on and true or false
     end
@@ -1623,7 +1623,7 @@ end
 function Bars.Report()
     local s = settings()
     local p = function(fmt, ...) ns.Print("[CD] " .. fmt:format(...)) end
-    local restricted, why = ns.CommsRestricted()
+    local restricted, why = ns.AddonMessagesBlocked()
     p("group %s, raid %s, locked %s, preview %s, module %s, blocked %s%s",
         tostring(IsInGroup()), tostring(IsInRaid()), tostring(s.locked), tostring(Cooldowns.IsPreview()),
         tostring(visible()), tostring(restricted and true or false), why and (" (" .. why .. ")") or "")
@@ -1640,8 +1640,25 @@ function Bars.Report()
         end
     end
     local c = Cooldowns.castDiag or {}
-    p("casts since login: own %d (tracked %d, last id %s), others %d, hidden by the game %d · cooldown reads %d (found %d, hidden %d)",
-        c.own or 0, c.tracked or 0, tostring(c.last), c.other or 0, c.secret or 0, c.scans or 0, c.fromCd or 0, c.hiddenCd or 0)
+    p("casts since login: own %d (tracked %d, last id %s), others %d, hidden by the game %d · reset checks %d (hidden %d)",
+        c.own or 0, c.tracked or 0, tostring(c.last), c.other or 0, c.secret or 0, c.scans or 0, c.hiddenCd or 0)
+    p("game events: own casts (player event) %d, own casts (all units event) %d, cooldown changes %d",
+        c.unitEvents or 0, c.globalOwn or 0, c.cdEvents or 0)
+    -- addon messages: what we sent and what arrived (dungeon problems show here)
+    local inside, kind = ns.Call(IsInInstance)
+    local lock = C_ChatInfo and C_ChatInfo.InChatMessagingLockdown and ns.Call(C_ChatInfo.InChatMessagingLockdown)
+    local active = {}
+    for _, r in ipairs(ns.Restrictions()) do if r.on then active[#active + 1] = r.name end end
+    p("place: instance %s (%s), encounter %s, chat lockdown %s, restrictions on: %s, channel %s",
+        tostring(inside or false), tostring(kind), tostring(ns.EncounterInProgress()), tostring(lock),
+        #active > 0 and table.concat(active, ", ") or "none", tostring(ns.GroupChannel()))
+    local st = ns.Comm.stats
+    p("messages: cast messages sent %d (held for a boss fight %d, too late %d, last result %s), received %d · queue %d, sent %d, refused by the game %d, dropped %d, hidden incoming %d, last send result %s on %s",
+        c.sent or 0, c.held or 0, c.sendLate or 0, tostring(c.lastResult), c.got or 0, ns.Comm.QueueSize(), st.sent or 0, st.locked or 0, st.dropped or 0,
+        st.secretIn or 0, tostring(st.lastResult), tostring(st.lastChannel))
+    for prefix, h in pairs(ns.Comm.heardFrom or {}) do
+        p("heard %s: %d messages, last %ds ago on %s", prefix, h.n, math.floor(GetTime() - (h.at or 0)), tostring(h.channel))
+    end
     local me = Cooldowns.members[Names.Me() or ""]
     if me then
         local ids = {}

@@ -23,7 +23,7 @@ end
 
 local function qualityHex(info)
     local c = info and info.quality and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[info.quality]
-    return c and c.hex or "|cffffffff"
+    return c and ns.QHex(c) or "|cffffffff"
 end
 
 -- your equipped item(s) for the drop's slot: icon, item level and the difference

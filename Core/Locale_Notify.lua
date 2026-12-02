@@ -78,7 +78,7 @@ local strings = {
     -- samples (made-up names only)
     NTF_SAMPLE_ZONE = "Winterspring", NTF_SAMPLE_PROF = "Tailoring", NTF_SAMPLE_BOSS = "Baron Rivendare",
     NTF_SAMPLE_INSTANCE = "Stratholme", NTF_SAMPLE_ACH = "Speed Demon  Silver", NTF_SAMPLE_ACH_DESC = "Finish a speedrun in record time",
-    NTF_SAMPLE_AWARD = "Jumper", NTF_SAMPLE_CD = "Mooncloth", NTF_SAMPLE_OTHER = "Everything else the addon tells you",
+    NTF_SAMPLE_AWARD = "Jumper", NTF_SAMPLE_OTHER = "Everything else the addon tells you",
     NTF_SAMPLE_CLICKED = "Sample – nothing is sent.", NTF_SAMPLE_GUILDCHAT = "anyone up for Strat?",
 
     -- setup assistant

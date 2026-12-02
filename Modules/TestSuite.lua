@@ -321,7 +321,7 @@ UI.AddPage("tests", L.PAGE_TESTS, 97.5, function(content, page)
     form:Layout()
     refreshTop()
     page.OnShow = function() form:Refresh(); refreshTop() end
-end, { section = "settings", icon = "badge-check" })
+end, { section = "settings", icon = "badge-check", visible = function() return ns.CanTest() end })
 
 ---------------------------------------------------------------------------
 -- Small popup while a test keeps running: which tests, "Stop tests" (no

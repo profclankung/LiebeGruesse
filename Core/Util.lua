@@ -203,8 +203,30 @@ function ns.ColorName(name, classFile)
     return ("|c%s%s|r"):format(ns.ClassHex(classFile), Names.Display(name))
 end
 
+-- colour values outside 0..1 (some sources give 0..255) would make a broken
+-- colour code that shows up as text: clamp them
+local function byte(v)
+    v = tonumber(v) or 1
+    if v > 1 then v = v / 255 end
+    return math.floor(math.max(0, math.min(1, v)) * 255 + 0.5)
+end
 function ns.Hex(r, g, b, text)
-    return ("|cff%02x%02x%02x%s|r"):format(r * 255, g * 255, b * 255, text)
+    return ("|cff%02x%02x%02x%s|r"):format(byte(r), byte(g), byte(b), text)
+end
+
+-- Colour code of an item quality colour (ITEM_QUALITY_COLORS[q]). Some clients
+-- give .hex without the leading "|c" ("ffa335ee"): used as is, the hex code
+-- showed up as text in front of the name. Always returns "|cffrrggbb".
+function ns.QHex(c)
+    if type(c) ~= "table" then return nil end
+    local h = c.hex
+    if type(h) == "string" and not ns.IsSecret(h) then
+        if h:sub(1, 2) == "|c" then return h end
+        if h:match("^%x%x%x%x%x%x%x%x$") then return "|c" .. h end
+        if h:match("^%x%x%x%x%x%x$") then return "|cff" .. h end
+    end
+    if c.r and c.g and c.b then return ("|cff%02x%02x%02x"):format(byte(c.r), byte(c.g), byte(c.b)) end
+    return nil
 end
 
 ---------------------------------------------------------------------------
@@ -508,7 +530,7 @@ function Items.Link(item, name, quality)
     name, quality = name or (known and known[1]), quality or (known and known[2])
     local c = quality and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[quality]
     local itemString = type(item) == "string" and item:match("item:[%-%d:]+") or ("item:" .. id)
-    return ("%s|H%s|h[%s]|h|r"):format(c and c.hex or "|cffffffff", itemString, name or ("Item " .. id))
+    return ("%s|H%s|h[%s]|h|r"):format(c and ns.QHex(c) or "|cffffffff", itemString, name or ("Item " .. id))
 end
 
 -- Equipment slots (inventory slot ids) and their labels

@@ -341,12 +341,12 @@ function Spells.TalentsChanged()
     if ns.db then ns.Database.Char().cdLearned = nil end
 end
 
--- Cooldown of our own cast when the game does not show it: last value read
--- from the game, then the player's own setting, then the talent table, then
--- the base cooldown.
-function Spells.OwnCooldown(spell)
-    local learned = learnedTable()[spell.id]
-    if learned then return learned end
+-- Cooldown of our own cast from the fixed table:
+-- the player's own setting, then the talent table, then the base cooldown.
+-- nil for spells added by hand (not in the table): their cooldown is read
+-- from the game.
+function Spells.FixedCooldown(spell)
+    if not spell or not spell.builtin then return nil end
     local o = ns.db and settings().spells[spell.id]
     if o and o.cd then return o.cd end
     local t = TALENTS[spell.id]
@@ -354,7 +354,11 @@ function Spells.OwnCooldown(spell)
         local rank = math.min(talentRank(t[1]), #t - 1)
         if rank > 0 then return t[rank + 1] end
     end
-    return Spells.Cooldown(spell)
+    return spell.cd
+end
+
+function Spells.OwnCooldown(spell)
+    return Spells.FixedCooldown(spell) or Spells.Cooldown(spell)
 end
 
 function Spells.AddCustom(id, class)

@@ -102,20 +102,58 @@ local function dataLines(bag, slot)
     return lines
 end
 
-local function tooltipLines(bag, slot)
+local function containerAPI()
+    local C = C_Container
+    return (C and C.GetContainerNumSlots) or GetContainerNumSlots, (C and C.GetContainerItemLink) or GetContainerItemLink
+end
+
+local function readLines(bag, slot)
     local lines = renderedLines(bag, slot)
     if #lines > 0 then return lines end
     return dataLines(bag, slot)
+end
+
+-- Rendering a tooltip per bag slot is costly: a full bag scan could stop with
+-- "script ran too long". Only a bound item can carry a trade time, and an item
+-- without one never gets it later – such slots are remembered per item link
+-- and not read again. Items with a trade time are read every time (the time
+-- left changes).
+local lineCache = {}   -- ["bag:slot"] = { link, lines }
+local function isBound(bag, slot)
+    if not (ItemLocation and ItemLocation.CreateFromBagAndSlot and C_Item and C_Item.IsBound) then return nil end
+    local ok, loc = pcall(ItemLocation.CreateFromBagAndSlot, ItemLocation, bag, slot)
+    if not ok or not loc then return nil end
+    local bound = ns.Call(C_Item.IsBound, loc)
+    if type(bound) ~= "boolean" then return nil end
+    return bound
+end
+local function tooltipLines(bag, slot)
+    local _, itemLink = containerAPI()
+    local link = itemLink and ns.Call(itemLink, bag, slot)
+    local key = bag .. ":" .. slot
+    local cached = lineCache[key]
+    if link and cached and cached.link == link then return cached.lines end
+    if not link then lineCache[key] = nil; return readLines(bag, slot) end
+    local lines
+    if isBound(bag, slot) == false then
+        lines = {}   -- not bound: no trade time, no "Soulbound" line
+    else
+        lines = readLines(bag, slot)
+    end
+    local pattern = getTradePattern()
+    local trade = false
+    if pattern then
+        for _, text in ipairs(lines) do if text:match(pattern) then trade = true; break end end
+    end
+    -- an empty read (item data not loaded yet) is tried again next time
+    local keep = not trade and (#lines > 0 or isBound(bag, slot) == false)
+    lineCache[key] = keep and { link = link, lines = lines } or nil
+    return lines
 end
 Queue.RenderedLines, Queue.DataLines = renderedLines, dataLines
 
 Queue.TooltipLines = tooltipLines
 Queue.TradePattern = getTradePattern
-
-local function containerAPI()
-    local C = C_Container
-    return (C and C.GetContainerNumSlots) or GetContainerNumSlots, (C and C.GetContainerItemLink) or GetContainerItemLink
-end
 
 -- { { s = itemString, link, bag, slot, why = "trade"|"recent"|"boe", left = seconds or nil } }
 Queue.ContainerAPI = function() return containerAPI() end

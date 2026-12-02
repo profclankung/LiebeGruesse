@@ -339,8 +339,13 @@ UI.AddPage("help", L.PAGE_HELP, 97, function(content, page)
         end
         place(tipsCard, ty2 + 4)
         local sh = 38 + placeText(supportCard.text, 12, -38, inner) + 10
+        -- the test suite is only for officers
+        local canTest = ns.CanTest()
+        supportCard.test:SetShown(canTest)
         supportCard.test:ClearAllPoints(); supportCard.test:SetPoint("TOPLEFT", 12, -sh)
-        supportCard.credits:ClearAllPoints(); supportCard.credits:SetPoint("LEFT", supportCard.test, "RIGHT", 6, 0)
+        supportCard.credits:ClearAllPoints()
+        if canTest then supportCard.credits:SetPoint("LEFT", supportCard.test, "RIGHT", 6, 0)
+        else supportCard.credits:SetPoint("TOPLEFT", 12, -sh) end
         local ideaOn = ns.Features.On()
         supportCard.idea:SetShown(ideaOn)
         supportCard.idea:ClearAllPoints(); supportCard.idea:SetPoint("TOPLEFT", 12, -(sh + 32))

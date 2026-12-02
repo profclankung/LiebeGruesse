@@ -113,7 +113,7 @@ end
 
 local function pump()
     if GetTime() < pausedUntil then return end
-    if ns.CommsRestricted() then return end
+    if ns.AddonMessagesBlocked() then return end
     refill()
     while tokens >= 1 do
         local q, item = nextItem()
@@ -135,9 +135,19 @@ local function pump()
                 if text then stats.dropped = stats.dropped + 1 end
             else
                 local ok, result = pcall(C_ChatInfo.SendAddonMessage, item.prefix, text, item.channel, item.target)
+                stats.lastResult, stats.lastChannel = ok and tostring(result) or ("error: " .. tostring(result)), item.channel
                 -- 3 = throttled, 8 = channel throttled (Enum.SendAddonMessageResult)
                 if ok and (result == 3 or result == 8) then
                     pausedUntil = GetTime() + 2
+                    return
+                end
+                -- 11 = AddOnMessageLockdown: the game blocks addon messages
+                -- here (e.g. a boss fight); keep the message and try again later
+                local lockdown = Enum and Enum.SendAddonMessageResult and Enum.SendAddonMessageResult.AddOnMessageLockdown or 11
+                if ok and result == lockdown then
+                    pausedUntil = GetTime() + 3
+                    Comm.lockedUntil = pausedUntil
+                    stats.locked = (stats.locked or 0) + 1
                     return
                 end
                 table.remove(q, 1)
@@ -397,9 +407,21 @@ local function receive(text, channel, sender)
     end
 end
 
+-- what arrives per prefix (for /lg test cdinfo): [prefix] = { n, at, channel }
+local heardFrom = {}
+Comm.heardFrom = heardFrom
+
 ns.On("CHAT_MSG_ADDON", function(_, prefix, text, channel, sender)
-    if ns.IsSecret(prefix) or ns.IsSecret(text) or ns.IsSecret(sender) or ns.IsSecret(channel) then return end
+    if ns.IsSecret(prefix) or ns.IsSecret(text) or ns.IsSecret(sender) or ns.IsSecret(channel) then
+        stats.secretIn = (stats.secretIn or 0) + 1
+        return
+    end
     if type(sender) ~= "string" or type(text) ~= "string" then return end
+    if foreign[prefix] or prefix == Comm.PREFIX then
+        local h = heardFrom[prefix] or { n = 0 }
+        heardFrom[prefix] = h
+        h.n, h.at, h.channel = h.n + 1, GetTime(), channel
+    end
     if prefix == Comm.PREFIX then
         if ns.Names.IsMe(sender) then return end
         stats.received = stats.received + 1

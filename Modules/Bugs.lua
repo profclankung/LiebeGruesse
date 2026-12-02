@@ -26,7 +26,8 @@ function Bugs.Settings()
     if b.enabled == nil then b.enabled = true end
     if b.button == nil then b.button = true end
     if b.inboxToast == nil then b.inboxToast = true end
-    b.send = b.send or "ask"
+    -- reports only go out through the button (an old "send at once" setting is dropped)
+    b.send = nil
     b.seen = b.seen or {}
     b.queue = b.queue or {}
     return b
@@ -121,9 +122,7 @@ function Bugs.Capture(msg, stack)
         Bugs.session[sig] = (Bugs.session[sig] or 0) + 1
         -- a new bug (or a known one after a new version) offers the button
         if not e.reported or e.reportedV ~= ns.version then
-            if Bugs.Settings().send == "auto" then
-                ns.After(1, function() Bugs.Submit(sig, nil) end)
-            elseif Bugs.Settings().button then
+            if Bugs.Settings().button then
                 Bugs.pending = sig
                 ns.AfterCombat("bug-button", Bugs.ShowButton)
             end
@@ -263,7 +262,11 @@ function Bugs.ShowDialog(sig)
     dialog.stackEdit:SetText(dialog.stack)
     dialog.note:SetText("")
     local targets = Bugs.Targets()
-    if Bugs.IsReceiver() then
+    local newer = Bugs.NewerVersion()
+    dialog.send:SetEnabled(not newer)
+    if newer then
+        dialog.statusText:SetText(L.BUG_STATUS_OLD:format(ns.version or "?", newer))
+    elseif Bugs.IsReceiver() then
         dialog.statusText:SetText(L.BUG_STATUS_SELF)
     elseif #targets > 0 then
         dialog.statusText:SetText(L.BUG_STATUS_ONLINE:format(#targets))
@@ -373,7 +376,25 @@ function Bugs.Relay(r, fromKey, got)
     Bugs.Flush(true)
 end
 
+-- a newer version than ours is known in the guild: reports of old versions are
+-- not taken (the bug may be fixed already) – returns that version
+function Bugs.NewerVersion(v)
+    local newest = ns.Versions and ns.Versions.Newest and ns.Versions.Newest()
+    v = v or ns.version
+    if not newest or not v or v == "?" then return nil end
+    if ns.CompareVersions(v, newest) < 0 then return newest end
+    return nil
+end
+
 function Bugs.Submit(sig, note)
+    local newer = Bugs.NewerVersion()
+    if newer and not (sig and Bugs.testSeen[sig]) then
+        local text = L.BUG_STATUS_OLD:format(ns.version or "?", newer)
+        ns.Print(text)
+        UI.Toast(L.BUG_KICKER, text, nil, { kicker = L.BUG_KICKER })
+        if Bugs.button then Bugs.button:Hide() end
+        return false
+    end
     if sig and Bugs.testSeen[sig] then
         ns.Print(L.TEST_TAG .. " " .. L.BUG_TEST_NOT_SENT)
         if Bugs.button then Bugs.button:Hide() end
@@ -404,7 +425,10 @@ function Bugs.Flush(force)
     if #q == 0 or not IsInGuild() then return 0 end
     for i = #q, 1, -1 do
         local t = q[i].queuedAt or q[i].t
-        if (type(t) == "number" and ns.Now() - t > MAX_AGE) or delivered(q[i]) then table.remove(q, i) end
+        -- reports of an older version than the newest known are not sent any more
+        if (type(t) == "number" and ns.Now() - t > MAX_AGE) or delivered(q[i]) or Bugs.NewerVersion(q[i].v or "0") then
+            table.remove(q, i)
+        end
     end
     local names, keys = Bugs.Targets()
     if #names == 0 then return 0 end
@@ -434,7 +458,11 @@ Comm.Register("BRA", function(data, sender, channel)
     local q = Bugs.Settings().queue
     for i = #q, 1, -1 do
         local r = q[i]
-        if r.id == data.id then
+        if r.id == data.id and type(data.old) == "string" then
+            -- refused: the officer knows a newer version
+            table.remove(q, i)
+            if not r.relay then ns.Print(L.BUG_REFUSED_OLD:format(data.old)) end
+        elseif r.id == data.id then
             r.acked = type(r.acked) == "table" and r.acked or {}
             local first = next(r.acked) == nil
             r.acked[sender] = true

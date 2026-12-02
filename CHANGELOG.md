@@ -2,6 +2,21 @@
 
 All notable changes to Liebe Grüße – Guild Tools. Newest first.
 
+## [1.1.0] – 2026-12-02
+
+- fix(cooldowns): cooldowns of other players with the addon show up again – addon messages were held back during any combat, so casts in a fight never reached the group; now only a real lockdown of the game (e.g. a boss fight) holds them, and they go out right after
+- fix(cooldowns): own casts are picked up through an event registered for your character only – the general cast event may not reach addons in dungeons
+- fix(loot): bag scans for trade timers and the loot council no longer stop with "script ran too long" – items that are not bound are skipped and items without a trade time are read only once
+- change(cooldowns): your own cooldowns come from a fixed table (base cooldown, shortened by your talents) and the message goes out right at the cast; only during a boss fight it waits and goes out when the fight ends
+- feat(admin): new tab Guild admin › Announcement – write a guild announcement with a live preview in your notification look, "Show on screen", and the last announcements of the guild; /lg announce without text opens it
+- change(notifications): the announcement composer left Settings › Notifications (a button there opens the new tab)
+- change(tests): the test suite and every /lg test command are only for the guild master and officers
+- change(bugs): bug reports only go out through the "Report bug" button – the "send at once" option is gone; they reach every officer online and wait for those offline until they log in
+- change(bugs): reports from an older version than the newest in the guild are not taken – the reporter is asked to update first
+- fix(quick actions): item names no longer show the colour code as text in front of them
+- feat(tests): /lg test cdinfo also shows where you are (instance, lockdown, active restrictions) and the addon messages – cast messages sent and received, refused by the game, hidden incoming, messages heard per addon
+- change(professions): profession cooldowns (Cooldowns tab, /lg profcd, "My profession cooldowns ready" notification) removed
+
 ## [1.0.99] – 2026-12-02
 
 - feat(cooldowns): Divine Protection is tracked

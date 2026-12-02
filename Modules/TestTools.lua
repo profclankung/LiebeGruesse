@@ -68,7 +68,6 @@ end
 function Test.Council() ns.Council.Test() end
 function Test.Cooldowns() ns.Cooldowns.Test() end
 function Test.Unlock() ns.Window.ToggleMovers() end
-function Test.ProfCooldowns() ns.ProfCD.Test(); ns.Window.Show("professions"); if ns.Professions and ns.Professions.ShowTab then ns.Professions.ShowTab("cds") end end
 function Test.Trade() ns.TradeTimers.Test() end
 function Test.Bar() ns.CouncilBar.testUntil = GetTime() + 120; ns.CouncilBar.Layout(); ns.After(121, ns.CouncilBar.Layout) end
 
