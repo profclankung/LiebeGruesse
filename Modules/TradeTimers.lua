@@ -193,9 +193,9 @@ function TT.Layout()
         if new then TT.hidden = nil end
     end
     -- only for the master looter (option), except in tests and move mode
-    local forMe = not o.onlyML or TT.test or ns.Movers.active or (ns.Council and ns.Council.IsMasterLooter())
-    local show = o.enabled and forMe and ns.Database.Settings().modules.council ~= false and (#list > 0 or ns.Movers.active)
-        and (not TT.hidden or ns.Movers.active)
+    local forMe = not o.onlyML or TT.test or ns.Movers.ShowSamples() or (ns.Council and ns.Council.IsMasterLooter())
+    local show = o.enabled and forMe and ns.Database.Settings().modules.council ~= false and (#list > 0 or ns.Movers.ShowSamples())
+        and (not TT.hidden or ns.Movers.ShowSamples())
     if not show then
         if frame then frame:Hide() end
         TT.ticker:Hide()
@@ -246,7 +246,7 @@ function TT.Layout()
     end
     frame.title:SetWidth(math.max(20, o.width - 8 - 3 * 20 - 8))
     frame:SetScale(o.scale)
-    frame:SetShown(n > 0 or ns.Movers.active)
+    frame:SetShown(n > 0 or ns.Movers.ShowSamples())
     TT.ticker:SetShown(n > 0)
     if ns.CouncilBar then ns.Debounce("lc-bar", 0.1, ns.CouncilBar.Layout) end
 end

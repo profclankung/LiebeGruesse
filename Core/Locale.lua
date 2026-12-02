@@ -318,7 +318,7 @@ local enUS6 = {
     COMM_LIKE = "Like", COMM_UNLIKE = "Take back like",
     CD_COLOR_WA = "Class (bar colours)", CD_CD_SAME = "Same colour", CD_ICON_ZOOM = "Icon zoom",
     CD_REVERSE = "Right to left", CD_REVERSE_TIP = "The bar fills from the right.",
-    CD_FADE_READY = "Fade ready bars in boss fights", CD_FADE_READY_TIP = "During an encounter only cooldowns in use stand out (default 10 %).",
+    CD_FADE_READY = "Fade ready bars in boss fights", CD_FADE_READY_TIP = "During an encounter only cooldowns in use stand out (default 50 %).",
     CD_FADE_ALPHA = "Opacity of ready bars", CD_HIDE_READY_TIME = "No text when ready", CD_HIDE_READY_TIME_TIP = "The time on the right disappears once the cooldown is ready.",
     CD_LABEL_OFFSET = "Name indent", CD_WA_LOOK = "Classic look",
     CD_OBSERVE = "Track players without addon", CD_OBSERVE_TIP = "Casts of group members without the addon are picked up from the game when it shows them, with the spell's base cooldown.",

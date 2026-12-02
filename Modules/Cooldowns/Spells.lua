@@ -490,20 +490,38 @@ function Spells.TalentsChanged()
     if ns.db then ns.Database.Char().cdLearned = nil end
 end
 
--- Cooldown of our own cast from the fixed table:
--- the player's own setting, then the talent table, then the base cooldown.
+-- Cooldown of our own cast while the game hides it: the player's own
+-- setting, then the value last read from the game (exact, talents included),
+-- then the talent table, then the base cooldown.
 -- nil for spells added by hand (not in the table): their cooldown is read
 -- from the game.
 function Spells.FixedCooldown(spell)
     if not spell or not spell.builtin then return nil end
     local o = ns.db and settings().spells[spell.id]
     if o and o.cd then return o.cd end
+    local learned = learnedTable()[spell.id]
+    if learned then return learned end
     local t = TALENTS[spell.id]
     if t then
         local rank = math.min(talentRank(t[1]), #t - 1)
         if rank > 0 then return t[rank + 1] end
     end
     return spell.cd
+end
+
+-- Another player cast a spell again after `elapsed` seconds although its
+-- cooldown was not over yet: the real cooldown is at most that long. The
+-- talent value that fits (the longest one not above it) is taken. Casting
+-- sooner than every talent allows means the cooldown was reset (Preparation,
+-- Cold Snap, ...): nil, nothing is learned. A late recast never gets here.
+function Spells.Shortened(spell, elapsed)
+    local best
+    local t = TALENTS[spell.id]
+    for i = 2, t and #t or 1 do
+        local v = t[i]
+        if v <= elapsed + 2 and (not best or v > best) then best = v end
+    end
+    return best
 end
 
 function Spells.OwnCooldown(spell)

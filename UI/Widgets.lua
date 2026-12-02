@@ -1838,7 +1838,33 @@ function UI.Form(parent)
             row.label = UI.Text(row, 14, "text", nil, nil, true)
             row.label:SetPoint("LEFT", 20, 0)
             row.label:SetPoint("RIGHT", row, "RIGHT", -(opts.labelRight or (CONTROL_W + 32)), 0)
+            -- long labels take a second line instead of being cut
+            row.label:SetWordWrap(true)
+            if row.label.SetMaxLines then row.label:SetMaxLines(2) end
             row.label:SetText(label)
+        end
+        -- narrow forms (side panels): when the label would get too little room
+        -- next to a wide control, the label goes on top and the control below
+        function row.Fit(self, rw)
+            local c = self.control
+            if not self.label or not c or c == self or type(c) ~= "table" or not c.GetWidth or self.opts.labelWidth then return end
+            local right = self.opts.labelRight or (CONTROL_W + 32)
+            local stacked = right > 90 and (rw - 20 - right) < 120
+            local base = self.opts.height or ROW_H
+            self.label:ClearAllPoints()
+            c:ClearAllPoints()
+            if stacked then
+                self:SetHeight(base + 26)
+                self.label:SetPoint("TOPLEFT", 20, -10)
+                self.label:SetPoint("RIGHT", self, "RIGHT", -20, 0)
+                c:SetPoint("BOTTOMRIGHT", -20, 10)
+            else
+                self:SetHeight(base)
+                self.label:SetPoint("LEFT", 20, 0)
+                self.label:SetPoint("RIGHT", self, "RIGHT", -right, 0)
+                c:SetPoint("RIGHT", -20, 0)
+            end
+            self.stacked = stacked
         end
         row:EnableMouse(true)
         if opts.tip then
@@ -2140,6 +2166,7 @@ function UI.Form(parent)
                     r:SetPoint("TOPLEFT", body, "TOPLEFT", x, -(blockTop + inner))
                     r.layoutY = blockTop + inner
                     r:SetWidth(rw)
+                    if r.Fit then r:Fit(rw) end
                 end
                 local i = 1
                 while i <= #visibleRows do

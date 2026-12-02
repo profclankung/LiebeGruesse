@@ -324,7 +324,7 @@ end
 
 local function shouldShow(o)
     if not o.enabled or ns.Database.Settings().modules.council == false then return false end
-    if ns.Movers.active then return true end
+    if ns.Movers.ShowSamples() then return true end
     if Bar.closed then return false end
     -- tests show the bar for a few minutes, so it can be tried without being loot master
     -- (a test session left open does not keep it on screen)

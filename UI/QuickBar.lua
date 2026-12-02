@@ -399,7 +399,7 @@ function QB.Layout()
     holder:SetSize(w, h)
     local list = QB.entries
     -- while placing the elements: one sample line shows where the bar is
-    if (#list == 0) and ns.Movers.active then list = { sample() } end
+    if (#list == 0) and ns.Movers.ShowSamples() then list = { sample() } end
     local shown
     list, shown = arrange(list, q)
     if not q.enabled or QB.CombatHidden() then shown = 0 end

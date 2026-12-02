@@ -1000,10 +1000,11 @@ ns.On("LG_COGUILD", function() ns.Debounce("lg-status", 1, Window.UpdateStatus) 
 -- "Move elements": unlocks the cooldown displays and shows the preview
 function Window.ToggleMovers()
     local cd = settings().cd
-    local unlocking = cd.locked or not ns.Cooldowns.IsPreview()
+    local unlocking = not (ns.Movers and ns.Movers.active)
     if unlocking then
         cd.locked = false
-        ns.Cooldowns.SetPreview(true)
+        -- sample entries only with "Previews" on (unlock bar)
+        ns.Cooldowns.SetPreview(settings().movers ~= nil and settings().movers.previews == true)
     else
         cd.locked = true
         ns.Cooldowns.SetPreview(false)
@@ -1013,9 +1014,29 @@ function Window.ToggleMovers()
     Window.UpdateMoveButton()
 end
 
+-- Unlock mode: the window steps aside while elements are placed and comes
+-- back (on the same page) when they are locked again
+local reopenAfterMovers
+local moversWere = false
+ns.On("LG_MOVERS", function(_, active)
+    active = active and true or false
+    if active == moversWere then return end   -- only when unlock mode starts or ends
+    moversWere = active
+    if active then
+        if frame and frame:IsShown() then
+            reopenAfterMovers = current and current.key or true
+            frame:Hide()
+        end
+    elseif reopenAfterMovers then
+        local key = reopenAfterMovers
+        reopenAfterMovers = nil
+        Window.Show(key ~= true and key or nil)
+    end
+end)
+
 -- elements unlocked (sidebar "Unlock mode" shows it with an accent icon and a ring)
 function Window.MoversActive()
-    return not settings().cd.locked and ns.Cooldowns and ns.Cooldowns.IsPreview() or false
+    return ns.Movers and ns.Movers.active == true or false
 end
 
 function Window.UpdateMoveButton()

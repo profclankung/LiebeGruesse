@@ -312,7 +312,7 @@ function Log.Layout()
     local o = Log.Settings()
     local on = Log.ModuleOn()
     ns.Movers.SetDisabled("notifyBell", not on)
-    local show = on and ((o.enabled and o.bell) or ns.Movers.active)
+    local show = on and ((o.enabled and o.bell) or ns.Movers.ShowSamples())
     if not show then if bell then bell:Hide() end; if win then win:Hide() end; return end
     -- frames are only created outside of combat (nothing secure, but no work during fights)
     if not bell then

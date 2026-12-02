@@ -87,7 +87,7 @@ function Timer.Update()
     local o = Runs.Settings()
     local run = Runs.Active()
     local live = run and run.start and not run.fin and not run.hideTimer and Runs.Here() == run.i
-    local show = (o.timer and ns.Database.Settings().modules.runs ~= false and live) or ns.Movers.active or Timer.test
+    local show = (o.timer and ns.Database.Settings().modules.runs ~= false and live) or ns.Movers.ShowSamples() or Timer.test
     if not show then
         if frame then frame:Hide() end
         if ticker then ticker:Cancel(); ticker = nil end

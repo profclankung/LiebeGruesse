@@ -289,6 +289,13 @@ local function make()
         mask:SetAllPoints(t.icon)
         t.iconMask = mask
     end
+    -- opts.badge: a coloured tile with a big sign (e.g. "!") instead of a picture
+    t.badge = t:CreateFontString(nil, "OVERLAY")
+    Theme.SetFont(t.badge, Theme.Font(true), 28, "OUTLINE")
+    t.badge:SetShadowOffset(1, -1)
+    t.badge:SetShadowColor(0, 0, 0, 0.9)
+    t.badge:SetPoint("CENTER", t.iconBorder, "CENTER", 0, 0)
+    t.badge:Hide()
     t.ring = t:CreateTexture(nil, "OVERLAY", nil, 1)
     t.ring:SetTexture(Theme.Icon("portrait-ring"))
     t.ring:Hide()
@@ -584,7 +591,20 @@ function UI.ToastFill(t, title, text, icon, opts)
     t.iconBorder:SetSize(iconSize, iconSize)
     t.iconBorder:ClearAllPoints()
     t.iconBorder:SetPoint("TOPLEFT", pad, -pad)
-    t.icon:SetTexture(icon or (ns.media .. "icon"))
+    if opts.badge then
+        t.icon:SetTexture(Theme.WHITE)
+        t.icon:SetTexCoord(0, 1, 0, 1)
+        t.icon:SetVertexColor(cr * 0.28, cg * 0.28, cb * 0.28, 1)
+        Theme.SetFont(t.badge, Theme.Font(true), math.floor(iconSize * 0.66), "OUTLINE")
+        t.badge:SetTextColor(cr, cg, cb, 1)
+        t.badge:SetText(opts.badge)
+        t.badge:Show()
+    else
+        t.icon:SetTexture(icon or (ns.media .. "icon"))
+        t.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+        t.icon:SetVertexColor(1, 1, 1, 1)
+        t.badge:Hide()
+    end
     -- square portrait; round in a ring with "Round icons" (card and highlight, not the compact line)
     local round = not compact and t.iconMask ~= nil and opt("roundIcons", false) == true
     if t.iconMask then
@@ -834,7 +854,7 @@ end
 -- Unlock mode: sample toasts at the real anchor (they show where the stack goes)
 ---------------------------------------------------------------------------
 local function refreshGhosts()
-    ghostsOn = ns.Movers and ns.Movers.active == true and ns.Database.Settings().toasts ~= false
+    ghostsOn = ns.Movers and ns.Movers.ShowSamples() and ns.Database.Settings().toasts ~= false
     if ghostsOn and ns.Notify and ns.Notify.SampleToast then
         for i, kind in ipairs({ "lvl", "first" }) do
             local g = ghosts[i]

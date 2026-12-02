@@ -2,6 +2,20 @@
 
 All notable changes to Liebe Grüße – Guild Tools. Newest first.
 
+## [1.1.2] – 2026-12-02
+
+- feat(cooldowns): Active buffs – own entry in the display list: chosen buffs as big icons while they run, with caster › target and the time left (tank cooldowns, AoE taunts, immunities and blessings, Innervate, Power Infusion, Evasion …); read from the group's buffs, from the casts while the game hides them
+- feat(cooldowns): Active buffs settings – order (ends first / ends last / as listed), orientation (one under the other by default), icon size, spacing, buffs per line, names (caster › target, target or caster), class colours, spell name, time, clock swipe, border, opacity
+- feat(cooldowns): Active buffs – "Add spells" adds any buff, from the list or by spell ID / name; a click switches a buff on or off, right-click removes an own one
+- feat(tests): /lg test auras – records what the game hands out about the group's buffs and casts in boss fights, other combat and out of combat
+- fix(cooldowns): your own casts send the cooldown the game shows (talents included) and remember it for when the game hides it
+- feat(cooldowns): players without the addon – casting again before the timer ended teaches their talented cooldown (resets like Preparation are not learned)
+- change(cooldowns): ready bars in boss fights fade to 50 % instead of 10 % by default
+- style(notifications): announcements show a "!" tile instead of the logo
+- change(unlock mode): the addon window closes while elements are placed and opens again when they are locked
+- fix(unlock mode): with "Previews" off the elements no longer show their sample content
+- fix(settings): long labels take a second line; in narrow panels the label sits above the control instead of being cut
+
 ## [1.1.1] – 2026-12-02
 
 - change(cooldowns): one page instead of four tabs – pick the display on top (with on/off, new, delete), its spells on the left, and one panel on the right that shows what you clicked: the display's settings, a spell's settings, the spells to add or the tracker settings

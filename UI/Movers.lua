@@ -123,7 +123,16 @@ local function buildBar()
         function(v) settings().grid = v; Movers.Refresh() end)
     gridCheck:SetPoint("RIGHT", snapCheck, "LEFT", -14, 0)
     local previewCheck = UI.Check(bar, L.MOVE_PREVIEWS, function() return settings().previews end,
-        function(v) settings().previews = v and true or false; Movers.Refresh() end, L.MOVE_PREVIEWS_TIP)
+        function(v)
+            settings().previews = v and true or false
+            Movers.Refresh()
+            -- the elements' own samples follow the switch
+            if Movers.active then
+                if ns.Cooldowns and ns.Cooldowns.SetPreview then ns.Cooldowns.SetPreview(settings().previews) end
+                ns.Fire("LG_MOVERS", true)
+                ns.Fire("LG_COOLDOWNS")
+            end
+        end, L.MOVE_PREVIEWS_TIP)
     previewCheck:SetPoint("RIGHT", gridCheck, "LEFT", -14, 0)
     bar.checks = { previewCheck, gridCheck, snapCheck, sizes }
 
@@ -163,6 +172,12 @@ function Movers.Refresh()
         Movers.UpdateHint()
     end
     if active and settings().grid then drawGrid(); grid:Show() elseif grid then grid:Hide() end
+end
+
+-- Unlock mode with "Previews" on: elements show their sample content (cooldown
+-- displays, run timer, quick actions …). Off: only the placeholders show.
+function Movers.ShowSamples()
+    return Movers.active == true and settings().previews == true
 end
 
 function Movers.SetActive(on)

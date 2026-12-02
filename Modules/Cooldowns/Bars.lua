@@ -27,7 +27,7 @@ local STYLE_DEFAULTS = {
     textColor = { 1, 1, 1, 1 }, readyColor = { 1, 1, 1, 1 }, fill = "fill", reverse = true, grow = "DOWN", sort = "name",
     hideReady = false, excludeSelf = false, collapse = true, showTitle = true, nameAbove = false, iconSize = 32, iconsPerRow = 5,
     iconWidth = 30, iconHeight = 26, iconBorder = "none",
-    showNames = true, border = true, fadeReady = true, fadeAlpha = 0.1, deadAlpha = 0.35,
+    showNames = true, border = true, fadeReady = true, fadeAlpha = 0.5, deadAlpha = 0.35,
     -- icons: darken the icon while on cooldown (ready = bright)
     iconDimCd = false,
     -- other players' entries fade while the game blocks addon messages (no fresh data);
@@ -181,6 +181,14 @@ function Bars.Keys()
         cd.lookV3 = true
         if cd.displays.party then cd.displays.party.iconDimCd = false end
         for _, d in pairs(cd.displays) do d.fadeStale = false end
+    end
+    if not cd.fadeV4 then
+        -- v1.1.1: ready bars in boss fights fade to 50 % instead of 10 % (the
+        -- old default only; an opacity someone chose stays)
+        cd.fadeV4 = true
+        for _, d in pairs(cd.displays) do
+            if d.fadeAlpha and math.abs(d.fadeAlpha - 0.1) < 0.001 then d.fadeAlpha = 0.5 end
+        end
     end
     local keys = {}
     for key in pairs(settings().displays) do keys[#keys + 1] = key end
@@ -929,7 +937,7 @@ local function update(b, style)
     end
     local alpha = 1
     if st then alpha = style.deadAlpha or 0.35
-    elseif left <= 0 and style.fadeReady and ns.EncounterInProgress() then alpha = style.fadeAlpha or 0.1 end
+    elseif left <= 0 and style.fadeReady and ns.EncounterInProgress() then alpha = style.fadeAlpha or 0.5 end
     if stale then alpha = math.min(alpha, style.staleAlpha or 0.45) end
     b:SetAlpha(alpha)
     if b.flash and GetTime() - b.flash < 0.6 then
@@ -1202,7 +1210,8 @@ end
 
 -- Display conditions (group type, instance type, combat). Preview ignores them.
 function Bars.ConditionsMet(style)
-    if Cooldowns.IsPreview() then return true end
+    -- previews and unlock mode: every display can be seen and placed
+    if Cooldowns.IsPreview() or not settings().locked then return true end
     local raid, party = IsInRaid(), IsInGroup()
     -- icons on the group frames: only in a 5-man party – never in a raid, never solo
     -- (the solo / party / raid switches are hidden for them on the settings

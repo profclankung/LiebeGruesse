@@ -36,7 +36,7 @@ local KINDS = {
       group = true, feed = true },
     { key = "lc", label = "NOTIFY_LC", icon = "crown", on = "lc", style = "card", color = "epic", sound = "none",
       group = true, feed = true },
-    { key = "announce", label = "NOTIFY_ANNOUNCE", icon = "megaphone", on = "announce", style = "highlight", color = "accent",
+    { key = "announce", label = "NOTIFY_ANNOUNCE", icon = "megaphone", on = "announce", style = "highlight", color = "accent", badge = "!",
       sound = "milestone", chat = true },
     { key = "ach", label = "NTF_K_ACH", icon = "star", style = "card", color = "gold", sound = "default", group = true,
       get = function() return ns.Badges and ns.Badges.Settings().toast end,
@@ -164,6 +164,8 @@ function Notify.Style(kind, opts)
     opts.style = style
     opts.color = k.color or d.color
     opts.glyph = opts.glyph or d.icon
+    -- a sign instead of a picture (announcements: "!")
+    if opts.badge == nil then opts.badge = d.badge end
     opts.celebrate = style == "highlight" and n.fx ~= false and (opts.milestone or d.celebrate) and true or false
     if k.sound == "none" then opts.sound = nil
     elseif k.sound and k.sound ~= "default" then opts.sound = k.sound end
@@ -558,7 +560,7 @@ local function showAnnouncement(title, text, from, sound, test)
     local who = senderName(from)
     -- also in chat (the type's chat line; on by default): a toast is easy to miss and waits during combat
     UI.Toast(kicker, text, nil, {
-        kind = "announce", kicker = kicker, big = true, duration = 20, wrap = 6,
+        kind = "announce", kicker = kicker, big = true, duration = 20, wrap = 6, badge = "!",
         lines = { L.ANNOUNCE_FROM:format(who) },
         sound = sound and "milestone" or nil,
         chatKicker = L.ANNOUNCE_KICKER,
@@ -719,7 +721,7 @@ function Notify.BuildAnnounceTab(parent)
         local title = tidy(d.title, ANNOUNCE_TITLE_MAX)
         local kicker = title ~= "" and title or L.ANNOUNCE_KICKER
         local w = math.floor(math.max(260, math.min(UI.ToastWidth(), (prev:GetWidth() or 400) - 2 * PAD)))
-        local opts = Notify.Style("announce", { kicker = kicker, big = true, wrap = 6, width = w,
+        local opts = Notify.Style("announce", { kicker = kicker, big = true, wrap = 6, width = w, badge = "!",
             lines = { L.ANNOUNCE_FROM:format(senderName(Names.Me())) } })
         UI.ToastFill(prev.toast, kicker, body ~= "" and body or L.ANNOUNCE_TEXT_PH, nil, opts)
         prev.toast:ClearAllPoints()

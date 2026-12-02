@@ -722,7 +722,7 @@ end
 local function shouldShow()
     if B.test then return true end
     if not B.Enabled() or not B.IsPaladin() then return false end
-    if ns.Movers.active then return true end
+    if ns.Movers.ShowSamples() then return true end
     if Bar.closed then return false end
     local o = opt()
     if not o.bar then return false end

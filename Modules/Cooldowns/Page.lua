@@ -16,12 +16,16 @@ ns.CooldownsPage = {
     end,
 }
 
+local BUFFS_KEY = "_buffs"   -- the active buffs in the display list
+local function isBuffs() return state.display == BUFFS_KEY end
+
 local function displayItems()
     local items = {}
     for _, key in ipairs(Bars().Keys()) do
         local d = Bars().Display(key)
         items[#items + 1] = { value = key, text = d.name }
     end
+    items[#items + 1] = { value = BUFFS_KEY, text = L.CD_BUFFS }
     return items
 end
 
@@ -423,6 +427,285 @@ local function buildGeneralForm(parent)
 
     function pane.Refresh() form:Refresh() end
     pane.form = form
+    return pane
+end
+
+---------------------------------------------------------------------------
+-- Active buffs (right panel): on/off, size, and which buffs
+---------------------------------------------------------------------------
+local BUFF_GROUPS = {
+    { "tank", "CD_BUFFS_TANK" }, { "immune", "CD_BUFFS_IMMUNE" }, { "external", "CD_BUFFS_EXTERNAL" },
+    { "defensive", "CD_BUFFS_PERSONAL" }, { "offensive", "CD_BUFFS_OFFENSIVE" }, { "own", "CD_BUFFS_OWN" },
+}
+local function buildBuffsPane(parent)
+    local B = ns.CooldownBuffs
+    local pane = CreateFrame("Frame", nil, parent)
+    pane:SetAllPoints()
+    local form = UI.Form(pane)
+    form.scroll:SetPoint("TOPLEFT")
+    form.scroll:SetPoint("BOTTOMRIGHT", -8, 0)
+    local function s() return B.Settings() end
+    local function get(k) return function() return s()[k] end end
+    local function set(k) return function(v) s()[k] = v; B.Layout() end end
+
+    local pct = function(v) return ("%d%%"):format(v * 100 + 0.5) end
+    local auto = function(v) return v == 0 and L.CD_BUFFS_AUTO or tostring(v) end
+
+    local basics = form:Section(L.CD_BUFFS)
+    basics:Note(L.CD_BUFFS_INFO, { col = 0, height = 54 })
+    basics:Toggle(L.CD_BUFFS_ENABLED, get("enabled"), set("enabled"))
+    basics:Toggle(L.CD_BUFFS_SOLO, get("solo"), set("solo"), { tip = L.CD_BUFFS_SOLO_TIP })
+    basics:Segment(L.CD_BUFFS_SORT, opts({ { "time", L.CD_BUFFS_SORT_TIME }, { "longest", L.CD_BUFFS_SORT_LONGEST }, { "list", L.CD_BUFFS_SORT_LIST } }),
+        get("sort"), set("sort"), { tip = L.CD_BUFFS_SORT_TIP })
+
+    local size = form:Section(L.CD_SECTION_SIZE)
+    size:Segment(L.CD_ORIENT, opts({ { "H", L.CD_ORIENT_H }, { "V", L.CD_ORIENT_V } }), get("orient"), set("orient"), { width = 160, tip = L.CD_BUFFS_ORIENT_TIP })
+    size:Slider(L.CD_BUFFS_SIZE, 16, 96, 1, get("size"), set("size"))
+    size:Slider(L.CD_BUFFS_GAP, 0, 40, 1, get("gap"), set("gap"))
+    size:Slider(L.CD_BUFFS_PER_LINE, 1, 12, 1, get("perLine"), set("perLine"), { tip = L.CD_BUFFS_PER_LINE_TIP })
+    size:Slider(L.CD_BUFFS_MAX, 1, 20, 1, get("max"), set("max"))
+    size:Buttons({ { L.CD_RESET_POSITION, function() if ns.Movers.Reset then ns.Movers.Reset("cdBuffs") end end, width = 160, icon = "move" } })
+
+    local names = form:Section(L.CD_BUFFS_NAMES_SECTION)
+    names:Toggle(L.CD_BUFFS_NAMES, get("names"), set("names"), { tip = L.CD_BUFFS_NAMES_TIP })
+    names:Segment(L.CD_BUFFS_NAME_FORMAT, opts({ { "both", L.CD_BUFFS_NAME_BOTH }, { "target", L.CD_BUFFS_NAME_TARGET }, { "caster", L.CD_BUFFS_NAME_CASTER } }),
+        get("nameFormat"), set("nameFormat"), { show = function() return s().names end })
+    names:Toggle(L.CD_BUFFS_CLASS_COLORS, get("classColors"), set("classColors"), { show = function() return s().names end })
+    names:Slider(L.FONT_SIZE, 7, 20, 1, get("nameSize"), set("nameSize"))
+    names:Slider(L.CD_BUFFS_NAME_WIDTH, 40, 220, 1, get("nameWidth"), set("nameWidth"), { tip = L.CD_BUFFS_NAME_WIDTH_TIP })
+    names:Toggle(L.CD_BUFFS_SPELL_NAME, get("spellName"), set("spellName"), { tip = L.CD_BUFFS_SPELL_NAME_TIP })
+
+    local look = form:Section(L.CD_STYLE_LOOK)
+    look:Toggle(L.CD_BUFFS_SHOW_TIME, get("showTime"), set("showTime"))
+    look:Slider(L.CD_BUFFS_TIME_SIZE, 0, 32, 1, get("timeSize"), set("timeSize"), { fmt = auto, show = function() return s().showTime end, tip = L.CD_BUFFS_TIME_SIZE_TIP })
+    look:Toggle(L.CD_BUFFS_SWIPE, get("swipe"), set("swipe"), { tip = L.CD_BUFFS_SWIPE_TIP })
+    look:Toggle(L.CD_BUFFS_BORDER, get("border"), set("border"))
+    look:Slider(L.CD_BUFFS_ALPHA, 0.2, 1, 0.05, get("alpha"), set("alpha"), { fmt = pct })
+
+    function pane.Refresh() form:Refresh() end
+    pane.form = form
+    return pane
+end
+
+-- Left side for the active buffs: every buff as a card, grouped; a click
+-- switches it on or off (off: greyed out)
+local function buildBuffsBoard(parent, page)
+    local B = ns.CooldownBuffs
+    local board = CreateFrame("Frame", nil, parent)
+    board:SetAllPoints()
+    local info = UI.Text(board, 11, "muted")
+    info:SetPoint("TOPLEFT", 2, -4)
+    info:SetPoint("RIGHT", -150, 0)
+    info:SetWordWrap(false)
+    info:SetText(L.CD_BUFFS_BOARD_INFO)
+    -- like the other displays: the spells to add open on the right
+    local addBtn = UI.Button(board, L.CD_ADD_SPELLS, 140, 24, function() page.ShowPanel("buffadd") end, "sparkles")
+    addBtn:SetPoint("TOPRIGHT", -8, 0)
+    addBtn.tip = { L.CD_BUFFS_ADD_TIP }
+    board.addBtn = addBtn
+    local area = CreateFrame("Frame", nil, board)
+    area:SetPoint("TOPLEFT", 0, -32)
+    area:SetPoint("BOTTOMRIGHT")
+    local scroll, body = UI.ScrollArea(area)
+    scroll:SetPoint("TOPLEFT")
+    scroll:SetPoint("BOTTOMRIGHT", -8, 0)
+    board.cards, board.heads = {}, {}
+
+    local function newCard()
+        local c = CreateFrame("Button", nil, body, "BackdropTemplate")
+        c:SetHeight(30)
+        c:SetBackdrop({ bgFile = Theme.WHITE, edgeFile = Theme.WHITE, edgeSize = 1 })
+        c:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+        c.icon = c:CreateTexture(nil, "ARTWORK"); c.icon:SetSize(22, 22); c.icon:SetPoint("LEFT", 6, 0)
+        c.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+        c.name = UI.Text(c, 12, "text")
+        c.name:SetPoint("LEFT", c.icon, "RIGHT", 8, 0)
+        c.name:SetPoint("RIGHT", -8, 0)
+        c.name:SetWordWrap(false)
+        c:SetScript("OnClick", function(self, button)
+            if button == "RightButton" then
+                if self.buff.custom then GameTooltip:Hide(); B.RemoveCustom(self.buff.id); board.Refresh() end
+                return
+            end
+            B.SetWanted(self.buff.id, not B.Wanted(self.buff.id))
+            board.Refresh()
+        end)
+        c:SetScript("OnEnter", function(self)
+            self:SetBackdropBorderColor(Theme.Color("accent"))
+            local b = self.buff
+            local lines = { b.enemy and L.CD_BUFFS_ENEMY_TIP or b.custom and L.CD_BUFFS_OWN_TIP
+                or b.onSelf and L.CD_BUFFS_SELF_TIP or L.CD_BUFFS_TARGET_TIP, L.CD_BUFFS_CLICK }
+            if b.custom then lines[#lines + 1] = L.CD_BUFFS_REMOVE_TIP end
+            UI.Tooltip(self, B.Name(b.id) .. "  " .. Theme.HexColor("muted", "#" .. b.id), lines)
+        end)
+        c:SetScript("OnLeave", function(self) self:SetBackdropBorderColor(Theme.Color("borderDim")); GameTooltip:Hide() end)
+        return c
+    end
+
+    function board.Refresh()
+        local byCat = {}
+        for _, b in ipairs(B.List()) do
+            local cat = b.custom and "own" or Spells.byId[b.id].cat
+            byCat[cat] = byCat[cat] or {}
+            table.insert(byCat[cat], b)
+        end
+        local width = math.max(200, (body:GetWidth() or 0) > 0 and body:GetWidth() or (area:GetWidth() or 600))
+        local perRow = math.max(1, math.floor((width + 12) / (190 + 12)))
+        local colW = (width - (perRow - 1) * 12) / perRow
+        local n, h, y, col, bandH = 0, 0, 0, 0, 0
+        for _, g in ipairs(BUFF_GROUPS) do
+            local list = byCat[g[1]]
+            if not list and g[1] == "own" then list = {} end
+            if list then
+                if col >= perRow then col = 0; y = y + bandH + 14; bandH = 0 end
+                h = h + 1
+                local head = board.heads[h] or UI.Text(body, 11, "gold")
+                board.heads[h] = head
+                head:ClearAllPoints()
+                head:SetPoint("TOPLEFT", col * (colW + 12), -y)
+                head:SetText(L[g[2]]:upper())
+                head:Show()
+                local cy = 20
+                for _, b in ipairs(list) do
+                    n = n + 1
+                    local c = board.cards[n] or newCard()
+                    board.cards[n] = c
+                    c.buff = b
+                    local spell = Spells.byId[b.id]
+                    local on = B.Wanted(b.id)
+                    c:ClearAllPoints()
+                    c:SetPoint("TOPLEFT", col * (colW + 12), -(y + cy))
+                    c:SetWidth(colW)
+                    c.icon:SetTexture(B.Icon(b.id))
+                    c.icon:SetDesaturated(not on)
+                    c.icon:SetAlpha(on and 1 or 0.5)
+                    local extra = ""
+                    if spell and not b.custom and spell.class then extra = ("|c%s%s|r"):format(ns.ClassHex(spell.class), className(spell.class)) end
+                    c.name:SetText(on and (B.Name(b.id) .. "  " .. extra)
+                        or Theme.HexColor("muted", B.Name(b.id) .. "  (" .. L.CD_HIDDEN .. ")"))
+                    c:SetBackdropColor(Theme.Color("panel"))
+                    c:SetBackdropBorderColor(Theme.Color("borderDim"))
+                    c:Show()
+                    cy = cy + 34
+                end
+                if g[1] == "own" and #list == 0 then
+                    board.ownEmpty = board.ownEmpty or UI.Text(body, 11, "muted")
+                    board.ownEmpty:ClearAllPoints()
+                    board.ownEmpty:SetPoint("TOPLEFT", col * (colW + 12), -(y + cy))
+                    board.ownEmpty:SetWidth(colW)
+                    board.ownEmpty:SetText(L.CD_BUFFS_OWN_EMPTY)
+                    board.ownEmpty:Show()
+                    cy = cy + 34
+                elseif board.ownEmpty and g[1] == "own" then
+                    board.ownEmpty:Hide()
+                end
+                bandH = math.max(bandH, cy)
+                col = col + 1
+            end
+        end
+        for k = n + 1, #board.cards do board.cards[k]:Hide() end
+        for k = h + 1, #board.heads do board.heads[k]:Hide() end
+        body:SetHeight(y + bandH + 10)
+        if scroll.UpdateBar then scroll.UpdateBar() end
+    end
+    body:SetScript("OnSizeChanged", function() if board:IsShown() then board.Refresh() end end)
+    board:Hide()
+    return board
+end
+
+-- Right panel for the active buffs: add spells – type to search, Enter adds
+-- a spell ID or name; a click on a listed spell adds it
+local function buildBuffAddPane(parent, page)
+    local B = ns.CooldownBuffs
+    local pane = CreateFrame("Frame", nil, parent)
+    pane:SetAllPoints()
+    local search = UI.EditBox(pane, 200, 26, L.CD_BUFFS_ADD)
+    search:SetPoint("TOPLEFT", 0, 0)
+    search:SetPoint("TOPRIGHT", -8, 0)
+    local hint = UI.Text(pane, 11, "muted")
+    hint:SetPoint("TOPLEFT", search, "BOTTOMLEFT", 2, -6)
+    hint:SetPoint("RIGHT", -8, 0)
+    hint:SetText(L.CD_BUFFS_ADD_HINT)
+    local area = CreateFrame("Frame", nil, pane)
+    area:SetPoint("TOPLEFT", 0, -56)
+    area:SetPoint("BOTTOMRIGHT")
+    local scroll, body = UI.ScrollArea(area)
+    scroll:SetPoint("TOPLEFT")
+    scroll:SetPoint("BOTTOMRIGHT", -8, 0)
+    pane.rows = {}
+
+    local function added(id)
+        search:SetText("")
+        ns.Print(L.CD_BUFFS_ADDED:format(B.Name(id)))
+        if page.buffsBoard then page.buffsBoard.Refresh() end
+        pane.Refresh()
+    end
+    search.onEnter = function(self)
+        local text = self:GetText() or ""
+        local id, why = B.AddCustom(text)
+        if not id and why == "unknown" and pane.first then id, why = B.AddCustom(tostring(pane.first)) end
+        if not id then ns.Print(why == "exists" and L.CD_BUFFS_EXISTS or L.CD_BUFFS_UNKNOWN); return end
+        added(id)
+    end
+    search.onChange = function() pane.Refresh() end
+
+    local function newRow()
+        local r = CreateFrame("Button", nil, body, "BackdropTemplate")
+        r:SetHeight(28)
+        r:SetBackdrop({ bgFile = Theme.WHITE, edgeFile = Theme.WHITE, edgeSize = 1 })
+        r.icon = r:CreateTexture(nil, "ARTWORK"); r.icon:SetSize(20, 20); r.icon:SetPoint("LEFT", 6, 0)
+        r.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+        r.name = UI.Text(r, 12, "text")
+        r.name:SetPoint("LEFT", r.icon, "RIGHT", 8, 0)
+        r.name:SetPoint("RIGHT", -26, 0)
+        r.name:SetWordWrap(false)
+        r.plus = UI.Text(r, 16, "accent", "CENTER")
+        r.plus:SetPoint("RIGHT", -8, 0)
+        r.plus:SetText("+")
+        r:SetScript("OnClick", function(self)
+            local id = B.AddCustom(tostring(self.spellId))
+            if id then added(id) end
+        end)
+        r:SetScript("OnEnter", function(self) self:SetBackdropBorderColor(Theme.Color("accent")) end)
+        r:SetScript("OnLeave", function(self) self:SetBackdropBorderColor(Theme.Color("borderDim")) end)
+        return r
+    end
+
+    function pane.Refresh()
+        local q = (search:GetText() or ""):lower():gsub("^%s+", ""):gsub("%s+$", "")
+        local list = {}
+        for _, spell in ipairs(Spells.list) do
+            if not B.byId[spell.id] then
+                local name = Spells.Name(spell) or ""
+                if q == "" or name:lower():find(q, 1, true) or tostring(spell.id) == q
+                    or className(spell.class):lower():find(q, 1, true) then
+                    list[#list + 1] = spell
+                end
+            end
+        end
+        table.sort(list, function(a, b)
+            if a.class ~= b.class then return className(a.class) < className(b.class) end
+            return (Spells.Name(a) or "") < (Spells.Name(b) or "")
+        end)
+        pane.first = list[1] and list[1].id
+        local width = math.max(200, (body:GetWidth() or 0) > 0 and body:GetWidth() or PANEL_W - 8)
+        for i, spell in ipairs(list) do
+            local r = pane.rows[i] or newRow()
+            pane.rows[i] = r
+            r.spellId = spell.id
+            r:ClearAllPoints()
+            r:SetPoint("TOPLEFT", 0, -(i - 1) * 31)
+            r:SetWidth(width)
+            r.icon:SetTexture(Spells.Icon(spell))
+            r.name:SetText(Spells.Name(spell) .. "  " .. ("|c%s%s|r"):format(ns.ClassHex(spell.class), className(spell.class)))
+            r:SetBackdropColor(Theme.Color("panel"))
+            r:SetBackdropBorderColor(Theme.Color("borderDim"))
+            r:Show()
+        end
+        for i = #list + 1, #pane.rows do pane.rows[i]:Hide() end
+        body:SetHeight(#list * 31 + 8)
+        if scroll.UpdateBar then scroll.UpdateBar() end
+    end
     return pane
 end
 
@@ -1031,9 +1314,18 @@ UI.AddPage("cooldowns", L.PAGE_COOLDOWNS, 50, function(content, page)
     top:SetPoint("TOPRIGHT", -ns.Window.SearchReserve(), 0)
     top:SetHeight(28)
     local pick = UI.Dropdown(top, 220, function() return displayItems() end, function() return state.display end,
-        function(v) state.display = v; state.spell = nil; page.board.Deselect(); page.ShowPanel("display") end)
+        function(v) state.display = v; state.spell = nil; page.board.Deselect(); page.ShowPanel(v == BUFFS_KEY and "buffs" or "display") end)
     pick:SetPoint("LEFT")
-    local onOff = UI.Toggle(top, function() local d = Bars().Display(state.display); return d and d.enabled end, function(v)
+    local onOff = UI.Toggle(top, function()
+        if isBuffs() then return ns.CooldownBuffs.Settings().enabled end
+        local d = Bars().Display(state.display); return d and d.enabled
+    end, function(v)
+        if isBuffs() then
+            ns.CooldownBuffs.Settings().enabled = v
+            ns.CooldownBuffs.Layout()
+            page.RefreshTop()
+            return
+        end
         Bars().Display(state.display).enabled = v
         Bars().Layout()
         page.RefreshTop()
@@ -1093,10 +1385,13 @@ UI.AddPage("cooldowns", L.PAGE_COOLDOWNS, 50, function(content, page)
     divider:SetPoint("BOTTOMLEFT", panel, "BOTTOMLEFT", -8, 0)
 
     page.board = buildBoard(left, page)
+    page.buffsBoard = buildBuffsBoard(left, page)
     local panes = {
         display = buildDisplayForm(panelBody, page),
         spell = buildSpellPane(panelBody, page),
         general = buildGeneralForm(panelBody),
+        buffs = buildBuffsPane(panelBody),
+        buffadd = buildBuffAddPane(panelBody, page),
         add = page.board.pool,
     }
     page.panes = panes
@@ -1105,29 +1400,40 @@ UI.AddPage("cooldowns", L.PAGE_COOLDOWNS, 50, function(content, page)
         pick:Refresh()
         onOff:Refresh()
         local d = Bars().Display(state.display)
-        onText:SetText(d and d.enabled and L.CD_ON or Theme.HexColor("muted", L.CD_GROUP_OFF))
-        delBtn:SetShown(not Bars().IsBuiltin(state.display))
+        local on = d and d.enabled
+        if isBuffs() then on = ns.CooldownBuffs.Settings().enabled end
+        onText:SetText(on and L.CD_ON or Theme.HexColor("muted", L.CD_GROUP_OFF))
+        delBtn:SetShown(not isBuffs() and not Bars().IsBuiltin(state.display))
     end
     function page.RefreshBoard() page.board.Refresh() end
 
     page.panelMode = "display"
     function page.ShowPanel(mode)
+        -- the active buffs have their own settings and their own left side
+        if isBuffs() and mode == "add" then mode = "buffadd" end
+        if isBuffs() and (mode == "display" or mode == "spell") then mode = "buffs" end
+        if not isBuffs() and (mode == "buffs" or mode == "buffadd") then mode = "display" end
+        page.board:SetShown(not isBuffs())
+        page.buffsBoard:SetShown(isBuffs())
         if mode == "spell" and not (state.spell and Spells.byId[state.spell]) then mode = "display" end
         if mode ~= "spell" then page.board.Deselect() end
         page.panelMode = mode
         for k, p in pairs(panes) do p:SetShown(k == mode) end
-        back:SetShown(mode ~= "display")
+        local home = mode == "display" or mode == "buffs"
+        back:SetShown(not home)
         panelTitle:ClearAllPoints()
-        panelTitle:SetPoint("LEFT", mode ~= "display" and back or panelHead, mode ~= "display" and "RIGHT" or "LEFT", mode ~= "display" and 10 or 2, 0)
+        panelTitle:SetPoint("LEFT", not home and back or panelHead, not home and "RIGHT" or "LEFT", not home and 10 or 2, 0)
         panelTitle:SetPoint("RIGHT", -4, 0)
         local d = Bars().Display(state.display)
         local name = d and d.name or ""
         if mode == "display" then panelTitle:SetText(L.CD_PANEL_DISPLAY:format(name))
         elseif mode == "spell" then panelTitle:SetText(L.CD_PANEL_SPELL)
         elseif mode == "add" then panelTitle:SetText(L.CD_PANEL_ADD:format(name))
+        elseif mode == "buffs" then panelTitle:SetText(L.CD_BUFFS)
+        elseif mode == "buffadd" then panelTitle:SetText(L.CD_BUFFS_ADD_TITLE)
         else panelTitle:SetText(L.CD_TRACKER_SETTINGS) end
         page.RefreshTop()
-        page.board.Refresh()
+        if isBuffs() then page.buffsBoard.Refresh() else page.board.Refresh() end
         if panes[mode].Refresh then panes[mode].Refresh() end
         if mode == "add" then page.board.RefreshPool() end
     end
@@ -1135,6 +1441,12 @@ UI.AddPage("cooldowns", L.PAGE_COOLDOWNS, 50, function(content, page)
     page.ShowSettings = function() page.ShowPanel("display") end
     panes.display.form.reveal = function() page.ShowPanel("display") end
     panes.general.form.reveal = function() page.ShowPanel("general") end
+    panes.buffs.form.reveal = function() page.ShowPanel("buffs") end
+    ns.CooldownsPage.OpenBuffs = function()
+        state.display = BUFFS_KEY
+        ns.Window.Show("cooldowns")
+        page.ShowPanel("buffs")
+    end
     ns.CooldownsPage.selectTab = function(key)
         page.ShowPanel(({ displays = "display", spells = "spell", general = "general", board = "display" })[key] or "display")
     end
@@ -1144,19 +1456,23 @@ UI.AddPage("cooldowns", L.PAGE_COOLDOWNS, 50, function(content, page)
         local q = (text or ""):find("%S") and text or ""
         local hits = panes.display.form:Filter(q) or 0
         local hitsGeneral = panes.general.form:Filter(q) or 0
+        local hitsBuffs = panes.buffs.form:Filter(q) or 0
         if q == "" then return 0 end
         if hits > 0 then
             if page.panelMode ~= "display" then page.ShowPanel("display") end
         elseif hitsGeneral > 0 then
             if page.panelMode ~= "general" then page.ShowPanel("general") end
+        elseif hitsBuffs > 0 then
+            if not isBuffs() then state.display = BUFFS_KEY end
+            if page.panelMode ~= "buffs" then page.ShowPanel("buffs") end
         else
             page.board.SetSearch(q)
             if page.panelMode ~= "add" then page.ShowPanel("add") end
         end
-        return hits + hitsGeneral
+        return hits + hitsGeneral + hitsBuffs
     end
     page.OnShow = function()
-        if not Bars().Display(state.display) then state.display = "raid" end
+        if not isBuffs() and not Bars().Display(state.display) then state.display = "raid" end
         tools.buttons[1]:SetText(Cooldowns.IsPreview() and L.CD_PREVIEW_OFF or L.CD_PREVIEW_SHORT)
         tools.buttons[1].fullText = tools.buttons[1].label:GetText()
         tools:Fit()

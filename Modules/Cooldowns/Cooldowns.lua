@@ -40,6 +40,7 @@ local function absorb(a, b)
     for id in pairs(b.known or {}) do a.known[id] = true end
     a.speaks = a.speaks or b.speaks
     a.observed = a.observed or b.observed
+    for id, v in pairs(b.cdFix or {}) do a.cdFix = a.cdFix or {}; a.cdFix[id] = a.cdFix[id] or v end
     a.guid = a.guid or b.guid
     a.class = a.class or b.class
     return a
@@ -342,14 +343,21 @@ local function observeOther(unit, spellID)
     if not m or m.fake or Names.Same(m.key, Names.Me()) then return end
     local spell = Spells.byId[id]
     if spell and spell.class ~= "ALL" and m.class and spell.class ~= m.class then return end
-    local duration = Spells.Cooldown(spell)
-    if not duration or duration <= 0 then return end
     local now = GetTime()
     local cd = m.cds[id]
     -- already reported by their addon (exact value) for this cast
     if m.speaks and cd and cd.at and now - cd.at < 5 then return end
     -- the same cast seen through several unit tokens (raidN and partyN)
     if cd and cd.observedAt and now - cd.observedAt < 1 then return end
+    -- cast again while our timer still ran: their cooldown is shorter (talents) –
+    -- remembered for this player from now on
+    m.cdFix = m.cdFix or {}
+    if cd and cd.observedAt and cd.expires > now + 2 then
+        local v = Spells.Shortened(spell, now - cd.observedAt)
+        if v and v < (m.cdFix[id] or math.huge) then m.cdFix[id] = v end
+    end
+    local duration = m.cdFix[id] or Spells.Cooldown(spell)
+    if not duration or duration <= 0 then return end
     if not m.speaks then m.observed = true end
     record(m, id, duration, duration)
     m.cds[id].observedAt = now
@@ -380,21 +388,28 @@ local function onCast(_, unit, _, spellID)
     lastCast[id] = now
     castDiag.tracked = castDiag.tracked + 1
     local spell = Spells.byId[id]
-    local fixed = spell and Spells.FixedCooldown(spell)
-    if fixed then
-        record(members[Names.Me() or ""], id, fixed, fixed)
-        sendCast(id, fixed, now + fixed)
-        return
+    -- the game's own value comes first (talents included) and is remembered
+    -- for when the game hides it; hidden: the remembered or table value
+    local function publish(duration, remaining)
+        record(members[Names.Me() or ""], id, duration, remaining)
+        sendCast(id, duration, GetTime() + remaining)
     end
-    ns.After(0.3, function()
+    local function fromGame()
         local duration, remaining = readCooldown(spellID, now)
+        if duration and spell and spell.builtin then Spells.Learn(id, duration) end
+        return duration, remaining
+    end
+    local duration, remaining = fromGame()
+    if duration then return publish(duration, remaining) end
+    -- right after the cast the game may still show only the global cooldown
+    ns.After(0.3, function()
+        duration, remaining = fromGame()
         if not duration then
-            duration = spell and Spells.Cooldown(spell)
+            duration = spell and Spells.OwnCooldown(spell)
             if not duration then return end
             remaining = duration - (GetTime() - now)
         end
-        record(members[Names.Me() or ""], id, duration, remaining)
-        sendCast(id, duration, GetTime() + remaining)
+        publish(duration, remaining)
     end)
 end
 
