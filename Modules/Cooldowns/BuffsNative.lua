@@ -47,44 +47,33 @@ local function wantedMap()
     end
     return m, any
 end
--- does the game's list of this member draw a buff right now? (then a buff
--- reported by his addon is left to it: no double icon)
-function Native.UnitShowsAny(unit)
-    if not unit or not Native.On() then return false end
-    for _, l in ipairs(lists) do
-        if l.on and l.unit == unit then
-            for _, e in ipairs(l.buttons) do
-                local ok, shown = pcall(e.button.IsShown, e.button)
-                if ok and shown == true and not ns.IsSecret(shown) then return true end
-            end
-        end
-    end
-    return false
-end
+function Native.WantedMap() return (wantedMap()) end
 -- a buff id was learned: the lists take the new filter with their next layout
 function Native.FilterChanged()
     for _, l in ipairs(lists) do l.filterKey = nil end
 end
 
-local function cellHeight(s)
-    local h = s.size
-    if s.names then h = h + s.nameSize * 2 + 6 end
-    if s.spellName then h = h + s.nameSize + 4 end
-    return h
-end
-local function cellWidth(s)
-    local w = s.names and math.max(s.size, s.nameWidth) or s.size
-    if s.spellName then w = math.max(w, s.nameWidth) end
-    return w
+local function cellHeight(s) local _, h = Buffs.CellSize(s); return h end
+local function cellWidth(s) return (Buffs.CellSize(s)) end
+
+-- the member's name as the settings want it: whole ("Mily Dreamkeeper") or the
+-- first name only; while the game hides it, its own text is handed on as is
+local function memberName(unit, short)
+    local ok, first, surname = pcall(UnitName, unit or "")
+    if not ok or first == nil then return nil end
+    if short or ns.IsSecret(first) or ns.IsSecret(surname) then return first end
+    if type(surname) == "string" and surname ~= "" and type(first) == "string" then
+        local suffix = " " .. surname
+        if first:sub(-#suffix) ~= suffix then return first .. suffix end
+    end
+    return first
 end
 
 -- look of one button (made by the game; may be refused while restricted)
 local function style(l, e)
     local s = Buffs.Settings()
     local w = cellWidth(s)
-    e.bg:ClearAllPoints()
-    e.bg:SetPoint("TOP", e.button, "TOP", 0, 0)
-    e.bg:SetSize(s.size, s.size)
+    Buffs.PlaceParts(e.button, e.bg, e.name, e.spell, s, w)
     e.bg:SetShown(s.border)
     local inset = s.border and 1 or 0
     e.icon:ClearAllPoints()
@@ -100,25 +89,16 @@ local function style(l, e)
         if not ns.QoLKit.Font(numbers, s, "time", ts) then numbers:SetTextColor(1, 1, 1) end
         if Buffs.PlaceTime then Buffs.PlaceTime(numbers, e.icon) end
     end
-    Theme.SetFont(e.name, Theme.Font(), s.nameSize, "OUTLINE")
-    e.name:ClearAllPoints()
-    e.name:SetPoint("TOP", e.bg, "BOTTOM", 0, -3)
-    e.name:SetWidth(w)
     e.name:SetShown(s.names)
-    Theme.SetFont(e.spell, Theme.Font(), math.max(7, s.nameSize - 1), "OUTLINE")
-    e.spell:ClearAllPoints()
-    e.spell:SetPoint("TOP", s.names and e.name or e.bg, "BOTTOM", 0, -2)
-    e.spell:SetWidth(w)
     e.spell:SetShown(s.spellName)
     -- the member's name (may be hidden: the game writes it)
-    local okN, name = pcall(UnitName, l.unit or "")
-    if okN and name ~= nil then pcall(e.name.SetText, e.name, name) end
+    local name = memberName(l.unit, s.nameShort)
+    if name ~= nil then pcall(e.name.SetText, e.name, name) end
     local _, class = ns.Call(UnitClass, l.unit or "")
+    if type(class) ~= "string" or ns.IsSecret(class) then class = Buffs.ClassOf(nil, l.unit) end
     if class and RAID_CLASS_COLORS and RAID_CLASS_COLORS[class] and s.classColors then
         local c = RAID_CLASS_COLORS[class]
         e.name:SetTextColor(c.r, c.g, c.b)
-    else
-        e.name:SetTextColor(1, 1, 1)
     end
 end
 
@@ -211,6 +191,18 @@ local function units()
         for i = 1, GetNumSubgroupMembers() do out[#out + 1] = "party" .. i end
     end
     return out
+end
+
+-- does a list of the game draw this member's buffs now? A member without one
+-- (it could not be made during the fight) keeps the own icons.
+function Native.Covers(unit)
+    if type(unit) ~= "string" or not Native.On() then return false end
+    for i, u in ipairs(units()) do
+        if u == unit or (unit == "player" and ns.Call(UnitIsUnit, u, "player") == true) then
+            return lists[i] ~= nil
+        end
+    end
+    return false
 end
 
 local function off(l)

@@ -2,6 +2,17 @@
 
 All notable changes to Liebe Grüße – Guild Tools. Newest first.
 
+## [1.1.5] – 2026-12-03
+
+- fix(notifications): the history window is wide enough for "Mark all read", "Clear history" and the All / Unread filter – they no longer overlap
+- fix(reminders): names under the icons get their own room (icons further apart while names show) – they no longer run into each other
+- fix(cooldowns): Active buffs show each buff once – the buff read from the member, the cast seen and the caster's addon report are put together (no more double Innervate, Barkskin …); names are kept whole (first name and surname): "Mily" and "Mily Dreamkeeper" are one character, "Mily Dreamkeeper" and "Mily Starfall" two; a buff without a readable caster takes the caster from the report, only where it is clear whose it is
+- fix(cooldowns): Active buffs no longer guess a buff's id right after a cast (could take a stance or another buff); ids guessed by 1.1.4 that are not the same spell are removed
+- fix(cooldowns): Active buffs in combat – a group member the game's own lists don't cover (joined during the fight) keeps the addon's icons; after a fight the group is read again (buffs given during it, buffs that ended early); AoE taunts reported by the caster's addon show in combat too
+- feat(cooldowns): Active buffs – more text settings: names below, above or right of the icon; the sign between caster and target (>, ->, -, / or the target in its own line), optionally in grey; first names only; 1–3 lines; font size up to 30; outline, colour and offset of the names and the spell name in their "⋮"; the "›" (tiny in the game font) is now a full-size ">"
+- fix(cooldowns): Active buffs – names always in class colour (also when a report came before the group was read, and in boss fights where the game hides classes); the "⋮" of the names opens without an error
+- feat(cooldowns): the cast message of a buff also carries how long it lasts on the caster's side (his rank) – exact time for Blessing of Protection, Divine Shield …; older versions keep reading the message as before
+
 ## [1.1.4] – 2026-12-03
 
 - fix(cooldowns): tracked spells checked against the WoW: Forever game data – Feral Charge uses its Forever id (it was never recognised before), Taunt and Growl 8 s instead of 10 s; every talent value confirmed, talents are now found by their spell id too (any client language); more buff durations built in (Challenging Shout / Roar, Recklessness, Death Wish, Adrenaline Rush, Arcane Power, Rapid Fire, Sprint)

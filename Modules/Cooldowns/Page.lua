@@ -468,16 +468,30 @@ local function buildBuffsPane(parent)
     size:Slider(L.CD_BUFFS_MAX, 1, 20, 1, get("max"), set("max"))
     size:Buttons({ { L.CD_RESET_POSITION, function() if ns.Movers.Reset then ns.Movers.Reset("cdBuffs") end end, width = 160, icon = "move" } })
 
+    -- the texts: what, where, how big; outline, colour and offset in the "⋮"
+    local relayout = function() B.Layout() end
+    local nameText = ns.QoLKit.TextOptions(s, "name", nil, relayout, true, { offsets = true })
     local names = form:Section(L.CD_BUFFS_NAMES_SECTION)
     names:Toggle(L.CD_BUFFS_NAMES, get("names"), set("names"), { tip = L.CD_BUFFS_NAMES_TIP,
         more = function(pop)
-            pop:Dropdown(L.CD_BUFFS_NAME_FORMAT, opts({ { "both", L.CD_BUFFS_NAME_BOTH }, { "target", L.CD_BUFFS_NAME_TARGET }, { "caster", L.CD_BUFFS_NAME_CASTER } }),
+            pop:Dropdown(L.CD_BUFFS_NAME_FORMAT, function() return opts({ { "both", L.CD_BUFFS_NAME_BOTH }, { "target", L.CD_BUFFS_NAME_TARGET }, { "caster", L.CD_BUFFS_NAME_CASTER } }) end,
                 get("nameFormat"), set("nameFormat"))
             pop:Toggle(L.CD_BUFFS_CLASS_COLORS, get("classColors"), set("classColors"))
+            nameText(pop)
         end, moreTitle = L.CD_BUFFS_NAMES })
-    names:Slider(L.FONT_SIZE, 7, 20, 1, get("nameSize"), set("nameSize"))
-    names:Slider(L.CD_BUFFS_NAME_WIDTH, 40, 220, 1, get("nameWidth"), set("nameWidth"), { tip = L.CD_BUFFS_NAME_WIDTH_TIP })
-    names:Toggle(L.CD_BUFFS_SPELL_NAME, get("spellName"), set("spellName"), { tip = L.CD_BUFFS_SPELL_NAME_TIP })
+    names:Segment(L.CD_BUFFS_NAME_SIDE, opts({ { "BELOW", L.CD_BUFFS_SIDE_BELOW }, { "ABOVE", L.CD_BUFFS_SIDE_ABOVE }, { "RIGHT", L.CD_BUFFS_SIDE_RIGHT } }),
+        get("nameSide"), set("nameSide"), { width = 240, tip = L.CD_BUFFS_NAME_SIDE_TIP })
+    names:Dropdown(L.CD_BUFFS_NAME_SEP, function() return opts({ { "gt", L.CD_BUFFS_SEP_GT }, { "arrow", L.CD_BUFFS_SEP_ARROW }, { "dash", L.CD_BUFFS_SEP_DASH },
+        { "slash", L.CD_BUFFS_SEP_SLASH }, { "line", L.CD_BUFFS_SEP_LINE } }) end, get("nameSep"), set("nameSep"),
+        { tip = L.CD_BUFFS_NAME_SEP_TIP })
+    names:Toggle(L.CD_BUFFS_SEP_DIM, get("nameSepDim"), set("nameSepDim"))
+    names:Toggle(L.CD_BUFFS_NAME_SHORT, get("nameShort"), set("nameShort"), { tip = L.CD_BUFFS_NAME_SHORT_TIP })
+    names:Slider(L.FONT_SIZE, 7, 30, 1, get("nameSize"), set("nameSize"))
+    names:Slider(L.CD_BUFFS_NAME_LINES, 1, 3, 1, get("nameLines"), set("nameLines"), { tip = L.CD_BUFFS_NAME_LINES_TIP })
+    names:Slider(L.CD_BUFFS_NAME_WIDTH, 40, 260, 1, get("nameWidth"), set("nameWidth"), { tip = L.CD_BUFFS_NAME_WIDTH_TIP })
+    local mr, mg, mb = Theme.Color("muted")
+    names:Toggle(L.CD_BUFFS_SPELL_NAME, get("spellName"), set("spellName"), { tip = L.CD_BUFFS_SPELL_NAME_TIP,
+        more = ns.QoLKit.TextOptions(s, "spell", nil, relayout, false, { color = { mr, mg, mb } }), moreTitle = L.CD_BUFFS_SPELL_TEXT })
 
     local look = form:Section(L.CD_STYLE_LOOK)
     look:Toggle(L.CD_BUFFS_SHOW_TIME, get("showTime"), set("showTime"),

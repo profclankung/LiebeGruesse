@@ -1404,6 +1404,12 @@ function UI.OpenMenu(anchor, items, onPick, width, current)
 end
 
 function UI.Dropdown(parent, width, items, get, set)
+    -- the entries: a function that returns them, or the list itself
+    local given = items
+    items = function()
+        if type(given) == "function" then return given() or {} end
+        return type(given) == "table" and given or {}
+    end
     local d = CreateFrame("Button", nil, parent, "BackdropTemplate")
     d:SetSize(width or 200, 28)
     UI.Round(d)

@@ -1,12 +1,16 @@
 -- Active buffs: chosen defensive and external buffs as big icons while they
 -- run – who gave it to whom and the time left.
 --
--- Two sources:
---   * the buffs on the group members (UNIT_AURA): target, caster and exact
---     time left; the duration read here is remembered per spell
---   * the casts of the group members: caster and start; the target is known
---     for buffs on oneself and for own casts, else it waits for the buff.
---     Used while the game hides the buffs (secret values).
+-- Sources, best first:
+--   * the buffs on the group members (UNIT_AURA, while the game lets addons
+--     read them): target, caster and exact time left
+--   * while the game hides buffs (secret values): its own aura lists draw the
+--     buffs on each member (BuffsNative.lua) – target and time, no caster
+--   * the casts of the group members (caster and start; the target for buffs
+--     on oneself and for own casts) and the casters' addon reports (caster,
+--     target and duration from newer versions)
+-- One buff is shown once: what the casts and reports tell fills in what the
+-- buff read from the member lacks (Buffs.SameBuff, entries()).
 -- /lg test auras records what the game hands out (in and out of boss fights).
 local _, ns = ...
 local UI, Theme, L, Names = ns.UI, ns.Theme, ns.L, ns.Names
@@ -108,6 +112,15 @@ local function settings()
     s.nameSize = s.nameSize or 11
     s.nameWidth = s.nameWidth or 90
     if s.spellName == nil then s.spellName = false end
+    -- the name texts (outline, colour and offset in their "⋮": nameOutline,
+    -- nameColor, nameX, nameY; spellSize, spellOutline, spellColor)
+    s.nameSide = s.nameSide or "BELOW"
+    s.nameSep = s.nameSep or "gt"
+    if s.nameSepDim == nil then s.nameSepDim = false end
+    s.nameLines = s.nameLines or 2
+    if s.nameShort == nil then s.nameShort = false end
+    s.nameX, s.nameY = s.nameX or 0, s.nameY or 0
+    s.spellSize = s.spellSize or 0
     if s.showTime == nil then s.showTime = true end
     s.timeSize = s.timeSize or 0
     s.timePos = s.timePos or "CENTER"
@@ -117,8 +130,10 @@ local function settings()
     s.alpha = s.alpha or 1
     s.custom = s.custom or {}
     -- buff ids seen on the members that differ from the watched spell id (raw id = watched id),
-    -- learned out of combat: the game's own lists in combat only find a buff by its exact id
+    -- the same spell by rank or name: the game's own lists in combat only find a buff by its exact id
     s.aliases = s.aliases or {}
+    -- left over from the guessing of 1.1.4 (see Buffs.CheckAliases)
+    s.nativeFound, s.sameId = nil, nil
     filled = s
     return s
 end
@@ -337,22 +352,77 @@ local function groupUnit(unit)
     return unit:find("^party%d$") ~= nil
 end
 
--- short name and class of a unit (nil while hidden)
--- names read once are kept (in combat the game may hide them): [name] = { unit, class }
+-- Names: WoW: Forever characters have a first name and a surname ("Mily
+-- Dreamkeeper") – there are no realms. A name is kept whole (Names.Strip);
+-- two names are the same character when equal, or when one side lacks the
+-- surname and the first names match (Names.Same, as everywhere in the addon).
+local function full(name)
+    if type(name) ~= "string" or ns.IsSecret(name) then return nil end
+    local n = Names.Strip(name)
+    if n and n ~= "" then return n end
+end
+local function sameName(a, b)
+    if a == nil or b == nil then return false end
+    if a == b then return true end
+    return Names.Same(Names.Key(a), Names.Key(b))
+end
+Buffs.FullName, Buffs.SameName = full, sameName
+
+-- full name and class of a unit (nil while hidden)
+-- names read once are kept (in combat the game may hide them): [key] = { name, unit, class }
 local seenName = {}
 local function who(unit)
     if type(unit) ~= "string" or ns.IsSecret(unit) then return nil end
-    local name = ns.Call(UnitName, unit)
-    if type(name) ~= "string" or name == "" then return nil end
+    local name = full(Names.Unit(unit))
+    if not name then return nil end
     local _, class = ns.Call(UnitClass, unit)
-    seenName[name] = { unit = unit, class = class }
+    seenName[Names.Key(name)] = { name = name, unit = unit, class = class }
     return name, class
 end
--- the group as it was read last (out of combat): name -> unit, class
-local function remember()
-    for u in ns.GroupUnits() do who(u) end
+-- what was read last about a name: exact, else the one character it can be
+local function seen(name)
+    local key = name and Names.Key(name)
+    if not key then return nil end
+    if seenName[key] then return seenName[key] end
+    local hit
+    for k, v in pairs(seenName) do
+        if Names.Same(k, key) then
+            if hit then return nil end   -- two can be meant: none
+            hit = v
+        end
+    end
+    return hit
+end
+-- a first name alone (older versions, the cast event) becomes the full name
+-- of the one group member it can be; with two such members it stays as it is
+local function complete(name)
+    local s = name and seen(name)
+    return s and s.name or name
 end
 
+-- the class of a group member as read last (by name, or by unit token: the
+-- game may hide classes while it hides buffs)
+function Buffs.ClassOf(name, unit)
+    local v = name and seen(name)
+    if v and v.class then return v.class end
+    if unit then
+        for _, x in pairs(seenName) do
+            if x.unit == unit and x.class then return x.class end
+        end
+    end
+end
+
+-- the group as it was read last (out of combat): name -> unit, class
+-- (read anew: whoever left goes, unit tokens that moved are right again –
+-- only while the game hands out the names)
+local function remember()
+    local old = {}
+    for k, v in pairs(seenName) do old[k] = v end
+    wipe(seenName)
+    local any = false
+    for u in ns.GroupUnits() do if who(u) then any = true end end
+    if not any then for k, v in pairs(old) do seenName[k] = v end end
+end
 local function plain(v) return v ~= nil and not ns.IsSecret(v) end
 
 -- spell id of a watched buff (built-in by id or rank, own ones by id or name)
@@ -404,11 +474,9 @@ local function scanUnit(unit)
         if ns.IsSecret(expires) then count("secretTime") end
         if ns.IsSecret(source) then count("secretSource") elseif source then count("withSource") end
         local id = watchedId(spellId, name)
-        -- right after a watched self-buff was cast: its own buff id is learned
-        if not id and Buffs.LearnFrom then Buffs.LearnFrom(tName, unit, spellId, name, duration, source) end
         if id then
             count("watched")
-            if spellId == id and Buffs.SameIdSeen then Buffs.SameIdSeen(tName, id) end
+            -- another id of the same spell (rank or name): the game's lists look for it too
             if ns.Num(spellId) and spellId ~= id and ns.db and settings().aliases[spellId] ~= id then
                 settings().aliases[spellId] = id
                 if Buffs.Native and Buffs.Native.FilterChanged then Buffs.Native.FilterChanged() end
@@ -428,20 +496,32 @@ local function scanUnit(unit)
         end
     end
     count("readable")
-    -- what this unit has now replaces what was read before
-    local before = {}
+    -- what this unit has now replaces what was read before; a caster that
+    -- came from a cast or a report stays with the same buff (its instance id)
+    local before, kept = {}, {}
     for k, e in pairs(active) do
-        if e.from == "aura" and e.target == tName then before[k] = e.expires or 0 end
-    end
-    for k, e in pairs(active) do
-        if e.from == "aura" and e.target == tName then active[k] = nil end
+        if e.from == "aura" and sameName(e.target, tName) then
+            before[k] = e.expires or 0
+            if e.instance and e.caster then kept[e.instance] = e end
+            active[k] = nil
+        end
     end
     local now = GetTime()
     for _, f in ipairs(found) do
-        -- the cast seen before is confirmed by the buff
+        local old = f.instance and kept[f.instance]
+        if not f.caster and old and old.id == f.id then f.caster, f.casterClass = old.caster, old.casterClass end
+        -- the cast seen before, or the caster's report, is confirmed by the buff:
+        -- by the caster when the buff names one, else by the report's target
         for k, e in pairs(active) do
-            if (e.from == "cast" or e.from == "comm") and e.id == f.id and (not f.caster or e.caster == f.caster)
-                and (not e.target or e.target == tName) then active[k] = nil end
+            if (e.from == "cast" or e.from == "comm") and e.id == f.id then
+                local same
+                if f.caster then same = sameName(e.caster, f.caster) and (not e.target or sameName(e.target, tName))
+                else same = sameName(e.target, tName) end
+                if same then
+                    if not f.caster then f.caster, f.casterClass = e.caster, e.casterClass end
+                    active[k] = nil
+                end
+            end
         end
         if not f.expires or f.expires > now then
             active[("a:%d:%s:%s"):format(f.id, tName, f.caster or "?")] = { id = f.id, target = tName, targetClass = tClass,
@@ -451,7 +531,7 @@ local function scanUnit(unit)
     end
     local changed = false
     for k, e in pairs(active) do
-        if e.from == "aura" and e.target == tName then
+        if e.from == "aura" and sameName(e.target, tName) then
             if before[k] ~= (e.expires or 0) then changed = true end
             before[k] = nil
         end
@@ -522,70 +602,17 @@ local sentTarget = {}   -- own casts: [spell id] = { name, at }
 ns.On("UNIT_SPELLCAST_SENT", function(_, unit, target, _, spellId)
     if unit ~= "player" or ns.IsSecret(target) or ns.IsSecret(spellId) or type(target) ~= "string" or target == "" then return end
     local id = watchedId(spellId)
-    if id then sentTarget[id] = { name = (target:match("^([^%-]+)") or target), at = GetTime() } end
+    local name = full(target)
+    if id and name and not name:find(";", 1, true) then sentTarget[id] = { name = name, at = GetTime() } end
 end)
 -- the target of your own cast of a watched buff on someone else (sent along with the cast message)
 function Buffs.SentTarget(id)
     local b = byId[id]
     local s = sentTarget[id]
     if not b or b.onSelf or not s or GetTime() - s.at > 3 then return nil end
-    if type(s.name) ~= "string" or s.name == "" or s.name:find(";", 1, true) then return nil end
     return s.name
 end
 
--- The buff a spell really puts on its caster can have its own id and name
--- (Templar's Bulwark: the game's lists in combat don't find it by the spell).
--- Out of combat: right after a watched self-buff is cast, the new buff on the
--- caster with the expected duration is learned as its buff id.
-local learnAfter = {}   -- [caster name] = { id, at, before = { [spell id] = true } }
-local function auraIds(unit)
-    local out = {}
-    local get = C_UnitAuras and C_UnitAuras.GetAuraDataByIndex
-    if not get then return out end
-    for i = 1, 40 do
-        local ok, a = pcall(get, unit, i, "HELPFUL")
-        if not ok or ns.IsSecret(a) or type(a) ~= "table" then break end
-        if ns.Num(a.spellId) then out[a.spellId] = true end
-    end
-    return out
-end
-local function learnFrom(tName, unit, spellId, name, duration, source)
-    local l = learnAfter[tName]
-    if not l or GetTime() - l.at > 2.5 then return end
-    if not ns.Num(spellId) or l.before[spellId] or byId[spellId] then return end
-    if type(source) == "string" and not ns.IsSecret(source) and source ~= unit then
-        local ok, same = pcall(UnitIsUnit, source, unit)
-        if ok and same == false then return end
-    end
-    local want = Buffs.Duration(l.id)
-    if want and ns.Num(duration) and duration > 0 and math.abs(duration - want) > 1.5 then return end
-    learnAfter[tName] = nil
-    if not ns.db then return end
-    -- once, in the chat: what was found (to be built in for everybody)
-    if Buffs.NATIVE_MISSES[l.id] and settings().aliases[spellId] ~= l.id then
-        ns.Print(L.CD_BUFFS_LEARNED:format(Buffs.Name(l.id), tostring(name or "?"), spellId))
-    end
-    settings().aliases[spellId] = l.id
-    settings().nativeFound = settings().nativeFound or {}
-    settings().nativeFound[l.id] = true
-    count("learned")
-    if Buffs.Native and Buffs.Native.FilterChanged then Buffs.Native.FilterChanged() end
-end
-
-Buffs.LearnFrom = learnFrom
--- right after the cast the buff carries the spell's own id: then the game's
--- lists simply don't draw it (said once in the chat, remembered)
-function Buffs.SameIdSeen(tName, id)
-    local l = learnAfter[tName]
-    if not l or l.id ~= id or GetTime() - l.at > 2.5 or not Buffs.NATIVE_MISSES[id] or not ns.db then return end
-    learnAfter[tName] = nil
-    local s = settings()
-    s.sameId = s.sameId or {}
-    if not s.sameId[id] then
-        s.sameId[id] = true
-        ns.Print(L.CD_BUFFS_SAME_ID:format(Buffs.Name(id), id))
-    end
-end
 -- buffs the game's own lists never draw in combat although they carry the
 -- spell's own id (Templar's Bulwark: its absorb shield, buff id 1311015, read
 -- out of combat on 2026-12-03). They are left out of those lists; in combat
@@ -595,6 +622,27 @@ Buffs.NATIVE_MISSES = { [1311015] = true }
 function Buffs.NativeMisses(id)
     return Buffs.NATIVE_MISSES[id] == true
 end
+
+-- Buff ids stored by 1.1.4 right after a cast were a guess (a stance or any
+-- other new buff could be taken): only ids the game confirms as the same
+-- spell – by rank or by the same name – are kept. A name the game has not
+-- loaded yet keeps its id until the next check.
+function Buffs.CheckAliases()
+    if not ns.db then return 0 end
+    local al = settings().aliases
+    local gone = 0
+    for raw, id in pairs(al) do
+        local ok = builtinAlias[raw] == id or Spells.Resolve(raw) == id
+        if not ok then
+            local a, b = gameName(raw), gameName(id)
+            ok = not a or not b or a == b
+        end
+        if not ok then al[raw] = nil; gone = gone + 1 end
+    end
+    if gone > 0 and Buffs.Native and Buffs.Native.FilterChanged then Buffs.Native.FilterChanged() end
+    return gone
+end
+ns.On("PLAYER_ENTERING_WORLD", function() ns.After(6, Buffs.CheckAliases) end)
 
 local lastCast = {}
 local function onCast(_, unit, _, spellID)
@@ -613,30 +661,20 @@ local function onCast(_, unit, _, spellID)
     lastCast[seen] = now
     local b = byId[id]
     local target, tClass
-    if b.onSelf and not InCombatLockdown() then
-        learnAfter[cName] = { id = id, at = now, before = auraIds(unit) }
-    end
     if b.onSelf then
         target, tClass = cName, cClass
     elseif unit == "player" then
         local s = sentTarget[id]
         if s and now - s.at < 3 then
-            target = s.name
+            target = complete(s.name)
             local _, c = ns.Call(UnitClass, target)
-            tClass = c
+            tClass = c or (seen(target) and seen(target).class)
         end
     end
     local dur = Buffs.Duration(id, spellID)
     if dur then
-        -- the buff itself was read already: nothing to add
-        local covered = false
-        for _, e in pairs(active) do
-            if e.from == "aura" and e.id == id and e.caster == cName and (not e.expires or e.expires > now + dur - 3) then covered = true end
-        end
-        if not covered then
-            active[("c:%d:%s"):format(id, cName)] = { id = id, target = target, targetClass = tClass, caster = cName,
-                casterClass = cClass, expires = now + dur, duration = dur, from = "cast" }
-        end
+        active[("c:%d:%s"):format(id, cName)] = { id = id, target = target, targetClass = tClass, caster = cName,
+            casterClass = cClass, expires = now + dur, duration = dur, from = "cast" }
     end
     -- the buff should be on someone now
     Buffs.ScanSoon(b.onSelf and unit or nil, 0.3)
@@ -644,49 +682,43 @@ local function onCast(_, unit, _, spellID)
 end
 
 -- A group member's addon reported the cast of a watched buff (the cooldown
--- tracker's message). In combat the game hides buffs and casts from addons,
--- so this is the one source that still works there. The buff lasts as long
--- as it was read last time (out of combat) or its start value; a buff on
--- someone else shows the caster only. While the game's own lists already
--- draw something on that member, it is left to them (no double icon).
-function Buffs.FromComm(id, sender, elapsed, raw, sentTo)
+-- tracker's message). In combat the game hides casts from addons, so this is
+-- the one source of the caster there. sentTo: the target his addon sent along,
+-- secs: how long the buff lasts on his side (both from 1.1.5 on); else the
+-- duration of the reported spell. Shown once with the buff read from the
+-- member (entries()).
+function Buffs.FromComm(id, sender, elapsed, raw, sentTo, secs)
     if not running() then return end
     count("commGot")
     id = watchedId(id)
     local b = id and byId[id]
-    if not b or b.enemy then return end
+    if not b then return end
     count("commWatched")
-    local dur = Buffs.Duration(id, tonumber(raw))
+    secs = tonumber(secs)
+    local dur = (secs and secs > 0 and secs <= 600) and secs or Buffs.Duration(id, tonumber(raw))
     elapsed = tonumber(elapsed) or 0
     if not dur then count("commNoDur"); return end
     if elapsed >= dur then count("commLate"); return end
-    -- the name without the realm ("Name-Realm", on WoW: Forever also "Name Realm")
-    local short = tostring(sender or ""):match("^([^%-%s]+)")
-    if not short or short == "" then return end
+    local name = complete(full(sender))
+    if not name then return end
     -- the unit and class: as read last (in combat the game may hide names)
     local unit, class
-    local known = seenName[short]
+    local known = seen(name)
     if known then unit, class = known.unit, known.class end
     if not unit then
         for u in ns.GroupUnits() do
             local n, c = who(u)
-            if n == short then unit, class = u, c end
+            if sameName(n, name) then unit, class = u, c end
         end
     end
     if not unit then count("commNoUnit") end
-    local now = GetTime()
-    -- already on screen from the buff itself or the seen cast: nothing twice
-    for _, e in pairs(active) do
-        if e.id == id and e.caster == short and e.from ~= "comm" and (not e.expires or e.expires > now) then return end
-    end
+    -- the target: the caster himself, or the name his addon sent along
+    local target = b.onSelf and name or complete(full(sentTo))
+    local tClass = b.onSelf and class or (target and seen(target) and seen(target).class) or nil
     count("commShown")
-    -- the target: the caster himself, or the name his addon sent along (newer versions)
-    local target = b.onSelf and short or (type(sentTo) == "string" and sentTo ~= "" and sentTo) or nil
-    local tClass = b.onSelf and class or (target and seenName[target] and seenName[target].class) or nil
-    active[("m:%d:%s"):format(id, short)] = { id = id, caster = short, casterClass = class,
+    active[("m:%d:%s"):format(id, name)] = { id = id, caster = name, casterClass = class,
         target = target, targetClass = tClass,
-        expires = now + dur - elapsed, duration = dur, from = "comm", unit = unit }
-    count("castsWatched")
+        expires = GetTime() + dur - elapsed, duration = dur, from = "comm", unit = unit }
     Buffs.Refresh()
 end
 
@@ -707,13 +739,15 @@ ns.On("GROUP_ROSTER_UPDATE", function()
     ns.Debounce("cdbuffs-roster", 0.3, function()
         -- units move around: read everybody again (entries are kept by name);
         -- whoever left takes his buffs along
+        remember()
         local here = {}
-        for unit in ns.GroupUnits() do
-            local name = who(unit)
-            if name then here[name] = true end
-        end
+        for _, v in pairs(seenName) do here[#here + 1] = v.name end
         for k, e in pairs(active) do
-            if e.from == "aura" and not here[e.target] then active[k] = nil end
+            if e.from == "aura" then
+                local stays = false
+                for _, n in ipairs(here) do if sameName(n, e.target) then stays = true end end
+                if not stays then active[k] = nil end
+            end
         end
         Buffs.ScanSoon(nil, 0.2)
     end)
@@ -722,6 +756,12 @@ ns.On("PLAYER_ENTERING_WORLD", function()
     wipe(active)
     if running() then Buffs.ScanSoon(nil, 2) end
 end)
+-- the game lets addons read buffs again (fight over): everybody is read anew –
+-- buffs given during the fight, and those that ended early go
+local function readAgain() if running() and IsInGroup() then Buffs.ScanSoon(nil, 0.5) end end
+ns.On("PLAYER_REGEN_ENABLED", readAgain)
+ns.On("ENCOUNTER_END", function() ns.After(1, readAgain) end)
+ns.On("ADDON_RESTRICTION_STATE_CHANGED", function() ns.After(0.5, readAgain) end)
 
 ---------------------------------------------------------------------------
 -- Display
@@ -754,11 +794,75 @@ local function listRank(id)
     return b and b.order or 9999
 end
 
+-- Is it the same buff? Same spell; caster and target the same where both are
+-- known. Caster and target known on both sides: one caster puts one such buff
+-- on one member. Otherwise the times have to fit as well.
+local MATCH_SECS = 4
+local function sameBuff(a, b)
+    if a.id ~= b.id then return false end
+    if a.caster and b.caster and not sameName(a.caster, b.caster) then return false end
+    if a.target and b.target and not sameName(a.target, b.target) then return false end
+    if a.caster and b.caster and a.target and b.target then return true end
+    if not a.expires or not b.expires then return true end
+    return math.abs(a.expires - b.expires) <= MATCH_SECS
+end
+Buffs.SameBuff = sameBuff
+
+local function isClaim(e) return e.from == "cast" or e.from == "comm" end
+
+-- One icon per buff. A cast seen or reported that belongs to a buff read from
+-- the member is taken into it (the caster, when the buff lacks one) and
+-- dropped; a cast seen and reported counts once. A report that could belong
+-- to more than one buff fills in nothing (no guessing who gave what).
+local function merge(list)
+    local out, claims = {}, {}
+    for _, e in ipairs(list) do
+        if isClaim(e) then claims[#claims + 1] = e else out[#out + 1] = e end
+    end
+    -- own casts first (exact start), then those that know their target
+    table.sort(claims, function(a, b)
+        if (a.from == "cast") ~= (b.from == "cast") then return a.from == "cast" end
+        if (a.target ~= nil) ~= (b.target ~= nil) then return a.target ~= nil end
+        return (a.key or "") < (b.key or "")
+    end)
+    for _, c in ipairs(claims) do
+        local hit, n = nil, 0
+        for _, e in ipairs(out) do
+            if sameBuff(e, c) then hit = hit or e; n = n + 1 end
+        end
+        if n == 0 then
+            out[#out + 1] = c
+        else
+            if n == 1 then
+                -- the caster, or his full name where the buff had the first name only
+                if not hit.caster or (#c.caster > #hit.caster and sameName(hit.caster, c.caster)) then
+                    hit.caster, hit.casterClass = c.caster, c.casterClass or hit.casterClass
+                end
+                if not hit.target and c.target then hit.target, hit.targetClass = c.target, c.targetClass end
+                -- cast again while the old one still showed (the buff can't be read now)
+                if c.expires and hit.expires and c.expires > hit.expires + MATCH_SECS then
+                    hit.expires, hit.duration = c.expires, c.duration
+                end
+            end
+            count("merged")
+            if c.key and active[c.key] == c then active[c.key] = nil end
+        end
+    end
+    return out
+end
+
+-- does the game's own list draw this entry right now? (then the own icon steps aside)
+local function drawnByGame(e, drawn)
+    if not drawn or not drawn[e.id] then return false end
+    -- a buff on someone unknown: the game draws it on whoever has it
+    if not e.target then return true end
+    local unit = e.from == "aura" and e.unit or (seen(e.target) and seen(e.target).unit)
+    return Buffs.Native.Covers(unit)
+end
+
 local function entries()
     local s = settings()
     local list, now = {}, GetTime()
-    -- the game draws the buffs on the members itself (hidden auras)
-    local native = Buffs.Native and Buffs.Native.On() and not previewing()
     if previewing() then
         for i, x in ipairs(SAMPLES) do
             local left = x[6] - ((now * 0.5 + i * 3) % x[6])
@@ -766,13 +870,18 @@ local function entries()
                 expires = now + left, duration = x[6] }
         end
     else
+        -- the game draws the buffs on the members itself (hidden auras): the
+        -- ids its lists look for
+        local drawn = Buffs.Native and Buffs.Native.On() and Buffs.Native.WantedMap() or nil
         for k, e in pairs(active) do
             if e.expires and e.expires <= now then
                 active[k] = nil
-            elseif Buffs.Wanted(e.id) and not (native and not (byId[e.id] and byId[e.id].enemy) and not (e.from == "comm" and Buffs.NativeMisses(e.id))) then
+            elseif Buffs.Wanted(e.id) and not drawnByGame(e, drawn) then
+                e.key = k
                 list[#list + 1] = e
             end
         end
+        list = merge(list)
     end
     local sort = s.sort
     table.sort(list, function(a, b)
@@ -795,18 +904,110 @@ local function colored(name, class, useColor)
     return name
 end
 
--- the line below the icon: "both" caster › target, "target" or "caster" only
+-- the sign between caster and target ("line": the target in its own line)
+Buffs.SEPS = { gt = " > ", arrow = " -> ", dash = " - ", slash = " / ", line = "\n" }
+
+-- the names: "both" caster > target, "target" or "caster" only
+-- (separator, first names only and grey sign from the settings)
 function Buffs.Label(e, format, useColor)
     format = format or "both"
-    local caster = colored(e.caster, e.casterClass, useColor)
-    -- target unknown (a buff reported by the caster's addon on someone else): the caster only, no "› ?"
+    local s = ns.db and settings()
+    local function nm(n)
+        if n and s and s.nameShort then return n:match("^(%S+)") or n end
+        return n
+    end
+    local caster = colored(nm(e.caster), e.casterClass or Buffs.ClassOf(e.caster), useColor)
+    -- target unknown (a buff reported by the caster's addon on someone else): the caster only, no "> ?"
     if not e.target then return e.caster and caster or "?" end
-    local target = colored(e.target, e.targetClass, useColor)
-    local onSelf = not e.caster or e.caster == e.target
+    local target = colored(nm(e.target), e.targetClass or Buffs.ClassOf(e.target), useColor)
+    local onSelf = not e.caster or sameName(e.caster, e.target)
     if format == "caster" then return e.caster and caster or target end
     if format == "target" then return target end
     if onSelf then return target end
-    return caster .. " › " .. target
+    local sep = Buffs.SEPS[s and s.nameSep or "gt"] or " > "
+    if s and s.nameSepDim and sep ~= "\n" then sep = Theme.HexColor("muted", sep) end
+    return caster .. sep .. target
+end
+
+---------------------------------------------------------------------------
+-- The texts of one buff (own icons and the game's lists alike)
+---------------------------------------------------------------------------
+local function nameLines(s)
+    local n = math.max(1, math.floor(tonumber(s.nameLines) or 2))
+    if s.nameSep == "line" and s.nameFormat ~= "target" and s.nameFormat ~= "caster" then n = math.max(n, 2) end
+    return n
+end
+local function spellSize(s)
+    return (tonumber(s.spellSize) or 0) > 0 and s.spellSize or math.max(7, s.nameSize - 1)
+end
+-- height of the texts (names, spell name)
+local function textHeight(s)
+    local h = 0
+    if s.names then h = h + s.nameSize * nameLines(s) + 4 end
+    if s.spellName then h = h + spellSize(s) + 3 end
+    return h
+end
+
+-- size of one buff (icon plus its texts)
+local function cellSize(s)
+    local size, th = s.size, textHeight(s)
+    local tw = (s.names or s.spellName) and s.nameWidth or 0
+    if s.nameSide == "RIGHT" then
+        return size + (tw > 0 and tw + 6 or 0), math.max(size, th)
+    end
+    return math.max(size, tw), size + th
+end
+Buffs.CellSize = cellSize
+
+-- font, outline and colour of a text; default colour when none is picked in its "⋮"
+function Buffs.TextFont(fs, s, prefix, size, r, g, b)
+    local outline = s[prefix .. "Outline"] or "OUTLINE"
+    local flags = (outline == "OUTLINE" or outline == "THICKOUTLINE") and outline or ""
+    Theme.SetFont(fs, Theme.Font(), size, flags)
+    if outline == "SHADOW" then fs:SetShadowOffset(1, -1); fs:SetShadowColor(0, 0, 0, 0.9)
+    else fs:SetShadowOffset(0, 0) end
+    local c = s[prefix .. "Color"]
+    if type(c) == "table" then fs:SetTextColor(c[1] or 1, c[2] or 1, c[3] or 1)
+    else fs:SetTextColor(r or 1, g or 1, b or 1) end
+end
+
+-- icon background, names and spell name inside one cell: names below, above
+-- or to the right of the icon, with the offset from the names' "⋮"
+function Buffs.PlaceParts(cell, bg, name, spell, s, cw)
+    local x, y = tonumber(s.nameX) or 0, tonumber(s.nameY) or 0
+    local lines = nameLines(s)
+    bg:ClearAllPoints(); name:ClearAllPoints(); spell:ClearAllPoints()
+    bg:SetSize(s.size, s.size)
+    Buffs.TextFont(name, s, "name", s.nameSize)
+    local mr, mg, mb = Theme.Color("muted")
+    Buffs.TextFont(spell, s, "spell", spellSize(s), mr, mg, mb)
+    name:SetWordWrap(lines > 1)
+    if name.SetMaxLines then name:SetMaxLines(lines) end
+    name:SetHeight(s.nameSize * lines + 2)
+    spell:SetHeight(spellSize(s) + 2)
+    if s.nameSide == "RIGHT" then
+        local tw = s.nameWidth
+        bg:SetPoint("TOPLEFT", cell, "TOPLEFT", 0, 0)
+        name:SetJustifyH("LEFT"); spell:SetJustifyH("LEFT"); name:SetJustifyV("TOP")
+        name:SetWidth(tw); spell:SetWidth(tw)
+        name:SetPoint("TOPLEFT", bg, "TOPRIGHT", 6 + x, y)
+        if s.names then spell:SetPoint("TOPLEFT", name, "BOTTOMLEFT", -x, -1)
+        else spell:SetPoint("TOPLEFT", bg, "TOPRIGHT", 6, 0) end
+    elseif s.nameSide == "ABOVE" then
+        local th = textHeight(s)
+        bg:SetPoint("TOP", cell, "TOP", 0, -th)
+        name:SetJustifyH("CENTER"); spell:SetJustifyH("CENTER"); name:SetJustifyV("BOTTOM")
+        name:SetWidth(cw); spell:SetWidth(cw)
+        spell:SetPoint("BOTTOM", bg, "TOP", 0, 2)
+        name:SetPoint("BOTTOM", s.spellName and spell or bg, "TOP", x, 2 + y)
+    else
+        bg:SetPoint("TOP", cell, "TOP", 0, 0)
+        name:SetJustifyH("CENTER"); spell:SetJustifyH("CENTER"); name:SetJustifyV("TOP")
+        name:SetWidth(cw); spell:SetWidth(cw)
+        name:SetPoint("TOP", bg, "BOTTOM", x, -3 + y)
+        if s.names then spell:SetPoint("TOP", name, "BOTTOM", -x, -1)
+        else spell:SetPoint("TOP", bg, "BOTTOM", 0, -3) end
+    end
 end
 
 -- the time on the icon: where the settings put it
@@ -881,17 +1082,6 @@ local function create()
     Buffs.frame = frame
 end
 
--- size of one buff (icon plus the lines below it)
-local function cellSize(s)
-    local size = s.size
-    local w = s.names and math.max(size, s.nameWidth) or size
-    if s.spellName then w = math.max(w, s.nameWidth) end
-    local h = size
-    if s.names then h = h + s.nameSize * 2 + 6 end
-    if s.spellName then h = h + s.nameSize + 4 end
-    return w, h
-end
-
 -- where buff i (from 0) sits: a line holds perLine buffs, then the next line
 local function spot(i, s, cw, ch)
     local per = math.max(1, s.perLine)
@@ -935,9 +1125,7 @@ function Buffs.Layout()
         b:ClearAllPoints()
         b:SetPoint("TOPLEFT", x, -y)
         maxX, maxY = math.max(maxX, x + cw), math.max(maxY, y + ch)
-        b.bg:ClearAllPoints()
-        b.bg:SetPoint("TOP", 0, 0)
-        b.bg:SetSize(size, size)
+        Buffs.PlaceParts(b, b.bg, b.name, b.spell, s, cw)
         b.bg:SetShown(s.border)
         local inset = s.border and 1 or 0
         b.tex:ClearAllPoints()
@@ -955,19 +1143,9 @@ function Buffs.Layout()
             b.cd:Hide()
         end
         b.time:SetText(s.showTime and e.expires and timeText(math.max(0, e.expires - GetTime())) or "")
-        local below = b.bg
-        Theme.SetFont(b.name, Theme.Font(), s.nameSize, "OUTLINE")
-        b.name:ClearAllPoints()
-        b.name:SetPoint("TOP", below, "BOTTOM", 0, -3)
-        b.name:SetWidth(cw)
         b.name:SetText(s.names and Buffs.Label(e, s.nameFormat, s.classColors) or "")
         b.name:SetShown(s.names)
-        if s.names then below = b.name end
-        Theme.SetFont(b.spell, Theme.Font(), math.max(7, s.nameSize - 1), "OUTLINE")
-        b.spell:ClearAllPoints()
-        b.spell:SetPoint("TOP", below, "BOTTOM", 0, -2)
-        b.spell:SetWidth(cw)
-        b.spell:SetText(s.spellName and Theme.HexColor("muted", Buffs.Name(e.id)) or "")
+        b.spell:SetText(s.spellName and Buffs.Name(e.id) or "")
         b.spell:SetShown(s.spellName)
         b:Show()
     end
@@ -1042,7 +1220,7 @@ local FIELDS = {
     { "commLate", "  arrived after the buff" },
     { "commNoUnit", "  sender not found in the group" },
     { "commShown", "  shown" },
-    { "learned", "buff ids learned after a cast" },
+    { "merged", "casts/reports shown with their buff (no double icon)" },
 }
 
 function Buffs.DiagActive() return diag ~= nil end
@@ -1069,7 +1247,7 @@ function Buffs.DiagReport()
     end
     local al = {}
     for raw, id in pairs(settings().aliases) do al[#al + 1] = ("%s = %s (%s)"):format(tostring(raw), tostring(id), Buffs.Name(id)) end
-    add("learned buff ids: %s", #al > 0 and table.concat(al, ", ") or "none")
+    add("other buff ids of watched spells: %s", #al > 0 and table.concat(al, ", ") or "none")
     -- how long each watched buff lasts and where that comes from
     local durs = {}
     for _, b in ipairs(Buffs.List()) do

@@ -448,18 +448,24 @@ function Rem.PaintIcon(b, e, s)
     Theme.SetFont(b.count, Theme.Font(), math.max(8, math.floor(s.size * 0.28)), "OUTLINE")
     b.count:SetText((not e.plain and e.count and e.count > 1) and e.count or "")
     Theme.SetFont(b.name, Theme.Font(), 10, "OUTLINE")
-    b.name:SetWidth(math.max(s.size + 24, 60))
+    b.name:SetWidth(Rem.CellWidth and Rem.CellWidth(s) or s.size)
     b.name:SetText(s.names and Rem.Title(r) or "")
     b.name:SetTextColor(Theme.Color(e.missing and "text" or "warn"))
 end
 
 -- x, y of icon i (0-based) and the block size
+-- width of one cell: the icon, or with names the room the name needs (names never run into each other)
+local NAME_W = 64
+local function cellW(s) return s.names and math.max(s.size, NAME_W) or s.size end
+Rem.CellWidth = cellW
 local function spot(i, n, s)
-    local step = s.size + s.gap
+    local cw = cellW(s)
+    local step = cw + s.gap
+    local inset = (cw - s.size) / 2   -- the icon sits in the middle of its cell
     local lineH = s.size + (s.names and 14 or 0)
-    if s.grow == "DOWN" then return 0, -i * (lineH + s.gap), s.size, n * (lineH + s.gap) - s.gap end
-    if s.grow == "LEFT" then return (n - 1 - i) * step, 0, n * step - s.gap, lineH end
-    return i * step, 0, n * step - s.gap, lineH
+    if s.grow == "DOWN" then return inset, -i * (lineH + s.gap), cw, n * (lineH + s.gap) - s.gap end
+    if s.grow == "LEFT" then return (n - 1 - i) * step + inset, 0, n * step - s.gap, lineH end
+    return i * step + inset, 0, n * step - s.gap, lineH
 end
 Rem.Spot = spot
 

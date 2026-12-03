@@ -278,8 +278,23 @@ end
 -- Cast messages go out at once, straight to the game
 -- – no queue, no waiting. Only during a boss fight they are held
 -- and sent when it ends (with the time left then).
-local heldCasts = {}   -- [id] = { duration, expires }
-local function sendNow(id, duration, expires)
+local heldCasts = {}   -- [id] = { duration, expires, tail }
+
+-- A watched active buff: its target (a buff on someone else) and how long
+-- the buff lasts on the caster's side (his rank) go along – ";target;secs",
+-- the target empty for a buff on oneself. Versions before 1.1.4 read only the
+-- numbers before it, 1.1.4 only a target that is there.
+local function buffTail(id, raw)
+    local Buffs = ns.CooldownBuffs
+    if not (Buffs and Buffs.byId and Buffs.byId[id]) then return "" end
+    local target = Buffs.SentTarget and Buffs.SentTarget(id)
+    local secs = Buffs.Duration and Buffs.Duration(id, raw)
+    if not target and not secs then return "" end
+    return ";" .. (target or "") .. (secs and (";" .. ("%g"):format(secs)) or "")
+end
+Cooldowns.BuffTail = buffTail
+
+local function sendNow(id, duration, expires, tail)
     local diag = Cooldowns.castDiag
     local remaining = expires - GetTime()
     if remaining < 0.5 then
@@ -288,11 +303,8 @@ local function sendNow(id, duration, expires)
     end
     local channel = ns.GroupChannel()
     if not channel or not (C_ChatInfo and C_ChatInfo.SendAddonMessage) then return end
-    -- a buff on someone else: his name goes along (active buffs show "caster › target";
-    -- older versions read only the numbers before it)
-    local target = ns.CooldownBuffs and ns.CooldownBuffs.SentTarget and ns.CooldownBuffs.SentTarget(id)
     local ok, result = pcall(C_ChatInfo.SendAddonMessage, PREFIX,
-        ("3;%d;%.3f;%.3f;%.3f"):format(id, duration, remaining, 1) .. (target and (";" .. target) or ""), channel)
+        ("3;%d;%.3f;%.3f;%.3f"):format(id, duration, remaining, 1) .. (tail or ""), channel)
     if diag then
         diag.sent = (diag.sent or 0) + 1
         diag.lastResult = ok and tostring(result) or ("error: " .. tostring(result))
@@ -305,15 +317,17 @@ end
 -- own lockdown check; a boss fight only where the game can't tell) or when it
 -- refused the message – then it goes out when the fight ends. Where the game
 -- lets addon messages through in boss fights, casts reach the raid at once.
-local function hold(id, duration, expires)
-    heldCasts[id] = { duration = duration, expires = expires }
+local function hold(id, duration, expires, tail)
+    heldCasts[id] = { duration = duration, expires = expires, tail = tail }
     local diag = Cooldowns.castDiag
     if diag then diag.held = (diag.held or 0) + 1 end
 end
-local function sendCast(id, duration, expires)
+-- raw: the spell id really cast (its rank)
+local function sendCast(id, duration, expires, raw)
     if not IsInGroup() then return end
-    if ns.AddonMessagesBlocked() then hold(id, duration, expires); return end
-    if not sendNow(id, duration, expires) then hold(id, duration, expires) end
+    local tail = buffTail(id, raw)
+    if ns.AddonMessagesBlocked() then hold(id, duration, expires, tail); return end
+    if not sendNow(id, duration, expires, tail) then hold(id, duration, expires, tail) end
 end
 
 local function flushHeld()
@@ -324,7 +338,7 @@ local function flushHeld()
     for _, id in ipairs(ids) do
         local h = heldCasts[id]
         heldCasts[id] = nil
-        sendNow(id, h.duration, h.expires)
+        sendNow(id, h.duration, h.expires, h.tail)
     end
 end
 ns.On("ENCOUNTER_END", function() ns.After(0.5, flushHeld) end)
@@ -401,7 +415,7 @@ local function onCast(_, unit, _, spellID)
     -- for when the game hides it; hidden: the remembered or table value
     local function publish(duration, remaining)
         record(members[Names.Me() or ""], id, duration, remaining)
-        sendCast(id, duration, GetTime() + remaining)
+        sendCast(id, duration, GetTime() + remaining, spellID)
     end
     local function fromGame()
         local duration, remaining = readCooldown(spellID, now)
@@ -580,8 +594,15 @@ Comm.Listen(PREFIX, function(text, channel, sender)
         if spellId and m then record(m, spellId, duration, remaining) end
         -- active buffs: the cast of a watched buff (the only source while the game hides buffs and casts)
         if spellId and ns.CooldownBuffs and ns.CooldownBuffs.FromComm then
-            local target = text:match("^3;%d+;[%d%.]+;[%d%.]+;[%d%.]+;([^;]+)")
-            ns.Safe(ns.CooldownBuffs.FromComm, spellId, sender, duration - remaining, tonumber(id), target)
+            -- after the numbers: ";target;secs" (target empty for a buff on oneself)
+            local rest = text:match("^3;%d+;[%d%.]+;[%d%.]+;[%d%.]+;(.*)$")
+            local target, secs
+            if rest then
+                local t, d = rest:match("^([^;]*);?([%d%.]*)")
+                if t and t ~= "" then target = t end
+                secs = tonumber(d)
+            end
+            ns.Safe(ns.CooldownBuffs.FromComm, spellId, sender, duration - remaining, tonumber(id), target, secs)
         end
     end
 end)

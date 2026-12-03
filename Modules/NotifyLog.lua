@@ -156,6 +156,9 @@ local function createWindow()
     win.filter = UI.Segmented(win, 100, { { value = false, text = L.NLOG_ALL }, { value = true, text = L.NLOG_UNREAD } },
         function() return win.onlyUnread end, function(v) win.onlyUnread = v; Log.Refresh() end)
     win.filter:SetPoint("TOPRIGHT", -10, -40)
+    -- wide enough for both buttons and the filter side by side (buttons grow with their text)
+    local need = 10 + win.readAll:GetWidth() + 6 + win.clear:GetWidth() + 12 + (win.filter:GetWidth() or 100) + 10
+    win:SetWidth(math.max(360, math.ceil(need)))
     local scroll, body = UI.ScrollArea(win)
     scroll:SetPoint("TOPLEFT", 1, -70)
     scroll:SetPoint("BOTTOMRIGHT", -1, 26)
