@@ -43,12 +43,28 @@ function Crafts.ProfKey(name)
     if type(name) ~= "string" then return nil end
     local lower = name:gsub("^%s+", ""):gsub("%s+$", ""):lower()
     if NOT_PROFESSIONS[lower] then return nil end
-    -- older versions stored enchanting under an empty name (the craft window gave none)
-    if lower == "" then return "enchanting" end
+    -- an empty name says nothing: older versions stored enchanting so (the craft
+    -- window gave none), but trade skill windows with no name too (a rogue's
+    -- poisons) – see Crafts.NamelessKey
+    if lower == "" then return nil end
     local p = BY_NAME[lower]
     return p and p.key or lower
 end
 function Crafts.ProfInfo(key) return BY_KEY[key] end
+-- does a member have this profession among his skills?
+function Crafts.HasSkill(m, key)
+    for _, p in ipairs(type(m) == "table" and type(m.pr) == "table" and m.pr or {}) do
+        if type(p) == "table" and Crafts.ProfKey(p.n) == key then return true end
+    end
+    return false
+end
+-- a recipe list stored under an empty name: enchanting only for a member who
+-- has enchanting among his skills (older versions); anything else (a rogue's
+-- poisons, a window that gave no name) belongs to no profession
+function Crafts.NamelessKey(m, name)
+    if type(name) ~= "string" or name:match("%S") then return nil end
+    return Crafts.HasSkill(m, "enchanting") and "enchanting" or nil
+end
 -- a stored name that is no profession (e.g. "Poisons" from older versions)
 function Crafts.NotProfession(name)
     return type(name) == "string" and NOT_PROFESSIONS[(name:gsub("^%s+", ""):gsub("%s+$", ""):lower())] == true
@@ -257,12 +273,13 @@ function Crafts.Index()
         -- (older versions filed them there, see Profile.CleanEnchanting)
         local other = {}
         for profName, ids in pairs(m.rc or {}) do
-            if type(ids) == "string" and Crafts.ProfKey(profName) ~= "enchanting" then
+            local opk = Crafts.ProfKey(profName) or Crafts.NamelessKey(m, profName)
+            if type(ids) == "string" and opk and opk ~= "enchanting" then
                 for raw in ids:gmatch("%d+") do other[raw] = true end
             end
         end
         for profName, ids in pairs(m.rc or {}) do
-            local pk = Crafts.ProfKey(profName)
+            local pk = Crafts.ProfKey(profName) or Crafts.NamelessKey(m, profName)
             if pk == "enchanting" and type(ids) == "string" then
                 local keep = {}
                 for raw in ids:gmatch("%d+") do if not other[raw] then keep[#keep + 1] = raw end end

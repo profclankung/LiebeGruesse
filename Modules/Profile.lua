@@ -546,7 +546,8 @@ end
 
 -- returns true when the list changed (nil: nothing stored)
 local function storeRecipes(prof, ids)
-    if not prof or #ids == 0 then return end
+    -- a window without a name (some clients, e.g. a rogue's poisons): no profession
+    if type(prof) ~= "string" or not prof:match("%S") or #ids == 0 then return end
     if ns.Crafts and ns.Crafts.NotProfession(prof) then return end
     local me = Names.Me()
     local m = ns.Database.Member(me, true)
@@ -556,7 +557,7 @@ local function storeRecipes(prof, ids)
     -- the same profession under another name (e.g. an old empty one) is replaced
     local key = ns.Crafts and ns.Crafts.ProfKey(prof)
     for name in pairs(m.rc) do
-        if name ~= prof and key and ns.Crafts.ProfKey(name) == key then m.rc[name] = nil; m.rct[name] = nil end
+        if name ~= prof and key and (ns.Crafts.ProfKey(name) or ns.Crafts.NamelessKey(m, name)) == key then m.rc[name] = nil; m.rct[name] = nil end
     end
     if m.rc[prof] == packed then return false end
     m.rc[prof] = packed
@@ -601,13 +602,14 @@ function Profile.CleanEnchanting(m)
     if type(m) ~= "table" or type(m.rc) ~= "table" then return {} end
     local other = {}
     for name, ids in pairs(m.rc) do
-        if type(ids) == "string" and ns.Crafts.ProfKey(name) ~= "enchanting" then
+        local opk = ns.Crafts.ProfKey(name) or ns.Crafts.NamelessKey(m, name)
+        if type(ids) == "string" and opk and opk ~= "enchanting" then
             for raw in ids:gmatch("%d+") do other[raw] = true end
         end
     end
     local changed = {}
     for name, ids in pairs(m.rc) do
-        if type(ids) == "string" and ns.Crafts.ProfKey(name) == "enchanting" then
+        if type(ids) == "string" and (ns.Crafts.ProfKey(name) or ns.Crafts.NamelessKey(m, name)) == "enchanting" then
             local keep = {}
             for raw in ids:gmatch("%d+") do if not other[raw] then keep[#keep + 1] = tonumber(raw) end end
             table.sort(keep)
@@ -658,6 +660,16 @@ local function repairOwnRecipes()
     local me = Names.Me()
     local m = me and ns.Database.Member(me)
     if not m then return end
+    -- an own list without a profession name and no enchanting among the skills
+    -- (a rogue's poisons): emptied, and the guild is told
+    for name, ids in pairs(m.rc or {}) do
+        if type(name) == "string" and not name:match("%S") and ids ~= "" and not ns.Crafts.NamelessKey(m, name) then
+            m.rc[name] = ""
+            m.rct = m.rct or {}
+            m.rct[name] = ns.Now()
+            Comm.Send("RC", { o = me, p = name, ids = "", t = m.rct[name] }, "GUILD", { priority = "bulk" })
+        end
+    end
     for _, name in ipairs(Profile.CleanEnchanting(m)) do
         m.rct = m.rct or {}
         m.rct[name] = ns.Now()

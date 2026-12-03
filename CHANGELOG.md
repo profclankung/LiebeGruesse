@@ -2,6 +2,10 @@
 
 All notable changes to Liebe Grüße – Guild Tools. Newest first.
 
+## [1.1.6] – 2026-12-03
+
+- fix(professions): a rogue's poisons no longer show under Enchanting – a profession window without a name (as WoW: Forever gives it for poisons) is no longer stored; lists stored so before count as enchanting only for players who have Enchanting, and a rogue's own client empties its list
+
 ## [1.1.5] – 2026-12-03
 
 - fix(notifications): the history window is wide enough for "Mark all read", "Clear history" and the All / Unread filter – they no longer overlap
