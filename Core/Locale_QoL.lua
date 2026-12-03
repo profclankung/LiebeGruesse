@@ -117,8 +117,8 @@ local strings = {
     -- item manager
     QOL_TAB_IT = "Item manager", QOL_IT = "Item manager", QOL_IT_MOVER = "Item manager",
     QOL_IT_ALERTS = "Text alerts", QOL_IT_ALERT_CD = "Trinket on cooldown", QOL_IT_ALERT_CD_TIP = "A click on an item that is still cooling down shows \"<item> on cooldown\" with the time left for a moment.",
-    QOL_IT_ALERT_RIDE = "Riding gear on", QOL_IT_ALERT_RIDE_TIP = "\"Ride gear on?\" while a riding item (Carrot on a Stick …) is equipped and you fight or are in an instance without a mount.",
-    QOL_IT_ON_CD = "%s on cooldown (%s)", QOL_IT_RIDE_ON = "Ride gear on?",
+    QOL_IT_ALERT_RIDE = "Riding gear warning", QOL_IT_ALERT_RIDE_TIP = "A text at the top of the screen while a riding item (Carrot on a Stick …) is equipped – hidden in combat. Its place: Move elements.",
+    QOL_IT_ON_CD = "%s on cooldown (%s)", QOL_IT_RIDE_ON = "Riding gear equipped", QOL_IT_RIDE_MOVER = "Riding gear warning", QOL_IT_RIDE_TEXT = "Warning text", QOL_IT_RIDE_TEXT_TIP = "Your own text for the riding gear warning (empty: the default).",
     QOL_IT_MENU_DIR = "Menu direction", QOL_IT_VERTICAL = "Vertical", QOL_IT_HORIZONTAL = "Horizontal",
     QOL_IT_TAKE_OFF = "Take it off (into the bags)",
     QOL_IT_CAT = "Effect catalogue", QOL_IT_CAT_NOTE = "Which buffs an item gives – the running time is read from them. Built in: the known trinkets. New ones: shift-click the item into the field and add the buff ids, or use the item and take its buff with a button below.",

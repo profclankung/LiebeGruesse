@@ -82,7 +82,7 @@ IM.OPTIONS = {
 
     -- text alerts next to the bar (one entry in IM.ALERTS each)
     { key = "alertCooldown", default = true, kind = "toggle", section = "alerts", label = "QOL_IT_ALERT_CD", tip = "QOL_IT_ALERT_CD_TIP", text = "alert" },
-    { key = "alertRide", default = true, kind = "toggle", section = "alerts", label = "QOL_IT_ALERT_RIDE", tip = "QOL_IT_ALERT_RIDE_TIP", text = "alert" },
+    { key = "alertRide", default = true, kind = "toggle", section = "alerts", label = "QOL_IT_ALERT_RIDE", tip = "QOL_IT_ALERT_RIDE_TIP", text = "ride" },
 
     { key = "autoQueue", default = false, kind = "toggle", section = "auto", label = "QOL_IT_AUTO", tip = "QOL_IT_AUTO_TIP" },
     { key = "autoThreshold", default = 30, kind = "slider", section = "auto", label = "QOL_IT_THRESHOLD", min = 0, max = 300, step = 5,
@@ -97,7 +97,9 @@ local DEFAULTS = { enabled = false,
     -- trinket auto-queue: item ids, top first
     priority = {},
     timePos = "CENTER", timeSize = 0, timeX = 0, timeY = 0,
-    alertPos = "ABOVE", alertSize = 14, alertX = 0, alertY = 6 }
+    alertPos = "ABOVE", alertSize = 14, alertX = 0, alertY = 6,
+    -- riding gear: an element of its own (top centre), its text can be changed
+    rideText = nil, ridePos = "CENTER", rideSize = 20, rideX = 0, rideY = 0 }
 for _, o in ipairs(IM.OPTIONS) do DEFAULTS[o.key] = o.default end
 function IM.Settings()
     local s = Q.Settings("items", DEFAULTS)
@@ -126,17 +128,37 @@ end
 IM.RIDE_GEAR = { [11122] = true,    -- Carrot on a Stick
     [25653] = true,                 -- Riding Crop
     [32481] = true }                -- Charm of Swift Flight
-IM.ALERTS = {
-    { key = "alertRide", check = function()
-        if plain(ns.Call(IsMounted)) then return nil end
-        local inInstance, kind = IsInInstance and IsInInstance()
-        if not (InCombatLockdown() or (inInstance and kind ~= "none")) then return nil end
-        for _, slot in ipairs({ 13, 14, 10, 8 }) do
-            local id = IM.EquippedID(slot)
-            if id and IM.RIDE_GEAR[id] then return L.QOL_IT_RIDE_ON end
-        end
-    end },
-}
+-- (more lines next to the bar: { key = setting, check = function() return text or nil end })
+IM.ALERTS = {}
+-- a riding item is on (any slot it can sit in)
+function IM.RideGearOn()
+    for _, slot in ipairs({ 13, 14, 10, 8, 1, 6 }) do
+        local id = IM.EquippedID(slot)
+        if id and IM.RIDE_GEAR[id] then return true end
+    end
+    return false
+end
+-- the riding gear warning: shown while a riding item is on, never in combat
+local rideFrame
+function IM.RideText()
+    local t = IM.Settings().rideText
+    return (type(t) == "string" and t ~= "") and t or L.QOL_IT_RIDE_ON
+end
+function IM.UpdateRide()
+    if not rideFrame then return end
+    local s = IM.Settings()
+    local sample = Q.Sample("items")
+    local show = sample or (s.enabled and s.alertRide and not Q.InCombat() and IM.RideGearOn())
+    if show then
+        if not Q.Font(rideFrame.text, s, "ride", s.rideSize or 20) then rideFrame.text:SetTextColor(1, 0.82, 0.2) end
+        rideFrame.text:ClearAllPoints()
+        rideFrame.text:SetPoint("CENTER", rideFrame, "CENTER", s.rideX or 0, s.rideY or 0)
+        rideFrame.text:SetText(IM.RideText())
+        local w = math.max(120, (rideFrame.text:GetStringWidth() or 100) + 16)
+        rideFrame:SetSize(w, (s.rideSize or 20) + 10)
+    end
+    rideFrame:SetShown(show and true or false)
+end
 local popupText, popupUntil
 function IM.Popup(text, secs)
     popupText, popupUntil = text, GetTime() + (secs or 2.5)
@@ -1437,7 +1459,7 @@ function IM.AlertText()
             if ok and t then lines[#lines + 1] = t end
         end
     end
-    if Q.Sample("items") and #lines == 0 then lines[1] = L.QOL_IT_RIDE_ON end
+
     return table.concat(lines, "\n")
 end
 function IM.PaintAlerts()
@@ -1546,6 +1568,11 @@ function IM.Update()
     IM.Refresh()
 end
 
+for _, e in ipairs({ "PLAYER_EQUIPMENT_CHANGED", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED", "PLAYER_ENTERING_WORLD" }) do
+    ns.On(e, function() IM.UpdateRide() end)
+end
+ns.On("LG_QOL", function(_, key) if key == "items" then IM.UpdateRide() end end)
+ns.On("LG_MOVERS", function() IM.UpdateRide() end)
 ns.On("PLAYER_EQUIPMENT_CHANGED", function()
     if not frame then return end
     IM.Refresh()
@@ -1572,6 +1599,16 @@ ns.On("LG_QOL", function(_, key) if key == "items" then IM.Update() end end)
 
 ns.On("LG_READY", function()
     local s = IM.Settings()
+    -- the riding gear warning: its own element, top centre where it catches the eye
+    ns.Movers.Anchor("qolRide", L.QOL_IT_RIDE_MOVER, { "TOP", "TOP", 0, -140 }, 260, 30, nil,
+        { icon = "info", settings = function() ns.Window.ShowSettings("qol", L.QOL_IT_ALERTS) end,
+          preview = function(kit) kit:Rect(kit.w * 0.1, kit.h / 2 - 5, kit.w * 0.8, 10, "warn", 0.8) end })
+    rideFrame = CreateFrame("Frame", "LiebeGruesseRideGear", UIParent)
+    rideFrame:SetFrameStrata("HIGH")
+    rideFrame:SetSize(260, 30)
+    rideFrame.text = rideFrame:CreateFontString(nil, "OVERLAY")
+    rideFrame:Hide()
+    ns.Movers.Attach("qolRide", rideFrame)
     holder = ns.Movers.Anchor("qolItems", L.QOL_IT_MOVER, { "CENTER", "CENTER", 0, -190 }, s.size * 2 + s.gap, s.size, nil,
         { icon = "arrow-left-right", scalable = true, settings = function() ns.Window.ShowSettings("qol", L.QOL_IT) end,
           preview = function(kit)
@@ -1583,6 +1620,7 @@ ns.On("LG_READY", function()
     if holder and holder.SetClampedToScreen then holder:SetClampedToScreen(true) end
     create()
     IM.Update()
+    IM.UpdateRide()
 end)
 
 -- /lg test items: what the item manager knows about the equipped items and the

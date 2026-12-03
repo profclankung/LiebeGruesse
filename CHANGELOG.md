@@ -4,6 +4,7 @@ All notable changes to Liebe Grüße – Guild Tools. Newest first.
 
 ## [1.1.3] – 2026-12-02
 
+- change(qol): Item manager – the riding gear warning is an element of its own (top centre by default, its place in unlock mode): "Riding gear equipped" while a riding item is on, hidden in combat; the text can be changed
 - fix(qol): Item manager – where the client offers its aura overlay, the running effect of an item is drawn by it (swipe, countdown, edge – also while the game hides aura times); without it the own reading stays
 - change(qol): Item manager – effect catalogue: search (item name, item id or buff id), the item name in every row with the ids in a column of their own; "Take buff" only accepts a buff that came with the item's last use; Chained Essence of Eranikus built in
 - feat(qol): Item manager – the effect catalogue can be edited in game (Quality of life › Item manager › Effect catalogue): add an item by shift-click plus its buff ids, take the newest buff on you as the entry of trinket 1 or 2 after using it, remove own entries, switch built-in ones off and on; learned buffs show up there too; /lg itembuff <item> <buff ids>

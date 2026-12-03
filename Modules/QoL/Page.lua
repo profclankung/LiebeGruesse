@@ -655,7 +655,11 @@ UI.AddPage("qol", L.PAGE_QOL, 55, function(content, page)
         queue:Buttons({ { L.QOL_IT_QUEUE_CLEAR, function() IM.CancelAll(); form:Refresh() end, width = 140, icon = "x" } })
 
         local alerts = form:Section(L.QOL_IT_ALERTS)
-        optionRows(alerts, "alerts", IM.Settings, function() IM.PaintAlerts() end)
+        optionRows(alerts, "alerts", IM.Settings, function() IM.PaintAlerts(); IM.UpdateRide() end)
+        alerts:Edit(L.QOL_IT_RIDE_TEXT, function() return IM.RideText() end, function(text)
+            IM.Settings().rideText = (text ~= "" and text ~= L.QOL_IT_RIDE_ON) and text or nil
+            IM.UpdateRide()
+        end, { placeholder = L.QOL_IT_RIDE_ON, tip = L.QOL_IT_RIDE_TEXT_TIP })
 
         -- effect catalogue: own entries (added, taken from a running buff or learned) and the built-in ones
         local cat = form:Section(L.QOL_IT_CAT)
