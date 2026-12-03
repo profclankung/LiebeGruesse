@@ -19,7 +19,7 @@ local AREA_RULES = {
     { "^cd$", "cooldowns" }, { "^feed", "feed" }, { "^toast$", "feed" },
     { "^craft", "professions" }, { "^price", "professions" }, { "^shop", "professions" }, { "^prof", "professions" },
     { "^quick", "professions" },
-    { "^failpull", "raidnight" }, { "^mispull", "raidnight" }, { "^death", "raidnight" }, { "^consum", "raidnight" },
+    { "^mispull", "raidnight" }, { "^death", "raidnight" }, { "^consum", "raidnight" },
     { "^notify", "notify" }, { "^announce", "notify" }, { "^messages", "notify" },
     { "^who$", "coguild" }, { "^partner", "coguild" },
     { "^armory", "roster" }, { "^model", "roster" }, { "^compare", "roster" },
@@ -89,7 +89,7 @@ UI.AddPage("tests", L.PAGE_TESTS, 97.5, function(content, page)
 
     local form = UI.Form(content)
     form.noIndex = true   -- the global search finds the tests as commands
-    form.scroll:SetPoint("TOPLEFT", 0, -76)
+    form.scroll:SetPoint("TOPLEFT", 0, -44)
     form.scroll:SetPoint("BOTTOMRIGHT", -8, 0)
     -- area tabs below the top row (built after the sections, see below);
     -- a search looks through every area and counts the hits per tab
@@ -246,7 +246,8 @@ UI.AddPage("tests", L.PAGE_TESTS, 97.5, function(content, page)
     end
 
     -- performance: what the addon holds now, compare with the last look, stress test
-    if ns.Perf then
+    -- (measuring lives in /lg perf now: a recording to copy and paste)
+    if ns.Perf and false then
         local P = ns.Perf
         local perf = form:Section(L.PERF_SECTION)
         -- shows the last measurement only; measuring is a click ("Compare")
@@ -308,7 +309,9 @@ UI.AddPage("tests", L.PAGE_TESTS, 97.5, function(content, page)
     bar:SetPoint("TOPRIGHT", content, "TOPRIGHT", -8, -36)
     if bar.SetClipsChildren then bar:SetClipsChildren(true) end
     bar:SetScript("OnSizeChanged", function(self, w) if w and w > 0 then self:Fit(w) end end)
-    bar:Select("important")
+    -- one module test per row, no area tabs (the detailed tests are typed by hand)
+    bar:Select("all")
+    bar:Hide()
     Suite.tabs = bar
 
     -- switches follow tests started elsewhere (chat, other pages)
@@ -374,7 +377,7 @@ function Popup.Check()
         if ticker then ticker:Cancel(); ticker = nil end
         return
     end
-    if not ticker then ticker = C_Timer.NewTicker(1, function() ns.Safe(Popup.Check) end) end
+    if not ticker then ticker = ns.NewTicker("TestSuite.lua:380", 1, function() ns.Safe(Popup.Check) end) end
     if Popup.dismissed then if frame then frame:Hide() end return end
     if not frame then create() end
     local names = {}
@@ -385,7 +388,7 @@ function Popup.Check()
 end
 
 ns.On("LG_READY", function()
-    ns.Movers.Anchor("testPopup", L.TESTPOP_MOVER, { "TOP", "TOP", 0, -64 }, 300, 64, nil, { icon = "zap",
+    ns.Movers.Anchor("testPopup", L.TESTPOP_MOVER, { "TOP", "TOP", 0, -64 }, 300, 64, nil, { icon = "zap", placeholder = false,
         preview = function(kit)
             kit:Icon("zap", 12, 9, 13, "accent")
             kit:Rect(32, 13, 90, 5, "accent", 0.85)

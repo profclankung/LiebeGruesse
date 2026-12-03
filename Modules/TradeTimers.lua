@@ -109,6 +109,45 @@ local function fmt(sec)
 end
 TT.Format = fmt
 
+-- own look of a text from its "⋮" (size, outline, colour). Untouched a text keeps
+-- the look it was made with (theme font and size, no outline, soft shadow –
+-- "SHADOW" stands for that); nothing is called then. Returns true when it set a colour.
+local function look(fs, prefix, base, force)
+    local s = TT.Settings()
+    local size = tonumber(s[prefix .. "Size"]) or 0
+    local outline = s[prefix .. "Outline"] or "SHADOW"
+    local c = s[prefix .. "Color"]
+    if type(c) ~= "table" then c = nil end
+    local key = size .. outline .. (c and table.concat(c, ",") or "")
+    if not fs.lgLook and key == "0SHADOW" then return false end
+    if fs.lgLook ~= key or force then
+        fs.lgLook = key
+        local flags = (outline == "OUTLINE" or outline == "THICKOUTLINE") and outline or ""
+        Theme.SetFont(fs, Theme.Font(fs.isHead), size > 0 and size or Theme.FontSize(base), flags)
+        if outline == "SHADOW" then fs:SetShadowOffset(1, -1); fs:SetShadowColor(0, 0, 0, 0.8)
+        else fs:SetShadowOffset(0, 0) end
+    end
+    if c then fs:SetTextColor(c[1] or 1, c[2] or 1, c[3] or 1); return true end
+    return false
+end
+
+-- "⋮" builders for the settings rows of the list (title, item names, time left);
+-- an unset outline reads "SHADOW" there (the default look of these texts)
+local store = function()
+    return setmetatable({}, { __index = function(_, k)
+        local v = TT.Settings()[k]
+        if v == nil and type(k) == "string" and k:find("Outline$") then return "SHADOW" end
+        return v
+    end, __newindex = function(_, k, v) TT.Settings()[k] = v end })
+end
+local function more(prefix, o)
+    local Q = ns.QoLKit
+    return Q and Q.TextOptions(store, prefix, nil, function() TT.Layout() end, nil, o) or nil
+end
+function TT.TitleMore() return more("ttTitle", { color = { Theme.Color("text") } }) end
+function TT.NameMore() return more("ttName", { noColor = true }) end   -- names keep their quality colour
+function TT.TimeMore() return more("ttTime", { color = { Theme.Color("text") }, offsets = true }) end
+
 local frame
 local function create()
     frame = UI.Panel(UIParent, "bg", "border")
@@ -227,6 +266,10 @@ function TT.Layout()
             r.bar:SetWidth(math.max(1, r.barMax * math.min(1, left / TOTAL)))
             r.name:SetText(("|cff%02x%02x%02x[%s]|r"):format(qr * 255, qg * 255, qb * 255, item.name or "?"))
             r.time:SetText(fmt(left))
+            look(r.name, "ttName", 12)
+            look(r.time, "ttTime", 12)
+            r.time:ClearAllPoints()
+            r.time:SetPoint("RIGHT", -5 + (tonumber(o.ttTimeX) or 0), tonumber(o.ttTimeY) or 0)
             r:Show()
             if o.warn and left < o.warnMinutes * 60 and not warned[item.s .. (item.bag or 0) .. (item.slot or 0)] and not TT.test then
                 warned[item.s .. (item.bag or 0) .. (item.slot or 0)] = true
@@ -238,6 +281,7 @@ function TT.Layout()
     -- minimised (control strip): the title with the number of items only
     local mini = ns.Movers.IsMinimized("tradeTimers") and not ns.Movers.active
     frame.title:SetText(mini and L.TT_TITLE_N:format(L.TT_TITLE, n) or L.TT_TITLE)
+    look(frame.title, "ttTitle", 12)
     if mini then
         for i = 1, n do frame.rows[i]:Hide() end
         frame:SetSize(o.width, 24)
@@ -245,7 +289,7 @@ function TT.Layout()
         frame:SetSize(o.width, 26 + math.max(1, n) * (h + 1))
     end
     frame.title:SetWidth(math.max(20, o.width - 8 - 3 * 20 - 8))
-    frame:SetScale(o.scale)
+    ns.UI.Motion.GlideScale(frame, o.scale)
     frame:SetShown(n > 0 or ns.Movers.ShowSamples())
     TT.ticker:SetShown(n > 0)
     if ns.CouncilBar then ns.Debounce("lc-bar", 0.1, ns.CouncilBar.Layout) end
@@ -257,7 +301,7 @@ local acc, rescanAcc = 0, 0
 local ticker = CreateFrame("Frame")
 ticker:Hide()
 TT.ticker = ticker
-ticker:SetScript("OnUpdate", function(_, elapsed)
+ns.OnUpdate(ticker, "TradeTimers.lua:304", function(_, elapsed)
     acc = acc + elapsed
     if acc < 1 then return end
     acc = 0
@@ -328,6 +372,12 @@ ns.On("BAG_UPDATE_DELAYED", function()
     ns.Debounce("tt-scan", 2, TT.Scan)
 end)
 ns.On("LG_MOVERS", function() TT.Layout() end)
+-- a theme change resets every font: put the own looks back on
+if Theme.OnApply then Theme.OnApply(function()
+    if not frame then return end
+    look(frame.title, "ttTitle", 12, true)
+    for _, r in ipairs(frame.rows) do look(r.name, "ttName", 12, true); look(r.time, "ttTime", 12, true) end
+end) end
 -- master looter changes: show or hide the list
 for _, e in ipairs({ "PARTY_LOOT_METHOD_CHANGED", "GROUP_ROSTER_UPDATE" }) do
     ns.On(e, function() ns.Debounce("tt-ml", 0.5, function() TT.Layout() end) end)

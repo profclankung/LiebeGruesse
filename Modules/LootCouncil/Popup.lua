@@ -50,6 +50,35 @@ local function equippedText(info)
     return text
 end
 
+-- Own look of a council text, picked in its "⋮" (settings page): size (0 = the
+-- window's own), outline (default "SHADOW" = the window's usual drop shadow)
+-- and an own colour. Registered again with the theme, so a theme change keeps it.
+-- Untouched it looks exactly like the window's UI.Text.
+local Text = {}
+ns.CouncilText = Text
+function Text.Apply(fs, o, prefix, size, head, role)
+    local own = tonumber(o[prefix .. "Size"]) or 0
+    if own > 0 then size = own end
+    local outline = o[prefix .. "Outline"] or "SHADOW"
+    local flags = (outline == "OUTLINE" or outline == "THICKOUTLINE") and outline or ""
+    local c = o[prefix .. "Color"]
+    if type(c) ~= "table" then c = nil end
+    Theme.RegisterText(fs, size, not c and role or nil, flags, head)
+    Theme.SetFont(fs, Theme.Font(head), Theme.FontSize(size), flags)
+    if outline == "SHADOW" then fs:SetShadowOffset(1, -1); fs:SetShadowColor(0, 0, 0, 0.8)
+    else fs:SetShadowOffset(0, 0) end
+    if c then fs:SetTextColor(c[1] or 1, c[2] or 1, c[3] or 1)
+    elseif role then fs:SetTextColor(Theme.Color(role)) end
+end
+-- the settings table for ns.QoLKit.TextOptions: unset outlines read as "SHADOW"
+function Text.Store(tbl)
+    return setmetatable({}, { __newindex = tbl, __index = function(_, k)
+        local v = tbl[k]
+        if v == nil and type(k) == "string" and k:find("Outline$") then return "SHADOW" end
+        return v
+    end })
+end
+
 local refresh
 
 local function respond(i, key)
@@ -187,7 +216,7 @@ local function create()
     frame.passAll:SetPoint("RIGHT", frame.close, "LEFT", -8, 0)
     frame.passAll.tip = { L.LCP_PASS_ALL_TIP }
 
-    frame:SetScript("OnUpdate", function(self, elapsed)
+    ns.OnUpdate(frame, "Popup.lua:219", function(self, elapsed)
         self.acc = (self.acc or 0) + elapsed
         if self.acc < 0.5 then return end
         self.acc = 0
@@ -263,6 +292,7 @@ function refresh()
         row.icon:SetItem(item.s)
         local info = Items.Info(item.s)
         row.info = info
+        Text.Apply(row.name, ns.CouncilPopup.Options(), "item", 13, false, "text")
         row.name:SetText(info and (qualityHex(info) .. info.name .. "|r") or L.LOADING)
         row.name:SetPoint("RIGHT", row, "RIGHT", -rightW - 24, 0)
         local slotName = info and info.equipLoc and _G[info.equipLoc] or ""
@@ -326,6 +356,7 @@ function refresh()
     frame.answered:SetText(UI.Glyph("badge-check", mineCount == #s.items and "good" or "muted", 13) .. " " .. L.LCP_ANSWERED:format(mineCount, #s.items))
     frame.passAll:SetShown(open > 0)
     local left = s.timeout - (GetTime() - s.receivedAt)
+    Text.Apply(frame.stats.time.value, ns.CouncilPopup.Options(), "time", 20, true, "text")
     frame.stats.time.value:SetText(ns.Duration(math.max(0, left)))
     local visible = math.min(MAX_VISIBLE, math.max(1, #s.items))
     local h = HEAD_H + HERO_H + 14 + visible * ROW_H + FOOT_H
@@ -336,6 +367,18 @@ end
 
 local Popup = {}
 ns.CouncilPopup = Popup
+
+-- your own look of the popup (item names, time left): Settings().lcPopup
+function Popup.Options()
+    local st = ns.Database.Settings()
+    if type(st.lcPopup) ~= "table" then st.lcPopup = {} end
+    return st.lcPopup
+end
+
+-- redraw after a change on the settings page (only while it is shown)
+function Popup.Refresh()
+    if frame and frame:IsShown() and Council.session then refresh() end
+end
 
 function Popup.Show()
     if not frame then create() end
@@ -418,7 +461,7 @@ ns.On("LG_ITEMS", function() if frame and frame:IsShown() then refresh() end end
 
 ns.On("LG_READY", function()
     ns.Movers.Anchor("lcPopup", L.MOVER_LC_POPUP, { "TOP", "TOP", 0, -290 }, 700, 220, nil,
-        { icon = "gem", scalable = true, settings = function() ns.Window.ShowSettings("council", L.LC_MY_POPUP) end,
+        { icon = "gem", scalable = true, placeholder = false, settings = function() ns.Window.ShowSettings("council", L.LC_MY_POPUP) end,
           preview = function(kit)
               local y = kit:Head("gem", 30, 1)
               for i = 1, 4 do

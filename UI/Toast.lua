@@ -57,6 +57,25 @@ function UI.ToastColor(name)
     if c then return c[1], c[2], c[3] end
     return Theme.Color("accent")
 end
+-- own look of a toast text ("⋮" in Settings › Notifications): <p>Size (0 = the look's
+-- size), <p>Outline (unset = the soft shadow of every toast text), <p>Color (only once
+-- picked; returns true then). prefix "title" = kicker line, "text" = main text.
+function UI.ToastTextSize(prefix, size)
+    local own = tonumber(opt(prefix .. "Size", 0)) or 0
+    if own > 0 then return own, true end
+    return size, false
+end
+local function textLook(fs, prefix, path, size)
+    local outline = opt(prefix .. "Outline", nil)
+    local flags = (outline == "OUTLINE" or outline == "THICKOUTLINE") and outline or ""
+    Theme.SetFont(fs, path, (UI.ToastTextSize(prefix, size)), flags)
+    if outline == nil or outline == "SHADOW" then fs:SetShadowOffset(1, -1); fs:SetShadowColor(0, 0, 0, 0.8)
+    else fs:SetShadowOffset(0, 0) end
+    local c = opt(prefix .. "Color", nil)
+    if type(c) == "table" then fs:SetTextColor(c[1] or 1, c[2] or 1, c[3] or 1); return true end
+    return false
+end
+
 local function hex(r, g, b, text) return ("|cff%02x%02x%02x%s|r"):format(math.floor(r * 255), math.floor(g * 255), math.floor(b * 255), text) end
 
 ---------------------------------------------------------------------------
@@ -145,7 +164,7 @@ local function buildRays(t)
         local rot = g:CreateAnimation("Rotation")
         if rot.SetDegrees then rot:SetDegrees(-360) end
         if rot.SetDuration then rot:SetDuration(30) end
-        if g.SetLooping then g:SetLooping("REPEAT") end
+        if g.SetLooping then ns.Loop(g, "REPEAT", "Toast.lua:167") end
         r.anim = g
         r:Hide()
         t.rays[i] = r
@@ -264,6 +283,7 @@ UI.ToastSent = showSent
 local function make()
     local t = UI.Panel(UIParent, "bg", "border")
     t:SetSize(WIDTH, 60)
+    t.lgNoOpen = true   -- toasts slide and fade on their own
     UI.Float(t)
     if t.SetClipsChildren then t:SetClipsChildren(true) end
     -- highlight tint: the colour fades from the left
@@ -363,7 +383,7 @@ local function make()
     end)
     t:SetScript("OnMouseUp", function(self, button)
         -- Alt belongs to moving (UI/Movers.lua); a reaction runs only once
-        if self.sent or (IsAltKeyDown and IsAltKeyDown()) then return end
+        if self.sent or (ns.Movers and ns.Movers.FreeKey and ns.Movers.FreeKey()) then return end
         if button == "LeftButton" and self.action then
             local action = self.action
             self.action = nil
@@ -374,7 +394,7 @@ local function make()
         dismiss(self)
     end)
     -- runs only while the toast is shown
-    t:SetScript("OnUpdate", function(self, elapsed)
+    ns.OnUpdate(t, "Toast.lua:397", function(self, elapsed)
         local now = GetTime()
         -- held while it is dragged with Alt (the time does not run)
         if self.lgGrab and self.lgGrab.moving then
@@ -630,7 +650,9 @@ function UI.ToastFill(t, title, text, icon, opts)
     local kicker = ns.Upper(opts.kicker or title or ns.title)
     if (t.count or 1) > 1 then kicker = kicker .. "  " .. Theme.HexColor("text", "×" .. t.count) end
     t.kicker:SetText(kicker)
-    if hl then t.kicker:SetTextColor(cr, cg, cb) else t.kicker:SetTextColor(Theme.Color("accent")) end
+    if not textLook(t.kicker, "title", Theme.Font(false), Theme.FontSize(10)) then
+        if hl then t.kicker:SetTextColor(cr, cg, cb) else t.kicker:SetTextColor(Theme.Color("accent")) end
+    end
     t.kicker:ClearAllPoints()
     t.kicker:SetPoint("TOPLEFT", t.iconBorder, "TOPRIGHT", compact and 9 or 10, compact and -1 or -1)
     t.when:SetText(opts.when or "")
@@ -672,7 +694,9 @@ function UI.ToastFill(t, title, text, icon, opts)
 
     -- main text: big font on highlight cards; long texts (announcements) wrap up to opts.wrap lines
     local main = t.text
-    Theme.SetFont(main, Theme.Font(not compact), Theme.FontSize(hl and 17 or (compact and 13 or 15)), "")
+    if not textLook(main, "text", Theme.Font(not compact), Theme.FontSize(hl and 17 or (compact and 13 or 15))) then
+        main:SetTextColor(Theme.Color("text"))
+    end
     local wrap = (not compact) and tonumber(opts.wrap) or nil
     main:SetWordWrap(wrap ~= nil)
     if main.SetMaxLines then main:SetMaxLines(wrap or 0) end
@@ -681,6 +705,11 @@ function UI.ToastFill(t, title, text, icon, opts)
     main:SetWidth(textW)
     main:SetText(text or "")
     local lineH = hl and 20 or (compact and 16 or 18)
+    -- own text sizes ("⋮"): the lines grow with them
+    local textSize, ownText = UI.ToastTextSize("text", 0)
+    local kickSize, ownKick = UI.ToastTextSize("title", 0)
+    if ownText then lineH = textSize + 3 end
+    local kickH = ownKick and (kickSize + 2) or 12
     local textH = lineH
     if wrap then
         local h = ns.Call(main.GetStringHeight, main)
@@ -689,7 +718,7 @@ function UI.ToastFill(t, title, text, icon, opts)
 
     -- detail lines under the text (not in the compact look: they stay in the hover tooltip)
     local lines = compact and {} or (opts.lines or (opts.sub and opts.sub ~= "" and { opts.sub }) or {})
-    local y = -pad - 12 - 4 - textH   -- kicker + text
+    local y = -pad - kickH - 4 - textH   -- kicker + text
     local prev = main
     local detailW = w - left - 14
     for i, l in ipairs(lines) do
@@ -727,6 +756,7 @@ function UI.ToastFill(t, title, text, icon, opts)
     local h
     if compact then
         h = math.max(46, pad + iconSize + pad + BAR_H)
+        if ownText or ownKick then h = math.max(h, pad + kickH + 3 + lineH + pad + BAR_H) end
     else
         h = math.max(hl and 76 or 62, -y + 14)
         if hint then
@@ -754,7 +784,7 @@ end
 -- a toast that stays inside another frame (settings preview, setup assistant): no timer, no click
 function UI.ToastPreview(parent)
     local t = make()
-    t:SetScript("OnUpdate", nil)
+    ns.OnUpdate(t, "Toast.lua:787", nil)
     t:SetScript("OnHide", function(self) stopFx(self) end)
     t:SetScript("OnMouseUp", nil)
     t:SetScript("OnEnter", nil)

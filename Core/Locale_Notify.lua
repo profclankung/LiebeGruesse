@@ -4,6 +4,8 @@ local _, ns = ...
 local L = ns.L
 
 local strings = {
+    -- "⋮" of the toast texts (Look & layout)
+    NTF_TEXT_TITLE = "Title line", NTF_TEXT_MAIN = "Main text",
     -- types
     NTF_K_ACH = "Achievements", NTF_K_RUNS = "Speedrun records", NTF_K_OTHER = "Other addon messages",
     NTF_K_LEAVE = "Left the guild", NTF_K_LC = "Loot council",

@@ -211,6 +211,23 @@ local function row(i)
     return r
 end
 
+-- the badge's number and fill from the "⋮" of Settings › Notifications ›
+-- Badge (nothing set: the theme's look, untouched)
+function Log.StyleBadge()
+    if not bell then return end
+    local o, Q = Log.Settings(), ns.QoLKit
+    if Q and (o.badgeTextSize or o.badgeTextOutline or o.badgeTextColor) then
+        local sz = tonumber(o.badgeTextSize) or 0
+        if not Q.Font(bell.badgeText, o, "badgeText", sz > 0 and sz or Theme.FontSize(10)) then
+            bell.badgeText:SetTextColor(Theme.Color("text"))
+        end
+        bell.badge:SetHeight(math.max(16, (sz > 0 and sz or 10) + 6))
+    end
+    local c = o.badgeBg
+    if type(c) == "table" then bell.badge:SetBackdropColor(c[1], c[2], c[3], 1)
+    else bell.badge:SetBackdropColor(Theme.Color("bad")) end
+end
+
 function Log.Refresh()
     if bell then
         local n = Log.Unread()
@@ -218,6 +235,7 @@ function Log.Refresh()
         bell.badgeText:SetText(n > 99 and "99+" or tostring(n))
         bell.badge:SetWidth(math.max(16, (bell.badgeText:GetStringWidth() or 8) + 8))
         bell.icon:SetVertexColor(Theme.Color(n > 0 and "accent" or "bronze"))
+        Log.StyleBadge()
     end
     if not win or not win:IsShown() then return end
     local list = Log.Settings().list

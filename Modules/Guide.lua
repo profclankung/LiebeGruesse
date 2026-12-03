@@ -204,20 +204,33 @@ Guide.LIST = {
       shared = "Your own cooldowns when you use them, and which ones you know – to your group.",
       cmds = { "/lg cd", "/lg cd preview", "/lg test cd" } },
 
-    { key = "raidnight", section = "raid", icon = "crown", name = "Fail-pulls & ready checks", page = "community", module = "community",
-      who = { "Raiders" }, test = "test failpull",
-      sum = "The fun side of a raid night: vote who pulled after a wipe, report mispulls, flasks and food at ready checks.",
+    { key = "raidnight", section = "raid", icon = "crown", name = "Mispulls & ready checks", page = "community", module = "community",
+      who = { "Raiders" }, test = "test mispull",
+      sum = "The fun side of a raid night: report mispulls, flasks and food at ready checks.",
       steps = {
-          { "Wipe", "Off by default (Notifications). When on, a small square shows up after a wipe – click it to vote who pulled." },
           { "Mispull", "Report a mispull on the Community page – it counts on the board." },
           { "Ready check", "Your addon quietly reads flasks, elixirs and food of the group (outside combat)." },
-          { "Boards", "Fail-pulls, mispulls, pepega deaths and flask kings show up on the Community boards." },
+          { "Boards", "Mispulls, pepega deaths and flask kings show up on the Community boards." },
       },
-      where = { { "toast", "Square", "Fail-pull vote after a wipe – movable with Move elements" }, { "page", "Page", "Guild › Community" },
-          { "crown", "Boards", "Fail-pulls, Mispulls, Flask kings" }, { "page", "Settings", "Settings › Notifications › Fail-pull vote" } },
-      tips = { "The vote can be switched off under Notifications.", "Nothing is posted in chat – it all stays in the addon." },
-      shared = "Your vote, your mispull reports and the ready check result – to the guild.",
-      cmds = { "/lg community", "/lg test failpull", "/lg test mispull", "/lg test consum", "/lg test raidnight" } },
+      where = { { "page", "Page", "Guild › Community" },
+          { "crown", "Boards", "Mispulls, Flask kings" } },
+      tips = { "Nothing is posted in chat – it all stays in the addon." },
+      shared = "Your mispull reports and the ready check result – to the guild.",
+      cmds = { "/lg community", "/lg test mispull", "/lg test consum", "/lg test raidnight" } },
+
+    { key = "qol", section = "raid", icon = "zap", name = "Quality of life", page = "qol",
+      who = { "Everyone" }, test = "test qol",
+      sum = "Small helpers: a warning when a tanking paladin has no Righteous Fury, the debuffs on your target, a lava jump bar and auto need for chosen items.",
+      steps = {
+          { "Righteous Fury", "Shows \"Name: no Righteous Fury!\" when a tanking paladin of your group has none." },
+          { "Debuffs", "One icon per kind of debuff on a hostile target – grey while it is missing. Add any debuff by spell ID or name." },
+          { "Lava", "A lava hit starts a bar – jump when it reaches the green mark." },
+          { "Auto need", "Items on your list are rolled Need right away, without the bind question." },
+      },
+      where = { { "page", "Page", "Raid tools › Quality of life" }, { "hud", "On screen", "Each element can be moved and scaled with Move elements" } },
+      tips = { "\"Preview\" on the page shows an element with sample content for 20 seconds." },
+      shared = "Nothing – it all stays on your computer.",
+      cmds = { "/lg test qol" } },
 
     { key = "runs", section = "raid", icon = "flag", name = "Speedruns", page = "runs", module = "runs",
       who = { "Everyone" }, test = "test runtimer",
@@ -395,16 +408,23 @@ Guide.LIST = {
       who = { "Everyone" }, test = "test move",
       sum = "Theme, accent colour, font weight, window scale and where every element sits on your screen.",
       steps = {
-          { "Pick a look", "Settings › Appearance: theme, accent, font, header maps." },
+          { "Pick a look", "Appearance (top of the menu): theme, accent, font, header maps." },
           { "Place elements", "Move elements (top bar) – drag, arrow keys for single pixels, right-click for options." },
           { "Take it along", "Export your settings as text and import them on another character." },
       },
-      where = { { "page", "Settings", "Settings › Appearance" }, { "hud", "HUD", "Move elements – top bar of the window" },
+      where = { { "page", "Appearance", "Appearance – top of the menu" }, { "hud", "HUD", "Move elements – top bar of the window" },
           { "page", "Export", "Settings › General › Import / export" } },
       tips = { "Window opacity and scale also sit in the top bar.", "New fonts or textures need a full game restart, not only /reload." },
       shared = "Nothing – unless you export your settings yourself.",
       cmds = { "/lg look", "/lg move", "/lg export", "/lg import", "/lg minimap" } },
 }
+-- every topic shows the icon of its page in the menu
+do
+    local alias = { notify = "notifications", look = "appearance" }
+    for _, e in ipairs(Guide.LIST) do
+        e.icon = ns.Theme.PageIcon(alias[e.key] or e.key) or (e.page and ns.Theme.PageIcon(e.page)) or e.icon
+    end
+end
 
 local byKey = {}
 for i, e in ipairs(Guide.LIST) do e.index = i; byKey[e.key] = e end

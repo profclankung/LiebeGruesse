@@ -492,7 +492,7 @@ local function makeFly()
     f.title:SetWordWrap(false)
     f.lines = {}
     f.elapsed = 0
-    f:SetScript("OnUpdate", function(self, el)
+    ns.OnUpdate(f, "Players.lua:495", function(self, el)
         self.elapsed = self.elapsed + el
         if self.elapsed < 0.1 then return end
         self.elapsed = 0

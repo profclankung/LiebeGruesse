@@ -179,9 +179,31 @@ function Bugs.ShowButton()
     end
     if Bugs.dismissed == sig then return end
     local b = Bugs.button
+    Bugs.StyleButton()
     b.text:SetText(L.BUG_BUTTON_TEXT .. Theme.HexColor("muted", ("  (×%d)"):format(e.n)))
     b:SetWidth(10 + 14 + 8 + (b.text:GetStringWidth() or 160) + 10 + 110 + 10)
     b:Show()
+end
+
+-- text and edge of the button from the "⋮" of Settings › Notifications ›
+-- Bug button (nothing set: the theme's look, untouched)
+function Bugs.StyleButton()
+    local b = Bugs.button
+    if not b then return end
+    local o, Q = Bugs.Settings(), ns.QoLKit
+    if Q and (o.btnTextSize or o.btnTextOutline or o.btnTextColor) then
+        local sz = tonumber(o.btnTextSize) or 0
+        if not Q.Font(b.text, o, "btnText", sz > 0 and sz or Theme.FontSize(12)) then b.text:SetTextColor(Theme.Color("text")) end
+    end
+    local c = o.btnEdge
+    if type(c) == "table" then
+        b:SetBackdropBorderColor(c[1], c[2], c[3], 1)
+        b.icon:SetVertexColor(c[1], c[2], c[3], 1)
+    else
+        b:SetBackdropBorderColor(Theme.Color("bad"))
+        b.icon:SetVertexColor(Theme.Color("bad"))
+    end
+    if b:IsShown() then b:SetWidth(10 + 14 + 8 + (b.text:GetStringWidth() or 160) + 10 + 110 + 10) end
 end
 
 ---------------------------------------------------------------------------
@@ -493,7 +515,7 @@ ns.On("LG_ROSTER", function()
     end
 end)
 ns.On("LG_READY", function()
-    ns.Movers.Anchor("bugButton", L.BUG_BUTTON_MOVER, { "BOTTOM", "BOTTOM", 0, 220 }, 360, 32, nil, { icon = "bug",
+    ns.Movers.Anchor("bugButton", L.BUG_BUTTON_MOVER, { "BOTTOM", "BOTTOM", 0, 220 }, 360, 32, nil, { icon = "bug", placeholder = false,
         preview = function(kit)
             kit:Icon("bug", 10, 9, 14, "bad")
             kit:Rect(32, 14, 150, 4, "text", 0.85)

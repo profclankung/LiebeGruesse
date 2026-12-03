@@ -60,7 +60,6 @@ Badges.LIST = {
     { id = "attuned", short = "at", cat = "raid", src = "own", icon = "badge-check", stat = "attuned", tiers = { 1, 2, 3, 4 } },
     { id = "nevergiveup", short = "ng", cat = "raid", src = "own", icon = "swords", stat = "raidWipes", tiers = { 10, 25, 50, 100, 150, 250, 400, 600 } },
     { id = "lucky", cat = "raid", src = "guild", icon = "gem", stat = "epics", tiers = { 5, 10, 20, 35, 50, 75, 100, 150 } },
-    { id = "failpull", cat = "raid", src = "guild", fun = true, icon = "swords", stat = "failpull", tiers = { 3, 10, 20, 35, 50, 75, 100, 150 } },
     { id = "oops", cat = "raid", src = "guild", fun = true, icon = "move", stat = "mispull", tiers = { 3, 10, 20, 35, 50, 75, 100, 150 } },
     { id = "pepega", cat = "raid", src = "guild", fun = true, icon = "skull", stat = "death", tiers = { 5, 15, 30, 50, 75, 100, 150, 250 } },
     { id = "canary", cat = "raid", src = "guild", fun = true, icon = "skull", stat = "first2die", tiers = { 3, 10, 25, 50, 75, 100, 150, 250 } },
@@ -97,7 +96,7 @@ local function max(t, key, stat, n)
     if n > (s[stat] or 0) then s[stat] = n end
 end
 
-local COUNTED = { failpull = true, mispull = true, death = true, fall = true, afk = true, greet1 = true, first2die = true, laststand = true }
+local COUNTED = { mispull = true, death = true, fall = true, afk = true, greet1 = true, first2die = true, laststand = true }
 function Badges.Stats()
     if cache then return cache end
     local t = {}

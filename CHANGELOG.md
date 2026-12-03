@@ -2,6 +2,104 @@
 
 All notable changes to Liebe Grüße – Guild Tools. Newest first.
 
+## [1.1.3] – 2026-12-02
+
+- fix(qol): Item manager – where the client offers its aura overlay, the running effect of an item is drawn by it (swipe, countdown, edge – also while the game hides aura times); without it the own reading stays
+- change(qol): Item manager – effect catalogue: search (item name, item id or buff id), the item name in every row with the ids in a column of their own; "Take buff" only accepts a buff that came with the item's last use; Chained Essence of Eranikus built in
+- feat(qol): Item manager – the effect catalogue can be edited in game (Quality of life › Item manager › Effect catalogue): add an item by shift-click plus its buff ids, take the newest buff on you as the entry of trinket 1 or 2 after using it, remove own entries, switch built-in ones off and on; learned buffs show up there too; /lg itembuff <item> <buff ids>
+- fix(qol): Item manager – the time of a running effect comes from a catalogue of which buffs each item gives (about 180 items: Forever items with their own buff ids and the classic trinkets), asked one by one from the game; while the game hides aura times the countdown is drawn from a duration object
+- fix(qol): Item manager – the time of a running effect also while the game keeps aura times hidden: the game draws the countdown itself (green) over the icon
+- fix(qol): Item manager – no error any more when hovering the empty spot of the swap menu with tooltips on; the columns of the menu are filled evenly (5 items: 3 + 2 instead of 4 + 1)
+- feat(qol): Healer mana – a click on a line opens a small menu that posts to the group: the percent, mana low, mana good, drinking or out of mana (switchable)
+- fix(qol): Item manager – the time of a running effect also for items whose buff is not their own spell: the buff that appears right after a use is remembered for the item (also after /reload); /lg test items shows what it knows
+- change(qol): Item manager – the swap menu grows in columns (3 per column, the first item next to the bar; horizontal as an option); the border shows only while the bar is being moved (the game's own sparkling border where it exists)
+- change(unlock mode): Shift instead of Alt everywhere – Shift while dropping: no snapping; Shift + drag moves elements outside unlock mode
+- fix(qol): Item manager – the time left of a running effect shows again (read through the game's aura lists; the item's spell is looked up again until the game has loaded it)
+- change(qol): Item manager – the padlock sits in its own layer above everything (always clickable) and shows an open lock while unlocked; while it is open, gold dashes run slowly around the bar, a drag snaps to other elements (Shift: free)
+- style(qol): Item manager – the swap menu as a dark panel with a thin gold edge, icons with their quality colour and small gaps; the first spot (dark with a red cross) takes the item off into the bags; items in the menu that cool down are greyed with the time until they are ready
+- feat(qol): Item manager – while an item's effect runs (the buff its use gives) its time left shows in green; while it cools down the icon is greyed with the time left
+- feat(qol): Item manager – text alerts: "<item> on cooldown (1:23)" for a moment after clicking an item that still cools down, "Ride gear on?" while a riding item (Carrot on a Stick …) is equipped and you fight or are in an instance without a mount (each one switchable, size, outline, colour and place in its "⋮")
+- style(qol): Item manager – icons side by side without a gap by default (adjustable), a light hover on every icon, the swap menu as a dark panel with a gold edge, the padlock as a gold lock on a round dark plate and a dashed gold edge around the bar while it is unlocked; the bar stays on the screen
+- fix(qol): Item manager – a click on an icon uses the item again (the game fires action buttons on key down, the icons only listened to key up)
+- feat(qol): Item manager – a padlock in the corner while the mouse is over the bar: open, drag the bar where you want it, it snaps to other elements and the screen's centre lines (Shift: free); while it is open the icons do not use items
+- change(qol): Item manager – the time left shows as 9:31 while a cooldown runs (1:02:05 over an hour), items in the swap menu have an edge in their quality colour, the waiting item sits inside the icon's corner
+- change(texts): no other addon is named in the texts and notes any more
+- feat(qol): Item manager – your equipment slots as icons (trinkets by default, any slot per profile; one profile per character, DEFAULT as fallback): left-click uses the item, cooldown swipe and time also in combat, hovering opens a menu with the fitting items from your bags (side, size and icons per line adjustable), a click equips it; swaps in combat, while dead or with something on the cursor wait and run as soon as possible (also after /reload), right-click cancels a waiting swap; one trinket menu (left-click trinket 1, right-click trinket 2); trinket auto-queue with a priority list (Alt+click in the menu or the list on the tab) and a cooldown threshold; fade until mouseover, fade out of combat, empty slots, ready flash, tooltips and chat lines optional; live preview and its own place in unlock mode
+- style(appearance): Motion as cards side by side – "IN USE" above the active one, title and pace, a preview (menu, bar, counting numbers, windows) that plays the pace, what it does and a button
+- change(qol): stacks on the debuffs on the target are 10 px and 4 px to the right by default
+- fix(ui): opening and closing the main window froze the game for about 4.5 s (found with /lg perf) – the fade ran as an animation on the window itself, which the game had to apply to all of its pages (over 4000 frames and 20000 texts); windows and pages now fade with a single cover in the window colour on top, the window itself is never animated
+- style(unlock mode): the switches spread evenly over the bar – between Exit and the crest, and between the crest and Done
+- feat(perf): /lg perf finds hitches – every frame over 50 ms with the addon code that ran in it; the report also counts the main window's frames and the biggest built pages
+- style(ui): new colour picker – saturation field, hue bar, opacity bar, New / Prev, Hex, cancel / OK and the last ten colours
+- style(ui): rounded boxes stay sharp at every size (colour swatches, check boxes, slider track); segmented choices, filter chips and input fields in the new look
+- style(ui): the active page in the menu has no halo any more – accent icon, fade and bar
+- fix(unlock mode): the crest sits above the bar; the bar grows with its switches so nothing overlaps Exit or Done
+- feat(perf): /lg perf – records 15 s (or /lg perf 30) what the addon spends time on: frame updates, events, timers, layouts, page builds and theme repaints, each with the file and line, calls, total and worst time; also frame rate, memory growth, running tweens and the animation loops that play – the report opens in a window to copy and paste
+- change(tests): one test per module – /lg test blessings, cooldowns, council, readycheck, qol, notifications, runs, trade, community, partner, move, update open the page and show everything of it with sample content; the test page lists only these (the detailed tests stay for debugging, /lg test list all)
+- feat(ui): power button in the menu for every module that can be switched off; a switched-off module stays in the menu, dimmed
+- style(ui): menu rows and icons smaller again, the active page's icon in the accent colour with a soft halo instead of the big glow
+- style(ui): page icons everywhere – guide topics, help cards, setup steps, the sidebar chips and buttons that open a page show the page's menu icon
+- fix(cooldowns): icons at the group frames and in the displays sit on whole screen pixels – the gaps between them are all the same (also the debuffs on the target)
+- change(ui): click to edit removed
+- fix(ui): opening and closing the window no longer freezes the game for seconds – windows fade and rise a few pixels instead of growing (growing made the game draw every text again at each size)
+- feat(ui): scale sliders glide – cooldown displays, blessings, ready check, run timer, trade timers, loot master bar, quick actions and every element scaled in unlock mode
+- feat(ui): switching views fades the new view in everywhere – segmented choices (e.g. the loot council views) and filter chips, like tabs already did
+- style(ui): controls in a new look – rounded buttons (grey with white edge, main buttons with accent edge and text), dropdowns and their menus (26 px rows, check boxes for multi-choice), pill switches with a round knob, round slider knob with a thin track and number box, colour swatches with a white edge, round "⋮" dots
+- style(unlock mode): new bar – a dark band across the top with slanted ends and an accent line, the guild crest in the middle, switches with icon and state (previews, grid lines, snap to grid, magnet), grid size, reset, info, Exit and Done; it slides in from the top, the grid lines are in the accent colour and the screen dims a little
+- fix(modules): module icons no longer overlap the names; they are the same icons as in the menu
+- style(ui): page icons redrawn as one set – one clear symbol per page without extra badges (Blessings: sparkles, Cooldowns: hourglass, Loot Council: scales …)
+- style(ui): menu icons a little bigger and more room between the rows
+- change(ui): the "⋮" in the main window header is gone (unlock mode, appearance, setup and patch notes are in the menu)
+- perf(settings): the dot of a changed setting pulses a few times when it appears and then stays still instead of pulsing forever
+- perf(qol): the Righteous Fury check runs only while the warning is on and you are in a group
+- change(speedruns): Leaderboard in three columns – instances on the left (Dungeons | Raids, record and your PB in every row, "No runs yet" dimmed), one instance at a time in the middle (record big with your best and the guild's runs, slim top 10 with class tiles, ★ = runs with you, deaths, date; Guild | With me and "Show invalid runs" as the only switches), the picked run on the right (splits as pace bars – green left = faster, red right = slower –, group with DPS/HPS, Share); the cards view is gone
+- change(speedruns): My runs – a banner while a run is going (time and gap to your best), four tiles (full clears, personal bests, guild records, flawless) and the runs grouped by week with "vs your best" and the reason of invalid runs in the row
+- change(speedruns): Bosses grouped by instance with the kill rate as a bar, pulls, wipes, fastest and first try; filter Dungeons/Raids and This character / All characters; "Last kill" is gone
+- style(settings): the dot of a changed setting lights up when it appears and sends out a pulsing ring of light (it stays still with motion "Off")
+- feat(unlock mode): the screen's centre lines pull too – an element's centre or edge snaps onto them (the grid snapped the top left corner, so centring depended on the element's width)
+- change(cooldowns): icons at the group frames have no box in unlock mode any more – they follow the unit frames (the box only shows while no unit frame is found)
+- change(minimap): right-click starts unlock mode, Ctrl + right-click opens the settings
+- style(ui): menu rows a little taller with more room between the groups
+- style(ui): new page icons – every page of the menu has its own icon; the active page's icon glows in the accent colour, the active tab has a soft accent glow above its line
+- feat(settings): a colour picked in a "⋮" goes back to its default with the arrow next to the swatch
+- feat(notifications): bell badge – number (size, outline, colour) and badge colour; bug button – text (size, outline, colour) and edge colour ("⋮" next to the settings)
+- feat(notifications): "⋮" text options – title line ("⋮" at Width) and main text ("⋮" at Scale): size, outline, colour, for all three looks
+- feat(quick actions): "⋮" text options for the title line and the second line (size, outline, colour, X/Y); own accent and background colour (the reset dot follows the theme again)
+- feat(blessings): "⋮" text options on the blessing bar – player names (class colour or own colour), times and counts (size, outline, X/Y); overview – class names, badge number, counts and times
+- feat(trade timers): "⋮" text options for title, item names and time left
+- feat(council): text size and "⋮" (outline, colour) for the answer popup's item name and timer and the loot master list's item names and state line
+- feat(readycheck): class-coloured names can be switched off (own colour), colour, size and outline of the "x/y ready" count and the countdown
+- feat(settings): more text options – the "⋮" of a text now also sets its outline (thin, thick, drop shadow, none) and its colour: quality of life helpers (Righteous Fury warning, debuff time and stacks, lava label, time and JUMP text, healer names – class colour switch – and percent), the time on active buffs and the time on the run timer (size, outline, colour)
+- feat(appearance): surface tone – Warm (a calm warm tint, default), Neutral (plain grey) or Theme (as the theme draws them); colours picked by hand stay
+- feat(unlock mode): magnet – dropped elements snap to the edges and centres of the nearest element (left/centre/right, top/middle/bottom, 8 px), ours and those of your UI addons (unit frames, action bars, resource and cooldown manager bars, raid frames, meters); accent guide lines and a pulsing outline on the target show it while dragging; "Magnet" switch in the unlock bar, Alt: free
+- style(ui): switches glide between off and on; round "⋮" dots
+- fix(ui): window scale and font size change only after the slider is let go (also with the mouse wheel: a moment after the last notch) – the window no longer grows away under the cursor
+- change(ui): motion paces feel different – Relaxed: windows rise softly, everything slow in and slow out; Snappy: short and crisp, windows pop open with a small bounce, menus snap down, bars overshoot a touch
+- feat(ui): windows open with motion – they rise and fade in, the cross and "Close" fade them out (Escape still closes at once; off with motion "Off")
+- feat(ui): "⋮" menu on every element and window – on the hover strip of HUD elements (options, size, lock, minimise, reset position, close), next to the cross of separate windows (reset position and size, close) and in the main window's header (unlock mode, appearance, setup, changelog, reset window, reload)
+- feat(qol): new page Raid tools › Quality of life with one tab per helper – each with a live preview that stays at the top of its tab while you change the settings, "Preview" (sample content on screen for 20 s) and its own place in the unlock mode; every helper starts switched off
+- feat(qol): Righteous Fury warning – "Name: no Righteous Fury!" when a tanking paladin of the group has none (tanks, every paladin or names; only in combat, delay, text size, colour, sound, read aloud); while the game hides other players' buffs the last known state stays
+- feat(qol): Debuffs on the target – one icon per kind of debuff on a hostile target (missing ones only when a class in your group can put them on), the debuff's own tooltip while it is on, bright with its time while on, grey while missing, a pulsing border when it runs out; debuffs that do the same share one icon (Sunder Armor and Expose Armor, Faerie Fire and Curse of Recklessness, Demoralizing Roar and Shout); on by default: armor reductions, Faerie Fire / Curse of Recklessness, Curse of the Elements, Judgement of Wisdom, attack power and attack speed reduction; to switch on: Dust Cloud, Hunter's Mark, Judgement of Light / the Crusader, Insect Swarm, Shadow Weaving, Improved Scorch, Winter's Chill, Improved Shadow Bolt, Stormstrike and Scorpid Sting; names in the client's language; time and stacks can sit anywhere on or next to the icon with their own size ("⋮" next to the setting); any debuff can be added by spell ID or name, as an own icon or into a group, and the order is changed by dragging the rows; the game finds the tracked debuffs on the target itself and draws icon, time and stacks – also while it keeps auras secret; sits above the target frame by default (Blizzard's or a unit frame addon's, found by itself; side and offset adjustable)
+- feat(qol): Lava jump – a lava hit starts a bar "Next lava tick"; jump at the green mark and the tick misses you – a bouncing "JUMP!" with an arrow (and a sound if chosen) tells you when; in the lava it keeps counting (interval, mark, size, colours, place and size of the texts, debuffs to ignore)
+- feat(qol): Healer mana – one line per healer of the group with class icon, name, mana bar and percent; dead and offline healers marked, healers out of range fade, a drink icon with a slowly running border shows who drinks (border running lines, pulsing or none; colour, speed, number and thickness of the lines); works while the game hides the values (healer role, healing classes or names; width, line height, colour, opacity of bar and background for transparent bars, grow direction, place and size of the texts)
+- feat(qol): Auto need – items on your list (link, ID or name) are rolled Need right away and the "binds when picked up" question is answered by itself
+- feat(tests): /lg test debuffs lists what the game tells about the target's debuffs; /lg test qol – Righteous Fury warning, debuffs on the target and the lava bar with sample content
+- feat(ui): smooth scrolling – the mouse wheel glides through pages and lists instead of jumping (at once with motion "Off")
+- feat(ui): window size changes glide, the window grows and shrinks around its centre
+- feat(ui): "NEW" next to pages that are new or changed until they are opened once
+- change(settings): options that belong to a switch sit in its "⋮" menu – opacity of missing debuffs, out-of-range fade, the jump text's size and colour, the opacity of ready and stale cooldowns, the name format and class colours of active buffs, the size of their time; the search still finds them
+- change(ui): Appearance sits at the top of the menu between General settings and Patch notes and has tabs – Style, Window, Motion and Colors; Motion shows one card per pace (Off, Relaxed, Snappy), each playing its own motion, with "Use" to pick it
+- feat(settings): settings that differ from their default show a small glowing dot next to their name – a click on it sets the default again (quality of life helpers, cooldown displays, appearance)
+- fix(ui): changing the window size no longer throws an error
+- change(unlock mode): popups that are moved where they appear (loot council answer popup, test popup, error notice) no longer show a placeholder
+- fix(feed): epics taken from the mailbox no longer count as loot (feed, statistics, council queue)
+- change(community): the fail-pull vote after a wipe is gone (square, vote, board, badge, setting, test)
+- fix(unlock mode): unlocking no longer ends a running /lg test cd
+- feat(cooldowns): Active buffs while the game hides auras – the game's own aura lists find the chosen buffs on every group member and draw icon, time and swipe (target and time right; the caster stays unknown)
+- feat(cooldowns): time and name on cooldown icons and the time on active buffs can sit anywhere on the icon with their own size and offset ("⋮" next to the setting)
+- feat(cooldowns): soft fades – entries dim and brighten smoothly and displays fade in and out instead of popping (on by default, per display; off with motion "Off")
+- fix(cooldowns): no error when another addon's unit frames have hidden sizes (looking for the party frames)
+
 ## [1.1.2] – 2026-12-02
 
 - feat(cooldowns): Active buffs – own entry in the display list: chosen buffs as big icons while they run, with caster › target and the time left (tank cooldowns, AoE taunts, immunities and blessings, Innervate, Power Infusion, Evasion …); read from the group's buffs, from the casts while the game hides them
@@ -115,9 +213,9 @@ All notable changes to Liebe Grüße – Guild Tools. Newest first.
 - feat(unlock mode): hold Alt while dropping an element to place it freely without snapping (also with an element's own lock)
 - feat(hud): control strip on hover (minimise, options, lock, close) for run timer, trade timers, loot master list, ready check window, blessing bar, blessing overview, notification bell, bug button and fail-pull vote
 - feat(blessings): blessing bar can be minimised to its header and the Auto button; the overview can be closed until the next group or zone
-- feat(theme): "EUI" theme – uses the accent colour of an installed EllesmereUI and follows live changes; default while EllesmereUI is installed until another theme is picked
+- feat(theme): "UI" theme – uses the accent colour of your UI addon and follows live changes; the default while it is installed until another theme is picked
 - feat(ui): motion setting (Off / Relaxed / Snappy) with live preview: pages, tabs and on-screen elements fade, menus unroll, bars glide, numbers count – windows open and close at once
-- style(ui): new tooltip look – near-black card, faint 1px edge, addon font; left alone when EllesmereUI skins tooltips
+- style(ui): new tooltip look – near-black card, faint 1px edge, addon font; left alone when your UI addon skins tooltips
 - feat(readycheck): lock and minimise next to the cross – minimised only "x/y ready" and the countdown stay
 - feat(tests): /lg test perf – memory, frames, running animations and notifications of the addon; run it twice to see what grows
 - fix(notifications): after hiding the interface (Alt+Z) a notification could be used twice

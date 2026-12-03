@@ -80,11 +80,11 @@ Theme.DEFAULT = "tide"
 Theme.colors = presetByKey[Theme.DEFAULT].colors
 
 ---------------------------------------------------------------------------
--- "EUI" theme: the accent (and panel tone) of an installed EllesmereUI.
--- Read through its public skinning API (EllesmereUI.RegisterSkin -> S.GetAccentColor,
+-- "UI addon" theme: the accent (and panel tone) of an installed the UI addon.
+-- Read through its public skinning API (the UI addon.RegisterSkin -> S.GetAccentColor,
 -- S.GetPanelColor, S.OnLooksChanged); without that callback (skinning for this
 -- addon turned off there) its shared accent table is read instead. Only offered
--- while EllesmereUI is loaded; nothing runs without it.
+-- while the UI addon is loaded; nothing runs without it.
 ---------------------------------------------------------------------------
 local EUI = { accent = { 0.047, 0.824, 0.616 }, panel = { 0.08, 0.08, 0.08 } }
 Theme.EUI = EUI
@@ -96,7 +96,7 @@ local function euiAddon()
 end
 function Theme.EUIAvailable() return euiAddon() ~= nil end
 
--- a neutral graphite base around the panel tone EllesmereUI uses
+-- a neutral graphite base around the panel tone the UI addon uses
 local function euiBase(p)
     local function tone(d)
         local function ch(v) return math.max(0, math.min(1, v + d)) end
@@ -150,7 +150,7 @@ function EUI.Preset()
     if not EUI.readOnce then EUI.readOnce = true; EUI.Read() end
     local p = presetByKey[Theme.EUI_KEY]
     if not p then
-        p = { key = Theme.EUI_KEY, name = "EUI", desc = "Your EllesmereUI accent", eui = true }
+        p = { key = Theme.EUI_KEY, name = "UI", desc = "The accent of your UI addon", eui = true }
         presetByKey[p.key] = p
     end
     if not p.colors or p.built ~= (EUI.version or 0) then
@@ -160,7 +160,7 @@ function EUI.Preset()
     return p
 end
 
--- every preset on offer: EUI first while EllesmereUI is loaded
+-- every preset on offer: UI addon first while the UI addon is loaded
 function Theme.Presets()
     if not Theme.EUIAvailable() then return Theme.PRESETS end
     local list = { EUI.Preset() }
@@ -330,6 +330,17 @@ function Theme.IconFile(name, size)
     return Theme.ICONS .. dim .. "\\" .. name, dim
 end
 function Theme.Icon(name, size) return (Theme.IconFile(name, size)) end
+
+-- Page icons (Media\Icons\lg-<page>.tga, 16 / 32 / 64 px) with a soft halo
+-- each (Media\Icons\glow\lg-<page>.tga, white – tinted with the accent)
+Theme.PAGE_ICONS = { ["achievements"] = true, ["admin"] = true, ["appearance"] = true, ["attune"] = true, ["blessings"] = true, ["bugs"] = true, ["coguild"] = true, ["community"] = true, ["cooldowns"] = true, ["council"] = true, ["credits"] = true, ["features"] = true, ["feed"] = true, ["general"] = true, ["greet"] = true, ["guide"] = true, ["help"] = true, ["modules"] = true, ["notifications"] = true, ["notifylog"] = true, ["patchnotes"] = true, ["professions"] = true, ["qol"] = true, ["quick"] = true, ["raidnight"] = true, ["readycheck"] = true, ["role"] = true, ["roster"] = true, ["runs"] = true, ["start"] = true, ["stats"] = true, ["tests"] = true, ["tooltips"] = true, ["trade"] = true, ["versions"] = true }
+-- the page's own icon name, nil without one
+function Theme.PageIcon(key) return Theme.PAGE_ICONS[key] and ("lg-" .. key) or nil end
+-- path of an icon's halo, nil for icons without one
+function Theme.GlowFile(name)
+    local key = type(name) == "string" and name:match("^lg%-(.+)$")
+    return key and Theme.PAGE_ICONS[key] and (Theme.ICONS .. "glow\\" .. name) or nil
+end
 -- sets an icon on a texture in the file size that fits the texture's size
 function Theme.SetIcon(tex, name)
     local w = tex.GetWidth and tex:GetWidth() or 0
@@ -475,7 +486,7 @@ function Theme.Migrate4()
     if s.font == "Arial Narrow" or not s.font then s.font = "Expressway" end
 end
 
--- The preset in use. With EllesmereUI loaded, "EUI" replaces the default
+-- The preset in use. With the UI addon loaded, "UI addon" replaces the default
 -- theme until a theme is picked here (s.euiPicked); without it, a stored
 -- "eui" falls back to the default.
 function Theme.ActiveKey()
@@ -490,6 +501,18 @@ function Theme.ActiveKey()
     return presetByKey[key] and key or Theme.DEFAULT
 end
 
+-- Surface tone (Appearance › Style): the dark surfaces keep their brightness
+-- and take a tint – "warm": the UI addon's calm warm tone (its panel
+-- 0.069 / 0.058 / 0.047), "neutral": plain grey, "theme": as the theme draws them.
+Theme.TONES = { warm = { 1.19, 1, 0.81 }, neutral = { 1, 1, 1 } }
+Theme.TONE_DEFAULT = "warm"
+local SURFACES = { "bg", "sidebar", "header", "panel", "row", "rowAlt", "input", "border", "borderDim", "button", "buttonHot" }
+function Theme.Tone()
+    local s = settings()
+    local t = s and s.tone or Theme.TONE_DEFAULT
+    return (t == "theme" or Theme.TONES[t]) and t or Theme.TONE_DEFAULT
+end
+
 function Theme.Load()
     local s = settings()
     local base = presetByKey[Theme.ActiveKey()] or presetByKey[Theme.DEFAULT]
@@ -497,6 +520,17 @@ function Theme.Load()
     for _, role in ipairs(Theme.ROLES) do
         local c = (s and s.colors and s.colors[role]) or base.colors[role]
         colors[role] = { c[1], c[2], c[3], c[4] or 1 }
+    end
+    -- surface tone (colours picked by hand stay as they are)
+    local tint = Theme.TONES[Theme.Tone()]
+    if tint then
+        for _, role in ipairs(SURFACES) do
+            local c = colors[role]
+            if c and not (s and s.colors and s.colors[role]) then
+                local lum = (c[1] + c[2] + c[3]) / 3
+                c[1], c[2], c[3] = math.min(1, lum * tint[1]), math.min(1, lum * tint[2]), math.min(1, lum * tint[3])
+            end
+        end
     end
     -- the accent override also drives the derived accent roles
     local accent = s and s.colors and (s.colors.accent or s.colors.gold)
@@ -565,14 +599,14 @@ end
 function Theme.SetPreset(key)
     local s = settings()
     s.preset = key
-    -- a theme picked while EllesmereUI is loaded is kept (also the default one)
+    -- a theme picked while the UI addon is loaded is kept (also the default one)
     if Theme.EUIAvailable() then s.euiPicked = true end
     s.colors = {}
     Theme.Apply()
 end
 
--- EllesmereUI changed its looks (or we just looked): re-read, repaint when the
--- EUI theme is in use. Runs on its change callback, at login and when the
+-- the UI addon changed its looks (or we just looked): re-read, repaint when the
+-- UI addon theme is in use. Runs on its change callback, at login and when the
 -- window opens; never on a timer.
 local euiPending
 function EUI.Refresh()
@@ -591,7 +625,7 @@ local function euiRegister()
     local e = euiAddon()
     if not e or EUI.registered or type(e.RegisterSkin) ~= "function" then return end
     EUI.registered = true
-    -- we only read the colors; none of our frames are handed to EllesmereUI
+    -- we only read the colors; none of our frames are handed to the UI addon
     pcall(e.RegisterSkin, "LiebeGruesse", function(S)
         EUI.skin = S
         if type(S) == "table" and S.OnLooksChanged then pcall(S.OnLooksChanged, EUI.Changed) end
@@ -607,7 +641,7 @@ if ns.On then
     end)
 end
 
--- EllesmereUI draws GameTooltip in its own style: our tooltips then leave it alone
+-- the UI addon draws GameTooltip in its own style: our tooltips then leave it alone
 function Theme.EUISkinsTooltips()
     if not Theme.EUIAvailable() then return false end
     local loaded = C_AddOns and C_AddOns.IsAddOnLoaded and C_AddOns.IsAddOnLoaded("EllesmereUIBlizzardSkin")
@@ -625,13 +659,19 @@ end
 
 -- /lg test eui
 function Theme.EUIReport()
-    if not Theme.EUIAvailable() then ns.Print("EllesmereUI: not loaded - the EUI theme is not offered.") return end
+    if not Theme.EUIAvailable() then ns.Print("UI addon: not loaded - the UI theme is not offered.") return end
     EUI.Read()
     local a = EUI.accent
     local s = settings()
-    ns.Print(("EllesmereUI: loaded, accent via %s: %s"):format(EUI.skin and "skinning API" or "shared accent table",
+    ns.Print(("UI addon: loaded, accent via %s: %s"):format(EUI.skin and "skinning API" or "shared accent table",
         ns.Hex(a[1], a[2], a[3], ("#%02x%02x%02x"):format(math.floor(a[1] * 255 + 0.5), math.floor(a[2] * 255 + 0.5), math.floor(a[3] * 255 + 0.5)))))
     ns.Print(("  theme in use: %s (stored %s, picked here: %s), live updates: %s"):format(Theme.ActiveKey(), tostring(s and s.preset),
         tostring(s and s.euiPicked or false), EUI.skin and "yes" or "on login / window open"))
-    ns.Print("  game tooltip skinned by EllesmereUI: " .. (Theme.EUISkinsTooltips() and "yes (ours stay off)" or "no (ours draw their own look)"))
+    ns.Print("  game tooltip skinned by the UI addon: " .. (Theme.EUISkinsTooltips() and "yes (ours stay off)" or "no (ours draw their own look)"))
+end
+
+-- timed while /lg perf records
+do
+    local raw = Theme.Apply
+    Theme.Apply = function(...) return ns.Prof.Run("redraw", "Theme.Apply (repaints everything)", raw, ...) end
 end

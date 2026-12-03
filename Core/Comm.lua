@@ -160,7 +160,7 @@ local function pump()
 end
 
 local function ensureTicker()
-    if not ticker then ticker = C_Timer.NewTicker(0.2, ns.Guard(pump)) end
+    if not ticker then ticker = ns.NewTicker("Comm.lua:163", 0.2, ns.Guard(pump)) end
 end
 
 -- Low-level: queue one raw message (used for foreign prefixes as well).
@@ -438,7 +438,7 @@ ns.On("ADDON_LOADED", function()
     end
 end)
 
-C_Timer.NewTicker(30, function()
+ns.NewTicker("Comm.lua:441", 30, function()
     local now = GetTime()
     for id, buf in pairs(buffers) do
         if now - buf.t > BUFFER_TTL then buffers[id] = nil end

@@ -121,6 +121,7 @@ ns.On("CHAT_MSG_LOOT", function(_, text)
     for _, p in ipairs(lootPatterns) do
         local link = text:match(p)
         if link then
+            if ns.FromMail() then return end
             local info = Items.Info(Items.String(link))
             if info and (info.quality or 0) >= 4 then
                 local s = data()

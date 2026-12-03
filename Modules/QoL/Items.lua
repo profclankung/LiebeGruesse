@@ -1,0 +1,1613 @@
+-- Item manager (trinket menu / trinket menu style): one icon per chosen equipment
+-- slot with its cooldown. Left-click uses the item (secure button), hovering
+-- opens a swap menu with the bag items that fit the slot. Swaps that cannot
+-- happen now (combat, dead, item on the cursor) are queued – saved over a
+-- /reload – and run as soon as they can; right-click on a waiting icon
+-- cancels it. Optional: one trinket menu-style menu for both trinkets and a
+-- trinket auto-queue from a priority list. Slots per character profile
+-- (falling back to DEFAULT). Movable ("Move elements").
+--
+-- Easy to extend: IM.SLOTS (which items fit a slot) and IM.OPTIONS (settings
+-- with their defaults – the settings tab builds its rows from it) are plain
+-- tables; a new slot rule or option is one entry.
+local _, ns = ...
+local UI, Theme, L = ns.UI, ns.Theme, ns.L
+local Q = ns.QoLKit
+local IM = {}
+ns.QoLItems = IM
+
+local plain = Q.Plain
+
+---------------------------------------------------------------------------
+-- Data
+---------------------------------------------------------------------------
+-- id: inventory slot, inv: its name (empty-slot texture), fits: equip
+-- locations that go there, also: equip locations that fit only sometimes,
+-- combat: the game swaps it in combat too (weapons), trinket: auto-queue slot
+IM.SLOTS = {
+    { id = 1, inv = "HeadSlot", fits = { "INVTYPE_HEAD" } },
+    { id = 2, inv = "NeckSlot", fits = { "INVTYPE_NECK" } },
+    { id = 3, inv = "ShoulderSlot", fits = { "INVTYPE_SHOULDER" } },
+    { id = 4, inv = "ShirtSlot", fits = { "INVTYPE_BODY" } },
+    { id = 5, inv = "ChestSlot", fits = { "INVTYPE_CHEST", "INVTYPE_ROBE" } },
+    { id = 6, inv = "WaistSlot", fits = { "INVTYPE_WAIST" } },
+    { id = 7, inv = "LegsSlot", fits = { "INVTYPE_LEGS" } },
+    { id = 8, inv = "FeetSlot", fits = { "INVTYPE_FEET" } },
+    { id = 9, inv = "WristSlot", fits = { "INVTYPE_WRIST" } },
+    { id = 10, inv = "HandsSlot", fits = { "INVTYPE_HAND" } },
+    { id = 11, inv = "Finger0Slot", fits = { "INVTYPE_FINGER" } },
+    { id = 12, inv = "Finger1Slot", fits = { "INVTYPE_FINGER" } },
+    { id = 13, inv = "Trinket0Slot", fits = { "INVTYPE_TRINKET" }, trinket = true },
+    { id = 14, inv = "Trinket1Slot", fits = { "INVTYPE_TRINKET" }, trinket = true },
+    { id = 15, inv = "BackSlot", fits = { "INVTYPE_CLOAK" } },
+    { id = 16, inv = "MainHandSlot", fits = { "INVTYPE_WEAPON", "INVTYPE_2HWEAPON", "INVTYPE_WEAPONMAINHAND" }, combat = true },
+    { id = 17, inv = "SecondaryHandSlot", fits = { "INVTYPE_WEAPONOFFHAND", "INVTYPE_SHIELD", "INVTYPE_HOLDABLE" }, combat = true,
+      also = { INVTYPE_WEAPON = function() return CanDualWield ~= nil and ns.Call(CanDualWield) == true end } },
+    { id = 18, inv = "RangedSlot", fits = { "INVTYPE_RANGED", "INVTYPE_RANGEDRIGHT", "INVTYPE_THROWN", "INVTYPE_RELIC" }, combat = true },
+    { id = 19, inv = "TabardSlot", fits = { "INVTYPE_TABARD" } },
+}
+local byId = {}
+for _, d in ipairs(IM.SLOTS) do byId[d.id] = d end
+function IM.Slot(id) return byId[id] end
+function IM.SlotName(id) return L["QOL_IT_SLOT_" .. tostring(id)] or ("#" .. tostring(id)) end
+
+-- settings (key, default) and their row on the settings tab:
+-- kind toggle / slider / dropdown / segment, section basics / look / menu / auto,
+-- label and tip: locale keys, items: { value, locale key }, fmt: "pct" / "secs",
+-- show(settings): row shown only then, text: prefix of a text with its "⋮" options
+IM.OPTIONS = {
+    { key = "tooltips", default = false, kind = "toggle", section = "basics", label = "QOL_IT_TOOLTIPS" },
+    { key = "chat", default = false, kind = "toggle", section = "basics", label = "QOL_IT_CHAT" },
+
+    { key = "size", default = 36, kind = "slider", section = "look", label = "QOL_ICON_SIZE", min = 16, max = 64, step = 1 },
+    { key = "gap", default = 0, kind = "slider", section = "look", label = "QOL_GAP", min = 0, max = 16, step = 1 },
+    { key = "perRow", default = 6, kind = "slider", section = "look", label = "QOL_PER_LINE", min = 1, max = 19, step = 1 },
+    { key = "grow", default = "RIGHT", kind = "segment", section = "look", label = "QOL_IT_GROW",
+      items = { { "RIGHT", "QOL_POS_RIGHT" }, { "LEFT", "QOL_POS_LEFT" }, { "DOWN", "QOL_IT_DOWN" }, { "UP", "QOL_IT_UP" } } },
+    { key = "showEmpty", default = true, kind = "toggle", section = "look", label = "QOL_IT_EMPTY", tip = "QOL_IT_EMPTY_TIP" },
+    { key = "showTime", default = true, kind = "toggle", section = "look", label = "QOL_DB_TIME", text = "time" },
+    { key = "readyFlash", default = true, kind = "toggle", section = "look", label = "QOL_IT_FLASH", tip = "QOL_IT_FLASH_TIP" },
+    { key = "fadeMouseover", default = false, kind = "toggle", section = "look", label = "QOL_IT_FADE_HOVER" },
+    { key = "fadeCombat", default = false, kind = "toggle", section = "look", label = "QOL_IT_FADE_COMBAT" },
+    { key = "fadeAlpha", default = 0.35, kind = "slider", section = "look", label = "QOL_IT_FADE_ALPHA", min = 0, max = 1, step = 0.05,
+      fmt = "pct", show = function(s) return s.fadeMouseover or s.fadeCombat end },
+
+    { key = "menuPos", default = "ABOVE", kind = "segment", section = "menu", label = "QOL_IT_MENU_POS",
+      items = { { "ABOVE", "QOL_POS_ABOVE" }, { "BELOW", "QOL_POS_BELOW" }, { "LEFT", "QOL_POS_LEFT" }, { "RIGHT", "QOL_POS_RIGHT" } } },
+    { key = "menuDir", default = "VERTICAL", kind = "segment", section = "menu", label = "QOL_IT_MENU_DIR",
+      items = { { "VERTICAL", "QOL_IT_VERTICAL" }, { "HORIZONTAL", "QOL_IT_HORIZONTAL" } } },
+    { key = "menuSize", default = 30, kind = "slider", section = "menu", label = "QOL_IT_MENU_SIZE", min = 16, max = 56, step = 1 },
+    { key = "menuPerRow", default = 3, kind = "slider", section = "menu", label = "QOL_IT_MENU_PER_LINE", min = 1, max = 12, step = 1 },
+    { key = "trinketMenu", default = false, kind = "toggle", section = "menu", label = "QOL_IT_TRINKET_MENU", tip = "QOL_IT_TRINKET_MENU_TIP" },
+
+    -- text alerts next to the bar (one entry in IM.ALERTS each)
+    { key = "alertCooldown", default = true, kind = "toggle", section = "alerts", label = "QOL_IT_ALERT_CD", tip = "QOL_IT_ALERT_CD_TIP", text = "alert" },
+    { key = "alertRide", default = true, kind = "toggle", section = "alerts", label = "QOL_IT_ALERT_RIDE", tip = "QOL_IT_ALERT_RIDE_TIP", text = "alert" },
+
+    { key = "autoQueue", default = false, kind = "toggle", section = "auto", label = "QOL_IT_AUTO", tip = "QOL_IT_AUTO_TIP" },
+    { key = "autoThreshold", default = 30, kind = "slider", section = "auto", label = "QOL_IT_THRESHOLD", min = 0, max = 300, step = 5,
+      fmt = "secs", tip = "QOL_IT_THRESHOLD_TIP" },
+}
+
+local DEFAULTS = { enabled = false,
+    -- per character (name-realm) or DEFAULT: the ticked slots in order
+    profiles = { DEFAULT = { slots = { 13, 14 } } },
+    -- per character: [slot as text] = { id = item id, link = item link }
+    queue = {},
+    -- trinket auto-queue: item ids, top first
+    priority = {},
+    timePos = "CENTER", timeSize = 0, timeX = 0, timeY = 0,
+    alertPos = "ABOVE", alertSize = 14, alertX = 0, alertY = 6 }
+for _, o in ipairs(IM.OPTIONS) do DEFAULTS[o.key] = o.default end
+function IM.Settings()
+    local s = Q.Settings("items", DEFAULTS)
+    -- the icons sit side by side without a gap by default (was 4)
+    if not s.gapV2 then
+        s.gapV2 = true
+        if s.gap == 4 then s.gap = 0 end
+    end
+    -- the menu grows in columns (3 per column) by default
+    if not s.menuV2 then
+        s.menuV2 = true
+        if s.menuPerRow == 5 then s.menuPerRow = 3 end
+    end
+    s.learned = s.learned or {}
+    -- the effect catalogue: own entries ([item id] = { buffs = { spell ids } }) and built-in ones switched off
+    s.customBuffs = s.customBuffs or {}
+    s.hiddenBuffs = s.hiddenBuffs or {}
+    return s
+end
+
+---------------------------------------------------------------------------
+-- Text alerts: a line next to the bar. One entry each – check() returns the
+-- text to show (nil: nothing); popups show for a moment after an event.
+---------------------------------------------------------------------------
+-- riding gear: items that should not stay on in a fight or an instance
+IM.RIDE_GEAR = { [11122] = true,    -- Carrot on a Stick
+    [25653] = true,                 -- Riding Crop
+    [32481] = true }                -- Charm of Swift Flight
+IM.ALERTS = {
+    { key = "alertRide", check = function()
+        if plain(ns.Call(IsMounted)) then return nil end
+        local inInstance, kind = IsInInstance and IsInInstance()
+        if not (InCombatLockdown() or (inInstance and kind ~= "none")) then return nil end
+        for _, slot in ipairs({ 13, 14, 10, 8 }) do
+            local id = IM.EquippedID(slot)
+            if id and IM.RIDE_GEAR[id] then return L.QOL_IT_RIDE_ON end
+        end
+    end },
+}
+local popupText, popupUntil
+function IM.Popup(text, secs)
+    popupText, popupUntil = text, GetTime() + (secs or 2.5)
+    if IM.PaintAlerts then IM.PaintAlerts() end
+end
+
+---------------------------------------------------------------------------
+-- Profiles
+---------------------------------------------------------------------------
+function IM.CharKey()
+    local n = plain(ns.Call(UnitName, "player")) or "?"
+    local realm = GetRealmName and plain(ns.Call(GetRealmName))
+    if type(realm) == "string" and realm ~= "" then return n .. "-" .. realm end
+    return n
+end
+local function profiles()
+    local s = IM.Settings()
+    if type(s.profiles) ~= "table" then s.profiles = {} end
+    if type(s.profiles.DEFAULT) ~= "table" then s.profiles.DEFAULT = { slots = { 13, 14 } } end
+    return s.profiles
+end
+-- the profile this character uses: its own, else DEFAULT
+function IM.ProfileKey()
+    local key = IM.CharKey()
+    return type(profiles()[key]) == "table" and key or "DEFAULT"
+end
+function IM.Profile(key)
+    local p = profiles()[key or IM.ProfileKey()] or profiles().DEFAULT
+    if type(p.slots) ~= "table" then p.slots = {} end
+    return p
+end
+function IM.HasCharProfile() return type(profiles()[IM.CharKey()]) == "table" end
+-- a character profile starts as a copy of the default one
+function IM.CreateCharProfile()
+    local key = IM.CharKey()
+    if not IM.HasCharProfile() then
+        local slots = {}
+        for i, id in ipairs(IM.Profile("DEFAULT").slots) do slots[i] = id end
+        profiles()[key] = { slots = slots }
+    end
+    IM.Refresh()
+    return key
+end
+function IM.DeleteCharProfile()
+    profiles()[IM.CharKey()] = nil
+    IM.Refresh()
+end
+function IM.IsTicked(p, id)
+    for _, x in ipairs(p.slots) do if x == id then return true end end
+    return false
+end
+function IM.SetTicked(p, id, on)
+    for i = #p.slots, 1, -1 do if p.slots[i] == id then table.remove(p.slots, i) end end
+    if on then p.slots[#p.slots + 1] = id; table.sort(p.slots) end
+    IM.Refresh()
+end
+
+---------------------------------------------------------------------------
+-- Game: equipment, bags, cooldowns (modern C_ APIs with old fallbacks)
+---------------------------------------------------------------------------
+local function equippedLink(slot) return plain(ns.Call(GetInventoryItemLink, "player", slot)) end
+function IM.EquippedID(slot)
+    local id = GetInventoryItemID and plain(ns.Call(GetInventoryItemID, "player", slot))
+    if type(id) == "number" then return id end
+    return ns.Items.ID(ns.Items.String(equippedLink(slot)))
+end
+local function equippedIcon(slot)
+    local t = GetInventoryItemTexture and plain(ns.Call(GetInventoryItemTexture, "player", slot))
+    if t then return t end
+    local link = equippedLink(slot)
+    return link and ns.Items.Icon(link) or nil
+end
+local function emptyIcon(slot)
+    local d = byId[slot]
+    if d and GetInventorySlotInfo then
+        local _, tex = ns.Call(GetInventorySlotInfo, d.inv)
+        if tex then return tex end
+    end
+    return 134400
+end
+
+local function numSlots(bag)
+    if C_Container and C_Container.GetContainerNumSlots then return tonumber(ns.Call(C_Container.GetContainerNumSlots, bag)) or 0 end
+    return tonumber(ns.Call(GetContainerNumSlots, bag)) or 0
+end
+local function bagLink(bag, slot)
+    if C_Container and C_Container.GetContainerItemLink then return plain(ns.Call(C_Container.GetContainerItemLink, bag, slot)) end
+    if GetContainerItemLink then return plain(ns.Call(GetContainerItemLink, bag, slot)) end
+    if C_Container and C_Container.GetContainerItemInfo then
+        local info = ns.Call(C_Container.GetContainerItemInfo, bag, slot)
+        return type(info) == "table" and plain(info.hyperlink) or nil
+    end
+end
+local function equipLoc(item)
+    local instant = (C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant
+    if instant then
+        local _, _, _, loc = ns.Call(instant, item)
+        if type(loc) == "string" and loc ~= "" then return loc end
+    end
+    local info = ns.Items.Info(item)
+    return info and info.equipLoc
+end
+function IM.Fits(slot, loc)
+    local d = byId[slot]
+    if not d or type(loc) ~= "string" then return false end
+    for _, x in ipairs(d.fits) do if x == loc then return true end end
+    local also = d.also and d.also[loc]
+    return also ~= nil and also() == true
+end
+
+-- the items in the bags that fit a slot: { id, link, bag, slot, icon, trinket }
+function IM.BagItems(slot)
+    local out, seen = {}, {}
+    for bag = 0, NUM_BAG_SLOTS or 4 do
+        for i = 1, numSlots(bag) do
+            local link = bagLink(bag, i)
+            if link and not seen[link] then
+                local loc = equipLoc(link)
+                if IM.Fits(slot, loc) then
+                    seen[link] = true
+                    out[#out + 1] = { id = ns.Items.ID(ns.Items.String(link)), link = link, bag = bag, slot = i,
+                        icon = ns.Items.Icon(link), trinket = loc == "INVTYPE_TRINKET" }
+                end
+            end
+        end
+    end
+    return out
+end
+local function findInBags(id, link)
+    local byIdHit
+    for bag = 0, NUM_BAG_SLOTS or 4 do
+        for i = 1, numSlots(bag) do
+            local l = bagLink(bag, i)
+            if l then
+                if link and l == link then return bag, i end
+                if not byIdHit and ns.Items.ID(ns.Items.String(l)) == id then byIdHit = { bag, i } end
+            end
+        end
+    end
+    if byIdHit then return byIdHit[1], byIdHit[2] end
+end
+
+-- seconds left of a plain cooldown (GCD and the like count as ready)
+local function leftOf(start, dur)
+    if not ns.Num(start) or not ns.Num(dur) or start <= 0 or dur <= 1.5 then return 0 end
+    return math.max(0, start + dur - GetTime())
+end
+local function invCooldown(slot)
+    if not GetInventoryItemCooldown then return nil end
+    local ok, start, dur, enable = pcall(GetInventoryItemCooldown, "player", slot)
+    if not ok then return nil end
+    return start, dur, enable
+end
+local function itemCooldown(id)
+    local fn = (C_Container and C_Container.GetItemCooldown) or (C_Item and C_Item.GetItemCooldown) or GetItemCooldown
+    if not fn or not id then return 0, 0 end
+    local start, dur = ns.Call(fn, id)
+    if type(start) == "table" then start, dur = start.startTime, start.duration end
+    return start, dur
+end
+
+---------------------------------------------------------------------------
+-- Swaps and the queue
+---------------------------------------------------------------------------
+local function queueOf()
+    local s = IM.Settings()
+    if type(s.queue) ~= "table" then s.queue = {} end
+    local key = IM.CharKey()
+    if type(s.queue[key]) ~= "table" then s.queue[key] = {} end
+    return s.queue[key]
+end
+function IM.Queued(slot) return queueOf()[tostring(slot)] end
+function IM.Queue() return queueOf() end
+
+local function say(fmt, link, slot)
+    if IM.Settings().chat then ns.Print(fmt:format(tostring(link or "?"), IM.SlotName(slot))) end
+end
+
+-- can the item of this slot be swapped right now? (false, why)
+function IM.CanSwap(slot)
+    local d = byId[slot]
+    if Q.InCombat() and not (d and d.combat) then return false, "combat" end
+    if plain(ns.Call(UnitIsDeadOrGhost, "player")) == true then return false, "dead" end
+    if GetCursorInfo and ns.Call(GetCursorInfo) ~= nil then return false, "cursor" end
+    return true
+end
+
+local function doSwap(slot, id, link)
+    local bag, bs = findInBags(id, link)
+    local pickup = (C_Container and C_Container.PickupContainerItem) or PickupContainerItem
+    if bag and pickup and (EquipCursorItem or PickupInventoryItem) then
+        ns.Call(pickup, bag, bs)
+        if EquipCursorItem then ns.Call(EquipCursorItem, slot) else ns.Call(PickupInventoryItem, slot) end
+        -- refused (wrong slot, item locked): back into the bag
+        if GetCursorInfo and ns.Call(GetCursorInfo) ~= nil and ClearCursor then ns.Call(ClearCursor) end
+        return true
+    end
+    -- not in the bags (the other ring / trinket slot …): by name
+    if EquipItemByName then ns.Call(EquipItemByName, link or id, slot); return true end
+    return false
+end
+
+local paint, layout   -- set below
+-- equip an item into a slot now, or queue it. Returns "swapped", "queued" or "equipped"
+function IM.Swap(slot, id, link)
+    if not slot or not id then return nil end
+    local q = queueOf()
+    if IM.EquippedID(slot) == id then
+        q[tostring(slot)] = nil
+        if paint then paint() end
+        return "equipped"
+    end
+    if not IM.CanSwap(slot) then
+        q[tostring(slot)] = { id = id, link = link }
+        say(L.QOL_IT_QUEUED, link, slot)
+        if paint then paint() end
+        return "queued"
+    end
+    q[tostring(slot)] = nil
+    if doSwap(slot, id, link) then say(L.QOL_IT_SWAPPED, link, slot) end
+    if paint then paint() end
+    return "swapped"
+end
+
+-- takes the item off into the first free bag place ("empty" spot of the menu)
+function IM.Unequip(slot)
+    if not slot or not IM.EquippedID(slot) then return false end
+    if InCombatLockdown() or (CursorHasItem and CursorHasItem()) then return false end
+    local free = function(bag)
+        local n = C_Container and C_Container.GetContainerNumFreeSlots and C_Container.GetContainerNumFreeSlots(bag)
+            or (GetContainerNumFreeSlots and GetContainerNumFreeSlots(bag))
+        return (tonumber(n) or 0) > 0
+    end
+    for bag = 0, NUM_BAG_SLOTS or 4 do
+        if free(bag) then
+            PickupInventoryItem(slot)
+            if bag == 0 then PutItemInBackpack()
+            else PutItemInBag((C_Container and C_Container.ContainerIDToInventoryID or ContainerIDToInventoryID)(bag)) end
+            if paint then paint() end
+            return true
+        end
+    end
+    return false
+end
+
+function IM.Cancel(slot)
+    local q = queueOf()
+    if not q[tostring(slot)] then return false end
+    q[tostring(slot)] = nil
+    if IM.Settings().chat then ns.Print(L.QOL_IT_CANCELLED:format(IM.SlotName(slot))) end
+    if paint then paint() end
+    ns.Fire("LG_QOL", "itemsQueue")
+    return true
+end
+function IM.CancelAll()
+    local q = queueOf()
+    for k in pairs(q) do q[k] = nil end
+    if paint then paint() end
+    ns.Fire("LG_QOL", "itemsQueue")
+end
+
+-- one waiting swap per call: the bags settle before the next one
+function IM.RunQueue()
+    local q = queueOf()
+    local keys = {}
+    for k in pairs(q) do keys[#keys + 1] = k end
+    table.sort(keys)
+    local did = false
+    for _, k in ipairs(keys) do
+        local slot, e = tonumber(k), q[k]
+        if not slot or type(e) ~= "table" or not e.id then
+            q[k] = nil
+        elseif IM.CanSwap(slot) then
+            q[k] = nil
+            if not did and IM.EquippedID(slot) ~= e.id then
+                if doSwap(slot, e.id, e.link) then say(L.QOL_IT_SWAPPED, e.link, slot) end
+                did = true
+            end
+        end
+    end
+    if did and next(q) then ns.Debounce("qol-items-queue", 0.4, IM.RunQueue) end
+    if paint then paint() end
+    ns.Fire("LG_QOL", "itemsQueue")
+end
+local function runSoon() if next(queueOf()) then ns.Debounce("qol-items-queue", 0.2, IM.RunQueue) end end
+
+---------------------------------------------------------------------------
+-- Trinket auto-queue
+---------------------------------------------------------------------------
+local function rank(id)
+    for i, x in ipairs(IM.Settings().priority) do if x == id then return i end end
+end
+function IM.InPriority(id) return rank(id) end
+function IM.TogglePriority(id)
+    if not id then return end
+    local list = IM.Settings().priority
+    local i = rank(id)
+    if i then table.remove(list, i) else list[#list + 1] = id end
+    ns.Fire("LG_QOL", "itemsPriority")
+end
+function IM.MovePriority(from, to)
+    local list = IM.Settings().priority
+    local v = table.remove(list, from)
+    if v then table.insert(list, math.max(1, math.min(#list + 1, to)), v) end
+end
+---------------------------------------------------------------------------
+-- Effect catalogue: which buffs an item gives (built-in list in ItemBuffs.lua,
+-- own entries and switched-off built-in ones in the settings)
+---------------------------------------------------------------------------
+function IM.BuffEntry(id)
+    local s = IM.Settings()
+    local own = s.customBuffs[id]
+    if own then return own, "own" end
+    if s.hiddenBuffs[id] then return nil end
+    local b = ns.ITEM_BUFFS and ns.ITEM_BUFFS[id]
+    return b, b and "builtin" or nil
+end
+-- "[Item link] 1291097, 1291098" or "272437 1291097" (also spell links): adds or replaces an entry
+function IM.AddBuffEntry(text)
+    text = tostring(text or "")
+    local itemPart = text:match("|Hitem:[^|]+|h%[.-%]|h") or text:match("^%s*(%d+)")
+    local id = itemPart and (ns.Items.ID(ns.Items.String(itemPart)) or tonumber(itemPart))
+    if not id then return nil, "item" end
+    local rest = text:gsub("|Hitem:[^|]+|h%[.-%]|h", ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+    if not text:match("|Hitem:") then rest = rest:gsub("^%s*%d+", "", 1) end
+    local buffs = {}
+    for sid in rest:gmatch("|Hspell:(%d+)") do buffs[#buffs + 1] = tonumber(sid) end
+    rest = rest:gsub("|Hspell:[^|]+|h%[.-%]|h", "")
+    for n in rest:gmatch("%d+") do buffs[#buffs + 1] = tonumber(n) end
+    if #buffs == 0 then return nil, "buffs" end
+    local s = IM.Settings()
+    s.customBuffs[id] = { buffs = buffs }
+    s.hiddenBuffs[id] = nil
+    return id, buffs
+end
+function IM.RemoveBuffEntry(id)
+    local s = IM.Settings()
+    if s.customBuffs[id] then s.customBuffs[id] = nil; s.learned[id] = nil; return true end
+    if ns.ITEM_BUFFS and ns.ITEM_BUFFS[id] then s.hiddenBuffs[id] = true; return true end
+    return false
+end
+function IM.RestoreBuiltin(id) IM.Settings().hiddenBuffs[id] = nil end
+-- the newest buff on you (the one a use just gave) becomes the entry of the item in a slot
+function IM.TakeNewestBuff(slot)
+    local id = IM.EquippedID(slot)
+    if not id then return nil, "item" end
+    local CU = C_UnitAuras
+    if not (CU and CU.GetAuraDataByIndex) then return nil, "api" end
+    local best, bestAt
+    for i = 1, 40 do
+        local ok, a = pcall(CU.GetAuraDataByIndex, "player", i, "HELPFUL")
+        if not ok or type(a) ~= "table" then break end
+        local dur, exp, sid = a.duration, a.expirationTime, a.spellId
+        if not ns.IsSecret(dur) and not ns.IsSecret(exp) and not ns.IsSecret(sid) and ns.Num(dur) and ns.Num(exp) and dur > 0 then
+            local at = exp - dur
+            if not bestAt or at > bestAt then best, bestAt = sid, at end
+        end
+    end
+    -- the buff must have come with the item's last use (its cooldown started then)
+    local cs = GetInventoryItemCooldown and select(1, GetInventoryItemCooldown("player", slot))
+    if not best or ns.IsSecret(cs) or not ns.Num(cs) or cs <= 0 or math.abs(bestAt - cs) > 3 then return nil, "buff" end
+    IM.Settings().customBuffs[id] = { buffs = { best } }
+    return id, best
+end
+
+-- every buff / debuff id an item may give: own entry, built-in one, learned one, the item's own spell
+function IM.BuffIDs(id)
+    local out, seen = {}, {}
+    local function add(x) if x and not seen[x] then seen[x] = true; out[#out + 1] = x end end
+    local s = IM.Settings()
+    local own = s.customBuffs[id]
+    for _, x in ipairs(own and (own.buffs or own) or {}) do add(x) end
+    local b = not s.hiddenBuffs[id] and ns.ITEM_BUFFS and ns.ITEM_BUFFS[id]
+    for _, x in ipairs(b and (b.buffs or b) or {}) do add(x) end
+    if s.learned[id] then add(s.learned[id].id) end
+    local getSpell = GetItemSpell or (C_Item and C_Item.GetItemSpell)
+    if getSpell then
+        local ok, _, sid = pcall(getSpell, id)
+        if ok and sid and not ns.IsSecret(sid) then add(sid) end
+    end
+    return out
+end
+function IM.DebuffIDs(id)
+    local s = IM.Settings()
+    local out = {}
+    local own = s.customBuffs[id]
+    for _, x in ipairs(own and own.debuffs or {}) do out[#out + 1] = x end
+    local b = not s.hiddenBuffs[id] and ns.ITEM_BUFFS and ns.ITEM_BUFFS[id]
+    for _, x in ipairs(b and b.debuffs or {}) do out[#out + 1] = x end
+    return out
+end
+-- the aura overlay (when installed) draws a running item effect over an icon by itself –
+-- swipe, countdown and edge, also while the game hides aura times
+function IM.UsesOverlay()
+    return type(ForeverAuras) == "table" and type(ForeverAuras.AuraOverlay) == "function"
+end
+function IM.SyncOverlay(b, itemID, icon)
+    if not b then return end
+    local ov = b.lgOverlay
+    if ov and ov.released then ov = nil; b.lgOverlay = nil end
+    local want = IM.UsesOverlay() and itemID ~= nil
+    if not ov then
+        if not want then return end
+        local ok, o = pcall(ForeverAuras.AuraOverlay, b, {
+            spellIDs = IM.BuffIDs(itemID), debuffSpellIDs = IM.DebuffIDs(itemID), texture = icon,
+            textureCoords = { 0.08, 0.92, 0.08, 0.92 }, swipe = true, swipeVisible = true,
+            countdownFont = STANDARD_TEXT_FONT, countdownSize = 12, countdownFlags = "OUTLINE", countdownColor = { 0.35, 1, 0.35, 1 },
+            border = { 1, 0.85, 0.1, 1 }, borderSize = 1 })
+        if not ok or not o then return end
+        b.lgOverlay, b.lgOverlayItem, b.lgOverlayIcon = o, itemID, icon
+        return
+    end
+    if ov.SetEnabled then pcall(ov.SetEnabled, ov, want) end
+    if want and b.lgOverlayItem ~= itemID and ov.SetSpellIDs then
+        pcall(ov.SetSpellIDs, ov, IM.BuffIDs(itemID), IM.DebuffIDs(itemID))
+        b.lgOverlayItem = itemID
+    end
+    if want and b.lgOverlayIcon ~= icon and ov.SetTexture then
+        pcall(ov.SetTexture, ov, icon, { 0.08, 0.92, 0.08, 0.92 })
+        b.lgOverlayIcon = icon
+    end
+end
+-- true while the overlay shows a running effect (then our own time and grey step aside)
+function IM.OverlayActive(b)
+    local ov = b and b.lgOverlay
+    if not ov or ov.released then return false end
+    for _, m in ipairs({ "IsActive", "IsShown", "IsVisible" }) do
+        if type(ov[m]) == "function" then
+            local ok, v = pcall(ov[m], ov)
+            if ok and type(v) == "boolean" then return v end
+        end
+    end
+    return false
+end
+
+function IM.AddPriority(text)
+    local id = ns.Items.ID(ns.Items.String(text)) or tonumber(text)
+    if not id then return nil, "unknown" end
+    if rank(id) then return nil, "exists" end
+    table.insert(IM.Settings().priority, id)
+    return id
+end
+
+function IM.AutoCheck()
+    local s = IM.Settings()
+    if not (s.enabled and s.autoQueue) or #s.priority == 0 then return end
+    local q = queueOf()
+    local taken = {}
+    for _, e in pairs(q) do if type(e) == "table" and e.id then taken[e.id] = true end end
+    local slots = {}
+    for _, d in ipairs(IM.SLOTS) do
+        if d.trinket then
+            slots[#slots + 1] = d.id
+            local cur = IM.EquippedID(d.id)
+            if cur then taken[cur] = true end
+        end
+    end
+    local ready
+    for _, slot in ipairs(slots) do
+        if not q[tostring(slot)] then
+            local cur = IM.EquippedID(slot)
+            local start, dur = invCooldown(slot)
+            if not (ns.IsSecret(start) or ns.IsSecret(dur)) then
+                local left = leftOf(start, dur)
+                -- the 30 s lock after equipping is no reason to swap
+                local busy = ns.Num(dur) and dur > 30 and left > (tonumber(s.autoThreshold) or 30)
+                local curRank = cur and rank(cur)
+                local better = cur ~= nil and curRank ~= nil and left <= 0
+                if busy or better then
+                    -- the bag trinkets in the priority order
+                    if not ready then
+                        ready = IM.BagItems(slot)
+                        table.sort(ready, function(a, b) return (rank(a.id) or 9999) < (rank(b.id) or 9999) end)
+                    end
+                    for _, it in ipairs(ready) do
+                        local r = rank(it.id)
+                        if r and not taken[it.id] and (busy or r < curRank) and leftOf(itemCooldown(it.id)) <= 0 then
+                            taken[it.id] = true
+                            IM.Swap(slot, it.id, it.link)
+                            break
+                        end
+                    end
+                end
+            end
+        end
+    end
+end
+
+---------------------------------------------------------------------------
+-- Icons (also used by the preview on the settings tab)
+---------------------------------------------------------------------------
+local SAMPLE_ICONS = { "Interface\\Icons\\INV_Jewelry_Talisman_10", "Interface\\Icons\\INV_Misc_Rune_06",
+    "Interface\\Icons\\INV_Misc_StoneTablet_11", "Interface\\Icons\\INV_Jewelry_Ring_15", "Interface\\Icons\\INV_Misc_Orb_02" }
+IM.SAMPLE_ICONS = SAMPLE_ICONS
+local SAMPLE_CD = 12
+
+-- an icon: border, item texture, cooldown swipe, time, queued mark, ready flash
+function IM.NewIcon(parent, name, secure)
+    local b = CreateFrame("Button", name, parent, secure and "SecureActionButtonTemplate" or nil)
+    b.border = b:CreateTexture(nil, "BACKGROUND")
+    b.border:SetAllPoints()
+    b.border:SetColorTexture(0, 0, 0, 1)
+    b.icon = b:CreateTexture(nil, "ARTWORK")
+    b.icon:SetPoint("TOPLEFT", 1, -1)
+    b.icon:SetPoint("BOTTOMRIGHT", -1, 1)
+    b.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    b.cd = CreateFrame("Cooldown", nil, b, "CooldownFrameTemplate")
+    b.cd:SetAllPoints(b.icon)
+    if b.cd.SetDrawEdge then b.cd:SetDrawEdge(false) end
+    if b.cd.SetHideCountdownNumbers then b.cd:SetHideCountdownNumbers(true) end
+    b.texts = CreateFrame("Frame", nil, b)
+    b.texts:SetAllPoints()
+    b.texts:SetFrameLevel((b:GetFrameLevel() or 1) + 4)
+    b.time = b.texts:CreateFontString(nil, "OVERLAY")
+    -- queued: the waiting item small in the corner, with a gold edge
+    b.queued = CreateFrame("Frame", nil, b.texts)
+    b.queued.edge = b.queued:CreateTexture(nil, "BACKGROUND")
+    b.queued.edge:SetAllPoints()
+    b.queued.edge:SetColorTexture(1, 0.82, 0.2, 1)
+    b.queued.tex = b.queued:CreateTexture(nil, "ARTWORK")
+    b.queued.tex:SetPoint("TOPLEFT", 1, -1)
+    b.queued.tex:SetPoint("BOTTOMRIGHT", -1, 1)
+    b.queued.tex:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    b.queued:SetPoint("BOTTOMRIGHT", -1, 1)
+    b.queued:Hide()
+    -- ready flash: a small one-shot fade on the icon (no loop)
+    b.flash = b.texts:CreateTexture(nil, "OVERLAY")
+    b.flash:SetAllPoints(b.icon)
+    b.flash:SetColorTexture(1, 1, 1, 1)
+    if b.flash.SetBlendMode then b.flash:SetBlendMode("ADD") end
+    b.flash:SetAlpha(0)
+    b.flashAnim = b.flash:CreateAnimationGroup()
+    local a = b.flashAnim:CreateAnimation("Alpha")
+    a:SetFromAlpha(0.85); a:SetToAlpha(0); a:SetDuration(0.6)
+    -- a light hover
+    b.hl = b:CreateTexture(nil, "HIGHLIGHT")
+    b.hl:SetAllPoints(b.icon)
+    b.hl:SetColorTexture(1, 1, 1, 0.15)
+    return b
+end
+
+function IM.StyleIcon(b, size)
+    local s = IM.Settings()
+    b:SetSize(size, size)
+    local auto = math.max(9, math.floor(size * 0.38))
+    if not Q.Font(b.time, s, "time", (tonumber(s.timeSize) or 0) > 0 and s.timeSize or auto) then b.time:SetTextColor(1, 1, 1) end
+    Q.PlaceText(b.time, b, s.timePos, s.timeX, s.timeY, 2)
+    local qs = math.max(10, math.floor(size * 0.42))
+    b.queued:SetSize(qs, qs)
+end
+
+-- the time left while the cooldown runs: 1:02:05, 9:31, 45, 3.2
+local fmtLeft
+function IM.FormatLeft(left) return fmtLeft(left) end
+fmtLeft = function(left)
+    if left >= 3600 then
+        local h = math.floor(left / 3600)
+        return ("%d:%02d:%02d"):format(h, math.floor((left - h * 3600) / 60), math.floor(left % 60))
+    end
+    if left >= 60 then return ("%d:%02d"):format(math.floor(left / 60), math.floor(left % 60)) end
+    if left >= 10 then return ("%d"):format(math.floor(left)) end
+    return ("%.1f"):format(left)
+end
+function IM.Flash(b)
+    if not IM.Settings().readyFlash then return end
+    b.lastFlash = GetTime()
+    b.flashAnim:Stop()
+    b.flashAnim:Play()
+end
+-- time text of a plain cooldown; the flash when it ends
+-- the item's own effect while it runs (the buff its use gives): seconds left or nil
+local itemSpell = {}
+local buffs, buffsAt = {}, -1
+local function keep(name, exp, spellId)
+    if ns.IsSecret(exp) or not ns.Num(exp) or exp <= 0 then return end
+    if name and not ns.IsSecret(name) then buffs[name] = exp end
+    if spellId and not ns.IsSecret(spellId) then buffs[spellId] = exp end
+end
+-- every buff of the player with its end time, once per tick (C_UnitAuras, else UnitBuff / UnitAura)
+local function scanBuffs(now)
+    if buffsAt == now then return buffs end
+    buffsAt = now
+    wipe(buffs)
+    local CU = C_UnitAuras
+    for i = 1, 40 do
+        if CU and CU.GetAuraDataByIndex then
+            local ok, a = pcall(CU.GetAuraDataByIndex, "player", i, "HELPFUL")
+            if not ok or type(a) ~= "table" then break end
+            keep(a.name, a.expirationTime, a.spellId)
+        else
+            local fn = UnitBuff or (UnitAura and function(u, n) return UnitAura(u, n, "HELPFUL") end)
+            if not fn then break end
+            local ok, name, _, _, _, _, exp, _, _, _, spellId = pcall(fn, "player", i)
+            if not ok or not name then break end
+            keep(name, exp, spellId)
+        end
+    end
+    return buffs
+end
+local durations = {}
+function IM.EffectLeft(slot, now)
+    local id = IM.EquippedID(slot)
+    if not id then return nil end
+    -- (kept once known; asked again while the game has not loaded the item yet)
+    local sp = itemSpell[id]
+    if not sp then
+        local getSpell = GetItemSpell or (C_Item and C_Item.GetItemSpell)
+        if getSpell then
+            local ok, name, spellId = pcall(getSpell, id)
+            if ok and name and not ns.IsSecret(name) then sp = { name = name, id = spellId }; itemSpell[id] = sp end
+        end
+    end
+    local entry = IM.BuffEntry(id)
+    if not sp and not IM.Settings().learned[id] and not entry then return nil end
+    sp = sp or {}
+    -- the game's direct lookup for the player's own aura; while the game keeps
+    -- aura times hidden: a duration object the cooldown widget draws by itself
+    local CU = C_UnitAuras
+    -- the buffs the item gives: the catalogue (ItemBuffs.lua), the one learned at a use, the item's own spell
+    local candidates = IM.BuffIDs(id)
+    for _, spellId in ipairs(candidates) do
+        if spellId and CU then
+            local get = CU.GetPlayerAuraBySpellID or (CU.GetUnitAuraBySpellID and function(x) return CU.GetUnitAuraBySpellID("player", x) end)
+            local ok, a = false, nil
+            if get then ok, a = pcall(get, spellId) end
+            if ok and a ~= nil and not ns.IsSecret(a) and type(a) == "table" then
+                local okE, exp = pcall(function() return a.expirationTime end)
+                if okE and not ns.IsSecret(exp) and ns.Num(exp) and exp > 0 then
+                    local left = exp - now
+                    if left > 0 then return left end
+                end
+                local okI, inst = pcall(function() return a.auraInstanceID end)
+                if okI and inst ~= nil and not ns.IsSecret(inst) and CU.GetAuraDuration then
+                    local okD, d = pcall(CU.GetAuraDuration, "player", inst)
+                    if okD and d ~= nil and not ns.IsSecret(d) then return nil, d, inst end
+                end
+                -- a duration object of our own, set from the (hidden) end and length
+                if C_DurationUtil and C_DurationUtil.CreateDuration then
+                    local okT, dur = pcall(function() return a.duration end)
+                    if okE and okT then
+                        durations[slot] = durations[slot] or C_DurationUtil.CreateDuration()
+                        local o = durations[slot]
+                        if o and o.SetTimeFromEnd and pcall(o.SetTimeFromEnd, o, exp, dur) then return nil, o, "own" .. slot end
+                    end
+                end
+            end
+        end
+    end
+    local list = scanBuffs(now)
+    local learned = IM.Settings().learned[id]
+    local exp = (learned and ((learned.id and list[learned.id]) or (learned.name and list[learned.name])))
+        or (sp.id and list[sp.id]) or list[sp.name]
+    local left = exp and exp - now
+    return left and left > 0 and left or nil
+end
+-- a use just happened (its cooldown started): the buff that appears in the next
+-- moment belongs to the item – remembered for next time (also after /reload)
+function IM.LearnEffect(slot, useTime)
+    local id = IM.EquippedID(slot)
+    if not id then return end
+    local function look()
+        local CU = C_UnitAuras
+        if not (CU and CU.GetAuraDataByIndex) then return end
+        for i = 1, 40 do
+            local ok, a = pcall(CU.GetAuraDataByIndex, "player", i, "HELPFUL")
+            if not ok or type(a) ~= "table" then break end
+            local dur, exp = a.duration, a.expirationTime
+            if not ns.IsSecret(dur) and not ns.IsSecret(exp) and ns.Num(dur) and ns.Num(exp) and dur > 0 and dur <= 120 then
+                local applied = exp - dur
+                if applied >= useTime - 0.6 and applied <= useTime + 1.6 and not ns.IsSecret(a.spellId) then
+                    IM.Settings().learned[id] = { id = a.spellId, name = not ns.IsSecret(a.name) and a.name or nil }
+                    -- (into the catalogue as an own entry unless it already knows the item)
+                    if not IM.BuffEntry(id) then IM.Settings().customBuffs[id] = { buffs = { a.spellId }, learned = true } end
+                    return true
+                end
+            end
+        end
+    end
+    for _, delay in ipairs({ 0.2, 0.6, 1.2 }) do
+        ns.After(delay, function() if not IM.Settings().learned[id] then look() end end)
+    end
+end
+
+-- greyed while the item cools down (and not running)
+local function dim(b, on)
+    if b.dimmed == on then return end
+    b.dimmed = on
+    b.icon:SetDesaturated(on)
+    b.icon:SetVertexColor(on and 0.75 or 1, on and 0.75 or 1, on and 0.75 or 1)
+end
+IM.Dim = dim
+function IM.TickIcon(b, now)
+    local s = IM.Settings()
+    -- the item's effect runs: its time left in green, the icon bright
+    local eff, durObj, inst
+    -- the aura overlay draws the effect: our time and grey step aside while it runs
+    if b.lgOverlay and IM.OverlayActive(b) then
+        dim(b, false)
+        b.time:SetText("")
+        b.effect = true
+        return
+    end
+    if b.slot and not b.isMenu then eff, durObj, inst = IM.EffectLeft(b.slot, now) end
+    -- hidden times: the game draws the countdown of the effect (green) over the icon
+    if durObj then
+        if not b.effCd then
+            b.effCd = CreateFrame("Cooldown", nil, b, "CooldownFrameTemplate")
+            b.effCd:SetAllPoints(b.icon)
+            if b.effCd.SetDrawSwipe then b.effCd:SetDrawSwipe(false) end
+            if b.effCd.SetDrawEdge then b.effCd:SetDrawEdge(false) end
+            if b.effCd.SetHideCountdownNumbers then b.effCd:SetHideCountdownNumbers(false) end
+            b.effCd:SetFrameLevel(b.texts:GetFrameLevel() + 1)
+        end
+        if b.effInst ~= inst or not b.effCd:IsShown() then
+            if b.effCd.SetCooldownFromDurationObject and pcall(b.effCd.SetCooldownFromDurationObject, b.effCd, durObj) then
+                b.effInst = inst
+                b.effCd:Show()
+                local fs = b.effCd.GetCountdownFontString and b.effCd:GetCountdownFontString()
+                if fs then fs:SetTextColor(0.35, 1, 0.35) end
+            end
+        end
+        dim(b, false)
+        b.time:SetText("")
+        b.effect = true
+        return
+    elseif b.effCd and b.effCd:IsShown() then
+        b.effCd:Hide()
+        b.effInst = nil
+    end
+    if eff then
+        dim(b, false)
+        b.time:SetText(s.showTime and fmtLeft(eff) or "")
+        b.time:SetTextColor(0.35, 1, 0.35)
+        b.effect = true
+        return
+    end
+    if b.effect then b.effect = nil; b.time:SetTextColor(1, 1, 1); b.time:SetText("") end
+    if not b.cdEnd then dim(b, false); return end
+    local left = b.cdEnd - now
+    if left <= 0 then
+        b.cdEnd = nil
+        b.time:SetText("")
+        dim(b, false)
+        IM.Flash(b)
+        return
+    end
+    dim(b, true)
+    b.time:SetText(s.showTime and fmtLeft(left) or "")
+end
+-- start / duration as the game gives them (hidden values go to the swipe as they are)
+function IM.SetCooldown(b, start, dur, enable)
+    local s = IM.Settings()
+    if ns.IsSecret(start) or ns.IsSecret(dur) then
+        pcall(b.cd.SetCooldown, b.cd, start, dur)
+        if b.cd.SetHideCountdownNumbers then pcall(b.cd.SetHideCountdownNumbers, b.cd, not s.showTime) end
+        b.cdEnd = nil
+        b.time:SetText("")
+        return
+    end
+    if b.cd.SetHideCountdownNumbers then b.cd:SetHideCountdownNumbers(true) end
+    if ns.Num(start) and ns.Num(dur) and start > 0 and dur > 1.5 and enable ~= 0 then
+        local stop = start + dur
+        if b.cdEnd ~= stop then
+            b.cd:SetCooldown(start, dur)
+            -- just used (a bar icon): learn which buff it gives
+            if b.slot and not b.isMenu and math.abs(GetTime() - start) < 2 then IM.LearnEffect(b.slot, start) end
+        end
+        b.cdEnd = stop
+        IM.TickIcon(b, GetTime())
+    else
+        if b.cdEnd then
+            -- ended between two ticks
+            if GetTime() >= b.cdEnd - 0.5 then IM.Flash(b) end
+            b.cdEnd = nil
+            if b.cd.Clear then b.cd:Clear() else b.cd:SetCooldown(0, 0) end
+        end
+        b.time:SetText("")
+    end
+end
+
+---------------------------------------------------------------------------
+-- The bar of icons
+---------------------------------------------------------------------------
+local frame, holder, menu
+local buttons, order = {}, {}
+local pendingLayout = false
+local hovered = false
+function IM.Buttons() return buttons end
+function IM.Order() return order end
+function IM.Frame() return frame end
+
+-- x, y of the n-th icon (0-based) and the size of the whole block
+function IM.Grid(n, count, size, gap, per, grow)
+    per = math.max(1, per)
+    local step = size + gap
+    local lines = math.ceil(math.max(1, count) / per)
+    local along = math.min(per, math.max(1, count))
+    local a, l = n % per, math.floor(n / per)
+    local x, y, w, h
+    if grow == "DOWN" or grow == "UP" then
+        w, h = lines * step - gap, along * step - gap
+        x = l * step
+        y = (grow == "DOWN") and a * step or (along - 1 - a) * step
+    else
+        w, h = along * step - gap, lines * step - gap
+        x = (grow == "LEFT") and (along - 1 - a) * step or a * step
+        y = l * step
+    end
+    return x, -y, w, h
+end
+
+local function sampleOn() return Q.Sample("items") end
+
+local function updateFade()
+    if not frame then return end
+    local s = IM.Settings()
+    local a = 1
+    if not hovered and not (menu and menu:IsShown()) and not sampleOn() then
+        if s.fadeMouseover then a = s.fadeAlpha
+        elseif s.fadeCombat and not Q.InCombat() then a = s.fadeAlpha end
+    end
+    ns.FadeAlpha(frame, tonumber(a) or 1)
+end
+IM.UpdateFade = updateFade
+
+local function paintButton(b, i)
+    local s = IM.Settings()
+    local slot = b.slot
+    local tex = equippedIcon(slot)
+    local sample = sampleOn()
+    if tex then
+        b.icon:SetTexture(tex)
+        b.icon:SetDesaturated(false)
+        b.icon:SetAlpha(1)
+        b.dimmed = false
+        if not sample then IM.SyncOverlay(b, IM.EquippedID(slot), tex) end
+    elseif sample then
+        b.icon:SetTexture(SAMPLE_ICONS[(i - 1) % #SAMPLE_ICONS + 1])
+        b.icon:SetDesaturated(false)
+        b.icon:SetAlpha(1)
+        b.dimmed = false
+    else
+        b.icon:SetTexture(emptyIcon(slot))
+        b.icon:SetDesaturated(true)
+        b.icon:SetAlpha(0.6)
+        b.dimmed = false
+    end
+    -- queued mark
+    local e = IM.Queued(slot)
+    if e then
+        b.queued.tex:SetTexture(ns.Items.Icon(e.link or e.id))
+        b.queued:Show()
+    elseif sample and i == 2 then
+        b.queued.tex:SetTexture(SAMPLE_ICONS[5])
+        b.queued:Show()
+    else
+        b.queued:Hide()
+    end
+    -- cooldown (the sample runs a short one on the first icon)
+    if sample and i == 1 then
+        if not b.cdEnd then local now = GetTime(); IM.SetCooldown(b, now, SAMPLE_CD, 1) end
+    else
+        IM.SetCooldown(b, invCooldown(slot))
+    end
+end
+
+paint = function()
+    if not frame then return end
+    for i, slot in ipairs(order) do
+        local b = buttons[slot]
+        if b then paintButton(b, i) end
+    end
+end
+IM.Paint = function() paint() end
+
+local function arm(b, on)
+    if InCombatLockdown() then return end
+    -- open padlock: grabbing the icon moves the bar, it does not use the item
+    on = on and not IM.Settings().unlocked
+    b:SetAttribute("type1", on and "item" or nil)
+    b:SetAttribute("item", on and tostring(b.slot) or nil)
+    b.armed = on
+end
+
+local onEnter, onLeave
+local function newButton(slot)
+    local b = IM.NewIcon(frame, "LiebeGruesseItemSlot" .. slot, true)
+    b.slot = slot
+    -- (the game fires action buttons on key down by default – a button that
+    -- only listened to "up" never used the item)
+    b:RegisterForClicks("AnyUp", "AnyDown")
+    b:HookScript("OnEnter", onEnter)
+    b:HookScript("OnLeave", onLeave)
+    b:HookScript("PostClick", function(self, mouse, down)
+        if mouse == "RightButton" and not down then IM.Cancel(self.slot) end
+        if mouse == "LeftButton" and down then IM.UsedWhileCooling(self.slot) end
+    end)
+    -- unlocked (padlock): drag moves the whole bar, snapping to other elements
+    b:RegisterForDrag("LeftButton")
+    b:SetScript("OnDragStart", function() if IM.Settings().unlocked then IM.StartMove() end end)
+    b:SetScript("OnDragStop", function() IM.StopMove() end)
+    return b
+end
+
+layout = function()
+    if not frame then return end
+    if InCombatLockdown() then pendingLayout = true; return end
+    pendingLayout = false
+    local s = IM.Settings()
+    local sample = sampleOn()
+    wipe(order)
+    if s.enabled or sample then
+        for _, id in ipairs(IM.Profile().slots) do
+            if byId[id] and (sample or s.showEmpty or IM.EquippedID(id)) then order[#order + 1] = id end
+        end
+        if sample and #order == 0 then order[1], order[2] = 13, 14 end
+    end
+    local used = {}
+    local size, gap = s.size, s.gap
+    local w, h = size, size
+    for i, slot in ipairs(order) do
+        local b = buttons[slot]
+        if not b then b = newButton(slot); buttons[slot] = b end
+        used[slot] = true
+        IM.StyleIcon(b, size)
+        local x, y, bw, bh = IM.Grid(i - 1, #order, size, gap, s.perRow, s.grow)
+        w, h = bw, bh
+        b:ClearAllPoints()
+        b:SetPoint("TOPLEFT", frame, "TOPLEFT", x, y)
+        arm(b, s.enabled)
+        b:Show()
+    end
+    for slot, b in pairs(buttons) do
+        if not used[slot] then arm(b, false); b:Hide() end
+    end
+    frame:SetSize(w, h)
+    if holder then holder:SetSize(w, h) end
+    frame:SetShown(#order > 0)
+    paint()
+    updateFade()
+end
+IM.Layout = function() layout() end
+
+function IM.Refresh()
+    layout()
+    paint()
+    ns.Fire("LG_QOL", "itemsView")
+end
+
+---------------------------------------------------------------------------
+-- Swap menu
+---------------------------------------------------------------------------
+local function menuButton(i)
+    menu.buttons = menu.buttons or {}
+    local b = menu.buttons[i]
+    if b then return b end
+    b = IM.NewIcon(menu, nil, false)
+    b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    b.isMenu = true
+    b.rank = b.texts:CreateFontString(nil, "OVERLAY")
+    Theme.SetFont(b.rank, Theme.Font(true), 10, "OUTLINE")
+    b.rank:SetPoint("TOPLEFT", 2, -2)
+    b.rank:SetTextColor(1, 0.82, 0.2)
+    b:SetScript("OnClick", function(self, mouse) IM.MenuClick(self, mouse) end)
+    b:SetScript("OnEnter", function(self)
+        hovered = true
+        if not IM.Settings().tooltips or not self.item then return end
+        ns.TipOwner(self, "ANCHOR_RIGHT", true)
+        local it = self.item
+        -- (the game reports a bad bag call as an error even inside pcall: only real bag places)
+        if it.empty then
+            GameTooltip:SetText(L.QOL_IT_TAKE_OFF)
+        elseif type(it.bag) == "number" and type(it.slot) == "number" then
+            pcall(GameTooltip.SetBagItem, GameTooltip, it.bag, it.slot)
+        elseif it.link then
+            pcall(GameTooltip.SetHyperlink, GameTooltip, it.link)
+        end
+        GameTooltip:AddLine(menu.trinket and L.QOL_IT_TIP_TRINKET or L.QOL_IT_TIP_MENU, 0.6, 0.6, 0.6, true)
+        if self.item.trinket then GameTooltip:AddLine(L.QOL_IT_TIP_PRIO, 0.6, 0.6, 0.6, true) end
+        GameTooltip:Show()
+    end)
+    b:SetScript("OnLeave", function() GameTooltip:Hide(); onLeave() end)
+    menu.buttons[i] = b
+    return b
+end
+
+function IM.MenuClick(b, mouse)
+    local it = b.item
+    if not it or not menu then return end
+    if it.empty then
+        local slot = menu.slot
+        if menu.trinket then slot = (mouse == "RightButton") and 14 or 13 end
+        menu:Hide()
+        IM.Unequip(slot)
+        updateFade()
+        return
+    end
+    if IsAltKeyDown and IsAltKeyDown() and it.trinket then
+        IM.TogglePriority(it.id)
+        IM.OpenMenu(menu.owner)
+        return
+    end
+    local slot = menu.slot
+    if menu.trinket then slot = (mouse == "RightButton") and 14 or 13 end
+    menu:Hide()
+    IM.Swap(slot, it.id, it.link)
+    updateFade()
+end
+
+local SIDES = {
+    ABOVE = { "BOTTOMLEFT", "TOPLEFT", 0, 1 }, BELOW = { "TOPLEFT", "BOTTOMLEFT", 0, -1 },
+    LEFT = { "TOPRIGHT", "TOPLEFT", -1, 0 }, RIGHT = { "TOPLEFT", "TOPRIGHT", 1, 0 },
+}
+function IM.OpenMenu(owner)
+    if not menu or not owner or not owner.slot then return end
+    local s = IM.Settings()
+    local slot = owner.slot
+    local trinket = s.trinketMenu and byId[slot] and byId[slot].trinket or false
+    local list = IM.BagItems(slot)
+    if #list == 0 and not IM.EquippedID(slot) then menu:Hide(); return 0 end
+    menu.owner, menu.slot, menu.trinket = owner, slot, trinket
+    -- the first spot takes the item off (when one is on)
+    if IM.EquippedID(slot) then table.insert(list, 1, { empty = true, icon = emptyIcon(slot) }) end
+    local size, gap, per = s.menuSize, 3, math.max(1, s.menuPerRow)
+    -- the lines filled evenly: 5 items with 4 per line make 3 + 2, not 4 + 1
+    local lines = math.ceil(#list / per)
+    per = math.max(1, math.ceil(#list / lines))
+    local up = s.menuPos == "ABOVE"
+    -- vertical: columns, the first item next to the bar
+    local vertical = (s.menuDir or "VERTICAL") == "VERTICAL"
+    local grow = vertical and (up and "UP" or "DOWN") or "RIGHT"
+    local PAD = 3
+    for i, it in ipairs(list) do
+        local b = menuButton(i)
+        b.item = it
+        IM.StyleIcon(b, size)
+        local x, y = IM.Grid(i - 1, #list, size, gap, per, grow)
+        b:ClearAllPoints()
+        if vertical or not up then b:SetPoint("TOPLEFT", menu, "TOPLEFT", PAD + x, y - PAD)
+        else b:SetPoint("BOTTOMLEFT", menu, "BOTTOMLEFT", PAD + x, PAD - y) end
+        b.icon:SetTexture(it.icon or 134400)
+        b.dimmed = nil
+        IM.Dim(b, false)
+        -- the edge in the item's quality colour; the empty spot dark with a red cross
+        local q = not it.empty and (it.quality or (ns.Items and ns.Items.Info and ns.Items.Info(it.link or it.id) or {}).quality)
+        local qc = q and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[q]
+        if qc then b.border:SetColorTexture(qc.r, qc.g, qc.b, 1) else b.border:SetColorTexture(0.15, 0.15, 0.15, 1) end
+        if it.empty then b.icon:SetDesaturated(true); b.icon:SetVertexColor(0.45, 0.45, 0.45) end
+        if not b.cross then
+            b.cross = b.texts:CreateTexture(nil, "OVERLAY")
+            b.cross:SetTexture(Theme.Icon("x", 12))
+            b.cross:SetVertexColor(1, 0.2, 0.2)
+            b.cross:SetSize(12, 12)
+            b.cross:SetPoint("BOTTOMRIGHT", -1, 1)
+        end
+        b.cross:SetShown(it.empty == true)
+        b.queued:Hide()
+        local r = it.trinket and rank(it.id)
+        b.rank:SetText(r and tostring(r) or "")
+        if it.empty then
+            b.cdEnd = nil
+            if b.cd.Clear then b.cd:Clear() end
+            b.time:SetText("")
+        else
+            local start, dur = itemCooldown(it.id)
+            IM.SetCooldown(b, start, dur, 1)
+        end
+        b:Show()
+    end
+    for i = #list + 1, #(menu.buttons or {}) do menu.buttons[i]:Hide(); menu.buttons[i].item = nil end
+    local _, _, w, h = IM.Grid(#list - 1, #list, size, gap, per, grow)
+    menu:SetSize(w + 2 * PAD, h + 2 * PAD)
+    local side = SIDES[s.menuPos] or SIDES.ABOVE
+    menu:ClearAllPoints()
+    menu:SetPoint(side[1], owner, side[2], side[3] * 4, side[4] * 4)
+    menu:Show()
+    updateFade()
+    return #list
+end
+function IM.Menu() return menu end
+
+local function stillOver()
+    if menu and menu:IsShown() and menu:IsMouseOver() then return true end
+    if menu and menu.owner and menu.owner:IsMouseOver() then return true end
+    for _, b in pairs(buttons) do if b:IsShown() and b:IsMouseOver() then return true end end
+    return false
+end
+function IM.CheckMenu()
+    if stillOver() or (lockBtn and lockBtn:IsShown() and lockBtn:IsMouseOver()) then return end
+    hovered = false
+    if menu then menu:Hide() end
+    IM.ShowLock(false)
+    updateFade()
+end
+
+-- the padlock in the corner of the bar: open = drag the bar (snaps to other elements)
+local lockBtn
+local function moveBorder(on)
+    if not frame then return end
+    if frame.shine == nil then
+        frame.shine = false
+        for _, tpl in ipairs({ "AutoCastShineTemplate", "AutoCastOverlayTemplate" }) do
+            local ok, f = pcall(CreateFrame, "Frame", nil, frame, tpl)
+            if ok and f then
+                f:SetPoint("TOPLEFT", -3, 3); f:SetPoint("BOTTOMRIGHT", 3, -3)
+                f:SetFrameLevel(frame:GetFrameLevel() + 20)
+                frame.shine = f
+                break
+            end
+        end
+    end
+    local sh = frame.shine
+    if sh and AutoCastShine_AutoCastStart then
+        if on then sh:Show(); pcall(AutoCastShine_AutoCastStart, sh, 1, 0.82, 0.2) else pcall(AutoCastShine_AutoCastStop, sh); sh:Hide() end
+        frame.edge:Hide()
+    elseif sh and sh.ShowAutoCastEnabled then
+        pcall(sh.ShowAutoCastEnabled, sh, on); sh:SetShown(on)
+        frame.edge:Hide()
+    else
+        frame.edge:SetShown(on)
+    end
+end
+function IM.StartMove()
+    if InCombatLockdown() then return end
+    if IM.menuHide then IM.menuHide() elseif menu then menu:Hide() end
+    if ns.Movers.StartDrag("qolItems") then moveBorder(true) end
+end
+function IM.StopMove()
+    ns.Movers.StopDrag("qolItems")
+    moveBorder(false)
+end
+local function paintLock()
+    if not lockBtn then return end
+    local open = IM.Settings().unlocked
+    lockBtn.icon:SetTexture(Theme.Icon(open and "lock-open" or "lock", 11))
+    lockBtn.icon:SetVertexColor(1, 0.82, 0.2, 1)
+end
+function IM.ShowLock(on)
+    if not frame then return end
+    -- (the border shows only while the bar is being moved)
+    if not lockBtn then
+        lockBtn = CreateFrame("Button", nil, frame)
+        lockBtn:SetSize(18, 18)
+        lockBtn:SetPoint("CENTER", frame, "BOTTOMRIGHT", 0, 0)
+        -- above everything around it (other elements must not take its clicks)
+        lockBtn:SetFrameStrata("HIGH")
+        lockBtn:SetToplevel(true)
+        lockBtn:EnableMouse(true)
+        lockBtn:RegisterForClicks("LeftButtonUp")
+        lockBtn.plate = UI.Shape(lockBtn:CreateTexture(nil, "BACKGROUND"), "circle")
+        lockBtn.plate:SetAllPoints()
+        lockBtn.plate:SetVertexColor(0, 0, 0, 0.85)
+        lockBtn.ring = UI.Shape(lockBtn:CreateTexture(nil, "BORDER"), "circle")
+        lockBtn.ring:SetPoint("CENTER")
+        lockBtn.ring:SetSize(18, 18)
+        lockBtn.ring:SetVertexColor(1, 0.82, 0.2, 0.35)
+        lockBtn.inner = UI.Shape(lockBtn:CreateTexture(nil, "BORDER", nil, 1), "circle")
+        lockBtn.inner:SetPoint("CENTER")
+        lockBtn.inner:SetSize(16, 16)
+        lockBtn.inner:SetVertexColor(0.04, 0.04, 0.04, 1)
+        lockBtn.icon = lockBtn:CreateTexture(nil, "OVERLAY")
+        lockBtn.icon:SetPoint("CENTER", 0, 0)
+        lockBtn.icon:SetSize(11, 11)
+        lockBtn:SetScript("OnClick", function()
+            if InCombatLockdown() then ns.Print(L.MOVE_ALT_COMBAT); return end
+            local st = IM.Settings()
+            st.unlocked = not st.unlocked
+            paintLock()
+            IM.Layout()
+        end)
+        lockBtn:SetScript("OnEnter", function(self)
+            hovered = true
+            UI.Tooltip(self, L.QOL_IT_LOCK, { IM.Settings().unlocked and L.QOL_IT_LOCK_OPEN or L.QOL_IT_LOCK_SHUT })
+        end)
+        lockBtn:SetScript("OnLeave", function() GameTooltip:Hide(); ns.After(0.2, IM.CheckMenu) end)
+    end
+    paintLock()
+    lockBtn:SetShown(on or IM.Settings().unlocked)
+end
+
+onEnter = function(self)
+    hovered = true
+    IM.ShowLock(true)
+    local s = IM.Settings()
+    if s.enabled or sampleOn() then IM.OpenMenu(self) end
+    updateFade()
+    if not s.tooltips then return end
+    ns.TipOwner(self, "ANCHOR_RIGHT", true)
+    if not (equippedLink(self.slot) and pcall(GameTooltip.SetInventoryItem, GameTooltip, "player", self.slot)) then
+        GameTooltip:SetText(IM.SlotName(self.slot))
+        GameTooltip:AddLine(L.QOL_IT_EMPTY_SLOT, 0.6, 0.6, 0.6)
+    end
+    local e = IM.Queued(self.slot)
+    if e then
+        GameTooltip:AddLine(" ")
+        GameTooltip:AddLine(L.QOL_IT_TIP_QUEUED:format(tostring(e.link or e.id)), 1, 0.82, 0.2)
+        GameTooltip:AddLine(L.QOL_IT_TIP_CANCEL, 0.6, 0.6, 0.6)
+    end
+    GameTooltip:Show()
+end
+onLeave = function()
+    GameTooltip:Hide()
+    ns.After(0.2, IM.CheckMenu)
+end
+
+---------------------------------------------------------------------------
+-- Settings tab helpers and its live preview
+---------------------------------------------------------------------------
+function IM.SlotIcon(slot) return equippedIcon(slot) or emptyIcon(slot) end
+function IM.EquippedName(slot)
+    local link = equippedLink(slot)
+    if not link then return nil end
+    local info = ns.Items.Info(link)
+    return info and info.name or link:match("%[(.-)%]")
+end
+
+-- the icons of a profile with a running sample cooldown, a queued mark and
+-- the swap menu at its side. Returns width, height.
+function IM.PaintPreview(stage, now, key)
+    local s = IM.Settings()
+    stage.icons, stage.menuIcons = stage.icons or {}, stage.menuIcons or {}
+    local list = {}
+    for _, id in ipairs(IM.Profile(key).slots) do if byId[id] then list[#list + 1] = id end end
+    if #list == 0 then list = { 13, 14 } end
+    local size, gap = s.size, s.gap
+    local ms = s.menuSize
+    local n = 3
+    local _, _, mw, mh = IM.Grid(n - 1, n, ms, 2, s.menuPerRow, "RIGHT")
+    local _, _, w, h = IM.Grid(#list - 1, #list, size, gap, s.perRow, s.grow)
+    local fx, fy = IM.Grid(0, #list, size, gap, s.perRow, s.grow)
+    local mx, my
+    if s.menuPos == "BELOW" then mx, my = fx, fy - size - 4
+    elseif s.menuPos == "LEFT" then mx, my = fx - 4 - mw, fy
+    elseif s.menuPos == "RIGHT" then mx, my = fx + size + 4, fy
+    else mx, my = fx, fy + 4 + mh end
+    local minX, maxX = math.min(0, mx), math.max(w, mx + mw)
+    local maxY, minY = math.max(0, my), math.min(-h, my - mh)
+    local function put(f, x, y) f:ClearAllPoints(); f:SetPoint("TOPLEFT", stage, "TOPLEFT", x - minX, y - maxY) end
+    for i, slot in ipairs(list) do
+        local b = stage.icons[i]
+        if not b then b = IM.NewIcon(stage); b:EnableMouse(false); stage.icons[i] = b end
+        IM.StyleIcon(b, size)
+        put(b, IM.Grid(i - 1, #list, size, gap, s.perRow, s.grow))
+        local tex = equippedIcon(slot)
+        if tex then b.icon:SetTexture(tex); b.icon:SetDesaturated(false); b.icon:SetAlpha(1)
+        elseif s.showEmpty and i > 2 then b.icon:SetTexture(emptyIcon(slot)); b.icon:SetDesaturated(true); b.icon:SetAlpha(0.6)
+        else b.icon:SetTexture(SAMPLE_ICONS[(i - 1) % #SAMPLE_ICONS + 1]); b.icon:SetDesaturated(false); b.icon:SetAlpha(1) end
+        if i == 1 then
+            -- runs for SAMPLE_CD s, then ready for a moment (flash)
+            local cycle = SAMPLE_CD + 3
+            local start = now - (now % cycle)
+            if b.cdStart ~= start then b.cdStart = start; b.cdEnd = nil; IM.SetCooldown(b, start, SAMPLE_CD, 1) end
+            IM.TickIcon(b, now)
+        else
+            IM.SetCooldown(b, 0, 0, 1)
+        end
+        b.queued.tex:SetTexture(SAMPLE_ICONS[5])
+        b.queued:SetShown(i == 2)
+        b:Show()
+    end
+    for i = #list + 1, #stage.icons do stage.icons[i]:Hide() end
+    for i = 1, n do
+        local b = stage.menuIcons[i]
+        if not b then b = IM.NewIcon(stage); b:EnableMouse(false); stage.menuIcons[i] = b end
+        IM.StyleIcon(b, ms)
+        local x, y = IM.Grid(i - 1, n, ms, 2, s.menuPerRow, "RIGHT")
+        put(b, mx + x, my + y)
+        b.icon:SetTexture(SAMPLE_ICONS[i + 2])
+        b.queued:Hide()
+        IM.SetCooldown(b, 0, 0, 1)
+        b:Show()
+    end
+    return maxX - minX, maxY - minY
+end
+
+---------------------------------------------------------------------------
+-- Setup, events
+---------------------------------------------------------------------------
+local autoTicker
+local function updateAuto()
+    local s = IM.Settings()
+    local want = s.enabled and s.autoQueue
+    if want and not autoTicker then
+        autoTicker = ns.NewTicker("Items.lua: auto-queue", 1, function() ns.Safe(IM.AutoCheck) end)
+    elseif not want and autoTicker then
+        autoTicker:Cancel()
+        autoTicker = nil
+    end
+end
+
+function IM.AlertText()
+    local s = IM.Settings()
+    local lines = {}
+    if popupText and popupUntil and GetTime() < popupUntil and s.alertCooldown then lines[#lines + 1] = popupText end
+    for _, a in ipairs(IM.ALERTS) do
+        if s[a.key] then
+            local ok, t = pcall(a.check)
+            if ok and t then lines[#lines + 1] = t end
+        end
+    end
+    if Q.Sample("items") and #lines == 0 then lines[1] = L.QOL_IT_RIDE_ON end
+    return table.concat(lines, "\n")
+end
+function IM.PaintAlerts()
+    if not frame or not frame.alert then return end
+    local s = IM.Settings()
+    if not Q.Font(frame.alert, s, "alert", s.alertSize or 14) then frame.alert:SetTextColor(1, 0.82, 0.2) end
+    Q.PlaceText(frame.alert, frame, s.alertPos, s.alertX, s.alertY, 2)
+    frame.alert:SetText(IM.AlertText())
+end
+-- a click on an icon whose item is still cooling down: "<item> on cooldown (1:23)"
+function IM.UsedWhileCooling(slot)
+    if not GetInventoryItemCooldown then return end
+    local start, dur = GetInventoryItemCooldown("player", slot)
+    if ns.IsSecret(start) or ns.IsSecret(dur) or not start or not dur or dur <= 1.5 or start <= 0 then return end
+    local left = start + dur - GetTime()
+    if left <= 0.5 then return end
+    local name = IM.EquippedName(slot) or IM.SlotName(slot)
+    IM.Popup(L.QOL_IT_ON_CD:format(name, IM.FormatLeft(left)), 2.5)
+end
+
+local function create()
+    frame = CreateFrame("Frame", "LiebeGruesseItems", UIParent)
+    frame:SetFrameStrata("MEDIUM")
+    frame:SetSize(80, 36)
+    frame.alert = frame:CreateFontString(nil, "OVERLAY")
+    frame.alert:SetJustifyH("CENTER")
+    -- the bar's edge while the mouse is on it or the padlock is open
+    frame.edge = CreateFrame("Frame", nil, frame)
+    frame.edge:SetPoint("TOPLEFT", -2, 2); frame.edge:SetPoint("BOTTOMRIGHT", 2, -2)
+    frame.edge:SetFrameLevel(frame:GetFrameLevel() + 20)
+    frame.edge.dashes = {}
+    -- gold dashes along the four sides (rebuilt when the size changes)
+    frame.edge.phase = 0
+    local function drawDashes(self, w, h)
+        for _, d in ipairs(self.dashes) do d:Hide() end
+        local n, DASH, STEP = 0, 4, 7
+        local ph = self.phase or 0
+        local function dash(point, x, y, horizontal)
+            n = n + 1
+            local d = self.dashes[n]
+            if not d then d = self:CreateTexture(nil, "OVERLAY"); d:SetColorTexture(1, 0.82, 0.2, 0.9); self.dashes[n] = d end
+            d:ClearAllPoints()
+            d:SetPoint(point, x, y)
+            if horizontal then d:SetSize(DASH, 1) else d:SetSize(1, DASH) end
+            d:Show()
+        end
+        w, h = w or 0, h or 0
+        -- the dashes run around the bar: top to the right, right side down, bottom to the left, left side up
+        for x = ph - STEP, w - DASH, STEP do if x >= 0 then dash("TOPLEFT", x, 0, true) end end
+        for x = ph - STEP, w - DASH, STEP do if x >= 0 then dash("BOTTOMRIGHT", -x, 0, true) end end
+        for y = ph - STEP, h - DASH, STEP do if y >= 0 then dash("TOPRIGHT", 0, -y, false) end end
+        for y = ph - STEP, h - DASH, STEP do if y >= 0 then dash("BOTTOMLEFT", 0, y, false) end end
+    end
+    frame.edge:SetScript("OnSizeChanged", function(self, w, h) drawDashes(self, w, h) end)
+    -- (moves only while the padlock is open, a few steps a second)
+    local edgeAcc = 0
+    ns.OnUpdate(frame.edge, "Items.lua: unlocked edge", function(self, elapsed)
+        edgeAcc = edgeAcc + (elapsed or 0)
+        if edgeAcc < 0.09 then return end
+        edgeAcc = 0
+        self.phase = ((self.phase or 0) + 1) % 7
+        drawDashes(self, self:GetWidth(), self:GetHeight())
+    end)
+    frame.edge:Hide()
+    local alertAcc = 0
+    -- time texts and the ready flash: a few times a second while shown
+    local acc = 0
+    ns.OnUpdate(frame, "Items.lua: cooldowns", function(_, elapsed)
+        acc = acc + (elapsed or 0)
+        alertAcc = alertAcc + (elapsed or 0)
+        if menu and menu:IsShown() and menu.buttons and acc >= 0.1 then
+            local t = GetTime()
+            for _, mb in ipairs(menu.buttons) do if mb:IsShown() and mb.item and not mb.item.empty then IM.TickIcon(mb, t) end end
+        end
+        if alertAcc >= 0.5 then alertAcc = 0; IM.PaintAlerts() end
+        if acc < 0.1 then return end
+        acc = 0
+        local now = GetTime()
+        local sample = sampleOn()
+        for i, slot in ipairs(order) do
+            local b = buttons[slot]
+            if b then
+                IM.TickIcon(b, now)
+                -- the sample cooldown starts again
+                if sample and i == 1 and not b.cdEnd then IM.SetCooldown(b, now, SAMPLE_CD, 1) end
+            end
+        end
+    end)
+    frame:Hide()
+    if ns.Movers and ns.Movers.Attach then ns.Movers.Attach("qolItems", frame) end
+    -- the HUD fade-in on show ends at full alpha: back to the faded one after it
+    frame:HookScript("OnShow", function() ns.After(0.5, updateFade) end)
+    menu = CreateFrame("Frame", "LiebeGruesseItemsMenu", UIParent, "BackdropTemplate")
+    menu:SetBackdrop({ bgFile = Theme.WHITE, edgeFile = Theme.WHITE, edgeSize = 1 })
+    menu:SetBackdropColor(0, 0, 0, 0.82)
+    menu:SetBackdropBorderColor(0.8, 0.62, 0.2, 0.9)
+    menu:SetFrameStrata("DIALOG")
+    menu:EnableMouse(true)
+    menu:SetScript("OnLeave", function() onLeave() end)
+    menu:SetScript("OnHide", function() updateFade() end)
+    menu:Hide()
+end
+
+function IM.Update()
+    updateAuto()
+    IM.Refresh()
+end
+
+ns.On("PLAYER_EQUIPMENT_CHANGED", function()
+    if not frame then return end
+    IM.Refresh()
+    if menu and menu:IsShown() and menu.owner then IM.OpenMenu(menu.owner) end
+end)
+for _, e in ipairs({ "BAG_UPDATE_COOLDOWN", "SPELL_UPDATE_COOLDOWN", "ACTIONBAR_UPDATE_COOLDOWN" }) do
+    ns.On(e, function() if frame and frame:IsShown() then ns.Debounce("qol-items-cd", 0.05, paint) end end)
+end
+ns.On("BAG_UPDATE_DELAYED", function()
+    if menu and menu:IsShown() and menu.owner then IM.OpenMenu(menu.owner) end
+    runSoon()
+end)
+ns.On("PLAYER_REGEN_DISABLED", function() updateFade() end)
+ns.On("PLAYER_REGEN_ENABLED", function()
+    if pendingLayout then IM.Refresh() end
+    updateFade()
+    IM.RunQueue()
+end)
+for _, e in ipairs({ "PLAYER_UNGHOST", "PLAYER_ALIVE" }) do ns.On(e, function() IM.RunQueue() end) end
+for _, e in ipairs({ "CURSOR_CHANGED", "CURSOR_UPDATE" }) do ns.On(e, runSoon) end
+ns.On("PLAYER_ENTERING_WORLD", function() ns.After(2, function() IM.Refresh(); runSoon() end) end)
+ns.On("LG_MOVERS", function() IM.Refresh() end)
+ns.On("LG_QOL", function(_, key) if key == "items" then IM.Update() end end)
+
+ns.On("LG_READY", function()
+    local s = IM.Settings()
+    holder = ns.Movers.Anchor("qolItems", L.QOL_IT_MOVER, { "CENTER", "CENTER", 0, -190 }, s.size * 2 + s.gap, s.size, nil,
+        { icon = "arrow-left-right", scalable = true, settings = function() ns.Window.ShowSettings("qol", L.QOL_IT) end,
+          preview = function(kit)
+              local st = IM.Settings()
+              local sz = math.min(kit.h, st.size)
+              for i = 0, 1 do kit:Rect(i * (sz + st.gap), 0, sz, sz, "accentDim", 1) end
+          end })
+    -- dragged with the padlock: stays on the screen
+    if holder and holder.SetClampedToScreen then holder:SetClampedToScreen(true) end
+    create()
+    IM.Update()
+end)
+
+-- /lg test items: what the item manager knows about the equipped items and the
+-- player's buffs (for when the time of a running effect does not show)
+function IM.Report()
+    local now = GetTime()
+    for _, slot in ipairs({ 13, 14 }) do
+        local id = IM.EquippedID(slot)
+        local getSpell = GetItemSpell or (C_Item and C_Item.GetItemSpell)
+        local sn, sid
+        if id and getSpell then local ok, a, b = pcall(getSpell, id); if ok then sn, sid = a, b end end
+        local l = id and IM.Settings().learned[id]
+        ns.Print(("slot %d: item %s, item spell %s (%s), learned %s, effect left %s"):format(slot, tostring(id), tostring(sn),
+            tostring(sid), l and (tostring(l.name) .. " " .. tostring(l.id)) or "-", tostring(IM.EffectLeft(slot, now))))
+    end
+    local CU = C_UnitAuras
+    ns.Print(("buff API: C_UnitAuras.GetAuraDataByIndex %s, GetPlayerAuraBySpellID %s, UnitBuff %s"):format(
+        tostring(CU and CU.GetAuraDataByIndex ~= nil), tostring(CU and CU.GetPlayerAuraBySpellID ~= nil), tostring(UnitBuff ~= nil)))
+    if CU and CU.GetAuraDataByIndex then
+        for i = 1, 12 do
+            local ok, a = pcall(CU.GetAuraDataByIndex, "player", i, "HELPFUL")
+            if not ok or type(a) ~= "table" then break end
+            local function v(x) return ns.IsSecret(x) and "secret" or tostring(x) end
+            local left = (not ns.IsSecret(a.expirationTime) and ns.Num(a.expirationTime) and a.expirationTime > 0) and ("%.0f s"):format(a.expirationTime - now) or v(a.expirationTime)
+            ns.Print(("  buff %d: %s (%s), duration %s, left %s"):format(i, v(a.name), v(a.spellId), v(a.duration), left))
+        end
+    end
+end

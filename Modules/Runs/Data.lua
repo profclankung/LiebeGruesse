@@ -377,12 +377,19 @@ end
 
 -- the boss of a kill in an instance (by encounter ID, NPC ID or name), or nil
 function Data.Boss(inst, encounterID, name, npcID)
-    if ns.Num(encounterID) and byEnc[encounterID] and byEnc[encounterID].wing.inst == inst then return byEnc[encounterID] end
+    local named = byName[tostring(inst) .. ":" .. lower(name)]
+    local byName1 = named and named[1]
+    local enc = ns.Num(encounterID) and byEnc[encounterID]
+    if enc and enc.wing.inst == inst then
+        -- the encounter's own name wins over a mismatched ID: a wrong ID in the
+        -- data must not mark another boss (the end boss) as dead
+        if byName1 and byName1 ~= enc then return byName1 end
+        return enc
+    end
     if ns.Num(npcID) then
         for _, b in ipairs(byNpc[npcID] or {}) do if b.wing.inst == inst then return b end end
     end
-    local list = byName[tostring(inst) .. ":" .. lower(name)]
-    return list and list[1] or nil
+    return byName1
 end
 
 -- a split (record) is the end boss of the wing: by its canonical name

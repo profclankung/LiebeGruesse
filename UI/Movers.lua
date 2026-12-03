@@ -9,7 +9,8 @@ ns.Movers = Movers
 local controls = {}   -- [key] = { control strips of that element } (Movers.Controls)
 
 -- Alt held: free placement, no snapping
-function Movers.FreeKey() return IsAltKeyDown and IsAltKeyDown() and true or false end
+-- Shift: move freely (no snapping) and grab elements outside unlock mode
+function Movers.FreeKey() return IsShiftKeyDown and IsShiftKeyDown() and true or false end
 
 local function settings()
     local s = ns.Database.Settings()
@@ -19,6 +20,8 @@ local function settings()
     if m.snap == nil then m.snap = true end
     -- faint previews in the placeholders: off unless switched on in the unlock bar (Ben)
     if m.previews == nil then m.previews = false end
+    -- magnet: edges and centres of other elements (ours and the UI addon's) pull a dropped element
+    if m.magnet == nil then m.magnet = true end
     m.size = m.size or 16
     return m
 end
@@ -35,6 +38,10 @@ local function drawGrid()
         grid:SetFrameStrata("BACKGROUND")
         grid:EnableMouse(false)
         grid.lines = {}
+        -- the screen dims a little while unlock mode is on
+        grid.dim = grid:CreateTexture(nil, "BACKGROUND", nil, -8)
+        grid.dim:SetAllPoints()
+        grid.dim:SetColorTexture(0.030, 0.023, 0.018, 0.2)
     end
     for _, l in ipairs(grid.lines) do l:Hide() end
     local size = settings().size
@@ -45,12 +52,9 @@ local function drawGrid()
         local t = grid.lines[n]
         if not t then t = grid:CreateTexture(nil, "BACKGROUND"); grid.lines[n] = t end
         t:ClearAllPoints()
-        if center then
-            local r, g, b = Theme.Color("accent")
-            t:SetColorTexture(r, g, b, 0.55)
-        else
-            t:SetColorTexture(1, 1, 1, 0.07)
-        end
+        -- the UI addon's grid: lines in the accent colour, the centre lines a little stronger
+        local r, g, b = Theme.Color("accent")
+        t:SetColorTexture(r, g, b, center and 0.3 or 0.15)
         if vertical then
             t:SetPoint("TOP", grid, "TOP", offset, 0)
             t:SetPoint("BOTTOM", grid, "BOTTOM", offset, 0)
@@ -77,64 +81,218 @@ end
 -- Control bar (grid on/off, size, snap, done)
 ---------------------------------------------------------------------------
 local bar
-local function buildBar()
-    bar = UI.Panel(UIParent, "bg", "border")
-    UI.Float(bar)
-    bar:SetSize(980, 60)
-    bar:SetPoint("TOP", UIParent, "TOP", 0, -40)
-    bar:EnableMouse(true)
-    bar:SetMovable(true)
-    bar:SetClampedToScreen(true)
-    bar:RegisterForDrag("LeftButton")
-    bar:SetScript("OnDragStart", bar.StartMoving)
-    bar:SetScript("OnDragStop", bar.StopMovingOrSizing)
-    local icon = UI.Icon(bar, "move", 16, "accent")
-    icon:SetPoint("TOPLEFT", 14, -10)
-    local title = UI.Text(bar, 14, "text")
-    title:SetPoint("LEFT", icon, "RIGHT", 8, 0)
-    title:SetText(L.MOVE_ELEMENTS)
-    bar.alt = UI.Text(bar, 11, "muted")
-    bar.alt:SetPoint("LEFT", title, "RIGHT", 12, 0)
-    bar.alt:SetText(Theme.HexColor("accent", "Alt") .. "  " .. L.MOVE_ALT_HINT)
-    bar.hint = UI.Text(bar, 11, "muted")
-    bar.hint:SetPoint("BOTTOMLEFT", 14, 9)
-    bar.hint:SetPoint("RIGHT", bar, "RIGHT", -270, 0)
-    bar.hint:SetJustifyH("LEFT")
-    bar.hint:SetWordWrap(false)
-    local lock = UI.Button(bar, L.MOVE_LOCK, 96, 28, function() ns.Window.ToggleMovers() end, "x")
-    lock:SetPoint("RIGHT", -8, 0)
-    if lock.SetBackdropColor then
-        local r, g, b = Theme.Color("accent")
-        lock:SetBackdropColor(r * 0.55, g * 0.55, b * 0.55, 1)
-        lock:SetBackdropBorderColor(r, g, b, 1)
+-- the UI addon's unlock bar: a dark band across the top of the screen with
+-- slanted ends and an accent line, the guild crest hanging in the middle;
+-- left of it Exit and the switches (icon, name, state), right of it the grid
+-- size, reset, info and Done
+local BAR_H, END_W = 58, 64
+local function barToggle(parent, icon, name, value, onClick, labelLeft)
+    local b = CreateFrame("Button", nil, parent)
+    b:SetHeight(28)
+    b.icon = UI.Icon(b, icon, 22, nil, "ARTWORK")
+    b.icon:SetVertexColor(1, 1, 1)
+    b.text = UI.Text(b, 10, "text", labelLeft and "RIGHT" or "LEFT", "OUTLINE")
+    b.text:SetTextColor(1, 1, 1)
+    b.text:SetWordWrap(true)
+    b.measure = UI.Text(b, 10, "text", nil, "OUTLINE")
+    b.measure:Hide()
+    b.text:SetSpacing(1)
+    if labelLeft then
+        b.icon:SetPoint("RIGHT", 0, 0)
+        b.text:SetPoint("RIGHT", b.icon, "LEFT", -5, 0)
+    else
+        b.icon:SetPoint("LEFT", 0, 0)
+        b.text:SetPoint("LEFT", b.icon, "RIGHT", 5, 0)
     end
-    local reset = UI.Button(bar, L.MOVE_RESET_ALL, 120, 28, function()
+    function b:Refresh()
+        local v, on = value()
+        self.text:SetText(name .. "\n" .. v)
+        self.on = on ~= false
+        -- the wider of both lines (a two-line text measures as one long line)
+        self.measure:SetText(name)
+        local w1 = self.measure:GetStringWidth() or 40
+        self.measure:SetText(v)
+        local w = math.max(w1, self.measure:GetStringWidth() or 0, 30) + 2
+        self.text:SetWidth(w)
+        self:SetWidth(w + 5 + 22)
+        local a = self:IsMouseOver() and 0.9 or (self.on and 0.6 or 0.3)
+        self.icon:SetAlpha(a); self.text:SetAlpha(a)
+    end
+    b:SetScript("OnEnter", function(self)
+        self.icon:SetAlpha(0.9); self.text:SetAlpha(0.9)
+        if self.tip then UI.Tooltip(self, name, { self.tip }) end
+    end)
+    b:SetScript("OnLeave", function(self) self:Refresh(); GameTooltip:Hide() end)
+    b:SetScript("OnClick", function(self) ns.Safe(onClick); self:Refresh(); if bar and bar.Fit then bar.Fit() end end)
+    return b
+end
+
+local function buildBar()
+    bar = CreateFrame("Frame", "LiebeGruesseUnlockBar", UIParent)
+    bar:SetFrameStrata("FULLSCREEN_DIALOG")
+    bar:SetFrameLevel(50)
+    bar:SetSize(math.min(1144, (UIParent:GetWidth() or 1400) - 20), 120)
+    bar:SetPoint("TOP", UIParent, "TOP", 0, 0)
+    bar:EnableMouse(false)
+    bar:Hide()
+    local band = CreateFrame("Frame", nil, bar)
+    band:SetPoint("TOPLEFT"); band:SetPoint("TOPRIGHT")
+    band:SetHeight(BAR_H)
+    band:EnableMouse(true)
+    bar.band = band
+    -- dark band 0.8 with slanted ends and an accent line along its lower edge
+    local function endPiece(right)
+        local fill = UI.Shape(band:CreateTexture(nil, "BACKGROUND"), "unlock-end-fill")
+        fill:SetSize(END_W, END_W)
+        fill:SetVertexColor(0, 0, 0, 0.8)
+        local edge = UI.Shape(band:CreateTexture(nil, "BORDER"), "unlock-end-edge")
+        edge:SetSize(END_W, END_W)
+        if right then
+            fill:SetTexCoord(1, 0, 0, 1); edge:SetTexCoord(1, 0, 0, 1)
+            fill:SetPoint("TOPRIGHT"); edge:SetPoint("TOPRIGHT")
+        else
+            fill:SetPoint("TOPLEFT"); edge:SetPoint("TOPLEFT")
+        end
+        return edge
+    end
+    local edgeL, edgeR = endPiece(false), endPiece(true)
+    local mid = band:CreateTexture(nil, "BACKGROUND")
+    mid:SetColorTexture(0, 0, 0, 0.8)
+    mid:SetPoint("TOPLEFT", END_W, 0); mid:SetPoint("BOTTOMRIGHT", -END_W, 1)
+    local line = band:CreateTexture(nil, "BORDER")
+    line:SetHeight(1)
+    line:SetPoint("BOTTOMLEFT", END_W - 6, 0); line:SetPoint("BOTTOMRIGHT", -(END_W - 6), 0)
+    local function accent()
+        local r, g, b = Theme.Color("accent")
+        edgeL:SetVertexColor(r, g, b, 1); edgeR:SetVertexColor(r, g, b, 1)
+        line:SetColorTexture(r, g, b, 1)
+    end
+    accent()
+    Theme.OnApply(accent)
+    -- the crest hangs in the middle, over the lower edge
+    -- (own frame above the band, so the band does not cover it)
+    local crestHit = CreateFrame("Frame", nil, bar)
+    crestHit:SetSize(100, 100)
+    crestHit:SetPoint("TOP", bar, "TOP", 0, -4)
+    crestHit:EnableMouse(true)
+    crestHit:SetFrameLevel(band:GetFrameLevel() + 10)
+    local crest = crestHit:CreateTexture(nil, "ARTWORK")
+    crest:SetTexture("Interface\\AddOns\\LiebeGruesse\\Media\\logo")
+    crest:SetAllPoints()
+    crest:SetAlpha(0.92)
+    bar.crest = crest
+
+    local function on(v) return v and L.MOVE_ON or L.MOVE_OFF, v and true or false end
+    local s = settings
+    local previews = barToggle(band, "eye", L.MOVE_PREVIEWS, function() return on(s().previews) end, function()
+        s().previews = not s().previews
+        Movers.Refresh()
+        if Movers.active then
+            if ns.Cooldowns and ns.Cooldowns.SetPreview then ns.Cooldowns.SetPreview(s().previews) end
+            ns.Fire("LG_MOVERS", true)
+            ns.Fire("LG_COOLDOWNS")
+        end
+    end, true)
+    previews.tip = L.MOVE_PREVIEWS_TIP
+    local gridT = barToggle(band, "grid-3x3", L.MOVE_GRID_LINES, function() return on(s().grid) end,
+        function() s().grid = not s().grid; Movers.Refresh() end, true)
+    local snap = barToggle(band, "scan", L.MOVE_SNAP_GRID, function() return on(s().snap) end,
+        function() s().snap = not s().snap end, true)
+    snap.tip = L.MOVE_SNAP_TIP
+    local magnet = barToggle(band, "magnet", L.MOVE_MAGNET, function() return on(s().magnet) end, function()
+        s().magnet = not s().magnet
+        if not s().magnet then Movers.HideGuides() end
+    end, true)
+    magnet.tip = L.MOVE_MAGNET_TIP
+    local sizeT = barToggle(band, "ruler", L.MOVE_GRID_SIZE, function() return (s().size or 16) .. " px", true end, function()
+        local nextSize = { [8] = 16, [16] = 32, [32] = 8 }
+        s().size = nextSize[s().size or 16] or 16
+        Movers.Refresh()
+    end)
+    sizeT.tip = L.MOVE_GRID_SIZE_TIP
+    local reset = barToggle(band, "rotate-ccw", L.MOVE_RESET_ALL, function() return L.MOVE_POSITIONS, true end, function()
         Movers.ResetAll()
         if ns.CooldownBars then for _, key in ipairs(ns.CooldownBars.Keys()) do ns.CooldownBars.ResetPosition(key) end end
-    end, "rotate-ccw")
-    reset:SetPoint("RIGHT", lock, "LEFT", -6, 0)
-    local sizes = UI.Segmented(bar, 96, { { value = 8, text = "8" }, { value = 16, text = "16" }, { value = 32, text = "32" } },
-        function() return settings().size end, function(v) settings().size = v; Movers.Refresh() end)
-    sizes:SetPoint("TOPRIGHT", reset, "TOPLEFT", -10, 8)
-    local snapCheck = UI.Check(bar, L.MOVE_SNAP, function() return settings().snap end,
-        function(v) settings().snap = v end, L.MOVE_SNAP_TIP)
-    snapCheck:SetPoint("RIGHT", sizes, "LEFT", -14, 0)
-    local gridCheck = UI.Check(bar, L.MOVE_GRID, function() return settings().grid end,
-        function(v) settings().grid = v; Movers.Refresh() end)
-    gridCheck:SetPoint("RIGHT", snapCheck, "LEFT", -14, 0)
-    local previewCheck = UI.Check(bar, L.MOVE_PREVIEWS, function() return settings().previews end,
-        function(v)
-            settings().previews = v and true or false
-            Movers.Refresh()
-            -- the elements' own samples follow the switch
-            if Movers.active then
-                if ns.Cooldowns and ns.Cooldowns.SetPreview then ns.Cooldowns.SetPreview(settings().previews) end
-                ns.Fire("LG_MOVERS", true)
-                ns.Fire("LG_COOLDOWNS")
+    end)
+    local info = CreateFrame("Button", nil, band)
+    info:SetSize(20, 20)
+    info.icon = UI.Icon(info, "info", 20)
+    info.icon:SetVertexColor(1, 1, 1); info.icon:SetAlpha(0.6)
+    info.icon:SetAllPoints()
+    info:SetScript("OnEnter", function(self)
+        self.icon:SetAlpha(0.9)
+        UI.Tooltip(self, L.MOVE_ELEMENTS, { L.MOVE_HINT_BAR, Theme.HexColor("accent", "Shift") .. "  " .. L.MOVE_ALT_HINT })
+    end)
+    info:SetScript("OnLeave", function(self) self.icon:SetAlpha(0.6); GameTooltip:Hide() end)
+
+    local exit = UI.Button(band, L.MOVE_EXIT, 60, 26, function() ns.Window.ToggleMovers() end)
+    local done = UI.AccentButton(UI.Button(band, L.MOVE_DONE, 90, 26, function() ns.Window.ToggleMovers() end))
+    exit:SetPoint("LEFT", band, "TOPLEFT", 85, -BAR_H / 2 + 1)
+    done:SetPoint("RIGHT", band, "TOPRIGHT", -85, -BAR_H / 2 + 1)
+    -- left chain ends next to the crest, right chain starts next to it
+    local left, right = { magnet, snap, gridT, previews }, { sizeT, reset, info }
+    local y = -BAR_H / 2 + 1
+    local function place(t, i, list, side)
+        t:ClearAllPoints()
+        if i == 1 then
+            if side == "left" then t:SetPoint("RIGHT", band, "TOP", -66, y) else t:SetPoint("LEFT", band, "TOP", 62, y) end
+        else
+            local prev = list[i - 1]
+            if side == "left" then t:SetPoint("RIGHT", prev, "LEFT", -20, 0) else t:SetPoint("LEFT", prev, "RIGHT", 20, 0) end
+        end
+    end
+    for i, t in ipairs(left) do place(t, i, left, "left") end
+    for i, t in ipairs(right) do place(t, i, right, "right") end
+    bar.checks = { previews, gridT, snap, magnet, sizeT, reset }
+    -- the band is as wide as its contents need (both halves from the crest
+    -- outwards: switches, gap, Exit / Done, inset), at least 1144, at most the screen
+    function bar.Fit()
+        local function chain(list)
+            local w = 0
+            for i, t in ipairs(list) do w = w + (t:GetWidth() or 0) + (i > 1 and 20 or 0) end
+            return w
+        end
+        local half = math.max(66 + chain(left) + 24 + 60 + 70, 62 + chain(right) + 24 + 90 + 70)
+        local want = math.max(1144, half * 2)
+        local room = (UIParent:GetWidth() or want) - 10
+        bar:SetWidth(math.min(want, room))
+        local inset = want > room and math.max(40, 85 - (want - room) / 2) or 85
+        exit:ClearAllPoints(); exit:SetPoint("LEFT", band, "TOPLEFT", inset, -BAR_H / 2 + 1)
+        done:ClearAllPoints(); done:SetPoint("RIGHT", band, "TOPRIGHT", -inset, -BAR_H / 2 + 1)
+        -- the switches spread evenly between Exit and the crest, and between the crest and Done
+        local W = bar:GetWidth() or want
+        local function spread(list, x0, x1)
+            local total = 0
+            for _, t in ipairs(list) do total = total + (t:GetWidth() or 0) end
+            local gap = math.max(14, (x1 - x0 - total) / (#list + 1))
+            local x = x0 + gap
+            for _, t in ipairs(list) do
+                t:ClearAllPoints()
+                t:SetPoint("LEFT", band, "TOPLEFT", x, -BAR_H / 2 + 1)
+                x = x + (t:GetWidth() or 0) + gap
             end
-        end, L.MOVE_PREVIEWS_TIP)
-    previewCheck:SetPoint("RIGHT", gridCheck, "LEFT", -14, 0)
-    bar.checks = { previewCheck, gridCheck, snapCheck, sizes }
+        end
+        spread({ previews, gridT, snap, magnet }, inset + 60, W / 2 - 56)
+        spread({ sizeT, reset, info }, W / 2 + 56, W - inset - 90)
+    end
+
+    -- the picked element and its keys: a line under the crest
+    bar.hint = UI.Text(bar, 11, "text", "CENTER", "OUTLINE")
+    bar.hint:SetPoint("TOP", crest, "BOTTOM", 0, -4)
+    bar.hint:SetAlpha(0.85)
+    bar.alt = bar.hint
+
+    -- the band slides down from above the screen and fades in
+    function bar.Enter()
+        local Motion = UI.Motion
+        local dur = Motion and Motion.Time("open")
+        if not dur then return end
+        Motion.Tween(bar, "enter", 0, 1, dur * 2, function(f, v, last)
+            f:ClearAllPoints()
+            f:SetPoint("TOP", UIParent, "TOP", 0, last and 0 or (1 - v) * 130)
+            f:SetAlpha(last and 1 or v)
+        end, nil, Motion.Ease())
+    end
 
     -- arrow keys move the picked element (Shift: one grid step)
     bar:EnableKeyboard(true)
@@ -158,7 +316,7 @@ function Movers.UpdateHint()
     if o and o:IsShown() then
         bar.hint:SetText(Theme.HexColor("accent", o.labelText or "") .. "  " .. L.MOVE_HINT_PICKED)
     else
-        bar.hint:SetText(L.MOVE_HINT_BAR)
+        bar.hint:SetText("")
     end
 end
 
@@ -166,12 +324,21 @@ function Movers.Refresh()
     local active = Movers.active
     if active and not bar then buildBar() end
     if bar then
+        local was = bar:IsShown()
         bar:SetShown(active)
-        if active then for _, c in ipairs(bar.checks) do c:Refresh() end end
+        if active and not was then bar.Enter() end
+        if active then
+            for _, c in ipairs(bar.checks) do c:Refresh() end
+            if bar.Fit then bar.Fit() end
+        end
         if not active then Movers.selected = nil end
         Movers.UpdateHint()
     end
-    if active and settings().grid then drawGrid(); grid:Show() elseif grid then grid:Hide() end
+    if active and settings().grid then
+        local was = grid and grid:IsShown()
+        drawGrid(); grid:Show()
+        if not was and ns.UI.Motion then ns.UI.Motion.FadeIn(grid, "open") end
+    elseif grid then grid:Hide() end
 end
 
 -- Unlock mode with "Previews" on: elements show their sample content (cooldown
@@ -182,12 +349,205 @@ end
 
 function Movers.SetActive(on)
     Movers.active = on and true or false
+    if Movers.active then Movers.guideWatch:Show() else Movers.HideGuides() end
     Movers.Refresh()
     ns.Fire("LG_MOVERS", Movers.active)
 end
 
 ---------------------------------------------------------------------------
--- Snapping: re-anchors the frame TOPLEFT to UIParent BOTTOMLEFT on the grid
+-- Magnet (like the UI addon's unlock mode): a dropped element is pulled to
+-- the nearest other element – left / centre / right against left / centre /
+-- right, the same for top / middle / bottom – when an edge pair is closer
+-- than MAGNET px. Targets: our placeholders (and the shown elements outside
+-- unlock mode), frames handed to Movers.SnapTarget and every shown element
+-- of an installed the UI addon (its unlock registry, else its frame names).
+-- While a placeholder is dragged, accent guide lines show where it snaps.
+---------------------------------------------------------------------------
+local MAGNET = 8
+local overlays = setmetatable({}, { __mode = "k" })   -- every placeholder (NewOverlay)
+local extraTargets = setmetatable({}, { __mode = "k" })
+function Movers.SnapTarget(frame, label) if frame then extraTargets[frame] = label or true end end
+
+-- the UI addon frames by name, when its registry can't be read
+local EUI_FRAMES = {
+    "EllesmereUIUnitFrames_Player", "EllesmereUIUnitFrames_Target", "EllesmereUIUnitFrames_Focus",
+    "EllesmereUIUnitFrames_Pet", "EllesmereUIUnitFrames_TargetTarget", "EllesmereUIUnitFrames_FocusTarget",
+    "EllesmereUIUnitFrames_Boss1", "EllesmereUIRaidFrameContainer", "ERF_PlayerGroup",
+    "EllesmereUIResourceBarsFrame", "ERB_SecondaryFrame", "ERB_CastBarFrame", "ERB_GCDBarFrame", "ERB_TotemBarFrame",
+    "EABBar_MainBar", "EABBar_Bar2", "EABBar_Bar3", "EABBar_Bar4", "EABBar_Bar5", "EABBar_Bar6", "EABBar_Bar7",
+    "EABBar_Bar8", "EABBar_StanceBar", "EABBar_PetBar", "ECME_CDMBar_cooldowns", "ECME_CDMBar_utility",
+    "ECME_CDMBar_buffs", "EllesmereUIDMFrame1", "EllesmereUIDMFrame2", "EllesmereUIMicroMenu",
+}
+
+-- a frame's rect in UIParent units (nil while it has none or the game keeps it secret)
+local function rectOf(f)
+    if not f or not f.GetLeft then return nil end
+    local ok, l, r, t, b = pcall(function() return f:GetLeft(), f:GetRight(), f:GetTop(), f:GetBottom() end)
+    if not ok then return nil end
+    l, r, t, b = tonumber(l), tonumber(r), tonumber(t), tonumber(b)
+    if not (l and r and t and b) or r - l < 2 or t - b < 2 then return nil end
+    local okS, es = pcall(f.GetEffectiveScale, f)
+    local ratio = ((okS and tonumber(es)) or 1) / (UIParent:GetEffectiveScale() or 1)
+    return { l = l * ratio, r = r * ratio, t = t * ratio, b = b * ratio }
+end
+Movers.RectOf = rectOf
+
+local function shown(f)
+    local ok, v = pcall(f.IsVisible, f)
+    return ok and v and (f:GetAlpha() or 0) > 0.05
+end
+
+local function eachTarget(moving, fn)
+    local seen = {}
+    local function add(f, label)
+        if not f or seen[f] or f == moving or not shown(f) then return end
+        if f.GetParent and f:GetParent() == moving then return end
+        -- frames hung on the moving one move with it (an element on its anchor)
+        local okP, _, rel = pcall(f.GetPoint, f, 1)
+        if okP and rel == moving then return end
+        seen[f] = true
+        local rect = rectOf(f)
+        if rect then rect.frame, rect.label = f, label; fn(rect) end
+    end
+    for o in pairs(overlays) do
+        if o:IsShown() then add(o, o.labelText) end
+    end
+    if not Movers.active then
+        for _, a in pairs(Movers.anchors) do
+            for _, f in ipairs(a.frames or {}) do add(f, a.label) end
+        end
+    end
+    for f, label in pairs(extraTargets) do add(f, type(label) == "string" and label or nil) end
+    -- the UI addon: its unlock registry (getFrame per element), else the known names
+    local eui = _G.EllesmereUI
+    local reg = eui and type(eui._unlockRegisteredElements) == "table" and eui._unlockRegisteredElements
+    if reg then
+        for key, elem in pairs(reg) do
+            if type(elem) == "table" and type(elem.getFrame) == "function" then
+                local hidden = false
+                if type(elem.isHidden) == "function" then
+                    local ok, v = pcall(elem.isHidden, key); hidden = ok and v
+                end
+                if not hidden then
+                    local ok, f = pcall(elem.getFrame, key)
+                    if ok and type(f) == "table" then add(f, type(elem.label) == "string" and elem.label or nil) end
+                end
+            end
+        end
+    elseif eui then
+        for _, name in ipairs(EUI_FRAMES) do add(_G[name], nil) end
+    end
+end
+
+-- the pull for a rect: dx, dy (nil per axis without a pull) and the guide spots.
+-- The screen's centre lines pull too (an element's centre or edge onto them).
+function Movers.Magnet(moving, rect)
+    local cx, cy = (rect.l + rect.r) / 2, (rect.t + rect.b) / 2
+    local function pick(mine, theirs, d, at)
+        for _, m in ipairs(mine) do
+            for _, t in ipairs(theirs) do
+                local diff = t - m
+                if math.abs(diff) < MAGNET and (not d or math.abs(diff) < math.abs(d)) then d, at = diff, t end
+            end
+        end
+        return d, at
+    end
+    local best, bestD
+    eachTarget(moving, function(o)
+        local gx = rect.r < o.l and o.l - rect.r or (rect.l > o.r and rect.l - o.r or 0)
+        local gy = rect.b > o.t and rect.b - o.t or (rect.t < o.b and o.b - rect.t or 0)
+        local d = gx * gx + gy * gy
+        if not bestD or d < bestD then best, bestD = o, d end
+    end)
+    if best and bestD > (MAGNET * 6) ^ 2 then best = nil end
+    local dx, gx, dy, gy
+    if best then
+        local ocx, ocy = (best.l + best.r) / 2, (best.t + best.b) / 2
+        dx, gx = pick({ rect.l, cx, rect.r }, { best.l, ocx, best.r })
+        dy, gy = pick({ rect.t, cy, rect.b }, { best.t, ocy, best.b })
+    end
+    -- the screen's centre lines (UIParent units), closer pull wins
+    local sx, sy = (UIParent:GetWidth() or 0) / 2, (UIParent:GetHeight() or 0) / 2
+    local cdx, cgx = pick({ rect.l, cx, rect.r }, { sx })
+    local cdy, cgy = pick({ rect.t, cy, rect.b }, { sy })
+    local screenX = cdx and (not dx or math.abs(cdx) <= math.abs(dx))
+    local screenY = cdy and (not dy or math.abs(cdy) <= math.abs(dy))
+    if screenX then dx, gx = cdx, cgx end
+    if screenY then dy, gy = cdy, cgy end
+    if not dx and not dy then return nil end
+    -- the outline goes round the element only while it pulls
+    local target = best and ((dx and not screenX) or (dy and not screenY)) and best or nil
+    return { dx = dx, dy = dy, guideX = gx, guideY = gy, target = target }
+end
+
+-- guide lines and the target's outline while a placeholder is dragged
+local guides
+local function guideFrame()
+    if guides then return guides end
+    guides = CreateFrame("Frame", nil, UIParent)
+    guides:SetAllPoints(UIParent)
+    guides:SetFrameStrata("FULLSCREEN")
+    guides.v = guides:CreateTexture(nil, "OVERLAY"); guides.v:SetTexture(Theme.WHITE); guides.v:SetWidth(1)
+    guides.h = guides:CreateTexture(nil, "OVERLAY"); guides.h:SetTexture(Theme.WHITE); guides.h:SetHeight(1)
+    guides.box = CreateFrame("Frame", nil, guides, "BackdropTemplate")
+    guides.box:SetBackdrop({ edgeFile = Theme.WHITE, edgeSize = 1 })
+    guides:Hide()
+    return guides
+end
+local function showGuides(snap)
+    local g = guideFrame()
+    if not snap then g:Hide(); return end
+    local r, gg, b = Theme.Color("accent")
+    local scale = UIParent:GetEffectiveScale() / (g:GetEffectiveScale() or 1)
+    g.v:SetVertexColor(r, gg, b, 0.7); g.h:SetVertexColor(r, gg, b, 0.7)
+    g.v:SetShown(snap.guideX ~= nil); g.h:SetShown(snap.guideY ~= nil)
+    if snap.guideX then
+        g.v:ClearAllPoints()
+        g.v:SetPoint("TOP", g, "TOPLEFT", snap.guideX * scale, 0)
+        g.v:SetPoint("BOTTOM", g, "BOTTOMLEFT", snap.guideX * scale, 0)
+    end
+    if snap.guideY then
+        g.h:ClearAllPoints()
+        g.h:SetPoint("LEFT", g, "BOTTOMLEFT", 0, snap.guideY * scale)
+        g.h:SetPoint("RIGHT", g, "BOTTOMRIGHT", 0, snap.guideY * scale)
+    end
+    local t = snap.target
+    g.box:SetShown(t ~= nil)
+    if t then
+        g.box:ClearAllPoints()
+        g.box:SetPoint("TOPLEFT", g, "BOTTOMLEFT", t.l * scale - 1, t.t * scale + 1)
+        g.box:SetPoint("BOTTOMRIGHT", g, "BOTTOMLEFT", t.r * scale + 1, t.b * scale - 1)
+        g.box:SetBackdropBorderColor(1, 1, 1, 0.5 + 0.4 * math.sin(GetTime() * 9))
+    end
+    g:Show()
+end
+function Movers.HideGuides() if guides then guides:Hide() end end
+
+-- while unlock mode is on and the left button is down, the picked
+-- placeholder shows where it would snap (10 checks a second at most)
+local guideWatch = CreateFrame("Frame")
+guideWatch:Hide()
+ns.OnUpdate(guideWatch, "Movers.lua:488", function(self, elapsed)
+    self.acc = (self.acc or 0) + elapsed
+    if self.acc < 0.03 then return end
+    self.acc = 0
+    local o = Movers.selected
+    local s = settings()
+    if not Movers.active or not o or not o:IsShown() or not s.magnet or Movers.FreeKey()
+        or not (IsMouseButtonDown and IsMouseButtonDown("LeftButton")) then
+        Movers.HideGuides()
+        if not Movers.active then self:Hide() end
+        return
+    end
+    local moving = o:GetParent()
+    local rect = rectOf(moving)
+    showGuides(rect and Movers.Magnet(moving, rect) or nil)
+end)
+Movers.guideWatch = guideWatch
+
+---------------------------------------------------------------------------
+-- Snapping: re-anchors the frame TOPLEFT to UIParent BOTTOMLEFT – pulled to
+-- a nearby element (magnet) or else on the grid
 ---------------------------------------------------------------------------
 function Movers.Snap(f, noSnap)
     local left, top = f:GetLeft(), f:GetTop()
@@ -195,14 +555,21 @@ function Movers.Snap(f, noSnap)
         local point, _, rel, x, y = f:GetPoint()
         return { point, rel, x, y }
     end
+    Movers.HideGuides()
     local ratio = (f:GetEffectiveScale() or 1) / (UIParent:GetEffectiveScale() or 1)
     local x, y = left * ratio, top * ratio
     local s = settings()
-    if s.snap and not noSnap and not Movers.FreeKey() then
+    local free = noSnap or Movers.FreeKey()
+    local pull = not free and s.magnet and rectOf(f) and Movers.Magnet(f, rectOf(f)) or nil
+    if s.snap and not free then
         -- snap relative to the screen centre (the grid's origin)
         local cx, cy = (UIParent:GetWidth() or 0) / 2, (UIParent:GetHeight() or 0) / 2
-        x = cx + math.floor((x - cx) / s.size + 0.5) * s.size
-        y = cy + math.floor((y - cy) / s.size + 0.5) * s.size
+        if not (pull and pull.dx) then x = cx + math.floor((x - cx) / s.size + 0.5) * s.size end
+        if not (pull and pull.dy) then y = cy + math.floor((y - cy) / s.size + 0.5) * s.size end
+    end
+    if pull then
+        x = x + (pull.dx or 0)
+        y = y + (pull.dy or 0)
     end
     x, y = x / ratio, y / ratio
     f:ClearAllPoints()
@@ -217,6 +584,8 @@ end
 --                               dragging the frame itself also saves the spot.
 -- In unlock mode every anchor shows a labelled placeholder that can be dragged
 -- even when the real element is hidden; right-click resets it.
+-- opts.placeholder = false: no placeholder in unlock mode (popups that are
+-- dragged where they appear); the spot and the scale are kept all the same.
 ---------------------------------------------------------------------------
 local anchors, order = {}, {}
 Movers.anchors = anchors
@@ -483,6 +852,7 @@ end
 
 function Movers.NewOverlay(parent)
     local o = CreateFrame("Button", nil, parent, "BackdropTemplate")
+    overlays[o] = true   -- a magnet target
     -- texts on their own layer frame: above the preview
     o.top = CreateFrame("Frame", nil, o)
     o.top:SetAllPoints()
@@ -544,10 +914,10 @@ function Movers.Anchor(key, label, default, w, h, level, opts)
         Movers.Select(self)
         a.holder:StartMoving()
         self.dragging = true
-        self:SetScript("OnUpdate", dragTick)
+        ns.OnUpdate(self, "Movers.lua:875", dragTick)
     end)
     o:SetScript("OnDragStop", function(self)
-        self:SetScript("OnUpdate", nil)
+        ns.OnUpdate(self, "Movers.lua:878", nil)
         self.dragging = nil
         a.holder:StopMovingOrSizing()
         positions()[key] = Movers.Snap(a.holder)
@@ -565,7 +935,7 @@ function Movers.Anchor(key, label, default, w, h, level, opts)
         paintCoords(o)
     end
     o:HookScript("OnHide", function(self)
-        if self.dragging then self:SetScript("OnUpdate", nil); self.dragging = nil; a.holder:StopMovingOrSizing() end
+        if self.dragging then ns.OnUpdate(self, "Movers.lua:896", nil); self.dragging = nil; a.holder:StopMovingOrSizing() end
     end)
     o:Hide()
     a.overlay = o
@@ -593,7 +963,7 @@ function Movers.Follow(key)
     for _, f in ipairs(a.frames or {}) do
         f:ClearAllPoints()
         f:SetPoint("TOPLEFT", a.holder, "TOPLEFT")
-        if a.opts.scalable then f:SetScale(scales()[key] or 1) end
+        if a.opts.scalable then ns.UI.Motion.GlideScale(f, scales()[key] or 1) end
     end
     if a.opts.onFollow then ns.Safe(a.opts.onFollow) end
 end
@@ -631,7 +1001,8 @@ local function openEditor(title, sizes, anchor)
 end
 Movers.OpenEditor = openEditor
 
-function Movers.Menu(title, opts, reset, anchor)
+-- the entries of an element's menu (right-click in unlock mode, "⋮" on its strip)
+function Movers.MenuEntries(title, opts, reset, anchor)
     local entries = { { title = title } }
     local sizes = {}
     for _, s in ipairs(opts.sizes or {}) do sizes[#sizes + 1] = s end
@@ -643,15 +1014,21 @@ function Movers.Menu(title, opts, reset, anchor)
     if #sizes > 0 then entries[#entries + 1] = { text = L.MOVE_SIZE, func = function() openEditor(title, sizes, anchor) end } end
     if opts.settings then entries[#entries + 1] = { text = L.MOVE_OPTIONS, func = opts.settings } end
     if opts.extra then for _, e in ipairs(opts.extra) do entries[#entries + 1] = e end end
-    entries[#entries + 1] = { divider = true }
-    entries[#entries + 1] = { text = L.MOVE_RESET, func = reset }
-    UI.ContextMenu(entries)
+    if reset then
+        entries[#entries + 1] = { divider = true }
+        entries[#entries + 1] = { text = L.MOVE_RESET, func = reset }
+    end
+    return entries
+end
+function Movers.Menu(title, opts, reset, anchor)
+    UI.ContextMenu(Movers.MenuEntries(title, opts, reset, anchor))
 end
 
 -- the faint preview: only in unlock mode, only while the element itself is not shown
 local function updatePreview(a)
     local o = a.overlay
-    local want = Movers.active == true and settings().previews == true and not a.disabled and a.opts.preview ~= false and not anyShown(a)
+    local want = Movers.active == true and settings().previews == true and not a.disabled and a.opts.preview ~= false
+        and a.opts.placeholder ~= false and not anyShown(a)
     if want and not o.preview then
         local p = CreateFrame("Frame", nil, o)
         p:SetAllPoints()
@@ -726,7 +1103,7 @@ function Movers.Refresh()
     for _, key in ipairs(order) do
         local a = anchors[key]
         if Movers.active then styleOverlay(a.overlay, a.label, nil, a.opts.icon or "move") end
-        a.overlay:SetShown(Movers.active == true and not a.disabled)
+        a.overlay:SetShown(Movers.active == true and not a.disabled and a.opts.placeholder ~= false)
         updatePreview(a)
     end
 end
@@ -843,7 +1220,8 @@ ns.On("LG_MOVERS", lockAll)
 --       lockShown = fn() -> bool,    -- e.g. no lock while docked to another element
 --       onToggle = fn(shown),        -- the strip came out / went away (e.g. hide a text under it)
 --   })
--- ctl.lock / ctl.close / ctl.min / ctl.gear are the buttons; ctl:Hover(f) adds
+-- ctl.lock / ctl.close / ctl.min / ctl.more ("⋮" menu) are the buttons; ctl.gear
+-- stays hidden (its action is in the menu); ctl:Hover(f) adds
 -- another part that counts as "over the element". No OnUpdate: OnEnter/OnLeave
 -- and, while the mouse rests on a part without events of its own, one-shot
 -- re-checks (they stop as soon as the mouse is gone).
@@ -863,17 +1241,25 @@ function Movers.SetMinimized(key, on)
     m.min[key] = on and true or nil
 end
 
+local function lockShown(c)
+    if not c.lock then return false end
+    if c.opts.lockShown then return c.opts.lockShown() and true or false end
+    return true
+end
+
 local function ctlLayout(c)
     local list = {}
-    for _, b in ipairs({ c.min or false, c.gear or false, c.lock or false, c.close or false }) do
+    if c.gear then c.gear:Hide() end   -- its action sits in the "⋮" menu
+    for _, b in ipairs({ c.min or false, c.more or false, c.lock or false, c.close or false }) do
         if b then
             local show = true
-            if b == c.lock and c.opts.lockShown then show = c.opts.lockShown() and true or false end
+            -- the lock stays on the strip only while unlocked (to lock it again); else in the menu
+            if b == c.lock then show = lockShown(c) and Movers.IsUnlocked(c.key) end
             b:SetShown(show)
             if show then list[#list + 1] = b end
         end
     end
-    -- right to left: close, lock, gear, minimise
+    -- right to left: close, lock, "⋮", minimise
     local pad = c.opts.inside and 0 or 2
     local x = -pad
     for i = #list, 1, -1 do
@@ -901,7 +1287,8 @@ local function ctlApply(c)
     if show and not c.strip:IsShown() then
         ctlPaint(c)
         c.strip:Show()
-        if c.fade then c.fade:Stop(); c.fade:Play() end
+        -- fades in with the motion preset (a fixed short fade with motion off)
+        if not UI.Motion.FadeIn(c.strip) and c.fade and UI.Motion.On() then c.fade:Stop(); c.fade:Play() end
         if c.opts.onToggle then ns.Safe(c.opts.onToggle, true) end
     elseif not show and c.strip:IsShown() then
         c.strip:Hide()
@@ -983,16 +1370,52 @@ function Movers.Controls(key, frame, opts)
         c.gear = UI.IconButton(strip, "settings", c.size, function() ns.Safe(opts.settings) end)
         c.gear.tip = L.MOVE_OPTIONS
     end
-    if opts.minimize then
-        c.min = UI.IconButton(strip, "minus", c.size, function()
-            if blocked() then return end
-            local now = not minState(c)
-            if not opts.minimized then Movers.SetMinimized(key, now) end
-            ns.Safe(opts.minimize, now)
-            ctlPaint(c)
-        end)
+    local function toggleMin()
+        if blocked() then return end
+        local now = not minState(c)
+        if not opts.minimized then Movers.SetMinimized(key, now) end
+        ns.Safe(opts.minimize, now)
+        ctlPaint(c)
     end
-    for _, b in ipairs({ c.close or false, c.lock or false, c.gear or false, c.min or false }) do
+    if opts.minimize then
+        c.min = UI.IconButton(strip, "minus", c.size, toggleMin)
+    end
+    -- "⋮": every action of the element in one menu (options, size, lock,
+    -- minimise, reset position, close)
+    c.more = UI.MoreButton(strip, function(btn)
+        local a = anchors[key]
+        local title = (a and a.label) or opts.title or L.MORE_OPTIONS
+        local entries = Movers.MenuEntries(title, a and a.opts or { settings = opts.settings }, nil, btn)
+        -- the strip's own options when the anchor has none
+        if a and opts.settings and not a.opts.settings then
+            table.insert(entries, 2, { text = L.MOVE_OPTIONS, func = opts.settings })
+        end
+        if lockShown(c) then
+            local un = Movers.IsUnlocked(key)
+            entries[#entries + 1] = { text = un and L.MOVE_LOCK_ONE or L.MOVE_UNLOCK_ONE,
+                tip = un and L.MOVE_LOCK_ONE_TIP or L.MOVE_UNLOCK_ONE_TIP,
+                func = function() Movers.SetUnlocked(key, not un) end }
+        end
+        if opts.minimize then
+            local mini = minState(c)
+            entries[#entries + 1] = { text = mini and L.MOVE_CTL_EXPAND or L.MINIMIZE, func = toggleMin }
+        end
+        if a then
+            entries[#entries + 1] = { divider = true }
+            entries[#entries + 1] = { text = L.MOVE_RESET, func = function() Movers.Reset(key) end }
+        end
+        if opts.close then
+            entries[#entries + 1] = { divider = true }
+            entries[#entries + 1] = { text = L.CLOSE, color = "bad", func = function()
+                if blocked() then return end
+                c.hover = false
+                strip:Hide()
+                ns.Safe(opts.close)
+            end }
+        end
+        UI.ContextMenu(entries)
+    end, L.MORE_OPTIONS, c.size)
+    for _, b in ipairs({ c.close or false, c.lock or false, c.gear or false, c.min or false, c.more }) do
         if b then
             b:SetFrameLevel(strip:GetFrameLevel() + 2)
             ctlHover(c, b)
@@ -1019,7 +1442,8 @@ function Movers.Controls(key, frame, opts)
 end
 
 function Movers.ControlsRefresh(key)
-    for _, c in ipairs(controls[key] or {}) do ctlApply(c) end
+    -- (the lock shows on the strip only while unlocked: lay it out again)
+    for _, c in ipairs(controls[key] or {}) do ctlPaint(c); ctlApply(c) end
 end
 Movers.controls = controls
 
@@ -1231,7 +1655,7 @@ Movers.ShowGrabs = showGrabs
 Movers.grabs = grabsShown
 
 ns.On("MODIFIER_STATE_CHANGED", function(_, key)
-    if not tostring(key):find("ALT") then return end
+    if not tostring(key):find("SHIFT") then return end
     if Movers.FreeKey() then showGrabs() else hideGrabs() end
 end)
 -- the fight starts (still allowed here): secure elements are put down and lose their layer
@@ -1286,4 +1710,25 @@ function Movers.TestControls()
             ns.After(5, function() ctlLeave(c) end)
         end
     end)
+end
+
+-- drag an element directly (its own lock, outside unlock mode): the
+-- placeholder's holder follows the mouse, the drop snaps like in unlock mode
+-- (magnet to other elements and the centre lines, grid when switched on)
+function Movers.StartDrag(key)
+    local a = anchors[key]
+    if not a or Movers.dragging then return false end
+    if InCombatLockdown() and anchorSecure(a) then ns.Print(L.MOVE_ALT_COMBAT); return false end
+    if not a.holder:IsMovable() then a.holder:SetMovable(true) end
+    a.holder:StartMoving()
+    Movers.dragging = key
+    return true
+end
+function Movers.StopDrag(key)
+    local a = anchors[key or Movers.dragging]
+    if not a or not Movers.dragging then return end
+    Movers.dragging = nil
+    a.holder:StopMovingOrSizing()
+    positions()[a.key] = Movers.Snap(a.holder, Movers.FreeKey())
+    Movers.Follow(a.key)
 end

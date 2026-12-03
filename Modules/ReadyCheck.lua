@@ -26,6 +26,9 @@ function RC.Settings()
     if o.autoClose == nil then o.autoClose = true end
     o.closeDelay = tonumber(o.closeDelay) or 10
     o.scale = tonumber(o.scale) or 1
+    -- header texts ("⋮" on the page): the window's look is a soft shadow, no outline
+    if o.countOutline == nil then o.countOutline = "SHADOW" end
+    if o.clockOutline == nil then o.clockOutline = "SHADOW" end
     return o
 end
 
@@ -304,7 +307,7 @@ local function updateTicker()
     local st = RC.state
     local want = st and st.active and win and win:IsShown()
     if want and not ticker then
-        ticker = C_Timer.NewTicker(1, ns.Guard(function()
+        ticker = ns.NewTicker("ReadyCheck.lua:310", 1, ns.Guard(function()
             local s = RC.state
             if s and s.test and s.active then RC.TestStep() end
             if s and s.active and not s.test and s.endsAt and now() > s.endsAt + 5 then RC.Finish() end
@@ -489,7 +492,14 @@ local function statusText(row)
 end
 
 local function nameText(row)
-    local text = ns.ColorName(row.name or row.key, row.class)
+    local o, text = RC.Settings(), nil
+    -- class colour (default) or one colour for every name
+    if o.nameClass == false then
+        local c = type(o.nameColor) == "table" and o.nameColor or { Theme.Color("text") }
+        text = ns.Hex(c[1] or 1, c[2] or 1, c[3] or 1, Names.Display(row.name or row.key))
+    else
+        text = ns.ColorName(row.name or row.key, row.class)
+    end
     if row.online == false then return text .. "  " .. Theme.HexColor("muted", L.RK_OFFLINE) end
     local inst = RC.Installed(row)
     if inst == false then
@@ -785,13 +795,38 @@ local function headerTexts()
     local ready, total = RC.Counts()
     local count = st.snapshot and "" or L.RK_READY_N:format(ready, total)
     local clock
-    if st.active then clock = Theme.HexColor("accent", L.RK_SECONDS:format(math.max(0, math.ceil((st.endsAt or now()) - now()))))
+    local plain
+    if st.active then
+        plain = L.RK_SECONDS:format(math.max(0, math.ceil((st.endsAt or now()) - now())))
+        clock = Theme.HexColor("accent", plain)
     elseif st.snapshot then clock = Theme.HexColor("muted", L.RK_SNAPSHOT)
     else clock = Theme.HexColor("muted", L.RK_FINISHED) end
     local by = (st.initiator and not st.snapshot) and L.RK_BY:format(Names.Display(st.initiator)) or ""
     if st.test then by = L.TEST_TAG .. " " .. by end
-    return count, clock, by
+    -- plain: the running countdown without colour code (the window colours it itself)
+    return count, clock, by, plain
 end
+
+-- header texts of the window: size, outline and colour from the "⋮" on the
+-- page; untouched they look like the UI.Text they are (Theme refonts them,
+-- so this runs again after every Theme.Apply)
+local function styleText(fs, prefix, base, role)
+    local o = RC.Settings()
+    local size = tonumber(o[prefix .. "Size"]) or 0
+    local outline = o[prefix .. "Outline"] or "SHADOW"
+    local flags = (outline == "OUTLINE" or outline == "THICKOUTLINE") and outline or ""
+    Theme.SetFont(fs, Theme.Font(true), Theme.FontSize(size > 0 and size or base), flags)
+    if outline == "SHADOW" then fs:SetShadowOffset(1, -1); fs:SetShadowColor(0, 0, 0, 0.8)
+    else fs:SetShadowOffset(0, 0) end
+    local c = o[prefix .. "Color"]
+    if type(c) == "table" then fs:SetTextColor(c[1] or 1, c[2] or 1, c[3] or 1) else fs:SetTextColor(Theme.Color(role)) end
+end
+local function styleHeader()
+    if not win then return end
+    styleText(win.count, "count", 17, "text")
+    styleText(win.clock, "clock", 15, "accent")
+end
+Theme.OnApply(styleHeader)
 
 local function draw()
     local rows = RC.Rows()
@@ -799,10 +834,11 @@ local function draw()
     for _, list in ipairs(lists) do
         if list:IsVisible() then list:Fill(rows, sum) end
     end
-    local count, clock, by = headerTexts()
+    local count, clock, by, plain = headerTexts()
     if win and win:IsShown() then
+        styleHeader()
         win.count:SetText(count)
-        win.clock:SetText(clock)
+        win.clock:SetText(plain or clock)
         win.by:SetText(by)
     end
     if page and page.info then
@@ -825,7 +861,7 @@ RC.DrawNow = draw
 -- Window
 ---------------------------------------------------------------------------
 local function applyScale()
-    if win then win:SetScale(math.max(0.5, math.min(2, RC.Settings().scale))) end
+    if win then ns.UI.Motion.GlideScale(win, math.max(0.5, math.min(2, RC.Settings().scale))) end
 end
 
 local function createWindow()
@@ -858,7 +894,7 @@ local function createWindow()
     UI.CloseX(win, function() win:Hide() end, 20, -12, -12)
     -- lock and minimise next to the cross (like the other elements' control strips)
     win.lockBtn = UI.IconButton(win, "lock-open", 20, function() RC.SetLocked(not RC.Settings().locked) end)
-    win.lockBtn:SetPoint("RIGHT", win.closeX, "LEFT", -6, 0)
+    win.lockBtn:SetPoint("RIGHT", win.moreX, "LEFT", -4, 0)
     win.minBtn = UI.IconButton(win, "minus", 20, function() RC.SetMinimized(not RC.Settings().minimized) end)
     win.minBtn:SetPoint("RIGHT", win.lockBtn, "LEFT", -6, 0)
     win.by = UI.Text(win, 11, "muted", "RIGHT"); win.by:SetPoint("RIGHT", win.minBtn, "LEFT", -10, 0)
@@ -1026,6 +1062,25 @@ UI.AddPage("readycheck", L.PAGE_READYCHECK, 47, function(root, p)
             applyScale()
             if win then win.scale:Refresh() end
         end, { fmt = function(v) return ("%d%%"):format(math.floor(v * 100 + 0.5)) end })
+        -- texts of the window: names, "x/y ready" and the countdown
+        local function redraw() styleHeader(); draw() end
+        local function colorGet(key, role)
+            return function()
+                local c = RC.Settings()[key]
+                if type(c) == "table" then return c[1], c[2], c[3] end
+                return Theme.Color(role)
+            end
+        end
+        local function colorSet(key) return function(r, g, b) RC.Settings()[key] = { r, g, b }; redraw() end end
+        local Q = ns.QoLKit
+        s:Toggle(L.RK_OPT_NAME_CLASS, function() return RC.Settings().nameClass ~= false end,
+            function(v) RC.Settings().nameClass = v; redraw() end,
+            { tip = L.RK_OPT_NAME_CLASS_TIP, more = Q.TextOptions(RC.Settings, "name", nil, redraw, true,
+                { noOutline = true, color = { Theme.Color("text") } }), moreTitle = L.RK_OPT_NAME_TEXT })
+        s:Color(L.RK_OPT_COUNT, colorGet("countColor", "text"), colorSet("countColor"),
+            { more = Q.TextOptions(RC.Settings, "count", nil, redraw, false, { noColor = true }), moreTitle = L.RK_OPT_COUNT })
+        s:Color(L.RK_OPT_CLOCK, colorGet("clockColor", "accent"), colorSet("clockColor"),
+            { tip = L.RK_OPT_CLOCK_TIP, more = Q.TextOptions(RC.Settings, "clock", nil, redraw, false, { noColor = true }), moreTitle = L.RK_OPT_CLOCK })
         s:Buttons({
             { L.RK_OPEN, function() RC.Open() end, width = 160, icon = "eye" },
             { L.RK_TEST, function() RC.Test() end, width = 110, icon = "sparkles" },

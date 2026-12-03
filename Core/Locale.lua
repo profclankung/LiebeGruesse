@@ -6,7 +6,7 @@ ns.L = L
 
 local enUS = {
     GUILD_TOOLS = "Guild Tools",
-    MINIMAP_TIP = "Left-click: open/close\nRight-click: settings\nDrag: move",
+    MINIMAP_TIP = "Left-click: open/close\nRight-click: move elements (unlock mode)\nCtrl + right-click: settings\nDrag: move",
     JUST_NOW = "just now", MINUTES_AGO = "%d min ago", HOURS_AGO = "%d h ago", DAYS_AGO = "%d d ago", LESS_HOUR = "< 1 h",
     ONLINE = "online", OFFLINE = "offline", UNKNOWN = "unknown", LOADING = "loading…", NOBODY = "nobody",
     NOT_IN_GROUP = "You are not in a group.", SECONDS = "%d seconds",
@@ -224,12 +224,9 @@ local enUS5 = {
     SHARE_BAD = "That is not a valid export text.", SHARE_IMPORTED = "Imported: %s.",
     COMM_TAB_BOARDS = "Leaderboards", COMM_TAB_PINS = "Pin board", COMM_TAB_HISTORY = "History",
     PERIOD_WEEK = "7 days", PERIOD_MONTH = "30 days", PERIOD_ALL = "All time",
-    BOARD_FAILPULL = "Fail-pulls", BOARD_MISPULL = "Mispulls", BOARD_DEATHS = "Pepega deaths", BOARD_FLASKS = "Flask champion",
+    BOARD_MISPULL = "Mispulls", BOARD_DEATHS = "Pepega deaths", BOARD_FLASKS = "Flask champion",
     BOARD_NOFOOD = "Forgot food", BOARD_QUOTES = "Most liked posts", BOARD_EMPTY = "Nothing yet.",
     MP_REPORT = "Report a mispull", MP_REPORT_TIP = "Pick who pulled trash by accident.", MP_REPORTED = "Mispull by %s recorded.",
-    FP_TITLE = "Wipe at %s – who pulled?", FP_SUB = "Vote for a fail-pull. Closes in %d s.", FP_NOBODY = "No fail-pull",
-    FP_VOTED = "Your vote: %s", FP_NO_RESULT = "Fail-pull vote: no clear result.",
-    FP_RESULT = "Fail-pull vote: %s (%d of %d votes) at %s.",
     EV_FAILPULL = "Fail-pull by %s at %s (%d/%d votes)", EV_MISPULL = "Mispull by %s (reported by %s)",
     EV_DEATH = "Pepega death: %s%s", EV_CONSUM = "Ready check: %d of %d with a flask",
     POST_QUOTE = "Quote", POST_SHOUT = "Shout-out", POST_ABOUT = "About whom? (optional)", POST_ABOUT_SHORT = "about",
@@ -318,6 +315,9 @@ local enUS6 = {
     COMM_LIKE = "Like", COMM_UNLIKE = "Take back like",
     CD_COLOR_WA = "Class (bar colours)", CD_CD_SAME = "Same colour", CD_ICON_ZOOM = "Icon zoom",
     CD_REVERSE = "Right to left", CD_REVERSE_TIP = "The bar fills from the right.",
+    MORE_OPTIONS = "More options", PAGE_BADGE_NEW = "NEW",
+    CHANGED_SETTING = "Changed", CHANGED_SETTING_TIP = "Differs from the default. Click: back to the default.", CD_ICON_TIME_TEXT = "Time on the icon",
+    CD_SMOOTH_FADE = "Soft fades", CD_SMOOTH_FADE_TIP = "Entries dim and brighten smoothly, and the display fades in and out instead of popping.",
     CD_FADE_READY = "Fade ready bars in boss fights", CD_FADE_READY_TIP = "During an encounter only cooldowns in use stand out (default 50 %).",
     CD_FADE_ALPHA = "Opacity of ready bars", CD_HIDE_READY_TIME = "No text when ready", CD_HIDE_READY_TIME_TIP = "The time on the right disappears once the cooldown is ready.",
     CD_LABEL_OFFSET = "Name indent", CD_WA_LOOK = "Classic look",
@@ -348,8 +348,7 @@ local enUS6 = {
     MOVE_TITLE = "Move elements", MOVE_GRID = "Grid", MOVE_SNAP = "Snap", MOVE_SNAP_TIP = "Dropped elements snap to the grid.",
     CD_MOVER_HINT = "Drag: move · Right-click: menu", MOVE_RESET_ALL = "Reset all",
     MOVER_LC_POPUP = "Loot Council – answer popup", MOVER_COUNCIL = "Loot Council – council window",
-    MOVER_FAILVOTE = "Fail-pull vote", MOVER_FAILVOTE_ICON = "Fail-pull vote (square)",
-    FP_ICON_TIP = "Click: vote who pulled. Closes by itself.", MOVER_TOASTS = "Notifications",
+    MOVER_TOASTS = "Notifications",
     TEST_TAG = "[Test]", TEST_BOSS = "Test boss", TEST_FLASK = "Flask", TEST_NO_FLASK = "no flask", TEST_ELIXIRS = "Elixirs",
     TEST_NO_ELIXIRS = "no elixirs", TEST_FOOD = "food buff", TEST_NO_FOOD = "no food buff",
     TEST_TOAST_TEXT = "This is how notifications look. Move them with /lg move.", HELP_CLICK_RUN = "Click: run now",
@@ -406,7 +405,7 @@ local enUS6 = {
 local enUS7 = {
     -- movers
     MOVE_SIZE = "Size…", MOVE_SCALE = "Scale", MOVE_OPTIONS = "Element options",
-    MOVE_RESET = "Reset position",
+    MOVE_RESET = "Reset position", WIN_RESET_SIZE = "Reset size",
     -- cooldowns
     CD_ADD_COLUMN_TIP = "Adds an empty column to this display. Drag spells into it; the X on an empty last column removes it again.",
     CD_REMOVE_COLUMN = "Remove empty column",
@@ -701,7 +700,6 @@ local enUS10 = {
     BADGE_SLAYER = "Boss Slayer", BADGE_SLAYER_TIP = "Raid boss kills with the guild (guild feed).",
     BADGE_RAIDER = "Raider", BADGE_RAIDER_TIP = "Raid nights – days with at least one raid boss kill.",
     BADGE_LUCKY = "Lucky Dog", BADGE_LUCKY_TIP = "Epic items looted in raid instances.",
-    BADGE_FAILPULL = "Pull Master", BADGE_FAILPULL_TIP = "Voted as the one who pulled after a wipe.",
     BADGE_OOPS = "Oops", BADGE_OOPS_TIP = "Reported mispulls.",
     BADGE_PEPEGA = "Raid Pepega", BADGE_PEPEGA_TIP = "Died in a raid boss kill the raid survived.",
     BADGE_GRAVITY = "Gravity Tester", BADGE_GRAVITY_TIP = "Deaths in the open world by falling, drowning, lava or fatigue.",
@@ -737,7 +735,6 @@ local enUS10 = {
     BADGE_EARLY = "Early Bird", BADGE_EARLY_TIP = "Days with a login between 6:00 and 6:59.",
     BADGE_LOYAL = "Loyal", BADGE_LOYAL_TIP = "Login days in a row.",
     BOARD_TIP_PERIOD = "Counted from what addon users in the guild recorded – in the chosen period (week, month or all).",
-    BOARD_TIP_FAILPULL = "After a boss wipe in a guild group everyone with the addon votes who pulled. A name counts when it gets at least 2 votes and at least 30 % of the voters. One point per wipe.",
     BOARD_TIP_MISPULL = "Raid night: reported by hand with “Report a mispull” (e.g. trash pulled by accident). One point per report.",
     BOARD_TIP_DEATHS = "Raid night: died in a boss kill while at least 80 % of the raid lived. Players who were already dead before the pull and feigning hunters do not count.",
     BOARD_TIP_QUOTES = "Likes on the author's posts on the pin wall, from posts in the period.",
@@ -861,7 +858,6 @@ local enUS11 = {
     SHOP_TEXT_TITLE = "Shopping list: %s", SHOP_TEXT_HINT = "Ctrl+C to copy.", SHOP_TOTAL_PLAIN = "Total: about %s",
     SHOP_TEST = "[Test] Shopping list for %s. With your AH addon: %s", SHOP_TEST_NONE = "[Test] No recipe with known materials yet – open a profession window first.",
     CRAFT_TEST_PRICE_USAGE = "Usage: /lg test price <item>",
-    NOTIFY_FAILVOTE = "Fail-pull vote after a wipe", NOTIFY_FAILVOTE_TIP = "Off by default. When on, a small square shows up after a boss wipe in a guild group – click it to vote who pulled. Move it with \"Move elements\". Counts on the Community board.",
 }
 for k, v in pairs(enUS11) do enUS[k] = v end
 

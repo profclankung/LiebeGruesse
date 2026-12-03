@@ -777,7 +777,7 @@ function Cooldowns.SetPreview(on, seconds)
         end
     end
     settings().preview = on and not seconds or false
-    if on and not previewTicker then previewTicker = C_Timer.NewTicker(2, Cooldowns.PreviewTick) end
+    if on and not previewTicker then previewTicker = ns.NewTicker("Cooldowns.lua:780", 2, Cooldowns.PreviewTick) end
     changed()
 end
 

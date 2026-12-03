@@ -1,5 +1,5 @@
 -- Community: fun guild stats everybody contributes to.
---   * Fail-pull vote after a wipe ("who pulled?") and mispull reports
+--   * Mispull reports
 --   * "Pepega deaths": deaths while the rest of the group survived
 --   * Consumables at ready checks (from the raid check)
 --   * Pin board: quotes and shout-outs with likes
@@ -286,207 +286,6 @@ Community.GuildGroup = guildGroup
 
 local function today() return date("%Y%m%d") end
 
----------------------------------------------------------------------------
--- Fail-pull vote after a wipe
----------------------------------------------------------------------------
-local vote          -- { id, boss, votes = { [voter] = target|"none" }, closes }
-local votePopup
-local voteIcon      -- small square: click opens the vote (Ben: the popup after a wipe was too much)
-local showVote
-
-local function tally()
-    if not vote then return end
-    local v = vote
-    vote = nil
-    if votePopup then votePopup:Hide() end
-    if voteIcon then voteIcon:Hide() end
-    local counts, voters = {}, 0
-    for _, target in pairs(v.votes) do
-        voters = voters + 1
-        counts[target] = (counts[target] or 0) + 1
-    end
-    local best, bestN = nil, 0
-    for target, n in pairs(counts) do
-        if n > bestN or (n == bestN and best and target < best) then best, bestN = target, n end
-    end
-    if not best or best == "none" or bestN < math.max(2, math.ceil(voters * 0.3)) then
-        if voters > 0 then ns.Print(L.FP_NO_RESULT) end
-        return
-    end
-    if v.test then
-        ns.Print(L.TEST_TAG .. " " .. L.FP_RESULT:format(Names.Display(best), bestN, voters, v.boss or "?"))
-        UI.Toast(L.TEST_TAG .. " " .. L.BOARD_FAILPULL, L.EV_FAILPULL:format(Names.Display(best), v.boss or "?", bestN, voters))
-        return
-    end
-    ns.Print(L.FP_RESULT:format(Names.Display(best), bestN, voters, v.boss or "?"))
-    addEvent({ id = "fp:" .. v.id, t = ns.Now(), k = "failpull", who = best, ri = 1, d = { b = v.boss, n = bestN, of = voters } },
-        Community.IsRecorder())
-end
-
-local function castVote(target)
-    if not vote then return end
-    if vote.test then
-        vote.votes[Names.Me()] = target
-        if votePopup then votePopup.done:SetText(L.FP_VOTED:format(target == "none" and L.FP_NOBODY or Names.Display(target))) end
-        return
-    end
-    Comm.Send("FV", { id = vote.id, who = target }, "GROUP", { priority = "alert", loopback = true })
-    if votePopup then votePopup.done:SetText(L.FP_VOTED:format(target == "none" and L.FP_NOBODY or Names.Display(target))) end
-end
-
--- the square: swords icon and the seconds left; click = vote, movable with "Move elements"
-local function showVoteIcon()
-    if not voteIcon then
-        voteIcon = CreateFrame("Button", "LiebeGruesseFailVoteIcon", UIParent, "BackdropTemplate")
-        voteIcon:SetSize(36, 36)
-        voteIcon:SetFrameStrata("MEDIUM")
-        voteIcon:SetClampedToScreen(true)
-        UI.Skin(voteIcon, "bg", "accent")
-        voteIcon.icon = UI.Icon(voteIcon, "swords", 18, "accent")
-        voteIcon.icon:SetPoint("CENTER", 0, 3)
-        voteIcon.time = UI.Text(voteIcon, 9, "muted", "CENTER")
-        voteIcon.time:SetPoint("BOTTOM", 0, 2)
-        voteIcon:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-        voteIcon:SetScript("OnClick", function(self, button)
-            self:Hide()
-            if button ~= "RightButton" and vote then showVote() end
-        end)
-        voteIcon:SetScript("OnEnter", function(self)
-            UI.Tooltip(self, vote and L.FP_TITLE:format(vote.boss or "?") or L.MOVER_FAILVOTE, { L.FP_ICON_TIP })
-        end)
-        voteIcon:SetScript("OnLeave", function() GameTooltip:Hide() end)
-        -- seconds left, only while the square is shown (hidden = no updates)
-        voteIcon.elapsed = 0
-        voteIcon:SetScript("OnUpdate", function(self, dt)
-            self.elapsed = self.elapsed + dt
-            if self.elapsed < 0.5 then return end
-            self.elapsed = 0
-            if vote then self.time:SetText(math.max(0, math.floor(vote.closes - GetTime()))) else self:Hide() end
-        end)
-        ns.Movers.Attach("failVoteIcon", voteIcon)
-        -- control strip above the square while the mouse is over it: lock, close (for this vote)
-        voteIcon.ctl = ns.Movers.Controls("failVoteIcon", voteIcon, { size = 14, point = { "BOTTOM", voteIcon, "TOP", 0, 2 },
-            close = function() voteIcon:Hide() end, closeTip = { L.FP_ICON_CLOSE_TIP } })
-        voteIcon.closeX = voteIcon.ctl.close
-    end
-    voteIcon.time:SetText(vote and math.max(0, math.floor(vote.closes - GetTime())) or "")
-    voteIcon:Show()
-end
-Community.ShowVoteIcon = showVoteIcon
-
-showVote = function()
-    if not votePopup then
-        votePopup = UI.Panel(UIParent, "bg", "border")
-        UI.Float(votePopup)
-        votePopup:EnableMouse(true)
-        votePopup:SetMovable(true)
-        votePopup:RegisterForDrag("LeftButton")
-        votePopup:SetScript("OnDragStart", votePopup.StartMoving)
-        votePopup:SetScript("OnDragStop", votePopup.StopMovingOrSizing)
-        ns.Movers.Attach("failVote", votePopup)
-        votePopup.title = UI.Text(votePopup, 15, "text")
-        votePopup.title:SetPoint("TOPLEFT", 14, -12)
-        votePopup.sub = UI.Text(votePopup, 11, "muted")
-        votePopup.sub:SetPoint("TOPLEFT", votePopup.title, "BOTTOMLEFT", 0, -4)
-        votePopup.done = UI.Text(votePopup, 12, "gold")
-        votePopup.done:SetPoint("BOTTOMLEFT", 14, 12)
-        local close = UI.IconButton(votePopup, "x", 22, function() votePopup:Hide() end, true)
-        close:SetPoint("TOPRIGHT", -8, -8)
-        -- minimise (hover, beside the cross): back to the small square; the popup moves by dragging itself
-        votePopup.ctl = ns.Movers.Controls("failVote", votePopup, { lock = false, inside = true, size = 18,
-            point = { "RIGHT", close, "LEFT", -4, 0 },
-            minimize = function() votePopup:Hide(); if vote then showVoteIcon() end end,
-            minimized = function() return false end, minTip = { L.FP_MIN_TIP } })
-        votePopup.none = UI.Button(votePopup, L.FP_NOBODY, 160, 24, function() castVote("none") end)
-        votePopup.none:SetPoint("BOTTOMRIGHT", -12, 8)
-        votePopup.buttons = {}
-        votePopup:SetWidth(4 * 130 + 3 * 6 + 28)
-        votePopup.defaultSize = { 4 * 130 + 3 * 6 + 28, 200 }
-        -- resizable width: the name buttons wrap into as many columns as fit
-        UI.Resizable(votePopup, "failVote", 300, 120, 1400, 900, function() if votePopup.layout then votePopup.layout() end end)
-        votePopup:SetScript("OnUpdate", function(self)
-            if vote then self.sub:SetText(L.FP_SUB:format(math.max(0, math.floor(vote.closes - GetTime())))) end
-        end)
-    end
-    local members = {}
-    if vote and vote.members then
-        members = vote.members
-    else
-        for unit, key, name in ns.GroupUnits() do
-            local _, class = ns.Call(UnitClass, unit)
-            members[#members + 1] = { key = key, name = name, class = class }
-        end
-    end
-    table.sort(members, function(a, b) return a.key < b.key end)
-    function votePopup.layout()
-        local w, h = 130, 24
-        local width = votePopup:GetWidth() or (4 * w + 46)
-        local cols = math.max(1, math.floor((width - 28 + 6) / (w + 6)))
-        w = math.floor((width - 28 - (cols - 1) * 6) / cols)
-        for i, m in ipairs(members) do
-            local b = votePopup.buttons[i]
-            if not b then
-                b = UI.Button(votePopup, "", w, h)
-                votePopup.buttons[i] = b
-            end
-            b:SetWidth(w)
-            b:ClearAllPoints()
-            b:SetPoint("TOPLEFT", 14 + ((i - 1) % cols) * (w + 6), -52 - math.floor((i - 1) / cols) * (h + 4))
-            b:SetText(ns.ColorName(m.name, m.class))
-            b:SetScript("OnClick", function() castVote(m.key) end)
-            b:Show()
-        end
-        for i = #members + 1, #votePopup.buttons do votePopup.buttons[i]:Hide() end
-        local height = 52 + math.ceil(#members / cols) * (h + 4) + 44
-        votePopup:SetHeight(height)
-        if votePopup.SetResizeBounds then votePopup:SetResizeBounds(300, height, 1400, height) end
-    end
-    votePopup.layout()
-    votePopup.title:SetText((vote.test and (L.TEST_TAG .. " ") or "") .. L.FP_TITLE:format(vote.boss or "?"))
-    votePopup.done:SetText("")
-    votePopup:Show()
-end
-
-local function openVote(id, boss)
-    if vote and vote.id == id then return end
-    vote = { id = id, boss = boss, votes = {}, closes = GetTime() + 45 }
-    C_Timer.After(45, function() if vote and vote.id == id then tally() end end)
-    -- off by default (Ben); when on, only a small square that opens the vote
-    if settings().failVote == true then showVoteIcon() end
-end
-
-function Community.Vote(target) castVote(target) end
-
--- the test vote (/lg test failpull): running? and stop it
-function Community.TestVoteActive() return vote ~= nil and vote.test == true end
-function Community.StopTestVote()
-    if not (vote and vote.test) then return end
-    vote = nil
-    if votePopup then votePopup:Hide() end
-    if voteIcon then voteIcon:Hide() end
-end
-
--- Test: a local fail-pull vote with made-up raiders (nothing is sent or saved)
-local FAKE = { { "Arwen Silverleaf", "PRIEST" }, { "Borin Ironfist", "WARRIOR" }, { "Celia Morningdew", "MAGE" },
-    { "Dorn Shadowpath", "ROGUE" }, { "Elara Stormcall", "SHAMAN" }, { "Finn Greengrove", "DRUID" }, { "Greta Sparkstrike", "WARLOCK" } }
-function Community.TestVote()
-    local members = {}
-    for _, f in ipairs(FAKE) do members[#members + 1] = { key = Names.Key(f[1]), name = f[1], class = f[2] } end
-    local me = Names.Me()
-    local _, myClass = ns.Call(UnitClass, "player")
-    members[#members + 1] = { key = me, name = Names.Unit("player") or me, class = myClass }
-    local id = "test:" .. GetTime()
-    vote = { id = id, boss = L.TEST_BOSS, votes = {}, closes = GetTime() + 20, test = true, members = members }
-    showVoteIcon()
-    local suspect = members[math.random(1, #FAKE)].key
-    for i = 1, #FAKE do
-        C_Timer.After(1 + i * 0.6, function()
-            if vote and vote.id == id then vote.votes[members[i].key] = (math.random() < 0.7) and suspect or "none" end
-        end)
-    end
-    C_Timer.After(20, function() if vote and vote.id == id then tally() end end)
-end
-
 -- Test: how an event would look (shown as notification, not saved)
 function Community.TestEvent(kind)
     local who = Names.Me()
@@ -496,24 +295,6 @@ function Community.TestEvent(kind)
     UI.Toast(L.TEST_TAG .. " " .. L.PAGE_COMMUNITY, text)
     ns.Print(L.TEST_TAG .. " " .. text)
 end
-
-Comm.Register("FV", function(data, sender)
-    if type(data.id) ~= "string" or type(data.who) ~= "string" then return end
-    if not vote or vote.id ~= data.id then return end
-    vote.votes[sender] = data.who
-end)
-Comm.Register("FO", function(data) if type(data.id) == "string" then openVote(data.id, data.b) end end)
-
-ns.On("ENCOUNTER_END", function(_, encounterID, name, _, _, success)
-    if ns.IsSecret(success) or ns.IsSecret(name) then return end
-    if ns.Database.Settings().modules.community == false or not guildGroup() then return end
-    if success == 1 or not ns.RaidInstance() then return end
-    local id = ("%s:%s:%d"):format(tostring(encounterID), today(), math.floor(ns.Now() / 60))
-    ns.After(2, function()
-        openVote(id, name)
-        if Community.IsRecorder() then Comm.Send("FO", { id = id, b = name }, "GROUP", { priority = "alert" }) end
-    end)
-end)
 
 -- Manual report (trash pull): one click from the community page
 function Community.ReportMispull(key)
@@ -683,8 +464,7 @@ function Community.Boards(days)
     for _, e in ipairs(allEvents()) do
         if e.t >= since and Community.Counts(e) then
             local d = type(e.d) == "table" and e.d or {}
-            if e.k == "failpull" then inc(fail, e.who)
-            elseif e.k == "mispull" then inc(mispull, e.who)
+            if e.k == "mispull" then inc(mispull, e.who)
             elseif e.k == "death" then inc(death, e.who)
             elseif e.k == "first2die" then inc(first2die, e.who)
             elseif e.k == "laststand" then inc(laststand, e.who)
@@ -752,7 +532,6 @@ function Community.Boards(days)
     local function ofChecks(v, key) return ("%d/%d"):format(v, checks[key] or v) end
     local R, W = "raid", "life"
     return {
-        { group = R, title = L.BOARD_FAILPULL, tip = L.BOARD_TIP_FAILPULL, icon = "swords", list = top(fail) },
         { group = R, title = L.BOARD_DEATHS, tip = L.BOARD_TIP_DEATHS, icon = "skull", list = top(death) },
         { group = R, title = L.BOARD_FIRST2DIE, tip = L.BOARD_TIP_FIRST2DIE, icon = "skull", list = top(first2die) },
         { group = R, title = L.BOARD_LASTSTAND, tip = L.BOARD_TIP_LASTSTAND, icon = "shield", list = top(laststand) },
@@ -1284,18 +1063,3 @@ function Community.SearchText(t)
     return table.concat(parts, " ")
 end
 
-ns.On("LG_READY", function()
-    ns.Movers.Anchor("failVote", L.MOVER_FAILVOTE, { "TOP", "TOP", 0, -430 }, 580, 150, nil,
-        { icon = "swords", scalable = true, settings = function() ns.Window.ShowSettings("notifications", L.NOTIFY_FAILVOTE) end,
-          preview = function(kit)
-              kit:Rect(14, 14, 220, 7, "text", 0.9)
-              kit:Rect(14, 28, 150, 4, "textDim", 0.8)
-              for i = 1, 8 do
-                  local col, row = (i - 1) % 4, math.floor((i - 1) / 4)
-                  kit:Button(14 + col * 136, 46 + row * 30, 130, 24)
-              end
-              kit:Button(kit.w - 172, kit.h - 32, 160, 24)
-          end })
-    ns.Movers.Anchor("failVoteIcon", L.MOVER_FAILVOTE_ICON, { "TOP", "TOP", 160, -200 }, 36, 36, nil,
-        { icon = "swords", scalable = true, preview = false, settings = function() ns.Window.ShowSettings("notifications", L.NOTIFY_FAILVOTE) end })
-end)

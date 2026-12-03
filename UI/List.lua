@@ -508,5 +508,10 @@ function UI.List(parent, opts)
         self:Draw()
     end)
     list:SetScript("OnShow", function(self) layoutCells(self.header.cells, self.header); self:Draw() end)
+    -- timed while /lg perf records
+    local rawSet = list.SetRows
+    function list.SetRows(self, ...)
+        return ns.Prof.Run("layout", "list " .. tostring(ns.Window and ns.Window.CurrentKey and ns.Window.CurrentKey() or "?"), rawSet, self, ...)
+    end
     return list
 end

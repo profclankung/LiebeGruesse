@@ -30,10 +30,16 @@ local function create()
     hl:SetAlpha(0.35)
 
     button:SetScript("OnClick", function(_, mouse)
-        if mouse == "RightButton" then ns.Window.Show("general") else ns.Window.Toggle() end
+        -- right-click: unlock mode; Ctrl + right-click: settings
+        if mouse == "RightButton" then
+            if IsControlKeyDown() then ns.Window.Show("general")
+            else ns.Window.ToggleMovers() end
+        else
+            ns.Window.Toggle()
+        end
     end)
     button:SetScript("OnDragStart", function(self)
-        self:SetScript("OnUpdate", function()
+        ns.OnUpdate(self, "Minimap.lua:42", function()
             local mx, my = Minimap:GetCenter()
             local cx, cy = GetCursorPosition()
             local scale = Minimap:GetEffectiveScale()
@@ -42,7 +48,7 @@ local function create()
             place()
         end)
     end)
-    button:SetScript("OnDragStop", function(self) self:SetScript("OnUpdate", nil) end)
+    button:SetScript("OnDragStop", function(self) ns.OnUpdate(self, "Minimap.lua:51", nil) end)
     button:SetScript("OnEnter", function(self) UI.Tooltip(self, ns.title, { L.MINIMAP_TIP }) end)
     button:SetScript("OnLeave", function() GameTooltip:Hide() end)
     place()

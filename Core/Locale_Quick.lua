@@ -49,4 +49,8 @@ for k, v in pairs({
     QK_TEST_QUICK = "Test lines", QK_TEST_LAYOUT = "Layout test", QK_TEST_KINDS = "Print the kinds", QK_TEST_COMBAT = "Pretend a fight",
     QK_REPORT_HEAD = "Quick actions: on %s, answers for players without addon: %s, lines stay %d s, line height %s, in combat %s, shares the notifications' spot %s.",
     QK_REPORT_KIND = "  %s – on %s, stays %d s, sound %s, %s",
+    -- look: "⋮" of the line texts and own colours
+    QK_TEXT_TITLE = "Title line", QK_TEXT_SUB = "Second line",
+    QK_ACCENT_COLOR = "Accent colour", QK_ACCENT_COLOR_TIP = "Edge, time line and glyphs of the lines. The dot resets it to the theme's accent.",
+    QK_BG_COLOR = "Background", QK_BG_COLOR_TIP = "Background of the lines. The dot resets it to the theme's background.",
 }) do L[k] = v end

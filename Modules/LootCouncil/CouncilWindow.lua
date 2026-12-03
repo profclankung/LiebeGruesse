@@ -220,7 +220,7 @@ local function refresh()
     frame.itemMenu:SetShown(not prep and s ~= nil)
     -- the time left counts down only while a session runs and the window is open
     local ticking = s and not s.ended and not prep
-    frame:SetScript("OnUpdate", ticking and CouncilWindow.Tick or nil)
+    ns.OnUpdate(frame, "CouncilWindow.lua:223", ticking and CouncilWindow.Tick or nil)
     if prep then
         for _, tab in ipairs(frame.tabs) do tab:Hide() end
         frame.titleText:SetText(L.LC_PREP_TITLE)
@@ -327,7 +327,7 @@ function CouncilWindow.Tick(self, elapsed)
     if self.acc < 1 then return end
     self.acc = 0
     local s = Council.session
-    if not s or s.ended then self:SetScript("OnUpdate", nil) end
+    if not s or s.ended then ns.OnUpdate(self, "CouncilWindow.lua:330", nil) end
     CouncilWindow.UpdateStats()
 end
 

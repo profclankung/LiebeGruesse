@@ -6,7 +6,6 @@ local L, Names, UI = ns.L, ns.Names, ns.UI
 local Test = {}
 ns.Test = Test
 
-function Test.FailVote() ns.Community.TestVote() end
 function Test.Mispull() ns.Community.TestEvent("mispull") end
 function Test.Death() ns.Community.TestEvent("death") end
 
@@ -132,7 +131,6 @@ function Test.All()
     Test.Toast()
     ns.After(1, Test.Feed)
     ns.After(2, Test.Death)
-    ns.After(3, Test.FailVote)
 end
 
 -- Feeds forged messages through the checks (nothing is stored or sent)

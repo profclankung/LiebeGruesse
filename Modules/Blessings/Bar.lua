@@ -178,6 +178,43 @@ local function fmtLeft(sec)
 end
 local function showTimes() return opt().times ~= false end
 
+-- own look of a text from the "⋮" of its settings row (size, outline, colour).
+-- Untouched a text keeps the look it was made with (theme font and size, no
+-- outline, soft shadow – "SHADOW" stands for that); nothing is called then.
+-- base: its size before Theme.FontSize. Returns true when it set a colour.
+-- (also used by the blessing overview)
+function Bar.TextLook(fs, s, prefix, base, force)
+    local size = tonumber(s[prefix .. "Size"]) or 0
+    local outline = s[prefix .. "Outline"] or "SHADOW"
+    local c = s[prefix .. "Color"]
+    if type(c) ~= "table" then c = nil end
+    local key = size .. outline .. (c and table.concat(c, ",") or "")
+    if not fs.lgLook and key == "0SHADOW" then return false end
+    if fs.lgLook == key and not force then
+        -- font unchanged; the colour again (callers may have painted over it)
+        if c then fs:SetTextColor(c[1] or 1, c[2] or 1, c[3] or 1) end
+        return c ~= nil
+    end
+    fs.lgLook = key
+    local flags = (outline == "OUTLINE" or outline == "THICKOUTLINE") and outline or ""
+    Theme.SetFont(fs, Theme.Font(fs.isHead), size > 0 and size or Theme.FontSize(base), flags)
+    if outline == "SHADOW" then fs:SetShadowOffset(1, -1); fs:SetShadowColor(0, 0, 0, 0.8)
+    else fs:SetShadowOffset(0, 0) end
+    if c then fs:SetTextColor(c[1] or 1, c[2] or 1, c[3] or 1); return true end
+    return false
+end
+-- settings as the "⋮" sees them: an unset outline reads "SHADOW" (the default look of these texts)
+function Bar.LookStore(settings)
+    return function()
+        return setmetatable({}, { __index = function(_, k)
+            local v = settings()[k]
+            if v == nil and type(k) == "string" and k:find("Outline$") then return "SHADOW" end
+            return v
+        end, __newindex = function(_, k, v) settings()[k] = v end })
+    end
+end
+local function num(v) return tonumber(v) or 0 end
+
 local function blessIcon(b, size)
     return ("|T%s:%d:%d:0:0:64:64:5:59:5:59|t"):format(B.Icon(b) or 135995, size or 14, size or 14)
 end
@@ -401,9 +438,31 @@ local function layoutRow(r)
     r.bless:SetSize(s, s)
     r.class:ClearAllPoints(); r.class:SetPoint("LEFT", c and 3 or 6, 0)
     r.bless:ClearAllPoints(); r.bless:SetPoint("LEFT", r.class, "RIGHT", c and 2 or 4, 0)
+    -- counts and times: offsets from their "⋮" (outside of combat only, like the rest)
+    local o = opt()
+    local cx, cy = num(o.barCountX), num(o.barCountY)
     r.count:ClearAllPoints()
-    if c then r.count:SetPoint("RIGHT", -4, 0) else r.count:SetPoint("LEFT", r.bless, "RIGHT", 8, 0) end
+    if c then r.count:SetPoint("RIGHT", -4 + cx, cy) else r.count:SetPoint("LEFT", r.bless, "RIGHT", 8 + cx, cy) end
+    r.left:ClearAllPoints(); r.left:SetPoint("RIGHT", -6 + num(o.barTimeX), num(o.barTimeY))
     r.left:SetShown(not c)
+end
+
+-- fonts of counts, times and player names (Settings › Bar, "⋮"); anchors outside of combat only
+local function textLooks(force)
+    if not frame then return end
+    local o, place = opt(), not inCombat()
+    local tx, ty = num(o.barTimeX), num(o.barTimeY)
+    for _, r in ipairs(rows) do
+        Bar.TextLook(r.count, o, "barCount", 13, force)
+        Bar.TextLook(r.left, o, "barTime", 13, force)
+        for _, b in ipairs(r.fly and r.fly.buttons or {}) do
+            Bar.TextLook(b.left, o, "barTime", 12, force)
+            Bar.TextLook(b.name, o, "barName", 12, force)
+            if place then b.left:ClearAllPoints(); b.left:SetPoint("RIGHT", -5 + tx, ty) end
+        end
+    end
+    Bar.TextLook(auto.left, o, "barTime", 12, force)
+    if place then auto.left:ClearAllPoints(); auto.left:SetPoint("RIGHT", -8 + tx, ty) end
 end
 
 -- player buttons of one pop-out (created on demand, outside of combat)
@@ -807,7 +866,14 @@ local function paintPlayer(b)
     local has, left, est = false, nil, false
     if b.blessing then has, left, est = B.SingleState(b.key, b.blessing) end
     local dead = ns.Call(UnitIsDeadOrGhost, m.unit) or ns.Call(UnitIsConnected, m.unit) == false
-    b.name:SetText(ns.Hex(cr, cg, cb, (est and "~" or "") .. name))
+    -- class colour unless switched off in its "⋮", then its own colour (or the text colour)
+    local o = opt()
+    if o.barNameClass ~= false then b.name:SetText(ns.Hex(cr, cg, cb, (est and "~" or "") .. name))
+    else
+        b.name:SetText((est and "~" or "") .. name)
+        local c = o.barNameColor
+        if type(c) == "table" then b.name:SetTextColor(c[1] or 1, c[2] or 1, c[3] or 1) else b.name:SetTextColor(Theme.Color("text")) end
+    end
     b.left:SetText(not b.blessing and "" or (has and (showTimes() and fmtLeft(left) or "") or Theme.HexColor("bad", L.BLESS_SINGLE_MISSING)))
     if has then b.left:SetTextColor(Theme.Color(left and left < 300 and "warn" or "good")) end
     tint(b.bg, has and 1 or 0, b.blessing and 1 or 0, b.blessing ~= nil)
@@ -1086,6 +1152,7 @@ function Bar.Update()
     setSecure(auto, { type1 = nextCast and "spell" or nil, spell1 = nextCast and nextCast.spell, unit1 = nextCast and nextCast.unit })
     auto.left:SetText(showTimes() and shortest and fmtLeft(shortest) or "")
     auto.left:SetTextColor(Theme.Color(shortest and shortest < 300 and "warn" or "good"))
+    textLooks()
     local empty = n == 0 and not mini
     frame.empty:SetShown(empty)
     if empty then
@@ -1110,6 +1177,8 @@ function Bar.SetScale(v)
 end
 
 ns.On("LG_BLESSINGS", function() Bar.Update() end)
+-- a theme change resets every font: put the own looks back on
+if Theme.OnApply then Theme.OnApply(function() textLooks(true) end) end
 -- closed with the cross: back after a zone change, when joining a group or from the page
 local function reopen() if Bar.closed then Bar.closed = nil; ns.After(1, Bar.Update) end end
 ns.On("PLAYER_ENTERING_WORLD", reopen)

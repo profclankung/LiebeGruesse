@@ -37,6 +37,11 @@ function Runs.Store()
     return char.runs
 end
 function Runs.Active() return Runs.Store().active end
+-- a run really going on: started (first pull), not over and we are inside its instance
+function Runs.Live(run)
+    run = run or Runs.Active()
+    return run ~= nil and run.start ~= nil and not run.fin and not run.out and Runs.Here() == run.i
+end
 
 -- the penalty that counts for displayed times (own setting, same for every record)
 function Runs.Penalty() return math.max(0, math.min(60, tonumber(Runs.Settings().penalty) or 0)) end

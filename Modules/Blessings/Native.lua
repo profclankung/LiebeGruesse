@@ -165,7 +165,7 @@ local function place(seg, row, i, n, unit, blessing)
     local scale = (row:GetEffectiveScale() or 1) / ((UIParent.GetEffectiveScale and UIParent:GetEffectiveScale()) or 1)
     local geo = table.concat({ i, n, width, strata, level, ("%.3f"):format(scale) }, ":")
     if seg.geo ~= geo then
-        seg.anchor:SetScale(scale)
+        ns.UI.Motion.GlideScale(seg.anchor, scale)
         seg.anchor:ClearAllPoints()
         seg.anchor:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", 2 + (i - 1) * (w + 1), 0)
         seg.anchor:SetSize(math.max(1, w), STRIP_H)

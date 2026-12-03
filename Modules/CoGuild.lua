@@ -569,7 +569,7 @@ ns.On("LG_READY", function()
     ns.After(50, function()
         if IsInGuild() and not validKey(bundSettings().key) and ns.Guild.MyRankIndex() == 0 then Co.NewKey() end
     end)
-    C_Timer.NewTicker(HEARTBEAT, function() if Co.ChannelId() then Co.Announce(true) end end)
+    ns.NewTicker("CoGuild.lua:572", HEARTBEAT, function() if Co.ChannelId() then Co.Announce(true) end end)
 end)
 ns.On("PLAYER_LOGOUT", function() pcall(Co.Announce, false) end)
 ns.On("PLAYER_GUILD_UPDATE", function() ns.Debounce("bund-announce", 5, function() Co.Announce(true) end) end)

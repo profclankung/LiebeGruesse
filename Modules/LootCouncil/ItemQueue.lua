@@ -245,7 +245,7 @@ end)
 ---------------------------------------------------------------------------
 ns.On("CHAT_MSG_LOOT", function(_, text)
     if ns.IsSecret(text) or type(text) ~= "string" or not opts().autoAdd then return end
-    if not IsInRaid() or not Council.IAmLootMaster() then return end
+    if not IsInRaid() or not Council.IAmLootMaster() or ns.FromMail() then return end
     local link = text:match("|H(item:[^|]+)|h")
     local self = LOOT_ITEM_SELF and LOOT_ITEM_SELF:match("^(.-)%%s")
     if not link or not self or not text:find(self, 1, true) then return end

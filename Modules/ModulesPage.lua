@@ -53,9 +53,11 @@ UI.AddPage("modules", L.PAGE_MODULES, 89, function(content, page)
         local name = L["PAGE_" .. m.key:upper()] or m.key
         local toggle, row = mods:Toggle(name, isOn(m.key), function(v) st.modules[m.key] = v; apply(); updateGears() end,
             { tip = L["MOD_" .. m.key:upper() .. "_TEXT"] })
-        row.icon = UI.Icon(row, m.icon, 16, "accent")
-        row.icon:SetPoint("LEFT", 16, 0)
-        row.label:SetPoint("LEFT", 42, 0)
+        -- the same icon as the page in the menu
+        row.icon = UI.Icon(row, Theme.PageIcon(m.key) or m.icon, 19, "textDim")
+        row.icon:SetPoint("LEFT", 20, 0)
+        row.labelLeft = 48
+        row.label:SetPoint("LEFT", 48, 0)
         row.searchText = L["MOD_" .. m.key:upper() .. "_TEXT"] or ""
         if m.settings then
             local gear = UI.IconButton(row, "settings", 18, function() ns.Window.ShowSettings(m.page, m.section and L[m.section]) end)

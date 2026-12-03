@@ -211,13 +211,13 @@ local function makeModel(parent)
     model:SetScript("OnMouseDown", function(self)
         local x0 = GetCursorPosition()
         local r0 = rot
-        self:SetScript("OnUpdate", function(m)
+        ns.OnUpdate(self, "Armory.lua:214", function(m)
             local x = GetCursorPosition()
             rot = r0 + (x - x0) / 80
             if m.SetFacing then m:SetFacing(rot) end
         end)
     end)
-    model:SetScript("OnMouseUp", function(self) self:SetScript("OnUpdate", nil) end)
+    model:SetScript("OnMouseUp", function(self) ns.OnUpdate(self, "Armory.lua:220", nil) end)
     -- the model is only rebuilt when member, gear, race or "real/preview"
     -- change; refills (item info arriving, profile syncs, resizing) leave it alone
     local loaded

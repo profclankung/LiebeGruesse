@@ -35,12 +35,18 @@ UI.AddPage("blessings", L.PAGE_BLESSINGS, 33, function(root, page)
         bar:Toggle(L.BLESS_AUTO_NEW, function() return o().autoNew ~= false end, function(v) o().autoNew = v end, { tip = L.BLESS_AUTO_NEW_TIP })
         -- bar and its layout in one card (fewer headers, less scrolling)
         local look = bar
+        -- "⋮" of the texts: size, outline, colour / offset (untouched: the look as before)
+        local Q, store = ns.QoLKit, ns.BlessingsBar.LookStore(o)
+        local function textMore(prefix, opts, after) return Q and Q.TextOptions(store, prefix, nil, after or barUpdate, nil, opts) or nil end
         look:Toggle(L.BLESS_COMPACT, function() return o().compact == true end, function(v) o().compact = v; barUpdate() end, { tip = L.BLESS_COMPACT_TIP })
-        look:Toggle(L.BLESS_OPT_PLAYERS, function() return o().players ~= false end, function(v) o().players = v; barUpdate() end, { tip = L.BLESS_OPT_PLAYERS_TIP })
+        look:Toggle(L.BLESS_OPT_PLAYERS, function() return o().players ~= false end, function(v) o().players = v; barUpdate() end, { tip = L.BLESS_OPT_PLAYERS_TIP,
+            more = textMore("barName", { class = true, color = { Theme.Color("text") } }), moreTitle = L.BLESS_LOOK_NAMES })
         look:Segment(L.BLESS_OPT_SIDE, { { value = "auto", text = L.BLESS_SIDE_AUTO }, { value = "left", text = L.BLESS_SIDE_LEFT }, { value = "right", text = L.BLESS_SIDE_RIGHT } },
             function() return o().side or "auto" end, function(v) o().side = v; barUpdate() end, { width = 210, tip = L.BLESS_OPT_SIDE_TIP })
-        look:Toggle(L.BLESS_OPT_TIMES, function() return o().times ~= false end, function(v) o().times = v; barUpdate() end, { tip = L.BLESS_OPT_TIMES_TIP })
-        look:Toggle(L.BLESS_OPT_COUNTS, function() return o().counts ~= false end, function(v) o().counts = v; barUpdate() end)
+        look:Toggle(L.BLESS_OPT_TIMES, function() return o().times ~= false end, function(v) o().times = v; barUpdate() end, { tip = L.BLESS_OPT_TIMES_TIP,
+            more = textMore("barTime", { noColor = true, offsets = true }), moreTitle = L.BLESS_LOOK_TIMES })
+        look:Toggle(L.BLESS_OPT_COUNTS, function() return o().counts ~= false end, function(v) o().counts = v; barUpdate() end,
+            { more = textMore("barCount", { noColor = true, offsets = true }), moreTitle = L.BLESS_LOOK_COUNTS })
         look:Slider(L.BLESS_OPT_SCALE, 0.6, 1.6, 0.05, function() return ns.BlessingsBar.Scale() end,
             function(v) ns.BlessingsBar.SetScale(v) end, { fmt = function(v) return ("%d%%"):format(math.floor(v * 100 + 0.5)) end })
         local selfB = form:Section(L.BLESS_SELF_SECTION)
@@ -112,15 +118,18 @@ UI.AddPage("blessings", L.PAGE_BLESSINGS, 33, function(root, page)
         })
         -- overview for players who are no paladin (raid lead): read-only, can be minimised to a badge
         local ovUpdate = function() if ns.BlessOverview then ns.BlessOverview.Update(); if ns.BlessOverview.ShouldShow() then B.RosterChanged() end end end
+        local function ovLook() if ns.BlessOverview then ns.BlessOverview.Update() end end   -- text looks: no roster scan
         local ov = form:Section(L.BLESS_OV_SECTION)
         ov:Note(L.BLESS_OV_NOTE, { col = 0 })
         ov:Segment(L.BLESS_OV_MODE, { { value = "off", text = L.BLESS_OV_MODE_OFF }, { value = "lead", text = L.BLESS_OV_MODE_LEAD },
             { value = "always", text = L.BLESS_OV_MODE_ALWAYS } },
-            function() return o().overview or "off" end, function(v) o().overview = v; ovUpdate() end, { width = 240, tip = L.BLESS_OV_MODE_TIP })
+            function() return o().overview or "off" end, function(v) o().overview = v; ovUpdate() end, { width = 240, tip = L.BLESS_OV_MODE_TIP,
+            more = textMore("ovName", { class = true, color = { Theme.Color("text") } }, ovLook), moreTitle = L.BLESS_OV_LOOK_NAMES })
         ov:Toggle(L.BLESS_OV_MIN, function() return o().overviewMin == true end, function(v) o().overviewMin = v or nil; ovUpdate() end,
-            { tip = L.BLESS_OV_MIN_TIP })
+            { tip = L.BLESS_OV_MIN_TIP, more = textMore("ovBadge", { color = { 1, 1, 1 } }, ovLook), moreTitle = L.BLESS_OV_LOOK_BADGE })
         ov:Slider(L.BLESS_OPT_SCALE, 0.6, 1.6, 0.05, function() return ns.Movers.Scale("blessOverview") end,
-            function(v) ns.Movers.SetScale("blessOverview", v) end, { fmt = function(v) return ("%d%%"):format(math.floor(v * 100 + 0.5)) end })
+            function(v) ns.Movers.SetScale("blessOverview", v) end, { fmt = function(v) return ("%d%%"):format(math.floor(v * 100 + 0.5)) end,
+            more = textMore("ovCount", { noColor = true, offsets = true }, ovLook), moreTitle = L.BLESS_OV_LOOK_COUNTS })
         ov:Buttons({ { L.BLESS_OV_TRY, function() ns.BlessOverview.Test() end, width = 170, icon = "eye" } })
         local msgs = form:Section(L.MSG_SECTION, { wide = true })
         ns.Messages.Rows(msgs, { "blessWhisper" })

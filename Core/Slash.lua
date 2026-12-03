@@ -46,6 +46,13 @@ local GROUPS = {
           run = function(rest) ns.Window.OpenSearch(rest) end, aliases = { "f" } },
         { cmd = "commands", desc = "Help & commands page in the window",
           run = function() ns.Window.Show("help") end },
+        { cmd = "perf", args = "[seconds]", desc = "Records 15 s what the addon spends time on and shows a report to copy (when the game feels slow)",
+          run = function(rest) ns.Perf.Record(tonumber((rest or ""):match("%d+"))) end },
+        { cmd = "itembuff", args = "<item> <buff ids>", desc = "Item manager: adds an item to the effect catalogue (shift-click the item, then the buff spell ids)",
+          run = function(rest)
+              local id, r = ns.QoLItems.AddBuffEntry(rest)
+              if id then ns.Print(("Effect catalogue: #%d › %s"):format(id, table.concat(r, ", "))) else ns.Print(L.QOL_IT_CAT_ADD_TIP) end
+          end },
         { cmd = "tests", desc = "Test suite: try every feature alone, see and stop running tests (officers)",
           run = function() if ns.CanTest() then ns.Window.Show("tests") else ns.Print(L.TESTS_OFFICERS_ONLY) end end },
         { cmd = "guide", args = "[module]", desc = "Guide: how every module works",
@@ -243,11 +250,17 @@ local GROUPS = {
         { cmd = "test", desc = "Notification, feed, pepega death and fail-pull vote one after another",
           run = function() ns.Test.All() end },
         { cmd = "test list", desc = "Lists every test command in the chat (also: /lg tests – the test suite page)",
-          run = function() ns.PrintTests() end, suite = false },
-        { cmd = "test failpull", desc = "Fail-pull vote with made-up raiders (20 s)",
-          toggle = true, active = function() return ns.Community.TestVoteActive() end, stop = function() ns.Community.StopTestVote() end, duration = 20,
-          run = function() ns.Test.FailVote() end },
+          run = function(rest) ns.TestListAll = (rest or ""):lower() == "all"; ns.PrintTests(); ns.TestListAll = nil end, suite = false },
         { cmd = "test mispull", desc = "How a mispull report looks", run = function() ns.Test.Mispull() end },
+        { cmd = "test debuffs", desc = "Lists what the game tells about your target's debuffs (hidden values, which icon they light)",
+          run = function() ns.QoLDebuffs.Diag() end },
+        { cmd = "test items", desc = "Item manager: equipped trinkets, their spell, the learned effect and your buffs (when the effect time does not show)",
+          run = function() if ns.QoLItems then ns.QoLItems.Report() end end },
+        { cmd = "test qol", desc = "Righteous Fury warning, debuffs on the target, the lava bar and healer mana with sample content (20 s)",
+          toggle = true, duration = 20,
+          active = function() local Q = ns.QoLKit; return Q.PreviewOn("rf") or Q.PreviewOn("debuffs") or Q.PreviewOn("lava") end,
+          stop = function() for _, k in ipairs({ "rf", "debuffs", "lava", "mana" }) do ns.QoLKit.SetPreview(k, false) end end,
+          run = function() for _, k in ipairs({ "rf", "debuffs", "lava", "mana" }) do ns.QoLKit.SetPreview(k, true) end end },
         { cmd = "test death", desc = "How a pepega death looks", run = function() ns.Test.Death() end },
         { cmd = "test consum", desc = "Scans your own flask, elixirs and food like at a ready check",
           run = function() ns.Test.Consumables() end },
@@ -370,7 +383,7 @@ local GROUPS = {
           run = function() ns.Theme.FontReport() end },
         { cmd = "test motion", desc = "Opens the motion setting with its live preview and prints the preset in use",
           run = function() ns.UI.Motion.Report() end },
-        { cmd = "test eui", desc = "EllesmereUI theme: detection, accent source and colour, tooltip skin (nothing is changed)",
+        { cmd = "test eui", desc = "UI addon theme: detection, accent source and colour, tooltip skin (nothing is changed)",
           run = function() ns.Theme.EUIReport() end },
         { cmd = "test toast", important = true, brief = "One notification pops up", desc = "A notification", run = function() ns.Test.Toast() end },
         { cmd = "test notify", important = true, brief = "Every kind of notification as it looks on screen", args = "[lvl|loot|boss|prof|first|join|samples|all|group|chat|<type>]",
@@ -499,6 +512,87 @@ local function testsLocked()
     return true
 end
 
+-- One test per module: "/lg test blessings" opens the page and shows everything
+-- of it on screen with sample content. Only these are listed (help, test list,
+-- test suite page); the detailed tests below stay for debugging (typed by hand).
+local MODULE_TESTS = {
+    { key = "blessings", title = "Blessings", page = "blessings", runs = { "test bless", "test blessoverview" },
+      desc = "Blessings page, blessing bar and the raid leader overview with made-up paladins and raiders" },
+    { key = "cooldowns", title = "Cooldowns", page = "cooldowns", runs = { "test cd", "test cdkicks" },
+      desc = "Every cooldown display with test players and running timers, interrupts at sample party frames" },
+    { key = "council", title = "Loot Council", page = "council", runs = { "test lcsession" },
+      desc = "Loot council session with sample raiders: session view, answers and the loot master list" },
+    { key = "readycheck", title = "Ready check", page = "readycheck", runs = { "test ready" },
+      desc = "Ready check window with sample players answering (20 s)" },
+    { key = "qol", title = "Quality of life", page = "qol", runs = { "test qol" },
+      desc = "Righteous Fury warning, debuffs on the target, lava bar and healer mana with sample content (20 s)" },
+    { key = "notifications", title = "Notifications", page = "notifications", runs = { "test notify", "test quick" },
+      desc = "Every kind of notification and the quick actions bar with sample lines" },
+    { key = "runs", title = "Speedruns", page = "runs", runs = { "test runtimer" },
+      desc = "Speedrun timer with sample splits (30 s)" },
+    { key = "trade", title = "Trade timers", runs = { "test trade" },
+      desc = "Trade timers with sample items (1 min)" },
+    { key = "community", title = "Community", page = "community", runs = { "test boards", "test awards" },
+      desc = "Community boards and tonight's awards with sample entries" },
+    { key = "partner", title = "Partner guild", page = "coguild", runs = { "test partner" },
+      desc = "Partner guild page with sample members" },
+    { key = "move", title = "Unlock mode", runs = { "test move" },
+      desc = "Unlock mode with every element" },
+    { key = "update", title = "Update notice", runs = { "test update" },
+      desc = "Update notice: toast, sidebar chip and Versions card" },
+}
+do
+    local testG
+    for _, g in ipairs(GROUPS) do if g.key == "test" then testG = g end end
+    if testG then
+        local byCmd = {}
+        for _, c in ipairs(testG.commands) do
+            byCmd[c.cmd] = c
+            -- the detailed tests: typed by hand only
+            if c.cmd ~= "test list" then c.dev = true; c.suite = false; c.important = nil end
+        end
+        local list = {}
+        for _, m in ipairs(MODULE_TESTS) do
+            local own = byCmd["test " .. m.key]
+            local c
+            if own and #m.runs == 1 and m.runs[1] == own.cmd then
+                -- the single test already is the module test (keeps its switch and "off")
+                c = own
+                for i, x in ipairs(testG.commands) do if x == own then table.remove(testG.commands, i); break end end
+                c.dev, c.suite = nil, nil
+            else
+                c = { cmd = "test " .. m.key, aliases = own and own.aliases or nil }
+                if own then
+                    for i, x in ipairs(testG.commands) do if x == own then table.remove(testG.commands, i); break end end
+                end
+                local parts = {}
+                for _, cmd in ipairs(m.runs) do if byCmd[cmd] then parts[#parts + 1] = byCmd[cmd] end end
+                local function anyToggle() for _, t in ipairs(parts) do if t.toggle then return true end end end
+                c.toggle = anyToggle()
+                if c.toggle then
+                    c.active = function()
+                        for _, t in ipairs(parts) do if t.toggle and t.active and ns.Try(t.active) then return true end end
+                        return false
+                    end
+                    c.stop = function() for _, t in ipairs(parts) do if t.toggle and t.stop then ns.Safe(t.stop) end end end
+                end
+                c.run = function(rest)
+                    if (rest or ""):lower() == "off" then
+                        if c.stop then c.stop() end
+                        return
+                    end
+                    if m.page and ns.Window and ns.Window.Show then ns.Window.Show(m.page) end
+                    for _, t in ipairs(parts) do if t.run then ns.Safe(t.run, "") end end
+                end
+            end
+            c.desc, c.brief, c.title, c.page = m.desc, m.desc, m.title, m.page
+            c.moduleTest, c.important = true, true
+            list[#list + 1] = c
+        end
+        for i = #list, 1, -1 do table.insert(testG.commands, 1, list[i]) end
+    end
+end
+
 -- every test: afterwards the small "test running" popup checks whether one keeps running
 for _, g in ipairs(GROUPS) do
     if g.key == "test" then
@@ -540,7 +634,13 @@ end
 local printGroup
 function ns.PrintTests()
     if not ns.CanTest() then ns.Print(L.TESTS_OFFICERS_ONLY); return end
-    for _, g in ipairs(GROUPS) do if g.key == "test" then printGroup(g) end end
+    for _, g in ipairs(GROUPS) do
+        if g.key == "test" then
+            g.showDev = (ns.TestListAll == true)
+            printGroup(g)
+            g.showDev = nil
+        end
+    end
 end
 
 function printGroup(g)
@@ -548,7 +648,9 @@ function printGroup(g)
     if moduleOff(g) then accent = accent .. ns.Theme.HexColor("muted", "  (module off)") end
     print(accent)
     for _, c in ipairs(g.commands) do
-        print(("  %s – %s"):format(ns.Theme.HexColor("text", ns.CommandText(c, g)), c.desc))
+        if not c.dev or g.showDev then
+            print(("  %s – %s"):format(ns.Theme.HexColor("text", ns.CommandText(c, g)), c.desc))
+        end
     end
 end
 

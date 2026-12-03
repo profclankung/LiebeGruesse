@@ -80,5 +80,8 @@ local strings = {
     LCP_ROLLED = "Roll %d", LCP_ROLLED_TIP = "Your roll – it went to the council with your answer.",
     -- settings tab: your own options below the shared guild setup
     LC_PERSONAL_SECTION = "Only for you: popup & adding items",
+    -- text looks ("⋮": outline, colour)
+    LCX_POPUP_ITEM = "Popup: item name size", LCX_POPUP_TIME = "Popup: time left size",
+    LCX_LIST_NAME = "List: item name size", LCX_LIST_STATUS = "List: state line size",
 }
 for k, v in pairs(strings) do L[k] = v end

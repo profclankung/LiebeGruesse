@@ -248,13 +248,14 @@ local function buildDisplayForm(parent, page)
     form.scroll:SetPoint("BOTTOMRIGHT", -8, 0)
 
     local function sel() return Bars().Display(state.display) end
-    local function get(field) return function() return sel()[field] end end
+    local function def(field) return function() return Bars().DefaultOf and Bars().DefaultOf(state.display, field) end end
+    local function get(field) return UI.WithDefault(function() return sel()[field] end, def(field)) end
     local function set(field) return function(v) sel()[field] = v; relayout() end end
     local function isBars() return sel().mode ~= "icons" end
     local function isIcons() return sel().mode == "icons" end
     local function isRows() return isIcons() and sel().byPlayer == true end
     local function notRows() return not isRows() end
-    local function color(field) return function() local c = sel()[field]; return c[1], c[2], c[3], c[4] end end
+    local function color(field) return UI.WithDefault(function() local c = sel()[field]; return c[1], c[2], c[3], c[4] end, def(field)) end
     local function setColor(field) return function(r, g, b, a) sel()[field] = { r, g, b, a or 1 }; relayout() end end
     local pct = function(v) return ("%d%%"):format(v * 100 + 0.5) end
 
@@ -324,8 +325,10 @@ local function buildDisplayForm(parent, page)
     text:Dropdown(L.CD_TEXT, function() return opts({ { "name", L.CD_TEXT_NAME }, { "fullname", L.CD_TEXT_FULLNAME },
         { "name_spell", L.CD_TEXT_NAME_SPELL }, { "spell_name", L.CD_TEXT_SPELL_NAME }, { "spell", L.CD_TEXT_SPELL }, { "none", L.CD_TEXT_NONE } }) end,
         get("textFormat"), set("textFormat"), { show = isBars })
-    text:Toggle(L.CD_SHOW_TIME, get("showTime"), set("showTime"))
-    text:Toggle(L.CD_SHOW_NAMES, get("showNames"), set("showNames"), { show = function() return isIcons() and not sel().byPlayer end })
+    text:Toggle(L.CD_SHOW_TIME, get("showTime"), set("showTime"),
+        { more = ns.QoLKit.TextOptions(sel, "iconTime", ns.QoLKit.POS_ICON, relayout, nil, { noColor = true, noOutline = true }), moreTitle = L.CD_ICON_TIME_TEXT })
+    text:Toggle(L.CD_SHOW_NAMES, get("showNames"), set("showNames"), { show = function() return isIcons() and not sel().byPlayer end,
+        more = ns.QoLKit.TextOptions(sel, "iconName", ns.QoLKit.POS_ICON, relayout, nil, { noColor = true, noOutline = true }), moreTitle = L.CD_SHOW_NAMES })
     text:Toggle(L.CD_HIDE_READY_TIME, get("hideReadyTime"), set("hideReadyTime"), { show = isBars, tip = L.CD_HIDE_READY_TIME_TIP })
     text:Edit(L.CD_READY_TEXT_SHORT, get("readyText"), set("readyText"), { placeholder = L.CD_READY,
         show = function() return isBars() and not sel().hideReadyTime end })
@@ -343,12 +346,12 @@ local function buildDisplayForm(parent, page)
     look:Segment(L.CD_FILL, opts({ { "drain", L.CD_FILL_DRAIN }, { "fill", L.CD_FILL_FILL } }), get("fill"), set("fill"),
         { width = 180, show = isBars })
     look:Toggle(L.CD_REVERSE, get("reverse"), set("reverse"), { show = isBars, tip = L.CD_REVERSE_TIP })
-    look:Toggle(L.CD_FADE_READY, get("fadeReady"), set("fadeReady"), { tip = L.CD_FADE_READY_TIP })
-    look:Slider(L.CD_FADE_ALPHA, 0, 1, 0.05, get("fadeAlpha"), set("fadeAlpha"), { fmt = pct, show = function() return sel().fadeReady end })
+    look:Toggle(L.CD_FADE_READY, get("fadeReady"), set("fadeReady"), { tip = L.CD_FADE_READY_TIP,
+        more = function(pop) pop:Slider(L.CD_FADE_ALPHA, 0, 1, 0.05, get("fadeAlpha"), set("fadeAlpha"), pct) end, moreTitle = L.CD_FADE_READY })
+    look:Toggle(L.CD_SMOOTH_FADE, function() return sel().smoothFade ~= false end, set("smoothFade"), { tip = L.CD_SMOOTH_FADE_TIP })
     look:Toggle(L.CD_DIM_CD, get("iconDimCd"), set("iconDimCd"), { show = isIcons, tip = L.CD_DIM_CD_TIP })
-    look:Toggle(L.CD_FADE_STALE, function() return sel().fadeStale ~= false end, set("fadeStale"), { tip = L.CD_FADE_STALE_TIP })
-    look:Slider(L.CD_STALE_ALPHA, 0.1, 1, 0.05, get("staleAlpha"), set("staleAlpha"),
-        { fmt = pct, show = function() return sel().fadeStale ~= false end })
+    look:Toggle(L.CD_FADE_STALE, function() return sel().fadeStale ~= false end, set("fadeStale"), { tip = L.CD_FADE_STALE_TIP,
+        more = function(pop) pop:Slider(L.CD_STALE_ALPHA, 0.1, 1, 0.05, get("staleAlpha"), set("staleAlpha"), pct) end, moreTitle = L.CD_FADE_STALE })
     look:Dropdown(L.CD_COLOR_MODE, function() return opts({ { "wa", L.CD_COLOR_WA }, { "class", L.CD_COLOR_CLASS }, { "custom", L.CD_COLOR_CUSTOM } }) end,
         get("colorMode"), set("colorMode"))
     look:Color(L.CD_BAR_COLOR, color("barColor"), setColor("barColor"), { alpha = true, show = function() return sel().colorMode == "custom" end })
@@ -449,7 +452,6 @@ local function buildBuffsPane(parent)
     local function set(k) return function(v) s()[k] = v; B.Layout() end end
 
     local pct = function(v) return ("%d%%"):format(v * 100 + 0.5) end
-    local auto = function(v) return v == 0 and L.CD_BUFFS_AUTO or tostring(v) end
 
     local basics = form:Section(L.CD_BUFFS)
     basics:Note(L.CD_BUFFS_INFO, { col = 0, height = 54 })
@@ -467,17 +469,19 @@ local function buildBuffsPane(parent)
     size:Buttons({ { L.CD_RESET_POSITION, function() if ns.Movers.Reset then ns.Movers.Reset("cdBuffs") end end, width = 160, icon = "move" } })
 
     local names = form:Section(L.CD_BUFFS_NAMES_SECTION)
-    names:Toggle(L.CD_BUFFS_NAMES, get("names"), set("names"), { tip = L.CD_BUFFS_NAMES_TIP })
-    names:Segment(L.CD_BUFFS_NAME_FORMAT, opts({ { "both", L.CD_BUFFS_NAME_BOTH }, { "target", L.CD_BUFFS_NAME_TARGET }, { "caster", L.CD_BUFFS_NAME_CASTER } }),
-        get("nameFormat"), set("nameFormat"), { show = function() return s().names end })
-    names:Toggle(L.CD_BUFFS_CLASS_COLORS, get("classColors"), set("classColors"), { show = function() return s().names end })
+    names:Toggle(L.CD_BUFFS_NAMES, get("names"), set("names"), { tip = L.CD_BUFFS_NAMES_TIP,
+        more = function(pop)
+            pop:Dropdown(L.CD_BUFFS_NAME_FORMAT, opts({ { "both", L.CD_BUFFS_NAME_BOTH }, { "target", L.CD_BUFFS_NAME_TARGET }, { "caster", L.CD_BUFFS_NAME_CASTER } }),
+                get("nameFormat"), set("nameFormat"))
+            pop:Toggle(L.CD_BUFFS_CLASS_COLORS, get("classColors"), set("classColors"))
+        end, moreTitle = L.CD_BUFFS_NAMES })
     names:Slider(L.FONT_SIZE, 7, 20, 1, get("nameSize"), set("nameSize"))
     names:Slider(L.CD_BUFFS_NAME_WIDTH, 40, 220, 1, get("nameWidth"), set("nameWidth"), { tip = L.CD_BUFFS_NAME_WIDTH_TIP })
     names:Toggle(L.CD_BUFFS_SPELL_NAME, get("spellName"), set("spellName"), { tip = L.CD_BUFFS_SPELL_NAME_TIP })
 
     local look = form:Section(L.CD_STYLE_LOOK)
-    look:Toggle(L.CD_BUFFS_SHOW_TIME, get("showTime"), set("showTime"))
-    look:Slider(L.CD_BUFFS_TIME_SIZE, 0, 32, 1, get("timeSize"), set("timeSize"), { fmt = auto, show = function() return s().showTime end, tip = L.CD_BUFFS_TIME_SIZE_TIP })
+    look:Toggle(L.CD_BUFFS_SHOW_TIME, get("showTime"), set("showTime"),
+        { more = ns.QoLKit.TextOptions(s, "time", ns.QoLKit.POS_ICON, function() B.Layout() end), moreTitle = L.CD_BUFFS_SHOW_TIME })
     look:Toggle(L.CD_BUFFS_SWIPE, get("swipe"), set("swipe"), { tip = L.CD_BUFFS_SWIPE_TIP })
     look:Toggle(L.CD_BUFFS_BORDER, get("border"), set("border"))
     look:Slider(L.CD_BUFFS_ALPHA, 0.2, 1, 0.05, get("alpha"), set("alpha"), { fmt = pct })
@@ -1026,7 +1030,7 @@ local function buildBoard(parent, page)
         ghost.text:SetText(Spells.Name(dragging))
         ghost:SetWidth(math.max(160, (ghost.text:GetStringWidth() or 100) + 44))
         ghost:Show()
-        ghost:SetScript("OnUpdate", function(self)
+        ns.OnUpdate(ghost, "Page.lua:1033", function(self)
             local x, y = cursor()
             self:ClearAllPoints()
             self:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", x + 12, y - 4)
@@ -1047,7 +1051,7 @@ local function buildBoard(parent, page)
         if not dragging then return end
         local spell = dragging
         dragging = nil
-        ghost:SetScript("OnUpdate", nil)
+        ns.OnUpdate(ghost, "Page.lua:1054", nil)
         ghost:Hide()
         marker:Hide()
         c:SetAlpha(1)

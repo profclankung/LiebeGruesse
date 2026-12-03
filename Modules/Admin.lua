@@ -476,7 +476,7 @@ UI.AddPage("admin", L.PAGE_ADMIN, 32, function(root, page)
     lc:Info(L.ADM_LC_BUTTONS, function() return responsesText(cfg()) end, { tipFn = function() return responsesText(cfg()) end })
     lc:Info(L.ADM_LAST_CHANGE, function() return changedBy(cfg().t, cfg().by, L.ADM_LC_NEVER) end)
     lc:Buttons({
-        { L.ADM_LC_EDIT, function() ns.Window.ShowSettings("council") end, width = 170, icon = "gem", tip = L.ADM_LC_EDIT_TIP },
+        { L.ADM_LC_EDIT, function() ns.Window.ShowSettings("council") end, width = 170, icon = ns.Theme.PageIcon("council"), tip = L.ADM_LC_EDIT_TIP },
         { L.ADM_LC_RESEND, function() ns.Council.ShareConfig() end, width = 170, icon = "users", tip = L.ADM_LC_RESEND_TIP },
     }, { locked = function() return not Admin.CanEditLC() end, lockTip = L.ADM_LC_ONLY })
 

@@ -56,10 +56,13 @@ local byId, customNames = {}, {}
 for i, b in ipairs(LIST) do byId[b[1]] = { id = b[1], onSelf = b[2], dur = b[3], on = b[4], enemy = b[5], order = i } end
 Buffs.byId = byId
 
+-- defaults filled once per table (hot path: every UNIT_AURA of the raid asks)
+local filled
 local function settings()
     local cd = ns.Database.Settings().cd
     cd.buffs = cd.buffs or {}
     local s = cd.buffs
+    if s == filled then return s end
     if s.enabled == nil then s.enabled = true end
     s.spells = s.spells or {}
     s.dur = s.dur or {}
@@ -81,10 +84,13 @@ local function settings()
     if s.spellName == nil then s.spellName = false end
     if s.showTime == nil then s.showTime = true end
     s.timeSize = s.timeSize or 0
+    s.timePos = s.timePos or "CENTER"
+    s.timeX, s.timeY = s.timeX or 0, s.timeY or 0
     if s.swipe == nil then s.swipe = true end
     if s.border == nil then s.border = true end
     s.alpha = s.alpha or 1
     s.custom = s.custom or {}
+    filled = s
     return s
 end
 Buffs.Settings = settings
@@ -264,7 +270,8 @@ local function running()
     return true
 end
 
--- Reads the buffs of one unit. Returns false when the game hides them.
+-- Reads the buffs of one unit. Returns false when the game hides them,
+-- otherwise true and whether its entries changed (only then a new layout).
 local function scanUnit(unit)
     local tName, tClass = who(unit)
     if not tName then return nil end
@@ -302,6 +309,10 @@ local function scanUnit(unit)
     end
     count("readable")
     -- what this unit has now replaces what was read before
+    local before = {}
+    for k, e in pairs(active) do
+        if e.from == "aura" and e.target == tName then before[k] = e.expires or 0 end
+    end
     for k, e in pairs(active) do
         if e.from == "aura" and e.target == tName then active[k] = nil end
     end
@@ -318,7 +329,14 @@ local function scanUnit(unit)
                 from = "aura", unit = unit, instance = f.instance }
         end
     end
-    return true
+    local changed = false
+    for k, e in pairs(active) do
+        if e.from == "aura" and e.target == tName then
+            if before[k] ~= (e.expires or 0) then changed = true end
+            before[k] = nil
+        end
+    end
+    return true, changed or next(before) ~= nil
 end
 
 local dirty, scanPending = {}, false
@@ -327,7 +345,10 @@ local function flush()
     local any = false
     for unit in pairs(dirty) do
         dirty[unit] = nil
-        if scanUnit(unit) ~= nil then any = true end
+        -- hidden auras (false) or nothing new: no layout (the game's own
+        -- aura containers update by themselves, Modules/Cooldowns/BuffsNative.lua)
+        local _, changed = scanUnit(unit)
+        if changed then any = true end
     end
     if any then Buffs.Refresh() end
 end
@@ -441,17 +462,20 @@ end
 
 ns.On("GROUP_ROSTER_UPDATE", function()
     if not running() then return end
-    -- units move around: read everybody again (entries are kept by name);
-    -- whoever left takes his buffs along
-    local here = {}
-    for unit in ns.GroupUnits() do
-        local name = who(unit)
-        if name then here[name] = true end
-    end
-    for k, e in pairs(active) do
-        if e.from == "aura" and not here[e.target] then active[k] = nil end
-    end
-    Buffs.ScanSoon(nil, 0.5)
+    -- raids fire it in bursts: once after the last one
+    ns.Debounce("cdbuffs-roster", 0.3, function()
+        -- units move around: read everybody again (entries are kept by name);
+        -- whoever left takes his buffs along
+        local here = {}
+        for unit in ns.GroupUnits() do
+            local name = who(unit)
+            if name then here[name] = true end
+        end
+        for k, e in pairs(active) do
+            if e.from == "aura" and not here[e.target] then active[k] = nil end
+        end
+        Buffs.ScanSoon(nil, 0.2)
+    end)
 end)
 ns.On("PLAYER_ENTERING_WORLD", function()
     wipe(active)
@@ -492,6 +516,8 @@ end
 local function entries()
     local s = settings()
     local list, now = {}, GetTime()
+    -- the game draws the buffs on the members itself (hidden auras)
+    local native = Buffs.Native and Buffs.Native.On() and not previewing()
     if previewing() then
         for i, x in ipairs(SAMPLES) do
             local left = x[6] - ((now * 0.5 + i * 3) % x[6])
@@ -502,7 +528,7 @@ local function entries()
         for k, e in pairs(active) do
             if e.expires and e.expires <= now then
                 active[k] = nil
-            elseif Buffs.Wanted(e.id) then
+            elseif Buffs.Wanted(e.id) and not (native and not (byId[e.id] and byId[e.id].enemy)) then
                 list[#list + 1] = e
             end
         end
@@ -539,6 +565,13 @@ function Buffs.Label(e, format, useColor)
     if onSelf then return target end
     if not e.caster then return target end
     return caster .. " › " .. target
+end
+
+-- the time on the icon: where the settings put it
+function Buffs.PlaceTime(fs, icon)
+    local s = settings()
+    if ns.QoLKit then ns.QoLKit.PlaceText(fs, icon, s.timePos, s.timeX, s.timeY, 2)
+    else fs:ClearAllPoints(); fs:SetPoint("CENTER", icon, "CENTER") end
 end
 
 local function newIcon()
@@ -600,7 +633,7 @@ local function create()
     frame = CreateFrame("Frame", "LiebeGruesseActiveBuffs", UIParent)
     frame:SetSize(200, 70)
     frame:SetFrameStrata("MEDIUM")
-    frame:SetScript("OnUpdate", tick)
+    ns.OnUpdate(frame, "Buffs.lua:636", tick)
     frame:Hide()
     frame:SetPoint("CENTER", UIParent, "CENTER", 0, 180)
     Buffs.frame = frame
@@ -669,7 +702,9 @@ function Buffs.Layout()
         b.tex:SetPoint("TOPLEFT", b.bg, "TOPLEFT", inset, -inset)
         b.tex:SetPoint("BOTTOMRIGHT", b.bg, "BOTTOMRIGHT", -inset, inset)
         b.tex:SetTexture(Buffs.Icon(e.id))
-        Theme.SetFont(b.time, Theme.Font(true), timeSize, "OUTLINE")
+        -- outline and colour from the time's "⋮" (white and outlined by default)
+        if not ns.QoLKit.Font(b.time, s, "time", timeSize) then b.time:SetTextColor(1, 1, 1) end
+        Buffs.PlaceTime(b.time, b.tex)
         if s.swipe and e.expires and e.duration and b.cd.SetCooldown then
             b.cd:SetCooldown(e.expires - e.duration, e.duration)
             b.cd:Show()
@@ -695,8 +730,12 @@ function Buffs.Layout()
         b:Show()
     end
     for i = n + 1, #icons do icons[i]:Hide(); icons[i].entry = nil end
-    if n == 0 then frame:Hide(); return end
-    frame:SetSize(math.max(1, maxX), math.max(1, maxY))
+    local nativeShown = false
+    if Buffs.Native then
+        if previewing() then Buffs.Native.Hide() else nativeShown = Buffs.Native.Layout(n > 0 and icons[n] or nil) end
+    end
+    if n == 0 and not nativeShown then frame:Hide(); return end
+    frame:SetSize(math.max(cw, maxX), math.max(ch, maxY))
     frame:Show()
 end
 

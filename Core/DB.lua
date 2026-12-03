@@ -9,11 +9,11 @@ local DEFAULTS = {
         toasts = true,
         tooltips = { unit = true, crafters = true },
         window = {},
-        theme = { preset = "tide", colors = {}, font = "Expressway", weight = "strong", fontScale = 0.95, windowScale = 1, windowAlpha = 1 },
+        theme = { preset = "tide", colors = {}, font = "Expressway", weight = "strong", fontScale = 0.95, windowScale = 1, windowAlpha = 1, tone = "warm" },
         modules = { feed = true, community = true, council = true, cooldowns = true, professions = true,
             stats = true, features = true, councilOnlyMembers = false },
         craft = { answer = true, prefix = "!lg" },
-        community = { failVote = false },
+        community = {},
         lcAutoPass = true,
         enchantSlots = { [2] = true, [1] = true, [3] = true, [15] = true, [5] = true, [9] = true, [10] = true, [7] = true,
             [8] = true, [16] = true, [17] = true },
@@ -26,6 +26,8 @@ local DEFAULTS = {
     chars = {},
     guilds = {},
 }
+
+Database.DEFAULTS = DEFAULTS
 
 local GUILD_DEFAULTS = {
     members = {},   -- [key] = synced profile + inspect data

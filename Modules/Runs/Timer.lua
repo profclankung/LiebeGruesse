@@ -94,6 +94,12 @@ function Timer.Update()
         return
     end
     if not frame then create() end
+    -- the big time: size, outline and colour from its "⋮" (Settings › Timer)
+    local Q = ns.QoLKit
+    if Q then
+        local ts = tonumber(o.timeSize) or 0
+        if not Q.Font(frame.time, o, "time", ts > 0 and ts or Theme.FontSize(28)) then frame.time:SetTextColor(Theme.Color("text")) end
+    end
     local ref, elapsed
     if live and not Timer.test then
         ref, elapsed = Runs.Reference(run), Runs.Elapsed(run)
@@ -171,10 +177,10 @@ function Timer.Update()
         for _, r in ipairs(frame.rows) do r:Hide() end
     end
     frame:SetHeight(mini and 62 or (88 + n * ROW + 4))
-    frame:SetScale(o.scale or 1)
+    ns.UI.Motion.GlideScale(frame, o.scale or 1)
     frame:Show()
     if live and not ticker then
-        ticker = C_Timer.NewTicker(0.5, function() ns.Safe(Timer.Tick) end)
+        ticker = ns.NewTicker("Timer.lua:183", 0.5, function() ns.Safe(Timer.Tick) end)
     elseif not live and ticker then
         ticker:Cancel(); ticker = nil
     end

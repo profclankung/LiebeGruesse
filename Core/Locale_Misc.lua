@@ -54,3 +54,34 @@ for k, v in pairs({
     TESTS_TAB_ALL = "All tests",
     TESTS_IMPORTANT_COUNT = "%d most important tests (of %d)",
 }) do L[k] = v end
+
+-- "⋮" text looks: blessing bar, blessing overview, trade timers
+for k, v in pairs({
+    BLESS_LOOK_NAMES = "Player names", BLESS_LOOK_TIMES = "Time texts", BLESS_LOOK_COUNTS = "Counts",
+    BLESS_OV_LOOK_NAMES = "Class names", BLESS_OV_LOOK_BADGE = "Badge number", BLESS_OV_LOOK_COUNTS = "Counts and times",
+    TT_LOOK_TITLE = "Title", TT_LOOK_NAMES = "Item names", TT_LOOK_TIMES = "Time left",
+}) do L[k] = v end
+
+-- Speedruns page (redesign): instance column, hero card, pace bars, My runs tiles and weeks
+for k, v in pairs({
+    RUN_LB_RECORDS = "Records", RUN_LB_NONE = "No runs yet",
+    RUN_PB_RECORD = "PB record", RUN_PB_GAP = "PB %s", RUN_REC_GAP = "Record %s",
+    RUN_HERO_KICK = "%s · Level %d · %d bosses", RUN_YOUR_BEST = "Your best",
+    RUN_GUILD_RUNS = "Guild runs", RUN_GUILD_RUNS_SUB = "verified",
+    RUN_WHICH_GUILD = "Guild", RUN_WHICH_MINE = "With me", RUN_SHOW_INVALID_RUNS = "Show invalid runs",
+    RUN_LB_FOOT = "Top 10 · %s · class tiles: grey = guest, %s = runs with you",
+    RUN_FOOT_PEN = "+%d s per death", RUN_FOOT_NOPEN = "no death penalty",
+    RUN_ROW_TIP = "Click: details · right-click: share",
+    RUN_CHIP_FULL = "Full clear", RUN_SPLITS_VS = "vs #%d %s",
+    RUN_PACE_COLS = "Part · Pace", RUN_PACE_FASTER = "faster", RUN_PACE_SLOWER = "slower",
+    RUN_LIVE_KICK = "Run in progress · %s",
+    RUN_LIVE_SUB = "%d of %d bosses · next: %s · %s", RUN_LIVE_SUB_N = "%d bosses · %s", RUN_LIVE_VS = "%s vs your best",
+    RUN_ST_CLEARS = "Full clears", RUN_ST_CLEARS_SUB = "%d dungeons",
+    RUN_ST_PB = "Personal bests", RUN_ST_PB_SUB = "%d this week",
+    RUN_ST_GUILD = "Guild records", RUN_ST_GUILD_NONE = "none yet", RUN_ST_GUILD_MORE = "%s +%d",
+    RUN_ST_FLAWLESS = "Flawless", RUN_ST_FLAWLESS_SUB = "runs without a death",
+    RUN_COL_VSBEST = "vs your best", RUN_NEW_BEST = "new best", RUN_ST_RANK = "#%d in the guild",
+    RUN_WEEK_THIS = "This week", RUN_WEEK_LAST = "Last week", RUN_WEEK_OF = "Week of %s",
+    RUN_MINE_CLICK = "Click: open in the leaderboard",
+    RUN_BOSS_HEAD = "%d runs · %d wipes", RUN_BOSS_OTHER = "Other",
+}) do L[k] = v end

@@ -998,8 +998,6 @@ UI.AddPage("notifications", L.PAGE_NOTIFY, 91, function(content, page)
                 or def.key == "awards" and L.NOTIFY_AWARDS_TIP
                 or def.key == "loot" and L.NOTIFY_LOOT_TIP or L.NTF_GLANCE_TIP })
     end
-    what:Toggle(L.NOTIFY_FAILVOTE, function() return ns.Database.Settings().community.failVote == true end,
-        function(v) ns.Database.Settings().community.failVote = v end, { tip = L.NOTIFY_FAILVOTE_TIP })
 
     -- 3. Per type
     local kinds = form:Section(L.NTF_KINDS)
@@ -1074,14 +1072,29 @@ UI.AddPage("notifications", L.PAGE_NOTIFY, 91, function(content, page)
     }, { col = 0 })
 
     -- 5. Look & layout of the stack, and how notifications behave
+    -- "⋮" of a toast text: size (0 = the look's own), outline (unset = soft shadow) and
+    -- colour (unset = the look's colour); UI/Toast.lua applies them on every fill
+    local function textMore(prefix, color)
+        local Q = ns.QoLKit
+        local size = Q.TextOptions(n, prefix, nil, changed, nil, { noOutline = true, noColor = true })
+        local col = Q.TextOptions(n, prefix, nil, changed, true, { noOutline = true, color = color })
+        return function(pop)
+            size(pop)
+            pop:Dropdown(L.TEXT_OUTLINE, Q.OutlineItems, function() return n()[prefix .. "Outline"] or "SHADOW" end,
+                function(v) n()[prefix .. "Outline"] = v; changed() end)
+            col(pop)
+        end
+    end
     local lay = form:Section(L.NTF_LOOK_LAYOUT, { grid = true })
     lay:Slider(L.NTF_MAX, 1, 6, 1, get("max"), set("max"), { fmt = function(v) return ("%d"):format(v) end, tip = L.NTF_MAX_TIP })
     lay:Segment(L.NTF_GROW, { { value = "down", text = L.NTF_GROW_DOWN }, { value = "up", text = L.NTF_GROW_UP } },
         get("grow"), set("grow"), { width = 180, tip = L.NTF_GROW_TIP })
     lay:Slider(L.NTF_SPACING, 0, 24, 1, get("spacing"), set("spacing"), { fmt = function(v) return ("%d px"):format(v) end })
-    lay:Slider(L.NTF_WIDTH, 280, 520, 10, get("width"), set("width"), { fmt = function(v) return ("%d px"):format(v) end })
+    lay:Slider(L.NTF_WIDTH, 280, 520, 10, get("width"), set("width"), { fmt = function(v) return ("%d px"):format(v) end,
+        more = textMore("title", { Theme.Color("accent") }), moreTitle = L.NTF_TEXT_TITLE })
     lay:Slider(L.MOVE_SCALE, 0.6, 1.6, 0.05, UI.ToastScale, function(v) ns.Database.Settings().movers.toastScale = v; changed() end,
-        { fmt = function(v) return ("%d%%"):format(math.floor(v * 100 + 0.5)) end })
+        { fmt = function(v) return ("%d%%"):format(math.floor(v * 100 + 0.5)) end,
+          more = textMore("text", { Theme.Color("text") }), moreTitle = L.NTF_TEXT_MAIN })
     lay:Toggle(L.NTF_ROUND_ICONS, get("roundIcons"), set("roundIcons"), { tip = L.NTF_ROUND_ICONS_TIP })
     lay:Toggle(L.NTF_PAUSE, get("pause"), set("pause"), { tip = L.NTF_PAUSE_TIP })
     lay:Toggle(L.NTF_GROUP, get("group"), set("group"), { tip = L.NTF_GROUP_TIP })
@@ -1098,7 +1111,7 @@ UI.AddPage("notifications", L.PAGE_NOTIFY, 91, function(content, page)
     stack:Slider(L.NTF_STACK_GAP, 0, 40, 1, function() return st().gap end, function(v) st().gap = v; changed() end,
         { fmt = function(v) return ("%d px"):format(v) end, show = function() return st().docked end })
     stack:Buttons({ { L.NTF_PLACE, function() ns.Window.ToggleMovers() end, width = 150, icon = "move", tip = L.NTF_PLACE_TIP },
-        { L.NTF_QB_OPTIONS, function() ns.Window.ShowSettings("quick") end, width = 190, icon = "zap" } }, { col = 0 })
+        { L.NTF_QB_OPTIONS, function() ns.Window.ShowSettings("quick") end, width = 190, icon = ns.Theme.PageIcon("quick") } }, { col = 0 })
 
     -- 7. samples and tests
     local test = form:Section(L.NOTIFY_TEST)
@@ -1125,7 +1138,16 @@ UI.AddPage("notifications", L.PAGE_NOTIFY, 91, function(content, page)
     logCard:Slider(L.NLOG_MAX, 20, 200, 10, function() return lg().max end, function(v) lg().max = v end, { col = 2 })
     logCard:Toggle(L.NLOG_BELL, function() return lg().bell end, function(v) lg().bell = v; ns.NotifyLog.Layout() end,
         { tip = L.NLOG_BELL_OPT_TIP })
-    logCard:Toggle(L.NLOG_BADGE, function() return lg().badge end, function(v) lg().badge = v; ns.NotifyLog.Refresh() end, { col = 2 })
+    logCard:Toggle(L.NLOG_BADGE, function() return lg().badge end, function(v) lg().badge = v; ns.NotifyLog.Refresh() end, { col = 2,
+        more = function(pop)
+            local up = function() ns.NotifyLog.Refresh() end
+            ns.QoLKit.TextOptions(lg, "badgeText", nil, up, nil, { color = { 1, 1, 1 } })(pop)
+            pop:Color(L.NLOG_BADGE_BG, function()
+                local c = lg().badgeBg
+                if type(c) == "table" then return c[1], c[2], c[3] end
+                return Theme.Color("bad")
+            end, function(r, g, b) lg().badgeBg = { r, g, b }; up() end, nil, function() lg().badgeBg = nil; up() end)
+        end, moreTitle = L.NLOG_BADGE })
     logCard:Buttons({ { L.NLOG_OPEN, function() ns.NotifyLog.Show() end, width = 150, icon = "bell" },
         { L.NLOG_CLEAR, function() ns.NotifyLog.Clear() end, width = 150, icon = "trash-2" } }, { col = 0 })
 
@@ -1134,7 +1156,16 @@ UI.AddPage("notifications", L.PAGE_NOTIFY, 91, function(content, page)
     local bugs = form:Section(L.BUG_SECTION)
     local function bg() return ns.Bugs.Settings() end
     bugs:Toggle(L.BUG_SET_ENABLED, function() return bg().enabled end, function(v) bg().enabled = v end, { tip = L.BUG_SET_ENABLED_TIP })
-    bugs:Toggle(L.BUG_SET_BUTTON, function() return bg().button end, function(v) bg().button = v end, { col = 2, tip = L.BUG_SET_BUTTON_TIP })
+    bugs:Toggle(L.BUG_SET_BUTTON, function() return bg().button end, function(v) bg().button = v end, { col = 2, tip = L.BUG_SET_BUTTON_TIP,
+        more = function(pop)
+            local up = function() if ns.Bugs.StyleButton then ns.Bugs.StyleButton() end end
+            ns.QoLKit.TextOptions(bg, "btnText", nil, up, nil, { color = { 1, 1, 1 } })(pop)
+            pop:Color(L.BUG_BUTTON_EDGE, function()
+                local c = bg().btnEdge
+                if type(c) == "table" then return c[1], c[2], c[3] end
+                return Theme.Color("bad")
+            end, function(r, g, b) bg().btnEdge = { r, g, b }; up() end, nil, function() bg().btnEdge = nil; up() end)
+        end, moreTitle = L.BUG_SET_BUTTON })
     bugs:Info(L.BUG_SET_QUEUE, function() return L.BUG_SET_QUEUE_N:format(#bg().queue) end)
     bugs:Toggle(L.BUG_SET_INBOX_TOAST, function() return bg().inboxToast end, function(v) bg().inboxToast = v end,
         { show = function() return ns.Bugs.IsReceiver() end, tip = L.BUG_SET_INBOX_TOAST_TIP })

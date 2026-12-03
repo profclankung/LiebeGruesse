@@ -299,7 +299,7 @@ function Life:OnLogin()
         end
         Comm.Send("XQ", { since = newest }, "GUILD", { priority = "bulk" })
     end)
-    C_Timer.NewTicker(20 * 60, function() if not InCombatLockdown() then Life.Capture(false) end end)
+    ns.NewTicker("LifeStats.lua:302", 20 * 60, function() if not InCombatLockdown() then Life.Capture(false) end end)
 end
 ns.On("PLAYER_LOGOUT", function() pcall(Life.Capture, false) end)
 
@@ -801,7 +801,7 @@ local ticker = CreateFrame("Frame")
 ticker:Hide()
 Life.ticker = ticker
 local acc = 0
-ticker:SetScript("OnUpdate", function(self, elapsed)
+ns.OnUpdate(ticker, "LifeStats.lua:804", function(self, elapsed)
     acc = acc + elapsed
     if acc < 1 then return end
     acc = 0

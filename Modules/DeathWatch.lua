@@ -73,7 +73,7 @@ end
 function DW.Start()
     if not DW.Needed() then return end
     DW.Scan()
-    if not ticker then ticker = C_Timer.NewTicker(1, ns.Guard(tick)) end
+    if not ticker then ticker = ns.NewTicker("DeathWatch.lua:76", 1, ns.Guard(tick)) end
 end
 function DW.Running() return ticker ~= nil end
 

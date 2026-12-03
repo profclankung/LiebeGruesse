@@ -243,12 +243,41 @@ local function makeRow(i, parent)
     r:SetScript("OnLeave", function() GameTooltip:Hide() end)
     if not parent then rows[i] = r end
     -- preview lines (settings page): the time line loops while the preview is on screen
-    if parent and r.anim and r.anim.SetLooping then r.anim:SetLooping("REPEAT") end
+    if parent and r.anim and r.anim.SetLooping then ns.Loop(r.anim, "REPEAT", "QuickBar.lua:246") end
     return r
 end
 
 local function sample()
     return { key = "sample", icon = "message-circle", text = L.QB_SAMPLE, tip = { L.QB_SAMPLE_TIP } }
+end
+
+-- own colours of the bar (Look: accent = edge, time line and glyphs; background);
+-- unset = the theme's colours
+function QB.Accent(q)
+    local c = (q or QB.Settings()).accentColor
+    if type(c) == "table" then return c[1] or 1, c[2] or 1, c[3] or 1 end
+    return Theme.Color("accent")
+end
+function QB.Background(q)
+    local c = (q or QB.Settings()).bgColor
+    if type(c) == "table" then return c[1] or 0, c[2] or 0, c[3] or 0, c[4] or 1 end
+    return Theme.Color("bg")
+end
+
+-- own look of a line text ("⋮" on the Look page): <p>Size (0 = its own size),
+-- <p>Outline (unset = the soft shadow of every text), <p>Color (only once picked),
+-- <p>X / <p>Y offset. prefix "text" = title, "sub" = small second line. Returns x, y.
+local function textLook(fs, q, prefix, size, role)
+    local own = tonumber(q[prefix .. "Size"]) or 0
+    local outline = q[prefix .. "Outline"]
+    local flags = (outline == "OUTLINE" or outline == "THICKOUTLINE") and outline or ""
+    Theme.SetFont(fs, Theme.Font(false), own > 0 and own or Theme.FontSize(size), flags)
+    if outline == nil or outline == "SHADOW" then fs:SetShadowOffset(1, -1); fs:SetShadowColor(0, 0, 0, 0.8)
+    else fs:SetShadowOffset(0, 0) end
+    local c = q[prefix .. "Color"]
+    if type(c) == "table" then fs:SetTextColor(c[1] or 1, c[2] or 1, c[3] or 1)
+    else fs:SetTextColor(Theme.Color(role)) end
+    return tonumber(q[prefix .. "X"]) or 0, tonumber(q[prefix .. "Y"]) or 0
 end
 
 -- one line in the chosen look: icon + text, text only, or a square icon (text in the tooltip);
@@ -265,10 +294,16 @@ local function restyle(r, q, w)
     r.text:ClearAllPoints()
     r.sub:ClearAllPoints()
     r.sub:SetShown(not icons and not compact)
+    local tx, ty = textLook(r.text, q, "text", 13, "text")
+    local sx, sy = textLook(r.sub, q, "sub", 11, "muted")
+    r:SetBackdropColor(QB.Background(q))
+    local ar, ag, ab = QB.Accent(q)
+    r.accent:SetVertexColor(ar, ag, ab)
+    r.drain:SetVertexColor(ar, ag, ab)
     if icons then
         r.icon:SetSize(compact and 16 or 20, compact and 16 or 20)
         r.icon:SetPoint("CENTER", 1, 0)
-        r.text:SetPoint("BOTTOMRIGHT", -3, 3)   -- only "+n" when more lines wait
+        r.text:SetPoint("BOTTOMRIGHT", -3 + tx, 3 + ty)   -- only "+n" when more lines wait
         r.text:SetJustifyH("RIGHT")
     else
         -- recipe icons (texture ids) a bit bigger, Lucide glyphs stay small
@@ -278,12 +313,12 @@ local function restyle(r, q, w)
         r.icon:SetPoint("LEFT", tex and 8 or 10, 0)
         -- title on top, the small line below it (a line without one keeps the title in the middle)
         local two = not compact and r.entry and r.entry.sub and r.entry.sub ~= ""
-        local y = two and 7 or 0
-        if textOnly then r.text:SetPoint("LEFT", 12, y) else r.text:SetPoint("LEFT", r.icon, "RIGHT", 9, y) end
+        local y = (two and 7 or 0) + ty
+        if textOnly then r.text:SetPoint("LEFT", 12 + tx, y) else r.text:SetPoint("LEFT", r.icon, "RIGHT", 9 + tx, y) end
         if close then r.text:SetPoint("RIGHT", r.close, "LEFT", -6, y) else r.text:SetPoint("RIGHT", -10, y) end
         r.text:SetJustifyH("LEFT")
-        r.sub:SetPoint("TOPLEFT", r.text, "BOTTOMLEFT", 0, -3)
-        r.sub:SetPoint("TOPRIGHT", r.text, "BOTTOMRIGHT", 0, -3)
+        r.sub:SetPoint("TOPLEFT", r.text, "BOTTOMLEFT", sx, -3 + sy)
+        r.sub:SetPoint("TOPRIGHT", r.text, "BOTTOMRIGHT", 0, -3 + sy)
         r.sub:SetJustifyH("LEFT")
     end
     r.drain:SetShown(q.timer ~= false)
@@ -293,7 +328,7 @@ end
 -- icon and the two lines of an entry (armed = waits for the second click)
 local function paint(r, e, icons, compact)
     if type(e.icon) == "number" then r.icon:SetTexture(e.icon); r.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92); r.icon:SetVertexColor(1, 1, 1)
-    else Theme.SetIcon(r.icon, e.icon or "message-circle"); r.icon:SetTexCoord(0, 1, 0, 1); r.icon:SetVertexColor(Theme.Color("accent")) end
+    else Theme.SetIcon(r.icon, e.icon or "message-circle"); r.icon:SetTexCoord(0, 1, 0, 1); r.icon:SetVertexColor(QB.Accent()) end
     local sub = e.armed and Theme.HexColor("accent", L.QK_CLICK_AGAIN) or e.sub
     if icons then
         r.text:SetText(""); r.sub:SetText("")
@@ -394,7 +429,7 @@ function QB.Layout()
     local icons, compact = q.style == "icons", q.size == "compact"
     local h = QB.RowH(q)
     local w = QB.BarWidth(q)
-    holder:SetScale(q.scale)
+    ns.UI.Motion.GlideScale(holder, q.scale)
     -- the anchor is the first line: a saved spot (top left) keeps where the bar starts
     holder:SetSize(w, h)
     local list = QB.entries

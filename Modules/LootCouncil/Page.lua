@@ -867,6 +867,18 @@ UI.AddPage("council", L.PAGE_COUNCIL, 40, function(content, page)
     mine:Toggle(L.LC_AUTO_ADD, function() return q().autoAdd end, function(v) q().autoAdd = v end, { col = 2, tip = L.LC_AUTO_ADD_TIP })
     mine:Toggle(L.LC_BAG_BOE, function() return q().boe end, function(v) q().boe = v end, { tip = L.LC_BAG_BOE_TIP })
     mine:Buttons({ { L.LC_OPEN_QUEUE, function() ns.CouncilWindow.ShowQueue() end } }, { col = 2 })
+    -- popup texts: size here (0 = as before), outline / colour in the "⋮"
+    local P = function() return ns.CouncilPopup.Options() end
+    local PS = function() return ns.CouncilText.Store(P()) end
+    local popRedraw = function() ns.CouncilPopup.Refresh() end
+    local autoFmt = function(v) return v == 0 and L.QOL_AUTO or tostring(v) end
+    mine:Slider(L.LCX_POPUP_ITEM, 0, 40, 1, function() return P().itemSize or 0 end, function(v) P().itemSize = v; popRedraw() end,
+        { fmt = autoFmt, more = function(pop) ns.QoLKit.TextOptions(PS, "item", nil, popRedraw, true, { noColor = true })(pop) end,
+          moreTitle = L.LCX_POPUP_ITEM })
+    mine:Slider(L.LCX_POPUP_TIME, 0, 40, 1, function() return P().timeSize or 0 end, function(v) P().timeSize = v; popRedraw() end,
+        { col = 2, fmt = autoFmt, more = function(pop)
+            ns.QoLKit.TextOptions(PS, "time", nil, popRedraw, true, { color = { Theme.Color("text") } })(pop)
+        end, moreTitle = L.LCX_POPUP_TIME })
 
     -- loot master options (personal)
     local ml = form:Section(L.LC_ML_SECTION)
@@ -919,6 +931,15 @@ UI.AddPage("council", L.PAGE_COUNCIL, 40, function(content, page)
         cb:Toggle(L.LCB_SHOW:format(label), function() return B().buttons[def.key] end,
             function(v) B().buttons[def.key] = v; relayout() end, { col = (i % 2 == 0) and 1 or 2 })
     end
+    -- list texts: size here (0 = as before), outline in the "⋮"
+    local BS = function() return ns.CouncilText.Store(B()) end
+    local sizeFmt = function(v) return v == 0 and L.QOL_AUTO or tostring(v) end
+    cb:Slider(L.LCX_LIST_NAME, 0, 40, 1, function() return B().nameSize or 0 end, function(v) B().nameSize = v; relayout() end,
+        { fmt = sizeFmt, more = function(pop) ns.QoLKit.TextOptions(BS, "name", nil, relayout, true, { noColor = true })(pop) end,
+          moreTitle = L.LCX_LIST_NAME })
+    cb:Slider(L.LCX_LIST_STATUS, 0, 40, 1, function() return B().statusSize or 0 end, function(v) B().statusSize = v; relayout() end,
+        { col = 2, fmt = sizeFmt, more = function(pop) ns.QoLKit.TextOptions(BS, "status", nil, relayout, true, { noColor = true })(pop) end,
+          moreTitle = L.LCX_LIST_STATUS })
     cb:Buttons({ { L.MOVE_ELEMENTS, function() ns.Window.ToggleMovers() end, width = 170, icon = "move" },
         { L.LMB_TEST, function() ns.Test.Bar() end, width = 170, icon = "sparkles" } }, { col = 0 })
 
@@ -927,7 +948,8 @@ UI.AddPage("council", L.PAGE_COUNCIL, 40, function(content, page)
     local T = function() return ns.TradeTimers.Settings() end
     local function ttRelayout() ns.TradeTimers.Layout() end
     tt:Note(L.TT_HINT, { col = 0, height = 30 })
-    tt:Toggle(L.TT_ENABLED, function() return T().enabled end, function(v) T().enabled = v; ttRelayout() end)
+    tt:Toggle(L.TT_ENABLED, function() return T().enabled end, function(v) T().enabled = v; ttRelayout() end,
+        { more = ns.TradeTimers.TitleMore(), moreTitle = L.TT_LOOK_TITLE })
     tt:Toggle(L.TT_ONLY_ML, function() return T().onlyML end, function(v) T().onlyML = v; ttRelayout() end, { tip = L.TT_ONLY_ML_TIP })
     tt:Toggle(L.TT_WARN_OPT, function() return T().warn end, function(v) T().warn = v end, { col = 2 })
     tt:Dropdown(L.TT_MIN_QUALITY, function()
@@ -937,8 +959,10 @@ UI.AddPage("council", L.PAGE_COUNCIL, 40, function(content, page)
             list[#list + 1] = { value = q, text = (c and ns.QHex(c) or "") .. (_G["ITEM_QUALITY" .. q .. "_DESC"] or tostring(q)) .. "|r" }
         end
         return list
-    end, function() return T().minQuality end, function(v) T().minQuality = v; ns.TradeTimers.Scan() end)
-    tt:Slider(L.TT_WIDTH, 160, 420, 2, function() return T().width end, function(v) T().width = v; ttRelayout() end, { col = 2 })
+    end, function() return T().minQuality end, function(v) T().minQuality = v; ns.TradeTimers.Scan() end,
+        { more = ns.TradeTimers.NameMore(), moreTitle = L.TT_LOOK_NAMES })
+    tt:Slider(L.TT_WIDTH, 160, 420, 2, function() return T().width end, function(v) T().width = v; ttRelayout() end,
+        { col = 2, more = ns.TradeTimers.TimeMore(), moreTitle = L.TT_LOOK_TIMES })
     tt:Buttons({ { L.TT_TEST, function() ns.TradeTimers.Test() end, width = 170 },
         { L.MOVE_ELEMENTS, function() ns.Window.ToggleMovers() end, width = 170, icon = "move" } }, { col = 0 })
 

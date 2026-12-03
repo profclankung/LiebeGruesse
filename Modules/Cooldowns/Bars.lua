@@ -27,7 +27,12 @@ local STYLE_DEFAULTS = {
     textColor = { 1, 1, 1, 1 }, readyColor = { 1, 1, 1, 1 }, fill = "fill", reverse = true, grow = "DOWN", sort = "name",
     hideReady = false, excludeSelf = false, collapse = true, showTitle = true, nameAbove = false, iconSize = 32, iconsPerRow = 5,
     iconWidth = 30, iconHeight = 26, iconBorder = "none",
+    -- icons: where time and name sit (and their size, 0 = by the icon)
+    iconTimePos = "CENTER", iconTimeSize = 0, iconTimeX = 0, iconTimeY = 0,
+    iconNamePos = "BELOW", iconNameSize = 0, iconNameX = 0, iconNameY = 0,
     showNames = true, border = true, fadeReady = true, fadeAlpha = 0.5, deadAlpha = 0.35,
+    -- fades glide (entries dimming / brightening, the display showing / hiding)
+    smoothFade = true,
     -- icons: darken the icon while on cooldown (ready = bright)
     iconDimCd = false,
     -- other players' entries fade while the game blocks addon messages (no fresh data);
@@ -83,7 +88,7 @@ Bars.DEFAULT_POS = DEFAULT_POS
 local LOOK_KEYS = { "width", "height", "colSpacing", "spacing", "showIcon", "iconSide", "iconZoom", "texture", "font",
     "fontSize", "outline", "labelOffset", "textFormat", "showTime", "readyText", "hideReadyTime", "colorMode", "barColor",
     "cdColorMode", "bgColor", "textColorMode", "textColor", "readyColor", "fill", "reverse", "border", "fadeReady",
-    "fadeAlpha", "deadAlpha" }
+    "fadeAlpha", "deadAlpha", "smoothFade" }
 
 local function copyValue(v) return type(v) == "table" and { v[1], v[2], v[3], v[4] } or v end
 
@@ -99,6 +104,13 @@ function Bars.ApplyWALook(key)
 end
 
 Bars.STYLE_DEFAULTS = STYLE_DEFAULTS
+-- the value a field of a display starts with (the settings mark changed ones)
+function Bars.DefaultOf(key, field)
+    local builtin = BUILTIN_DISPLAYS[key]
+    local v = builtin and builtin[field]
+    if v == nil then v = STYLE_DEFAULTS[field] end
+    return v
+end
 
 function Bars.Display(key)
     local all = settings().displays
@@ -794,8 +806,19 @@ local function styleBar(b, style)
 end
 
 -- icon width/height (non-square icons are cropped, not squashed) and border: none / black / class colour
+-- icon sizes, gaps and steps on whole screen pixels (set by the layouts): a
+-- size or gap of 23.4 px made the gaps between icons 1 px here and 2 px there
+local curSnap
+local function pixelSnap(parent, scale)
+    local eff = ((parent and parent.GetEffectiveScale and parent:GetEffectiveScale()) or 1) * (scale or 1)
+    local ph = GetPhysicalScreenSize and select(2, GetPhysicalScreenSize()) or 768
+    local k = eff * ((ph and ph > 0) and ph / 768 or 1)
+    if not k or k <= 0 then return function(v) return v end end
+    return function(v) return math.max(v > 0 and 1 / k or 0, math.floor((v or 0) * k + 0.5) / k) end
+end
 local function styleIcon(b, style)
     local w, h = style.iconWidth or style.iconSize, style.iconHeight or style.iconSize
+    if curSnap then w, h = curSnap(w), curSnap(h) end
     b:SetSize(w, h)
     local inset = style.iconBorder == "none" and 0 or 1
     b.icon:ClearAllPoints()
@@ -814,8 +837,13 @@ local function styleIcon(b, style)
     elseif style.iconBorder == "black" then b:SetBackdropBorderColor(0, 0, 0, 1) end
     local size = math.min(w, h)
     local font, flags = Theme.FontPath(style.font), style.outline == "NONE" and "" or style.outline
-    Theme.SetFont(b.right, font, math.max(8, math.floor(size * 0.42)), flags)
-    Theme.SetFont(b.left, font, math.max(7, style.fontSize - 2), flags)
+    local ts, nsz = tonumber(style.iconTimeSize) or 0, tonumber(style.iconNameSize) or 0
+    Theme.SetFont(b.right, font, ts > 0 and ts or math.max(8, math.floor(size * 0.42)), flags)
+    Theme.SetFont(b.left, font, nsz > 0 and nsz or math.max(7, style.fontSize - 2), flags)
+    if ns.QoLKit then
+        ns.QoLKit.PlaceText(b.right, b.icon, style.iconTimePos or "CENTER", style.iconTimeX, style.iconTimeY, 1)
+        ns.QoLKit.PlaceText(b.left, b, style.iconNamePos or "BELOW", style.iconNameX, style.iconNameY, 1)
+    end
     b.left:SetShown(style.showNames)
 end
 
@@ -898,7 +926,7 @@ local function update(b, style)
         b.icon:SetDesaturated(st ~= nil or dim)
         local alpha = st and 0.5 or 1
         if stale then alpha = math.min(alpha, style.staleAlpha or 0.45) end
-        b:SetAlpha(alpha)
+        if style.smoothFade ~= false then ns.FadeAlpha(b, alpha) else ns.SetAlphaNow(b, alpha) end
         return left
     end
     local dur = cd and cd.dur or 1
@@ -939,9 +967,12 @@ local function update(b, style)
     if st then alpha = style.deadAlpha or 0.35
     elseif left <= 0 and style.fadeReady and ns.EncounterInProgress() then alpha = style.fadeAlpha or 0.5 end
     if stale then alpha = math.min(alpha, style.staleAlpha or 0.45) end
-    b:SetAlpha(alpha)
     if b.flash and GetTime() - b.flash < 0.6 then
-        b:SetAlpha(0.4 + 0.6 * ((GetTime() - b.flash) / 0.6))
+        ns.SetAlphaNow(b, 0.4 + 0.6 * ((GetTime() - b.flash) / 0.6))
+    elseif style.smoothFade ~= false then
+        ns.FadeAlpha(b, alpha)
+    else
+        ns.SetAlphaNow(b, alpha)
     end
     return left
 end
@@ -963,7 +994,8 @@ local frameCache, frameCacheTime = {}, 0
 local function frameScore(f, hint)
     local name = f.GetName and f:GetName() or ""
     if name:find("NamePlate") or name:find("Target") or name:find("Focus") or name:find("Pet") then return nil end
-    if f.GetEffectiveAlpha and (f:GetEffectiveAlpha() or 1) < 0.05 then return nil end
+    local alpha = f.GetEffectiveAlpha and f:GetEffectiveAlpha()
+    if ns.Num(alpha) and alpha < 0.05 then return nil end
     local score = 1
     local lower = name:lower()
     if lower:find("party") or lower:find("group") or lower:find("raid") or lower:find("compact") then score = 3 end
@@ -983,7 +1015,7 @@ local function scanUnitFrames()
             if f.IsForbidden and f:IsForbidden() then return nil end
             if not f:IsVisible() then return nil end
             local u = f.GetAttribute and f:GetAttribute("unit") or f.unit
-            return type(u) == "string" and u or nil
+            return type(u) == "string" and not ns.IsSecret(u) and u or nil
         end)
         if ok and unit and (unit == "player" or unit:find("^party%d") or unit:find("^raid%d")) then
             local score = frameScore(f, hint)
@@ -991,7 +1023,9 @@ local function scanUnitFrames()
                 local guid = ns.Call(UnitGUID, unit)
                 if guid then
                     local best = frameCache[guid]
-                    local area = (f:GetWidth() or 0) * (f:GetHeight() or 0)
+                    -- other addons' frames can have secret sizes (no arithmetic on them)
+                    local w, h = f:GetWidth(), f:GetHeight()
+                    local area = (ns.Num(w) and ns.Num(h)) and w * h or 0
                     if not best or score > best.score or (score == best.score and area > best.area) then
                         frameCache[guid] = { frame = f, score = score, area = area }
                     end
@@ -1082,6 +1116,8 @@ local function layoutHolder(f, holder, uf, style, list, stack)
     local perRow = math.max(1, style.iconsPerRow)
     local horizontal = side == "LEFT" or side == "RIGHT"
     local scale = style.scale or 1
+    curSnap = pixelSnap(holder:GetParent(), scale)
+    iw, ih, gap = curSnap(iw), curSnap(ih), curSnap(gap or 0)
     stack = stack or {}
     stack[uf] = stack[uf] or {}
     local taken = stack[uf][side] or 0
@@ -1089,7 +1125,7 @@ local function layoutHolder(f, holder, uf, style, list, stack)
     holder:ClearAllPoints()
     holder:SetFrameStrata(uf:GetFrameStrata() or "MEDIUM")
     holder:SetFrameLevel((uf:GetFrameLevel() or 1) + 5)
-    holder:SetScale(style.scale or 1)
+    ns.UI.Motion.GlideScale(holder, style.scale or 1)
     local hp, fp = ATTACH_POINTS[side][1], ATTACH_POINTS[side][2]
     if horizontal then
         local v = align == "BOTTOM" and "BOTTOM" or (align == "CENTER" and "" or "TOP")
@@ -1189,7 +1225,10 @@ local function attachEntries(f, style, columns, stack)
     local preview = Cooldowns.IsPreview()
     for k, data in pairs(perMember) do
         local holder = f.holders[k]
-        if not holder then holder = CreateFrame("Frame", nil, UIParent); f.holders[k] = holder end
+        if not holder then
+            holder = CreateFrame("Frame", nil, UIParent)
+            f.holders[k] = holder
+        end
         local list = data.list
         if preview and #list > PREVIEW_MAX then
             list = {}
@@ -1305,6 +1344,8 @@ end
 -- that player's icons stacked under it (wrapping into the next column)
 local function layoutColumns(f, style, columns, maxPlayers, maxIcons)
     local iw, ih, gap = style.iconWidth or style.iconSize, style.iconHeight or style.iconSize, style.spacing or 2
+    curSnap = pixelSnap(f:GetParent(), style.scale)
+    iw, ih, gap = curSnap(iw), curSnap(ih), curSnap(gap)
     local per = math.max(1, style.iconsPerRow or 4)
     local nameH = math.max(8, style.fontSize or 10) + 4
     f.rowNames = f.rowNames or {}
@@ -1350,6 +1391,8 @@ end
 local function layoutRows(f, style, columns, maxPlayers, maxIcons)
     if style.orient == "V" then return layoutColumns(f, style, columns, maxPlayers, maxIcons) end
     local iw, ih, gap = style.iconWidth or style.iconSize, style.iconHeight or style.iconSize, style.spacing or 2
+    curSnap = pixelSnap(f:GetParent(), style.scale)
+    iw, ih, gap = curSnap(iw), curSnap(ih), curSnap(gap)
     local perRow = math.max(1, style.iconsPerRow or 4)
     local nameW = math.max(30, style.nameWidth or 64)
     local textX = nameW + 6
@@ -1423,8 +1466,9 @@ local function finishDisplay(f, style, s, active, n, width, height)
     -- edge is what snaps); above the bars only if wanted, and click-through
     f.title:SetShown(s.locked and style.nameAbove and active and n > 0 or false)
     f.title:EnableMouse(false)
-    f:SetShown(active and (n > 0 or not s.locked))
-    local moving = not s.locked and active
+    local show = active and (n > 0 or not s.locked)
+    if style.smoothFade ~= false and s.locked then ns.FadeShown(f, show) else ns.FadeShown(f, show, 1, 0) end
+    local moving = not s.locked and active and not f.noMover
     f.mover:SetShown(moving)
     -- room for the label while moving
     if moving then f:SetSize(math.max(150, f:GetWidth() or 0), math.max(24, f:GetHeight() or 0)) end
@@ -1451,7 +1495,7 @@ function Bars.Layout()
         local style = Bars.Display(key)
         local f = frames[key] or createDisplay(key)
         placeAnchor(f, index)
-        f:SetScale(style.scale or 1)
+        ns.UI.Motion.GlideScale(f, style.scale or 1)
         f.mode = style.mode
         f.title.text:SetText(style.name)
         local active = show and style.enabled and Bars.ConditionsMet(style)
@@ -1461,8 +1505,12 @@ function Bars.Layout()
         local attached = active and style.mode == "icons" and style.attach
         local rows = style.mode == "icons" and style.byPlayer
         if preview and not attached and not rows then columns = sampleColumns(columns, PREVIEW_MAX) end
+        f.noMover = nil
         if attached then
             columns = attachEntries(f, style, columns, stack)
+            -- icons that sit at unit frames follow them: no box to move then (only
+            -- players without a visible frame would land in it)
+            f.noMover = #(f.attachedItems or {}) > 0 or next(columns) == nil
             -- while moving, the box only stands for players without a visible frame:
             -- a compact sample (two rows) instead of everyone's icons in a long strip
             if not s.locked and not rows then
@@ -1577,7 +1625,7 @@ function Bars.UpdateTicker()
     ticker:SetShown(rate ~= nil)
 end
 local acc = 0
-ticker:SetScript("OnUpdate", function(self, elapsed)
+ns.OnUpdate(ticker, "Bars.lua:1611", function(self, elapsed)
     acc = acc + elapsed
     if acc < (self.rate or 1) then return end
     acc = 0

@@ -485,7 +485,8 @@ ns.On("CHAT_MSG_LOOT", function(_, text)
     for _, p in ipairs(own) do
         local link = text:match(p)
         if link then
-            local s = epic(link)
+            -- epics taken from the mailbox are no loot
+            local s = not ns.FromMail() and epic(link)
             if s then Feed.Add(lootEntry(Names.Me(), s, ns.Now()), { broadcast = true }) end
             return
         end

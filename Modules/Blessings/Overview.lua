@@ -219,6 +219,13 @@ local function create()
         close = function() Ov.Close() end, closeTip = { L.BLESS_OV_CLOSE_TIP } })
 end
 
+-- own looks from the "⋮" of the overview settings (class names, counts, badge number);
+-- untouched they keep their look (ns.BlessingsBar.TextLook does nothing then)
+local function look(fs, prefix, base, force)
+    local Bar = ns.BlessingsBar
+    return Bar and Bar.TextLook and Bar.TextLook(fs, opt(), prefix, base, force) or false
+end
+
 local function paintBadge(missing, planned)
     if not planned then
         badge.tick:Hide(); badge.num:Show(); badge.num:SetText("–")
@@ -233,7 +240,7 @@ local function paintBadge(missing, planned)
     else
         badge.tick:Hide(); badge.num:Show()
         badge.num:SetText(missing > 99 and "99+" or tostring(missing))
-        badge.num:SetTextColor(1, 1, 1)
+        if not look(badge.num, "ovBadge", 16) then badge.num:SetTextColor(1, 1, 1) end
         local r, g, b = Theme.Color("bad")
         badge.fill:SetVertexColor(r, g, b, 0.75)
         badge:SetBackdropBorderColor(r, g, b, 1)
@@ -267,10 +274,20 @@ function Ov.Update()
         r:ClearAllPoints()
         r:SetPoint("TOPLEFT", 6, -y)
         ns.SetClassIcon(r.class, line.class)
-        r.name:SetText(ns.ColorName(ns.ClassName(line.class), line.class))
+        -- class colour unless switched off in its "⋮", then its own colour (or the text colour)
+        local o = opt()
+        local own = look(r.name, "ovName", 12)
+        if o.ovNameClass ~= false then r.name:SetText(ns.ColorName(ns.ClassName(line.class), line.class))
+        else
+            r.name:SetText(ns.ClassName(line.class))
+            if not own then r.name:SetTextColor(Theme.Color("text")) end
+        end
         for k, holder in ipairs(r.icons) do
             local e = line.list[k]
             if e then
+                look(holder.count, "ovCount", 10)
+                holder.count:ClearAllPoints()
+                holder.count:SetPoint("LEFT", holder.icon, "RIGHT", 2 + (tonumber(o.ovCountX) or 0), tonumber(o.ovCountY) or 0)
                 holder.icon:SetTexture(B.Icon(e.b))
                 local full, none = e.have >= e.want, e.have == 0
                 holder.icon:SetDesaturated(none)
@@ -320,6 +337,16 @@ ns.On("PLAYER_ENTERING_WORLD", reopen)
 ns.On("GROUP_JOINED", reopen)
 
 local function refresh() ns.Debounce("bless-overview", 0.2, Ov.Update) end
+-- a theme change resets every font: put the own looks back on
+if Theme.OnApply then Theme.OnApply(function()
+    if not frame then return end
+    for _, r in ipairs(rows) do
+        look(r.name, "ovName", 12, true)
+        for _, holder in ipairs(r.icons) do look(holder.count, "ovCount", 10, true) end
+    end
+    look(badge.num, "ovBadge", 16, true)
+    refresh()
+end) end
 ns.On("LG_BLESSINGS", refresh)
 ns.On("PARTY_LEADER_CHANGED", function()
     refresh()

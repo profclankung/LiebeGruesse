@@ -29,8 +29,20 @@ Window.SECTIONS = {
 function UI.AddPage(key, title, order, builder, opts)
     opts = opts or {}
     local page = { key = key, title = title, order = order or 50, builder = builder,
-        section = opts.section or "guild", icon = opts.icon or "sparkles", hidden = opts.hidden, module = opts.module,
-        visible = opts.visible, badge = opts.badge }
+        section = opts.section or "guild", icon = Theme.PageIcon(key) or opts.icon or "sparkles", hidden = opts.hidden, module = opts.module,
+        visible = opts.visible, badge = opts.badge, newIn = opts.new }
+    -- "NEW" next to the entry until the page is opened (opts.new = the version
+    -- that brought or changed it; a later version can show it again)
+    if opts.new then
+        local own = opts.badge
+        page.badge = function()
+            local b = own and own()
+            if b then return b end
+            local seen = ns.db and ns.Database.Settings().seenNew
+            if seen and seen[key] == opts.new then return nil end
+            return ns.L.PAGE_BADGE_NEW
+        end
+    end
     pages[key] = page
     pageList[#pageList + 1] = page
     table.sort(pageList, function(a, b) return a.order < b.order end)
@@ -69,6 +81,32 @@ end
 local function settings() return ns.Database.Settings() end
 
 -- Pages can be switched off in the settings (modules) or limited by a rule
+-- in the menu: also pages of switched-off modules (dimmed, with the power button)
+function Window.InNav(page)
+    if page.hidden then return false end
+    if page.visible and not page.visible() then return false end
+    return true
+end
+function Window.ModuleOn(page)
+    return not (page and page.module and ns.db and settings().modules[page.module] == false)
+end
+-- power button: switches the page's module on or off
+function Window.ToggleModule(page)
+    if not (page and page.module and ns.db) then return end
+    local mods = settings().modules
+    local on = mods[page.module] ~= false
+    mods[page.module] = not on
+    if on and current == page then
+        current = nil
+        for _, p in ipairs(pageList) do
+            if p.section ~= "top" and Window.PageVisible(p) then Window.Show(p.key); break end
+        end
+    end
+    Window.BuildNav()
+    ns.Fire("LG_COOLDOWNS")
+    ns.Fire("LG_MODULES")
+end
+
 function Window.PageVisible(page)
     if page.hidden then return false end
     if page.module and ns.db and settings().modules[page.module] == false then return false end
@@ -76,12 +114,51 @@ function Window.PageVisible(page)
     return true
 end
 
+-- size changes glide (the window grows and shrinks around its centre)
+local scaleGlide
+local function glideScale(to)
+    local from = frame:GetScale() or 1
+    if math.abs(to - from) < 0.001 then return end
+    -- (two values: "a and f()" would keep only the first)
+    local cx, cy
+    if frame.GetCenter then cx, cy = frame:GetCenter() end
+    local motion = UI.Motion and UI.Motion.On and UI.Motion.On()
+    if not frame:IsShown() or not motion or not cx or not cy then frame:SetScale(to); return end
+    -- the centre in UIParent units stays where it is
+    local px, py = cx * from, cy * from
+    local dur = (UI.Motion.Time and UI.Motion.Time("glide")) or 0.3
+    scaleGlide = scaleGlide or CreateFrame("Frame")
+    local t = 0
+    local function place(s)
+        frame:SetScale(s)
+        frame:ClearAllPoints()
+        frame:SetPoint("CENTER", UIParent, "BOTTOMLEFT", px / s, py / s)
+    end
+    ns.OnUpdate(scaleGlide, "Window.lua:111", function(self, elapsed)
+        t = t + elapsed
+        local p = math.min(1, t / dur)
+        local e = 1 - (1 - p) * (1 - p) * (1 - p)
+        place(from + (to - from) * e)
+        if p >= 1 then
+            ns.OnUpdate(self, "Window.lua:117", nil)
+            -- kept as "centre of the screen + offset" like a dragged window
+            local w, h = UIParent:GetWidth(), UIParent:GetHeight()
+            local x, y = (px - w / 2) / to, (py - h / 2) / to
+            frame:ClearAllPoints()
+            frame:SetPoint("CENTER", UIParent, "CENTER", x, y)
+            local win = settings().window
+            win.point, win.x, win.y = "CENTER", x, y
+        end
+    end)
+end
+
 local function applyLook()
     if not frame then return end
     local theme = settings().theme
-    frame:SetScale(theme.windowScale or 1)
+    glideScale(theme.windowScale or 1)
     frame:SetAlpha(theme.windowAlpha or 1)
 end
+function Window.ApplyLook() applyLook() end
 
 local function create()
     local win = settings().window
@@ -195,7 +272,7 @@ local function create()
     move:SetDuration(1.6)
     move:SetStartDelay(1.8)
     if move.SetSmoothing then move:SetSmoothing("IN_OUT") end
-    flash:SetLooping("REPEAT")
+    ns.Loop(flash, "REPEAT", "Window.lua:249")
     frame.flashAnim = flash
 
     -- status buttons below the brand: guild online, partner guild, new feed entries
@@ -217,9 +294,9 @@ local function create()
         return b
     end
     frame.chips = {
-        chip("users", "good", function() Window.Show("roster") end),
-        chip("link", "lapis", function() Window.Show("coguild") end),
-        chip("newspaper", "accent", function() Window.Show("feed") end),
+        chip(Theme.PageIcon("roster"), "good", function() Window.Show("roster") end),
+        chip(Theme.PageIcon("coguild"), "lapis", function() Window.Show("coguild") end),
+        chip(Theme.PageIcon("feed"), "accent", function() Window.Show("feed") end),
     }
     -- online share of the guild as a thin bar; fills once when the window opens
     local rail = UI.Fill(side, "borderDim", "ARTWORK")
@@ -263,7 +340,7 @@ local function create()
     shineMove:SetDuration(1.4)
     shineMove:SetStartDelay(1.2)
     shineMove:SetOffset(SIDEBAR_W, 0)
-    shine:SetLooping("REPEAT")
+    ns.Loop(shine, "REPEAT", "Window.lua:317")
     frame.shineAnim, frame.shineMove = shine, shineMove
 
     -- fixed entries below the online bar: Unlock mode, then the pages of section
@@ -426,7 +503,7 @@ local function create()
     hline:SetPoint("BOTTOMLEFT"); hline:SetPoint("BOTTOMRIGHT"); hline:SetHeight(1)
 
     -- window buttons in the top right corner (Unlock mode lives in the sidebar)
-    local close = UI.IconButton(header, "x", 34, function() frame:Hide() end, true)
+    local close = UI.IconButton(header, "x", 34, function() Window.Close() end, true)
     close:SetPoint("TOPRIGHT", -14, -14)
     close.tip = L.CLOSE
     local minimize = UI.IconButton(header, "minus", 34, function() Window.Collapse(not frame.collapsed) end)
@@ -438,6 +515,8 @@ local function create()
     refreshBtn.tip = L.REFRESH
     refreshBtn.tipLines = { L.REFRESH_TIP }
     frame.refresh = refreshBtn
+    -- the sliders sit left of the window buttons
+    frame.headerMore = refreshBtn
 
     -- three slim sliders: opacity, window scale, font size of every addon text
     local theme = settings().theme
@@ -459,7 +538,7 @@ local function create()
     fontS.defer = true
     local scale, scaleLabel = headerSlider(L.HEADER_SCALE, 0.6, 1.4, function() return theme.windowScale or 1 end, function(v)
         theme.windowScale = v
-        ns.Debounce("window-scale", 0.25, applyLook)
+        applyLook()
     end)
     scale.defer = true   -- applied on release: the window would move under the cursor
     local alpha, alphaLabel = headerSlider(L.OPACITY, 0.3, 1, function() return theme.windowAlpha or 1 end, function(v)
@@ -471,6 +550,8 @@ local function create()
     frame.headerParts = { { fontS, fontL }, { scale, scaleLabel }, { alpha, alphaLabel } }
     -- texts change width with the font size: lay the header out again
     Theme.OnApply(function() if frame and frame:IsShown() then Window.Responsive() end end)
+    -- a new accent: the active entry's glow takes it
+    Theme.OnApply(function() if frame then Window.UpdateNav() end end)
 
     -------------------------------------------------------------------
     -- footer
@@ -486,7 +567,7 @@ local function create()
     -- Reload UI on the left, Close (accent edge and text) on the right, the hint between
     local reload = UI.Button(footer, L.RELOAD_UI, 170, 34, function() ReloadUI() end)
     reload:SetPoint("LEFT", 24, 0)
-    local closeBtn = UI.Button(footer, L.CLOSE, 160, 34, function() frame:Hide() end)
+    local closeBtn = UI.Button(footer, L.CLOSE, 160, 34, function() Window.Close() end)
     closeBtn:SetPoint("RIGHT", -24, 0)
     UI.AccentButton(closeBtn)
     -- "Suggest a feature" next to Reload UI (module "features"; hidden when it is off)
@@ -539,13 +620,15 @@ local function create()
     -- the looping animations only run while the window is open
     frame:HookScript("OnHide", function() frame.flashAnim:Stop(); frame.shineAnim:Stop(); Window.ClearMark() end)
     frame:SetScript("OnShow", function()
-        -- EllesmereUI colours (EUI theme) are looked at again whenever the window opens
+        -- the UI addon colours (UI addon theme) are looked at again whenever the window opens
         if Theme.EUI and Theme.EUIAvailable() then ns.Safe(Theme.EUI.Refresh) end
         for _, s in ipairs(frame.headerSliders) do s:Refresh() end
         Window.UpdateStatus(true)
         frame.flashAnim:Play()
         frame.shineAnim:Play()
         Window.UpdateMoveButton()
+        -- the window rises and fades in (Appearance › Motion)
+        UI.Motion.Open(frame)
         if current and current.OnShow then ns.Safe(current.OnShow, current) end
     end)
     Window.BuildNav()
@@ -560,8 +643,9 @@ end
 -- of section "top"), below the search the groups: heading in the accent
 -- colour, pages indented with their icon. Open page: accent bar on the left and
 -- a soft accent fade. Compact sidebar: icons only.
-local NAV_ITEM_MAX, NAV_ITEM_MIN, NAV_HEAD_H, NAV_GAP, NAV_INDENT = 28, 21, 28, 10, 26
-local TOP_ITEM_H = 36
+-- (rows a little taller, like the UI addon's menu; they shrink to fit a short window)
+local NAV_ITEM_MAX, NAV_ITEM_MIN, NAV_HEAD_H, NAV_GAP, NAV_INDENT = 30, 27, 30, 12, 22
+local TOP_ITEM_H = 38
 
 local function selectable(b)
     b.sel = UI.Gradient(b, "accent", 0.15, "BACKGROUND")
@@ -570,6 +654,10 @@ local function selectable(b)
     b.bar:SetPoint("TOPLEFT"); b.bar:SetPoint("BOTTOMLEFT"); b.bar:SetWidth(3)
     b.hl = UI.Fill(b, "hover", "HIGHLIGHT")
     b.hl:SetAllPoints()
+    -- the icon's halo in the accent colour while the entry is active (paintItem)
+    b.glow = b:CreateTexture(nil, "BORDER")
+    b.glow:SetBlendMode("ADD")
+    b.glow:Hide()
     -- small badge on the right (e.g. NEW for a page not opened yet) or a dot
     b.badge = CreateFrame("Frame", nil, b, "BackdropTemplate")
     UI.Skin(b.badge, "sidebar", "accentDim")
@@ -613,10 +701,31 @@ local function navItem(i)
     b:SetHeight(NAV_ITEM_MAX)
     selectable(b)
     b.icon = b:CreateTexture(nil, "ARTWORK")
-    b.icon:SetSize(15, 15)
+    b.icon:SetSize(16, 16)
     b.text = UI.Text(b, 14, "textDim")
-    b.text:SetPoint("LEFT", NAV_INDENT + 22, 0)
-    b.text:SetPoint("RIGHT", -28, 0)
+    b.text:SetPoint("LEFT", NAV_INDENT + 25, 0)
+    b.text:SetPoint("RIGHT", -34, 0)
+    -- power button (the UI addon's menu): module on = white, off = the row dims
+    b.power = CreateFrame("Button", nil, b)
+    b.power:SetSize(18, 18)
+    b.power:SetPoint("RIGHT", -10, 0)
+    b.power.icon = UI.Icon(b.power, "power", 13)
+    b.power.icon:SetPoint("CENTER")
+    b.power.icon:SetVertexColor(1, 1, 1)
+    b.power:SetScript("OnEnter", function(self)
+        self.icon:SetAlpha(1)
+        local on = Window.ModuleOn(b.page)
+        UI.Tooltip(self, b.page and b.page.title or "", { on and L.NAV_POWER_OFF or L.NAV_POWER_ON })
+    end)
+    b.power:SetScript("OnLeave", function(self) self.icon:SetAlpha(self.rest or 0.5); GameTooltip:Hide() end)
+    b.power:SetScript("OnClick", function() Window.ToggleModule(b.page) end)
+    b.power:Hide()
+    b:SetScript("OnEnter", function(self)
+        if self.page and not Window.ModuleOn(self.page) then
+            UI.Tooltip(self, self.page.title, { L.NAV_MODULE_OFF })
+        end
+    end)
+    b:SetScript("OnLeave", function() GameTooltip:Hide() end)
     frame.navItems[i] = b
     return b
 end
@@ -699,7 +808,7 @@ function Window.BuildNav()
     local count, groups = 0, 0
     for _, section in ipairs(Window.SECTIONS) do
         local n = 0
-        for _, page in ipairs(pageList) do if page.section == section.key and Window.PageVisible(page) then n = n + 1 end end
+        for _, page in ipairs(pageList) do if page.section == section.key and Window.InNav(page) then n = n + 1 end end
         if n > 0 then count = count + n; groups = groups + 1 end
     end
     local headH = compact and 0 or NAV_HEAD_H
@@ -713,7 +822,7 @@ function Window.BuildNav()
     local y, n, heads = 4, 0, 0
     for _, section in ipairs(Window.SECTIONS) do
         local any = false
-        for _, page in ipairs(pageList) do if page.section == section.key and Window.PageVisible(page) then any = true end end
+        for _, page in ipairs(pageList) do if page.section == section.key and Window.InNav(page) then any = true end end
         if any then
             if heads > 0 then
                 y = y + gap
@@ -743,7 +852,7 @@ function Window.BuildNav()
             head:SetShown(not compact)
             y = y + headH
             for _, page in ipairs(pageList) do
-                if page.section == section.key and Window.PageVisible(page) then
+                if page.section == section.key and Window.InNav(page) then
                     n = n + 1
                     local b = navItem(n)
                     b:ClearAllPoints()
@@ -757,7 +866,18 @@ function Window.BuildNav()
                     if compact then b.icon:SetPoint("CENTER", 1, 0) else b.icon:SetPoint("LEFT", NAV_INDENT, 0) end
                     Theme.SetIcon(b.icon, page.icon)
                     b.page = page
-                    b:SetScript("OnClick", function() Window.Show(page.key) end)
+                    b:SetScript("OnClick", function()
+                        if Window.ModuleOn(page) then Window.Show(page.key) end
+                    end)
+                    -- modules that can be switched off: power button on the right
+                    b.power:SetShown(page.module ~= nil and not compact)
+                    if page.module and not compact then
+                        b.badge:ClearAllPoints()
+                        b.badge:SetPoint("RIGHT", b.power, "LEFT", -6, 0)
+                    else
+                        b.badge:ClearAllPoints()
+                        b.badge:SetPoint("RIGHT", -12, 0)
+                    end
                     b:SetHeight(itemH)
                     b:Show()
                     y = y + itemH
@@ -777,8 +897,23 @@ local function paintItem(b, on)
     b.sel:SetShown(on)
     b.bar:SetShown(on)
     b.text:SetTextColor(Theme.Color(on and "text" or "textDim"))
-    b.icon:SetVertexColor(Theme.Color(on and "text" or "textDim"))
+    -- active: the icon in the accent colour
+    if on then
+        b.icon:SetVertexColor(Theme.Color("accent"))
+    else
+        b.icon:SetVertexColor(Theme.Color(on and "text" or "textDim"))
+    end
     b.icon:SetAlpha(on and 1 or 0.7)
+    -- no halo: the accent icon with the row fade and the bar is enough (like the UI addon)
+    b.glow:Hide()
+    -- switched-off module: the row dims, the power button stays clickable
+    local modOn = Window.ModuleOn(b.page)
+    b.text:SetAlpha(modOn and 1 or 0.35)
+    if not modOn then b.icon:SetAlpha(0.3) end
+    if b.power then
+        b.power.rest = modOn and 0.55 or 0.3
+        b.power.icon:SetAlpha(b.power:IsMouseOver() and 1 or b.power.rest)
+    end
 end
 
 function Window.UpdateNav()
@@ -876,7 +1011,7 @@ function Window.Responsive()
         if n > shown then shown, sliderW = n, sw end
         if n == #parts then break end
     end
-    local anchor = frame.refresh
+    local anchor = frame.headerMore
     for i, p in ipairs(parts) do
         local on = i <= shown
         p[1]:SetShown(on); p[2]:SetShown(on)
@@ -1003,8 +1138,9 @@ function Window.ToggleMovers()
     local unlocking = not (ns.Movers and ns.Movers.active)
     if unlocking then
         cd.locked = false
-        -- sample entries only with "Previews" on (unlock bar)
-        ns.Cooldowns.SetPreview(settings().movers ~= nil and settings().movers.previews == true)
+        -- sample entries only with "Previews" on (unlock bar); a running
+        -- preview (/lg test cd) is left alone
+        if settings().movers ~= nil and settings().movers.previews == true then ns.Cooldowns.SetPreview(true) end
     else
         cd.locked = true
         ns.Cooldowns.SetPreview(false)
@@ -1414,6 +1550,7 @@ end
 
 function Window.Show(key)
     if not frame then create() end
+    UI.Motion.CancelClose(frame)
     local first
     for _, p in ipairs(pageList) do if p.section ~= "top" and Window.PageVisible(p) then first = p break end end
     local page = pages[key or (current and current.key) or ""] or current or first or pageList[1]
@@ -1422,7 +1559,12 @@ function Window.Show(key)
     local switching = current and current ~= page and frame:IsShown()
     if current and current ~= page and current.frame then current.frame:Hide(); Window.ClearMark() end
     current = page
-    build(page)
+    if page.newIn and ns.db then
+        local st = settings()
+        st.seenNew = st.seenNew or {}
+        st.seenNew[page.key] = page.newIn
+    end
+    ns.Prof.Run("build", "page " .. tostring(page.key), build, page)
     page.frame:Show()
     if switching then UI.Motion.FadeIn(page.frame, "page") end
     Window.UpdateNav()
@@ -1454,9 +1596,14 @@ function Window.ShowSettings(key, label)
     end
 end
 
+-- closes the window with a short fade (Escape still closes it at once)
+function Window.Close()
+    if frame then UI.Motion.Close(frame) end
+end
+
 function Window.Toggle(key)
     if frame and frame:IsShown() and (not key or (current and current.key == key)) then
-        frame:Hide()
+        Window.Close()
     else
         Window.Show(key)
     end
@@ -1490,3 +1637,12 @@ function LiebeGruesse_OnCompartmentEnter(_, button)
     UI.Tooltip(button or UIParent, ns.title, { L.MINIMAP_TIP })
 end
 function LiebeGruesse_OnCompartmentLeave() GameTooltip:Hide() end
+
+-- timed while /lg perf records
+do
+    local P = ns.Prof
+    for _, name in ipairs({ "BuildNav", "UpdateNav", "Responsive", "Refresh", "Show", "Close", "Toggle", "Collapse" }) do
+        local raw = Window[name]
+        if raw then Window[name] = function(...) return P.Run("window", "Window." .. name, raw, ...) end end
+    end
+end

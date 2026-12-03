@@ -226,7 +226,6 @@ function Fun.Test()
     for i = 1, 8 do add("repair", pick(i), { c = 150000 + i * 83000 }) end
     for i = 1, #keys do add("session", pick(i), { s = 3600 * (2 + i) + 17 * 60 }) end
     for i = 1, 7 do add("greet1", pick(i % 2 + 1), { g = "salty" }) end
-    for i = 1, 6 do add("failpull", pick(i % 4 + 1), {}) end
     for i = 1, 4 do add("mispull", pick(i % 3 + 2), {}) end
     for i = 1, 5 do add("death", pick(i), {}) end
     for i = 1, 8 do add("afk", pick(i % 3 + 1), {}) end

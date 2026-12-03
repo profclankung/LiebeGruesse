@@ -635,7 +635,7 @@ end
 -- Addon tooltips: a near-black card (92 % opaque), a faint 1px white edge
 -- with softened corners, title and lines in the addon font. Drawn on the
 -- tooltip's own background frame and removed again (fonts restored) as soon
--- as anything else uses the tooltip. When EllesmereUI already skins the game
+-- as anything else uses the tooltip. When the UI addon already skins the game
 -- tooltip, the tooltip is left to it.
 local TIP_BG, TIP_BG_A, TIP_EDGE_A = 0.067, 0.92, 0.18
 local TIP_TITLE, TIP_LINE = 14, 12

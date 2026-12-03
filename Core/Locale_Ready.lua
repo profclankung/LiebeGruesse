@@ -33,7 +33,8 @@ local strings = {
     RK_OPT_SHOW = "Open at a ready check", RK_OPT_SHOW_TIP = "Leader/assist: only when you lead the group or have assist (or started the check yourself). Never: only with /lg ready.",
     RK_SHOW_LEAD = "Leader/assist", RK_SHOW_ALWAYS = "Always", RK_SHOW_NEVER = "Never",
     RK_OPT_AUTOCLOSE = "Close after the check", RK_OPT_AUTOCLOSE_TIP = "The window closes by itself some seconds after the ready check ends (not while the mouse is over it).",
-    RK_OPT_DELAY = "Close after", RK_OPT_COUNTS = "Show consumables in the bags",
+    RK_OPT_DELAY = "Close after", NLOG_BADGE_BG = "Badge colour", BUG_BUTTON_EDGE = "Edge and icon colour",
+    RK_OPT_COUNTS = "Show consumables in the bags",
     RK_OPT_COUNTS_TIP = "Column with the number of flasks and potions/runes each player carries (players with the addon).",
     RK_OPT_SCALE = "Window scale",
     RK_NOTE = "Your client sends your durability, weapon oil and bag counts to the group once per ready check (only group members receive it). Buffs are read only outside of combat.",
@@ -45,4 +46,12 @@ for k, v in pairs(strings) do L[k] = v end
 for k, v in pairs({
     RK_LOCK = "Lock in place", RK_UNLOCK = "Unlock (drag to move)",
     RK_MINIMIZE = "Minimise to the header", RK_EXPAND = "Show the whole list",
+}) do ns.L[k] = v end
+
+-- text options of the window ("⋮" on the settings page)
+for k, v in pairs({
+    RK_OPT_NAME_CLASS = "Class-coloured names", RK_OPT_NAME_TEXT = "Names",
+    RK_OPT_NAME_CLASS_TIP = "Off: every name in the list uses one colour (\"⋮\").",
+    RK_OPT_COUNT = "Header: \"x/y ready\"", RK_OPT_CLOCK = "Header: countdown",
+    RK_OPT_CLOCK_TIP = "Colour of the running countdown; \"Finished\" stays muted.",
 }) do ns.L[k] = v end

@@ -108,13 +108,76 @@ function ns.Print(text, ...)
 end
 
 ---------------------------------------------------------------------------
+-- Profiler (/lg perf): while a recording runs, every frame update, event
+-- listener, timer, animation loop and big redraw of the addon is timed under a
+-- label "File:line". Off: one boolean check, nothing else.
+---------------------------------------------------------------------------
+local Prof = { on = false, data = {}, loops = setmetatable({}, { __mode = "k" }) }
+ns.Prof = Prof
+local clock = debugprofilestop or function() return GetTime() * 1000 end
+Prof.clock = clock
+function Prof.Add(kind, label, ms)
+    local key = kind .. "	" .. label
+    local d = Prof.data[key]
+    if not d then d = { kind = kind, label = label, n = 0, ms = 0, max = 0 }; Prof.data[key] = d end
+    d.n = d.n + 1
+    d.ms = d.ms + (ms or 0)
+    if (ms or 0) > d.max then d.max = ms end
+    -- this frame: addon time and its biggest part (hitch report)
+    if kind ~= "layout" and kind ~= "build" and kind ~= "window" and kind ~= "redraw" and kind ~= "tween" then
+        Prof.frameMs = (Prof.frameMs or 0) + (ms or 0)
+    end
+    if (ms or 0) > (Prof.frameTopMs or 0) then Prof.frameTopMs, Prof.frameTop = ms, kind .. " " .. label end
+end
+-- "Modules/QoL/Debuffs.lua:865" of the code that called the caller
+function Prof.Where(level)
+    local s = debugstack and debugstack((level or 2) + 1, 1, 0) or ""
+    local file, line = s:match("AddOns[\\/]LiebeGruesse[\\/]([^\"%]]+%.lua)\"?%]?:(%d+)")
+    return file and (file:gsub("\\", "/") .. ":" .. line) or "?"
+end
+-- frame:SetScript("OnUpdate", fn) with timing while recording
+function ns.OnUpdate(frame, label, fn)
+    if not fn then frame:SetScript("OnUpdate", nil); return end
+    frame:SetScript("OnUpdate", function(self, elapsed, ...)
+        if not Prof.on then return fn(self, elapsed, ...) end
+        local t = clock()
+        fn(self, elapsed, ...)
+        Prof.Add("update", label, clock() - t)
+    end)
+end
+-- C_Timer.NewTicker with timing while recording
+function ns.NewTicker(label, seconds, fn, iterations)
+    return C_Timer.NewTicker(seconds, function(...)
+        if not Prof.on then return fn(...) end
+        local t = clock()
+        fn(...)
+        Prof.Add("ticker", label, clock() - t)
+    end, iterations)
+end
+-- AnimationGroup:SetLooping with a note (the recording lists the loops that play)
+function ns.Loop(group, mode, label)
+    group:SetLooping(mode)
+    Prof.loops[group] = label
+end
+-- times fn under a label (layouts, theme repaints, page builds)
+function Prof.Run(kind, label, fn, ...)
+    if not Prof.on then return fn(...) end
+    local t = clock()
+    local r = { fn(...) }
+    Prof.Add(kind, label, clock() - t)
+    return unpack(r)
+end
+
+---------------------------------------------------------------------------
 -- Events and internal messages
 ---------------------------------------------------------------------------
 local frame = CreateFrame("Frame")
 ns.eventFrame = frame
 local listeners = {}
+local where = setmetatable({}, { __mode = "k" })
 
 function ns.On(event, fn)
+    where[fn] = Prof.Where(2)
     local list = listeners[event]
     if not list then
         list = {}
@@ -129,6 +192,14 @@ end
 function ns.Fire(event, ...)
     local list = listeners[event]
     if not list then return end
+    if Prof.on then
+        for i = 1, #list do
+            local t = clock()
+            ns.Safe(list[i], event, ...)
+            Prof.Add("event", event .. " > " .. (where[list[i]] or "?"), clock() - t)
+        end
+        return
+    end
     for i = 1, #list do ns.Safe(list[i], event, ...) end
 end
 
@@ -138,6 +209,15 @@ frame:SetScript("OnEvent", function(_, event, ...) ns.Fire(event, ...) end)
 -- Timers
 ---------------------------------------------------------------------------
 function ns.After(seconds, fn)
+    if Prof.on then
+        local label = Prof.Where(2)
+        C_Timer.After(seconds, function()
+            local t = clock()
+            ns.Safe(fn)
+            Prof.Add("timer", label, clock() - t)
+        end)
+        return
+    end
     C_Timer.After(seconds, ns.Guard(fn))
 end
 
@@ -148,9 +228,84 @@ function ns.Debounce(key, seconds, fn)
     if old then old:Cancel() end
     debounced[key] = C_Timer.NewTimer(seconds, function()
         debounced[key] = nil
+        if Prof.on then
+            local t = clock()
+            ns.Safe(fn)
+            Prof.Add("debounce", tostring(key), clock() - t)
+            return
+        end
         ns.Safe(fn)
     end)
 end
+
+---------------------------------------------------------------------------
+-- Soft fades: alpha changes and showing / hiding glide over a moment
+---------------------------------------------------------------------------
+local fading = {}
+local fader = CreateFrame("Frame")
+fader:Hide()
+ns.OnUpdate(fader, "Init.lua: soft fades", function(self, elapsed)
+    local any = false
+    for f, st in pairs(fading) do
+        st.t = st.t + elapsed
+        local p = math.min(1, st.t / st.dur)
+        f:SetAlpha(st.from + (st.to - st.from) * p)
+        if p >= 1 then
+            fading[f] = nil
+            if st.hide then f:Hide() end
+        else
+            any = true
+        end
+    end
+    if not any then self:Hide() end
+end)
+ns.FADE_TIME = 0.25
+
+-- alpha of f glides to a (at once while f is not on screen)
+function ns.FadeAlpha(f, a, dur, hide)
+    local st = fading[f]
+    if st and st.to == a and st.hide == hide then return end
+    if not st and not hide and f._lgAlpha == a then return end
+    f._lgAlpha = a
+    dur = dur or ns.FADE_TIME
+    -- motion "off" (Appearance): no fades anywhere
+    local motion = ns.UI and ns.UI.Motion
+    if motion and motion.On and not motion.On() then dur = 0 end
+    local cur = f.GetAlpha and f:GetAlpha()
+    if dur <= 0 or type(cur) ~= "number" or not f:IsVisible() then
+        fading[f] = nil
+        if hide then f:Hide() end
+        f:SetAlpha(a)
+        return
+    end
+    fading[f] = { from = cur, to = a, t = 0, dur = dur, hide = hide }
+    fader:Show()
+end
+
+-- sets alpha at once (stops a running fade)
+function ns.SetAlphaNow(f, a)
+    fading[f] = nil
+    f._lgAlpha = a
+    f:SetAlpha(a)
+end
+
+-- shows / hides f with a fade in / out to alpha "full" (default 1)
+function ns.FadeShown(f, shown, full, dur)
+    full = full or 1
+    if shown then
+        if not f:IsShown() then
+            fading[f] = nil
+            f:SetAlpha(f.GetAlpha and 0 or full)
+            f._lgAlpha = nil
+            f:Show()
+        end
+        ns.FadeAlpha(f, full, dur)
+    elseif f:IsShown() then
+        ns.FadeAlpha(f, 0, dur, true)
+        if not f:IsShown() then f:SetAlpha(full); f._lgAlpha = full end
+    end
+end
+function ns.Fading(f) return fading[f] ~= nil end
 
 function ns.CancelDebounce(key)
     local old = debounced[key]
@@ -170,6 +325,15 @@ function ns.RaidInstance()
     if ns.Num(maxPlayers) and maxPlayers > 0 and maxPlayers <= 10 then return false end
     return true
 end
+
+---------------------------------------------------------------------------
+-- Items taken from the mailbox also come in as "You receive item": while the
+-- mailbox is open (and a moment after) own loot messages are not loot
+---------------------------------------------------------------------------
+local mailOpen, mailClosedAt = false, -100
+ns.On("MAIL_SHOW", function() mailOpen = true end)
+ns.On("MAIL_CLOSED", function() mailOpen = false; mailClosedAt = GetTime() end)
+function ns.FromMail() return mailOpen or GetTime() - mailClosedAt < 3 end
 
 ---------------------------------------------------------------------------
 -- Restrictions (combat, encounters, chat lockdown)

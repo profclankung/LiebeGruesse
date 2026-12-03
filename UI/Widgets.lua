@@ -9,7 +9,7 @@ local BACKDROP = { bgFile = WHITE, edgeFile = WHITE, edgeSize = 1 }
 
 function UI.Skin(frame, bg, border)
     if not frame.SetBackdrop then Mixin(frame, BackdropTemplateMixin) end
-    frame:SetBackdrop(BACKDROP)
+    if not frame.lgRound then frame:SetBackdrop(BACKDROP) end
     frame:SetBackdropColor(Theme.Color(bg or "panel"))
     frame:SetBackdropBorderColor(Theme.Color(border or "borderDim"))
     Theme.RegisterSkin(frame, bg or "panel", border or "borderDim")
@@ -55,6 +55,104 @@ function UI.Icon(parent, name, size, color, layer)
 end
 
 ---------------------------------------------------------------------------
+-- the UI addon look for controls: rounded boxes (4 px corners, 1 px edge),
+-- white edges and texts at set opacities, pill switches, round knobs
+---------------------------------------------------------------------------
+local SHAPES = "Interface\\AddOns\\LiebeGruesse\\Media\\Shapes\\"
+UI.SHAPES = SHAPES
+UI.LOOK = {
+    button = { 0.089, 0.080, 0.072 },   -- grey buttons
+    dark = { 0.069, 0.058, 0.047 },     -- accent buttons, knob backs
+    input = { 0.103, 0.095, 0.088 },    -- dropdowns and their menus
+    box = { 0.030, 0.023, 0.018 },      -- number boxes
+    check = { 0.114, 0.106, 0.099 },    -- check boxes
+}
+local LOOK = UI.LOOK
+-- a texture of the shape set; m: corner size kept when the texture is stretched
+function UI.Shape(tex, name, m)
+    tex:SetTexture(SHAPES .. name)
+    if m and tex.SetTextureSliceMargins then
+        pcall(tex.SetTextureSliceMargins, tex, m, m, m, m)
+        if tex.SetTextureSliceMode then pcall(tex.SetTextureSliceMode, tex, 0) end
+    end
+    return tex
+end
+-- turns a frame into a rounded box (radius r, default 4): fill and 1 px edge
+-- built from pieces – straight parts as plain colour, the corners as quarter
+-- circles – so it stays sharp at every size (a stretched texture got blurry).
+-- The frame's SetBackdropColor / SetBackdropBorderColor colour fill and edge
+-- (code and the theme that paint the old square backdrop keep working).
+local QUAD = { { "TOPLEFT", 0, 0.5, 0, 0.5 }, { "TOPRIGHT", 0.5, 1, 0, 0.5 },
+    { "BOTTOMLEFT", 0, 0.5, 0.5, 1 }, { "BOTTOMRIGHT", 0.5, 1, 0.5, 1 } }
+function UI.Round(frame, r, noEdge)
+    if frame.lgRound then return frame end
+    r = r or 4
+    if frame.SetBackdrop then pcall(frame.SetBackdrop, frame, nil) end
+    local fill, edge = {}, {}
+    local function plain(list, layer, sub)
+        local t = frame:CreateTexture(nil, layer, nil, sub)
+        t:SetColorTexture(1, 1, 1, 1)
+        list[#list + 1] = t
+        return t
+    end
+    -- fill: a band across the middle, strips above and below, four round corners
+    local mid = plain(fill, "BACKGROUND", -6)
+    mid:SetPoint("TOPLEFT", 0, -r); mid:SetPoint("BOTTOMRIGHT", 0, r)
+    local top = plain(fill, "BACKGROUND", -6)
+    top:SetPoint("TOPLEFT", r, 0); top:SetPoint("TOPRIGHT", -r, 0); top:SetHeight(r)
+    local bottom = plain(fill, "BACKGROUND", -6)
+    bottom:SetPoint("BOTTOMLEFT", r, 0); bottom:SetPoint("BOTTOMRIGHT", -r, 0); bottom:SetHeight(r)
+    for _, q in ipairs(QUAD) do
+        local t = frame:CreateTexture(nil, "BACKGROUND", nil, -6)
+        t:SetTexture(SHAPES .. "corner-fill")
+        t:SetTexCoord(q[2], q[3], q[4], q[5])
+        t:SetSize(r, r)
+        t:SetPoint(q[1])
+        fill[#fill + 1] = t
+    end
+    if not noEdge then
+        local e1 = plain(edge, "BORDER", 6); e1:SetPoint("TOPLEFT", r, 0); e1:SetPoint("TOPRIGHT", -r, 0); e1:SetHeight(1)
+        local e2 = plain(edge, "BORDER", 6); e2:SetPoint("BOTTOMLEFT", r, 0); e2:SetPoint("BOTTOMRIGHT", -r, 0); e2:SetHeight(1)
+        local e3 = plain(edge, "BORDER", 6); e3:SetPoint("TOPLEFT", 0, -r); e3:SetPoint("BOTTOMLEFT", 0, r); e3:SetWidth(1)
+        local e4 = plain(edge, "BORDER", 6); e4:SetPoint("TOPRIGHT", 0, -r); e4:SetPoint("BOTTOMRIGHT", 0, r); e4:SetWidth(1)
+        for _, q in ipairs(QUAD) do
+            local t = frame:CreateTexture(nil, "BORDER", nil, 6)
+            t:SetTexture(SHAPES .. "corner-edge")
+            t:SetTexCoord(q[2], q[3], q[4], q[5])
+            t:SetSize(r, r)
+            t:SetPoint(q[1])
+            edge[#edge + 1] = t
+        end
+    end
+    local fr, fg, fb, fa, er, eg, eb, ea = 0, 0, 0, 1, 1, 1, 1, 1
+    frame.lgRound = { fill = fill, edge = edge }
+    frame.SetBackdropColor = function(_, cr, cg, cb, ca)
+        fr, fg, fb, fa = cr or 0, cg or 0, cb or 0, ca or 1
+        for _, t in ipairs(fill) do t:SetVertexColor(fr, fg, fb, fa) end
+    end
+    frame.SetBackdropBorderColor = function(_, cr, cg, cb, ca)
+        er, eg, eb, ea = cr or 1, cg or 1, cb or 1, ca or 1
+        for _, t in ipairs(edge) do t:SetVertexColor(er, eg, eb, ea) end
+    end
+    frame.GetBackdropColor = function() return fr, fg, fb, fa end
+    frame.GetBackdropBorderColor = function() return er, eg, eb, ea end
+    return frame
+end
+-- a rounded box of its own (no edge) inside a parent: colour with :SetBackdropColor
+function UI.RoundFill(parent, r)
+    local f = CreateFrame("Frame", nil, parent)
+    UI.Round(f, r, true)
+    return f
+end
+-- white text / icon at an opacity (the theme may repaint the colour, the opacity stays)
+local function whiteAt(region, a)
+    if not region then return end
+    if region.SetTextColor then region:SetTextColor(1, 1, 1) else region:SetVertexColor(1, 1, 1) end
+    region:SetAlpha(a)
+end
+UI.WhiteAt = whiteAt
+
+---------------------------------------------------------------------------
 -- Motion: windows fade, menus unroll, bars glide, numbers count.
 -- Presets (Appearance › Motion): off, relaxed (default), snappy.
 -- Fades are AnimationGroups; glides, counts and unrolls share one driver
@@ -63,21 +161,34 @@ end
 ---------------------------------------------------------------------------
 local Motion = {}
 UI.Motion = Motion
--- seconds per kind of motion
+-- seconds per kind of motion; ease: the curve of glides and unrolls
+-- ("soft": slow start and end, "back": quick with a small overshoot),
+-- open: windows rise from `rise` of their size (scale) while they fade in
 Motion.PRESETS = {
-    relaxed = { fade = 0.18, out = 0.14, page = 0.16, unroll = 0.16, glide = 0.45, count = 0.65 },
-    snappy = { fade = 0.09, out = 0.07, page = 0.08, unroll = 0.08, glide = 0.22, count = 0.3 },
+    relaxed = { fade = 0.28, out = 0.2, page = 0.26, unroll = 0.28, glide = 0.75, count = 0.95, open = 0.3,
+        ease = "soft", smooth = "IN_OUT", rise = 0.96 },
+    snappy = { fade = 0.1, out = 0.08, page = 0.09, unroll = 0.13, glide = 0.28, count = 0.32, open = 0.18,
+        ease = "back", smooth = "OUT", rise = 0.9 },
 }
 Motion.ORDER = { "off", "relaxed", "snappy" }
 Motion.DEFAULT = "relaxed"
 
 function Motion.Preset()
+    if Motion.forced then return Motion.forced end
     local t = ns.db and ns.db.settings and ns.db.settings.theme
     local key = t and t.motion or Motion.DEFAULT
     if key ~= "off" and not Motion.PRESETS[key] then key = Motion.DEFAULT end
     return key
 end
 function Motion.On() return Motion.Preset() ~= "off" end
+-- runs fn with a given preset (previews of each preset side by side)
+function Motion.Using(preset, fn, ...)
+    local before = Motion.forced
+    Motion.forced = preset
+    local ok, err = pcall(fn, ...)
+    Motion.forced = before
+    if not ok and geterrorhandler then geterrorhandler()(err) end
+end
 -- duration of a kind of motion, nil while motion is off (or before the
 -- first frame was drawn: Motion.ready)
 function Motion.Time(kind)
@@ -86,13 +197,26 @@ function Motion.Time(kind)
     return p and p[kind or "fade"]
 end
 
+-- easing curves (progress 0..1 -> 0..1); "back" overshoots a little
+local EASE = {
+    out = function(p) p = 1 - p; return 1 - p * p * p end,
+    soft = function(p) return p < 0.5 and 4 * p * p * p or 1 - (-2 * p + 2) ^ 3 / 2 end,
+    back = function(p) local c = 1.70158; p = p - 1; return 1 + (c + 1) * p * p * p + c * p * p end,
+}
+Motion.EASE = EASE
+-- the preset's curve for shapes (unroll, glide, open); numbers never overshoot
+function Motion.Ease()
+    local p = Motion.PRESETS[Motion.Preset()]
+    return EASE[p and p.ease or "out"] or EASE.out
+end
+
 -- tweens[owner][channel] = { from, to, dur, t, apply, done }
 local tweens = setmetatable({}, { __mode = "k" })
 -- The driver (no parent, so it also ticks with the UI hidden) runs one
 -- OnUpdate on the first drawn frame to mark Motion.ready, then hides until
 -- a tween starts.
 local driver = CreateFrame("Frame")
-local function easeOut(p) p = 1 - p; return 1 - p * p * p end
+local easeOut = EASE.out
 
 function Motion.Step(elapsed)
     local list = {}
@@ -103,10 +227,11 @@ function Motion.Step(elapsed)
         local owner, channel, tw = e[1], e[2], e[3]
         local chans = tweens[owner]
         if chans and chans[channel] == tw then
+            if ns.Prof.on then ns.Prof.Add("tween", tostring(channel), 0) end
             tw.t = tw.t + (elapsed or 0)
             local p = tw.dur > 0 and math.min(1, tw.t / tw.dur) or 1
             local last = p >= 1
-            tw.v = last and tw.to or (tw.from + (tw.to - tw.from) * easeOut(p))
+            tw.v = last and tw.to or (tw.from + (tw.to - tw.from) * (tw.ease or easeOut)(p))
             if last then
                 chans[channel] = nil
                 if not next(chans) then tweens[owner] = nil end
@@ -122,7 +247,7 @@ function Motion.Step(elapsed)
     end
     if not next(tweens) then driver:Hide() end
 end
-driver:SetScript("OnUpdate", function(_, elapsed)
+ns.OnUpdate(driver, "Widgets.lua:199", function(_, elapsed)
     Motion.ready = true
     Motion.Step(elapsed)
 end)
@@ -130,8 +255,9 @@ Motion.driver = driver
 
 -- Runs apply(owner, value, last, progress) every frame from `from` to `to`
 -- (eased out). Without a duration (motion off) the end value is applied at
--- once. Returns true while it animates.
-function Motion.Tween(owner, channel, from, to, dur, apply, done)
+-- once. ease: a curve (Motion.EASE / Motion.Ease()), eased out by default.
+-- Returns true while it animates.
+function Motion.Tween(owner, channel, from, to, dur, apply, done, ease)
     if not dur or dur <= 0 or from == to then
         Motion.Stop(owner, channel)
         apply(owner, to, true, 1)
@@ -139,7 +265,7 @@ function Motion.Tween(owner, channel, from, to, dur, apply, done)
         return false
     end
     tweens[owner] = tweens[owner] or {}
-    tweens[owner][channel] = { from = from, to = to, v = from, dur = dur, t = 0, apply = apply, done = done }
+    tweens[owner][channel] = { from = from, to = to, v = from, dur = dur, t = 0, apply = apply, done = done, ease = ease }
     apply(owner, from, false, 0)
     driver:Show()
     return true
@@ -179,6 +305,11 @@ local function fader(frame)
     frame.lgFader = g
     return g
 end
+-- the preset's smoothing (soft in and out, or quick out)
+local function smooth(g)
+    local p = Motion.PRESETS[Motion.Preset()]
+    if g.alpha.SetSmoothing then g.alpha:SetSmoothing(p and p.smooth or "OUT") end
+end
 local function stopFade(frame)
     local g = frame.lgFader
     if g and g.IsPlaying and g:IsPlaying() then g.after = nil; g:Stop() end
@@ -188,9 +319,16 @@ end
 function Motion.FadeIn(frame, kind)
     if not frame then return false end
     stopFade(frame)
+    -- pages and tab contents: the cover (an alpha animation on a big frame is slow)
+    -- (never an alpha animation on them: their subtree can be huge)
+    if kind == "page" then
+        local dur = Motion.Time("page")
+        return dur ~= nil and frame:IsVisible() and Motion.Cover(frame, 1, 0, dur) or false
+    end
     local dur = Motion.Time(kind or "fade")
     if not dur or not frame:IsVisible() then return false end
     local g = fader(frame)
+    smooth(g)
     g.alpha:SetFromAlpha(0)
     g.alpha:SetToAlpha(frame:GetAlpha() or 1)
     g.alpha:SetDuration(dur)
@@ -206,6 +344,7 @@ function Motion.FadeOut(frame, done, kind)
         return false
     end
     local g = fader(frame)
+    smooth(g)
     g.alpha:SetFromAlpha(frame:GetAlpha() or 1)
     g.alpha:SetToAlpha(0)
     g.alpha:SetDuration(dur)
@@ -236,6 +375,108 @@ function Motion.Hide(frame)
     if not Motion.FadeOut(frame, function(f) f:Hide() end) then frame:Hide() end
 end
 
+-- Windows and pages fade with a cover: a flat piece in the window's own colour
+-- over the frame that fades out (open) or in (close). The frame itself is never
+-- animated – an animation on a window with its pages (thousands of frames and
+-- texts) took seconds to start (/lg perf: Window.Show / Close 4.5 s).
+local function bgOf(frame)
+    local p = frame
+    while p and p ~= UIParent do
+        if p.GetBackdropColor then
+            local ok, r, g, b, a = pcall(p.GetBackdropColor, p)
+            if ok and r and (a or 0) >= 0.85 then return r, g, b end
+        end
+        p = p:GetParent()
+    end
+end
+local function coverOf(frame)
+    local c = frame.lgCover
+    if not c then
+        c = CreateFrame("Frame", nil, frame)
+        c:SetAllPoints()
+        c:EnableMouse(false)
+        c.tex = c:CreateTexture(nil, "OVERLAY", nil, 7)
+        c.tex:SetAllPoints()
+        c:Hide()
+        frame.lgCover = c
+    end
+    c:SetFrameStrata(frame:GetFrameStrata())
+    c:SetFrameLevel(math.min(9000, (frame:GetFrameLevel() or 1) + 400))
+    return c
+end
+-- from / to: cover opacity (1 = only the window colour shows); false when the
+-- frame has no solid background to cover with
+function Motion.Cover(frame, from, to, dur, done)
+    local r, g, b = bgOf(frame)
+    if not r or not dur then return false end
+    local c = coverOf(frame)
+    c.tex:SetColorTexture(r, g, b, 1)
+    c:SetAlpha(from)
+    c:Show()
+    Motion.Tween(c, "cover", from, to, dur, function(f, v, last)
+        f:SetAlpha(v)
+        if last and to <= 0 then f:Hide() end
+    end, function() if done then ns.Safe(done, frame) end end, Motion.Ease())
+    return true
+end
+local function stopCover(frame)
+    local c = frame and frame.lgCover
+    if c then Motion.Stop(c, "cover"); c:Hide() end
+end
+
+function Motion.Open(frame)
+    if not frame then return false end
+    stopCover(frame)
+    frame.lgClosing = nil
+    stopFade(frame)
+    local dur = Motion.Time("open")
+    if not dur or not frame:IsVisible() then return false end
+    -- (no solid background: it opens at once – never an alpha animation on a window)
+    return Motion.Cover(frame, 1, 0, dur)
+end
+-- a window shown again while it closes stays
+function Motion.CancelClose(frame)
+    if frame and frame.lgClosing then frame.lgClosing = nil; stopCover(frame) end
+end
+-- closes a window: the cover fades in, then done(frame) – by default its own Hide
+function Motion.Close(frame, done)
+    if not frame then return false end
+    done = done or function(f) f:Hide() end
+    if not frame:IsShown() then return false end
+    if frame.lgClosing then return true end   -- already closing
+    stopFade(frame)
+    local dur = Motion.Time("out")
+    if not dur or not frame:IsVisible() then ns.Safe(done, frame); return false end
+    frame.lgClosing = true
+    if Motion.Cover(frame, 0, 1, dur, function(f)
+        if not f.lgClosing then return end
+        f.lgClosing = nil
+        ns.Safe(done, f)
+        stopCover(f)
+    end) then return true end
+    frame.lgClosing = nil
+    ns.Safe(done, frame)
+    return false
+end
+
+-- Scale of an element (scale sliders): glides to the new scale; with motion
+-- off, while hidden or on the first call it is set at once
+function Motion.GlideScale(f, to)
+    if not f or not to then return end
+    local tw = Motion.Get(f, "scale")
+    if tw and math.abs(tw.to - to) < 0.0005 then return end
+    local from = tw and tw.v or (f:GetScale() or 1)
+    local dur = Motion.Time("glide")
+    if not dur or not f:IsVisible() or math.abs(from - to) < 0.001 then
+        Motion.Stop(f, "scale")
+        f:SetScale(to)
+        return
+    end
+    Motion.Tween(f, "scale", from, to, math.min(dur, 0.35), function(fr, v, last)
+        fr:SetScale(last and to or math.max(0.05, v))
+    end, nil, Motion.Ease())
+end
+
 -- a menu laid out at its full height (hung from its TOP points) unrolls downwards
 function Motion.Unroll(frame, height)
     local dur = Motion.Time("unroll")
@@ -247,9 +488,9 @@ function Motion.Unroll(frame, height)
     if frame.SetClipsChildren and not frame.lgClips then frame:SetClipsChildren(true); frame.lgClips = true end
     local h0 = math.min(8, height)
     return Motion.Tween(frame, "unroll", h0, height, dur, function(f, v, last, p)
-        f:SetHeight(last and height or v)
+        f:SetHeight(last and height or math.max(1, v))
         f:SetAlpha(last and 1 or math.min(1, 0.25 + (p or 0) * 1.5))
-    end)
+    end, nil, Motion.Ease())
 end
 
 -- Bar fills: width = full * frac; a new frac glides, a new full (resize) jumps.
@@ -266,8 +507,8 @@ function Motion.GlideWidth(tex, frac, full, minW, key)
     local dur = Motion.Time("glide")
     if dur and old and math.abs(old - frac) > 0.001 and tex:IsVisible() then
         return Motion.Tween(tex, "glide", old, frac, dur, function(t, v)
-            t:SetWidth(math.max(t.lgMin or 1, (t.lgFull or 0) * v))
-        end)
+            t:SetWidth(math.max(t.lgMin or 1, (t.lgFull or 0) * math.min(1, v)))
+        end, nil, Motion.Ease())
     end
     Motion.Stop(tex, "glide")
     tex:SetWidth(math.max(minW, full * frac))
@@ -279,7 +520,7 @@ function Motion.GlideValue(bar, value)
     local old = tw and tw.v or bar:GetValue()
     local dur = Motion.Time("glide")
     if dur and old and old ~= value and bar:IsVisible() then
-        return Motion.Tween(bar, "value", old, value, dur, function(b, v) b:SetValue(v) end)
+        return Motion.Tween(bar, "value", old, value, dur, function(b, v) b:SetValue(v) end, nil, Motion.Ease())
     end
     Motion.Stop(bar, "value")
     bar:SetValue(value)
@@ -345,15 +586,20 @@ function Motion.CountingText(fs)
 end
 
 -- Separate windows/popups (council window, dialogs, votes): always above
--- the main window, raised when shown or clicked; they open and close at once
--- (motion only inside the windows).
+-- the main window, raised when shown or clicked; they rise and fade in when
+-- they open (Motion.Open) and their cross closes them with a short fade
+-- (frame.lgNoOpen = true: a window that animates itself).
 function UI.Float(frame, strata)
     frame:SetFrameStrata(strata or "DIALOG")
     frame:SetToplevel(true)
     -- separate windows carry the same bronze corner brackets as the main window
     if not frame.lgCorners then frame.lgCorners = UI.Corners(frame, 10) end
     frame:SetClampedToScreen(true)
-    frame:HookScript("OnShow", function(self) self:Raise() end)
+    frame:HookScript("OnShow", function(self)
+        self:Raise()
+        if not self.lgNoOpen then Motion.Open(self) end
+    end)
+    hooksecurefunc(frame, "Show", Motion.CancelClose)
     return frame
 end
 
@@ -474,10 +720,35 @@ end
 ---------------------------------------------------------------------------
 -- Buttons
 ---------------------------------------------------------------------------
+-- grey button: dark fill, white edge 0.3, white text 0.55 (hover 0.45 / 0.7);
+-- accent button: darker fill, accent edge and text 0.7 (hover 1)
+local function paintButton(b, hot)
+    local on = b:IsEnabled()
+    local h = hot and on
+    if b.lgAccent then
+        local r, g, bl = Theme.Color("accent")
+        b:SetBackdropColor(LOOK.dark[1], LOOK.dark[2], LOOK.dark[3], 0.92)
+        b:SetBackdropBorderColor(r, g, bl, not on and 0.3 or (h and 1 or 0.7))
+        if b.label then b.label:SetTextColor(r, g, bl); b.label:SetAlpha(not on and 0.3 or (h and 1 or 0.7)) end
+        if b.icon then b.icon:SetVertexColor(r, g, bl); b.icon:SetAlpha(not on and 0.3 or (h and 1 or 0.7)) end
+        return
+    end
+    b:SetBackdropColor(LOOK.button[1], LOOK.button[2], LOOK.button[3], h and 0.65 or 0.6)
+    if h and b.danger then
+        local r, g, bl = Theme.Color("bad")
+        b:SetBackdropBorderColor(r, g, bl, 0.8)
+    else
+        b:SetBackdropBorderColor(1, 1, 1, h and 0.45 or 0.3)
+    end
+    if b.label then whiteAt(b.label, not on and 0.25 or (h and 0.7 or 0.55)) end
+    if b.icon and not b.danger then whiteAt(b.icon, not on and 0.25 or (h and 0.8 or 0.55)) end
+end
+UI.PaintButton = paintButton
+
 function UI.Button(parent, text, width, height, onClick, icon)
     local b = CreateFrame("Button", nil, parent, "BackdropTemplate")
     b:SetSize(width or 100, height or 24)
-    UI.Skin(b, "button", "border")
+    UI.Round(b)
     b.label = UI.Text(b, 12, "text", "CENTER")
     b.label:SetPoint("CENTER", icon and 8 or 0, 0)
     b.label:SetText(text or "")
@@ -486,37 +757,35 @@ function UI.Button(parent, text, width, height, onClick, icon)
         b.icon:SetPoint("RIGHT", b.label, "LEFT", -6, 0)
     end
     b:SetScript("OnEnter", function(self)
-        if self:IsEnabled() then
-            self:SetBackdropColor(Theme.Color("buttonHot"))
-            self:SetBackdropBorderColor(Theme.Color("accent"))
-        end
+        paintButton(self, true)
         if self.tip then UI.Tooltip(self, self.tipTitle or self.label:GetText(), self.tip) end
     end)
     b:SetScript("OnLeave", function(self)
-        self:SetBackdropColor(Theme.Color("button")); self:SetBackdropBorderColor(Theme.Color("border"))
+        paintButton(self, false)
         GameTooltip:Hide()
     end)
     b:SetScript("OnClick", function(self, ...) if onClick then ns.Safe(onClick, self, ...) end end)
     function b:SetText(t) self.label:SetText(t) end
-    hooksecurefunc(b, "Disable", function(self) self.label:SetTextColor(Theme.Color("muted")) end)
-    hooksecurefunc(b, "Enable", function(self) self.label:SetTextColor(Theme.Color("text")) end)
-    hooksecurefunc(b, "SetEnabled", function(self, on) self.label:SetTextColor(Theme.Color(on and "text" or "muted")) end)
+    hooksecurefunc(b, "Disable", function(self) paintButton(self, false) end)
+    hooksecurefunc(b, "Enable", function(self) paintButton(self, false) end)
+    hooksecurefunc(b, "SetEnabled", function(self) paintButton(self, false) end)
+    Theme.OnApply(function() paintButton(b, false) end)
+    paintButton(b, false)
     return b
 end
 
 -- Main action of a window (e.g. Close in the footer): accent edge and text,
 -- brighter on hover
 function UI.AccentButton(b)
-    local function paint(hot)
-        local r, g, bl = Theme.Color("accent")
-        b:SetBackdropColor(Theme.Color(hot and "buttonHot" or "button"))
-        b:SetBackdropBorderColor(r, g, bl, hot and 1 or 0.7)
-        b.label:SetTextColor(r, g, bl, hot and 1 or 0.85)
+    if not b.lgRound then UI.Round(b) end
+    b.lgAccent = true
+    paintButton(b, false)
+    if not b.lgAccentHooked then
+        b.lgAccentHooked = true
+        b:HookScript("OnEnter", function(self) paintButton(self, true) end)
+        b:HookScript("OnLeave", function(self) paintButton(self, false) end)
+        Theme.OnApply(function() paintButton(b, false) end)
     end
-    paint(false)
-    b:HookScript("OnEnter", function() paint(true) end)
-    b:HookScript("OnLeave", function() paint(false) end)
-    Theme.OnApply(function() paint(false) end)
     return b
 end
 
@@ -524,15 +793,18 @@ end
 function UI.IconButton(parent, icon, size, onClick, danger)
     local b = CreateFrame("Button", nil, parent, "BackdropTemplate")
     b:SetSize(size or 26, size or 26)
-    UI.Skin(b, "button", "border")
+    UI.Round(b)
+    b.danger = danger
     b.icon = UI.Icon(b, icon, math.floor((size or 26) * 0.55), danger and "bad" or "textDim")
     b.icon:SetPoint("CENTER")
     b:SetScript("OnEnter", function(self)
-        self:SetBackdropBorderColor(Theme.Color(danger and "bad" or "accent"))
+        paintButton(self, true)
         if self.tip then UI.Tooltip(self, self.tip, self.tipLines) end
     end)
-    b:SetScript("OnLeave", function(self) self:SetBackdropBorderColor(Theme.Color("border")); GameTooltip:Hide() end)
+    b:SetScript("OnLeave", function(self) paintButton(self, false); GameTooltip:Hide() end)
     b:SetScript("OnClick", function(self, ...) if onClick then ns.Safe(onClick, self, ...) end end)
+    Theme.OnApply(function() paintButton(b, false) end)
+    paintButton(b, false)
     return b
 end
 
@@ -543,16 +815,45 @@ end
 -- the mark lasts about 5 s in all (pulses, hold, fade)
 UI.FLASH_TIME = 5
 UI.FLASH_HOLD = 2.9
--- The cross at the top right of a window (every window of the addon can be closed).
--- onClose decides what closing means (default: hide the frame).
+-- The cross at the top right of a window (every window of the addon can be closed)
+-- and a "⋮" menu left of it. onClose decides what closing means (default: hide
+-- the frame). The menu holds frame.lgMenu(entries) (a window's own entries,
+-- added to the list), reset position / size (UI.RememberPosition /
+-- UI.Resizable) and Close. Things placed left of the cross go left of frame.moreX.
+function UI.WindowMenu(frame, close)
+    local L = ns.L
+    local entries = {}
+    if frame.lgMenuTitle then entries[1] = { title = frame.lgMenuTitle } end
+    if frame.lgMenu then ns.Safe(frame.lgMenu, entries) end
+    local resets = {}
+    if frame.lgPosKey then
+        resets[#resets + 1] = { text = L.MOVE_RESET, func = function()
+            UI.ResetWindowPosition(frame, frame.lgPosKey, frame.lgPosDefault)
+        end }
+    end
+    if frame.lgSizeReset then resets[#resets + 1] = { text = L.WIN_RESET_SIZE, func = frame.lgSizeReset } end
+    if #resets > 0 then
+        if #entries > 0 then entries[#entries + 1] = { divider = true } end
+        for _, e in ipairs(resets) do entries[#entries + 1] = e end
+    end
+    if #entries > 0 then entries[#entries + 1] = { divider = true } end
+    entries[#entries + 1] = { text = L.CLOSE, color = "bad", func = close }
+    return entries
+end
 function UI.CloseX(frame, onClose, size, x, y)
-    local b = UI.IconButton(frame, "x", size or 18, function()
-        if onClose then ns.Safe(onClose) else frame:Hide() end
-    end)
+    local function close()
+        -- the window fades out first; onClose then runs as its hiding
+        Motion.Close(frame, function() if onClose then ns.Safe(onClose) else frame:Hide() end end)
+    end
+    local b = UI.IconButton(frame, "x", size or 18, close)
     b:SetPoint("TOPRIGHT", x or -8, y or -8)
     b.tip = ns.L.CLOSE
     b:SetFrameLevel((frame:GetFrameLevel() or 1) + 10)
     frame.closeX = b
+    local more = UI.MoreButton(frame, function() UI.ContextMenu(UI.WindowMenu(frame, close)) end, nil, size or 18)
+    more:SetPoint("RIGHT", b, "LEFT", -2, 0)
+    more:SetFrameLevel(b:GetFrameLevel())
+    frame.moreX = more
     return b
 end
 
@@ -671,7 +972,12 @@ end
 function UI.EditBox(parent, width, height, placeholder)
     local e = CreateFrame("EditBox", nil, parent, "BackdropTemplate")
     e:SetSize(width or 160, height or 24)
-    UI.Skin(e, "input", "border")
+    -- the UI addon look: dark rounded field, white edge 0.2 (0.4 while typing or hovered)
+    UI.Round(e)
+    e:SetBackdropColor(LOOK.box[1], LOOK.box[2], LOOK.box[3], 0.9)
+    e:SetBackdropBorderColor(1, 1, 1, 0.2)
+    e:HookScript("OnEnter", function(self) if not self:HasFocus() then self:SetBackdropBorderColor(1, 1, 1, 0.3) end end)
+    e:HookScript("OnLeave", function(self) if not self:HasFocus() then self:SetBackdropBorderColor(1, 1, 1, 0.2) end end)
     Theme.SetFont(e, Theme.Font(), Theme.FontSize(12), "")
     e:SetTextColor(Theme.Color("text"))
     Theme.RegisterText(e, 12, nil, "")
@@ -679,9 +985,9 @@ function UI.EditBox(parent, width, height, placeholder)
     e:SetAutoFocus(false)
     e:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
     e:SetScript("OnEnterPressed", function(self) self:ClearFocus(); if self.onEnter then ns.Safe(self.onEnter, self) end end)
-    e:SetScript("OnEditFocusGained", function(self) self:SetBackdropBorderColor(Theme.Color("accent")) end)
+    e:SetScript("OnEditFocusGained", function(self) self:SetBackdropBorderColor(1, 1, 1, 0.4) end)
     e:SetScript("OnEditFocusLost", function(self)
-        self:SetBackdropBorderColor(Theme.Color("border"))
+        self:SetBackdropBorderColor(1, 1, 1, 0.2)
         if self.onCommit then ns.Safe(self.onCommit, self) end
     end)
     if placeholder then
@@ -701,25 +1007,36 @@ end
 function UI.Toggle(parent, get, set)
     local t = CreateFrame("Button", nil, parent, "BackdropTemplate")
     t:SetSize(40, 20)
-    UI.Skin(t, "sidebar", "border")
-    t.knob = t:CreateTexture(nil, "ARTWORK")
-    t.knob:SetTexture(WHITE)
+    -- the UI addon's switch: pill track (grey 0.65 -> accent 0.75), round knob
+    -- (white 0.5 -> 1) that glides from left to right
+    t.track = UI.Shape(t:CreateTexture(nil, "BACKGROUND"), "pill")
+    t.track:SetAllPoints()
+    t.knob = UI.Shape(t:CreateTexture(nil, "ARTWORK"), "circle")
     t.knob:SetSize(16, 16)
+    local function paint(self, v)
+        local r, g, b = Theme.Color("accent")
+        local function mix(a, c) return a + (c - a) * v end
+        self.track:SetVertexColor(mix(0.267, r), mix(0.267, g), mix(0.267, b), mix(0.65, 0.75))
+        local h = self:GetHeight() or 20
+        local d = math.max(6, h - 4)
+        self.knob:SetSize(d, d)
+        self.knob:ClearAllPoints()
+        self.knob:SetPoint("LEFT", math.floor(2 + v * ((self:GetWidth() or 40) - 4 - d) + 0.5), 0)
+        self.knob:SetVertexColor(1, 1, 1, mix(0.5, 1))
+    end
     function t:Refresh()
         local on = get() and true or false
+        local was = self.on
         self.on = on
-        self.knob:ClearAllPoints()
-        if on then
-            local r, g, b = Theme.Color("accent")
-            self:SetBackdropColor(r, g, b, 0.75)
-            self:SetBackdropBorderColor(r, g, b, 0.75)
-            self.knob:SetPoint("RIGHT", -2, 0)
-            self.knob:SetVertexColor(1, 1, 1, 1)
+        local to = on and 1 or 0
+        local tw = Motion.Get(self, "switch")
+        local from = tw and tw.v or (was == nil and to or (was and 1 or 0))
+        local dur = Motion.Time("fade")
+        if dur and from ~= to and self:IsVisible() then
+            Motion.Tween(self, "switch", from, to, math.min(0.18, dur), paint, nil, Motion.EASE.soft)
         else
-            self:SetBackdropColor(0.27, 0.27, 0.27, 0.65)
-            self:SetBackdropBorderColor(0.27, 0.27, 0.27, 0.65)
-            self.knob:SetPoint("LEFT", 2, 0)
-            self.knob:SetVertexColor(1, 1, 1, 0.5)
+            Motion.Stop(self, "switch")
+            paint(self, to)
         end
     end
     t:SetScript("OnClick", function(self)
@@ -757,7 +1074,10 @@ end
 local menu
 local function getMenu()
     if menu then return menu end
-    menu = UI.Panel(UIParent, "input", "border")
+    menu = CreateFrame("Frame", nil, UIParent, "BackdropTemplate")
+    UI.Round(menu)
+    menu:SetBackdropColor(LOOK.input[1], LOOK.input[2], LOOK.input[3], 0.98)
+    menu:SetBackdropBorderColor(1, 1, 1, 0.2)
     menu:SetFrameStrata("FULLSCREEN_DIALOG")
     menu:SetClampedToScreen(true)
     menu:EnableMouse(true)
@@ -991,8 +1311,9 @@ function UI.SearchMenu(anchor, opts)
     s.edit:SetFocus()
 end
 
-local MAX_VISIBLE = 18
+local MAX_VISIBLE = 14
 function UI.OpenMenu(anchor, items, onPick, width, current)
+    local ROW = 26
     local m = getMenu()
     width = width or anchor:GetWidth()
     m.items, m.onPick, m.offset = items, onPick, 0
@@ -1003,28 +1324,53 @@ function UI.OpenMenu(anchor, items, onPick, width, current)
             local b = m.buttons[i]
             if not b then
                 b = CreateFrame("Button", nil, m)
-                b:SetHeight(22)
-                b.hl = UI.Fill(b, "selected", "HIGHLIGHT")
+                b:SetHeight(ROW)
+                -- hover: white 0.08 behind the row, the text turns white; the current item rests at 0.04
+                b.sel = b:CreateTexture(nil, "BACKGROUND")
+                b.sel:SetColorTexture(1, 1, 1, 0.04)
+                b.sel:SetAllPoints()
+                b.hl = b:CreateTexture(nil, "HIGHLIGHT")
+                b.hl:SetColorTexture(1, 1, 1, 0.08)
                 b.hl:SetAllPoints()
-                b.bar = UI.Fill(b, "accent", "ARTWORK")
-                b.bar:SetPoint("TOPLEFT"); b.bar:SetPoint("BOTTOMLEFT"); b.bar:SetWidth(2)
-                b.text = UI.Text(b, 12, "textDim")
-                b.text:SetPoint("LEFT", 10, 0)
+                -- check box of multi-choice items (item.checked true / false)
+                b.box = CreateFrame("Frame", nil, b, "BackdropTemplate")
+                UI.Round(b.box)
+                b.box:SetSize(16, 16)
+                b.box:SetPoint("LEFT", 10, 0)
+                b.box.fill = UI.RoundFill(b.box, 2)
+                b.box.fill:SetPoint("TOPLEFT", 2, -2); b.box.fill:SetPoint("BOTTOMRIGHT", -2, 2)
+                b.text = UI.Text(b, 13, "textDim")
                 b.text:SetPoint("RIGHT", -8, 0)
+                b:SetScript("OnEnter", function(self) self.text:SetAlpha(1) end)
+                b:SetScript("OnLeave", function(self) self.text:SetAlpha(self.restAlpha or 0.53) end)
                 m.buttons[i] = b
             end
             b:ClearAllPoints()
-            b:SetPoint("TOPLEFT", 1, -1 - (i - 1) * 22)
-            b:SetPoint("TOPRIGHT", -1, -1 - (i - 1) * 22)
+            b:SetPoint("TOPLEFT", 1, -4 - (i - 1) * ROW)
+            b:SetPoint("TOPRIGHT", -1, -4 - (i - 1) * ROW)
             b.text:SetText(item and item.text or "")
             local isCurrent = item and current ~= nil and item.value == current
-            b.bar:SetShown(isCurrent or false)
-            b.text:SetTextColor(Theme.Color(isCurrent and "text" or "textDim"))
+            b.sel:SetShown(isCurrent or false)
+            local checkable = item and item.checked ~= nil
+            b.box:SetShown(checkable or false)
+            b.text:ClearAllPoints()
+            b.text:SetPoint("LEFT", checkable and 34 or 10, 0)
+            b.text:SetPoint("RIGHT", -8, 0)
+            if checkable then
+                local r, g, bl = Theme.Color("accent")
+                b.box:SetBackdropColor(LOOK.check[1], LOOK.check[2], LOOK.check[3], 1)
+                if item.checked then b.box:SetBackdropBorderColor(r, g, bl, 0.8) else b.box:SetBackdropBorderColor(0.4, 0.4, 0.4, 0.6) end
+                b.box.fill:SetBackdropColor(r, g, bl, 1)
+                b.box.fill:SetShown(item.checked and true or false)
+            end
+            b.text:SetTextColor(1, 1, 1)
+            b.restAlpha = (isCurrent or (checkable and item.checked)) and 0.9 or 0.53
+            b.text:SetAlpha(b.restAlpha)
             -- font lists preview the font itself
             if item and item.path and tostring(item.path):lower():find("%.[ot]tf$") then
-                Theme.SetFont(b.text, item.path, Theme.FontSize(12), "")
+                Theme.SetFont(b.text, item.path, Theme.FontSize(13), "")
             else
-                Theme.SetFont(b.text, Theme.Font(), Theme.FontSize(12), "")
+                Theme.SetFont(b.text, Theme.Font(), Theme.FontSize(13), "")
             end
             b:SetScript("OnClick", function() m:Hide(); if item then ns.Safe(m.onPick, item.value, item) end end)
             b:Show()
@@ -1037,42 +1383,69 @@ function UI.OpenMenu(anchor, items, onPick, width, current)
         draw()
     end)
     draw()
-    m:SetSize(width, visible * 22 + 2)
+    m:SetSize(width, visible * ROW + 7)
     m:ClearAllPoints()
     m:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 0, -2)
     m.catcher:Show()
     m:Show()
-    Motion.Unroll(m, visible * 22 + 2)
+    Motion.Unroll(m, visible * ROW + 7)
 end
 
 function UI.Dropdown(parent, width, items, get, set)
     local d = CreateFrame("Button", nil, parent, "BackdropTemplate")
     d:SetSize(width or 200, 28)
-    UI.Skin(d, "input", "border")
+    UI.Round(d)
     d.label = UI.Text(d, 13, "text")
     d.label:SetPoint("LEFT", 12, 0)
-    d.label:SetPoint("RIGHT", -24, 0)
+    d.label:SetPoint("RIGHT", -28, 0)
     d.arrow = UI.Icon(d, "chevron-down", 12, "textDim")
-    d.arrow:SetPoint("RIGHT", -8, 0)
+    d.arrow:SetPoint("RIGHT", -11, 0)
+    -- the UI addon's dropdown: fill 0.9 (hover 0.98), white edge 0.2 (0.3), text 0.5 (0.6)
+    local function paint(self, hot)
+        self:SetBackdropColor(LOOK.input[1], LOOK.input[2], LOOK.input[3], hot and 0.98 or 0.9)
+        self:SetBackdropBorderColor(1, 1, 1, hot and 0.3 or 0.2)
+        whiteAt(self.label, hot and 0.6 or 0.5)
+        whiteAt(self.arrow, hot and 0.7 or 0.5)
+    end
     function d:Refresh()
         local current = get()
+        local text
         for _, item in ipairs(items()) do
-            if item.value == current then self.label:SetText(item.text); return end
+            if item.value == current then text = item.text; break end
         end
-        self.label:SetText(current and tostring(current) or "–")
+        self.label:SetText(text or (current and tostring(current) or "–"))
+        paint(self, self:IsMouseOver())
     end
-    d:SetScript("OnEnter", function(self) self:SetBackdropBorderColor(Theme.Color("accent")) end)
-    d:SetScript("OnLeave", function(self) self:SetBackdropBorderColor(Theme.Color("border")) end)
+    d:SetScript("OnEnter", function(self) paint(self, true) end)
+    d:SetScript("OnLeave", function(self) paint(self, false) end)
     d:SetScript("OnClick", function(self)
         UI.OpenMenu(self, items(), function(value) ns.Safe(set, value); self:Refresh() end, self.menuWidth, get())
     end)
+    Theme.OnApply(function() paint(d, false) end)
     d:Refresh()
     return d
 end
 
 -- Segmented choice: options = { {value=, text=}, ... }
+-- runs fn (a switch: tab, segment, filter chip); every frame next to it
+-- (children of parent) that was hidden before and is shown after fades in
+function UI.FadeSwitch(parent, fn, ...)
+    if not (parent and parent.GetChildren and Motion.Time("page")) then return ns.Safe(fn, ...) end
+    local before = {}
+    for _, c in ipairs({ parent:GetChildren() }) do before[c] = c:IsShown() end
+    ns.Safe(fn, ...)
+    for _, c in ipairs({ parent:GetChildren() }) do
+        if not before[c] and c:IsShown() then Motion.FadeIn(c, "page") end
+    end
+end
+
 function UI.Segmented(parent, width, options, get, set)
-    local f = UI.Panel(parent, "input", "border")
+    -- the UI addon look: rounded box (fill 0.9, white edge 0.2), the picked part
+    -- as a rounded accent pill inside, texts white 0.5 (hover 0.75, picked 1)
+    local f = CreateFrame("Frame", nil, parent, "BackdropTemplate")
+    UI.Round(f)
+    f:SetBackdropColor(LOOK.input[1], LOOK.input[2], LOOK.input[3], 0.9)
+    f:SetBackdropBorderColor(1, 1, 1, 0.2)
     f:SetSize(width or 240, 24)
     f.buttons = {}
     local w = (width or 240) / #options
@@ -1080,13 +1453,15 @@ function UI.Segmented(parent, width, options, get, set)
         local b = CreateFrame("Button", nil, f)
         b:SetPoint("TOPLEFT", (i - 1) * w, 0)
         b:SetSize(w, 24)
-        b.bg = UI.Fill(b, "accentDim", "BACKGROUND")
-        b.bg:SetPoint("TOPLEFT", 1, -1)
-        b.bg:SetPoint("BOTTOMRIGHT", -1, 1)
-        b.text = UI.Text(b, 11, "muted", "CENTER")
+        b.bg = UI.RoundFill(b, 3)
+        b.bg:SetPoint("TOPLEFT", 2, -2)
+        b.bg:SetPoint("BOTTOMRIGHT", -2, 2)
+        b.text = UI.Text(b, 11, "text", "CENTER")
         b.text:SetPoint("CENTER")
         b.text:SetText(opt.text)
-        b:SetScript("OnClick", function() ns.Safe(set, opt.value); f:Refresh() end)
+        b:SetScript("OnEnter", function(self) if not self.on then whiteAt(self.text, 0.75) end end)
+        b:SetScript("OnLeave", function(self) if not self.on then whiteAt(self.text, 0.5) end end)
+        b:SetScript("OnClick", function() UI.FadeSwitch(parent, set, opt.value); f:Refresh() end)
         b.value = opt.value
         f.buttons[i] = b
     end
@@ -1100,12 +1475,16 @@ function UI.Segmented(parent, width, options, get, set)
     f:SetScript("OnSizeChanged", function(self) self:Layout() end)
     function f:Refresh()
         local current = get()
+        local r, g, bl = Theme.Color("accent")
         for _, b in ipairs(self.buttons) do
             local on = b.value == current
+            b.on = on
+            b.bg:SetBackdropColor(r, g, bl, 0.3)
             b.bg:SetShown(on)
-            b.text:SetTextColor(Theme.Color(on and "text" or "muted"))
+            whiteAt(b.text, on and 1 or 0.5)
         end
     end
+    Theme.OnApply(function() f:Refresh() end)
     f:Refresh()
     return f
 end
@@ -1120,18 +1499,27 @@ function UI.FilterChips(parent, items, get, set)
     bar:SetHeight(24)
     bar.chips = {}
     local GAP = 6
+    -- the UI addon look: rounded chips; the picked one with an accent edge and a
+    -- faint accent fill, the others grey with a white edge
     local function paint(c)
         local on = c.value == get()
-        c:SetBackdropColor(Theme.Color(on and "accentDim" or "button"))
-        c:SetBackdropBorderColor(Theme.Color(on and "accent" or (c.hot and "border" or "borderDim")))
-        c.label:SetTextColor(Theme.Color(on and "text" or (c.hot and "textDim" or "muted")))
+        local r, g, bl = Theme.Color("accent")
+        if on then
+            c:SetBackdropColor(r, g, bl, 0.18)
+            c:SetBackdropBorderColor(r, g, bl, 0.8)
+        else
+            c:SetBackdropColor(LOOK.button[1], LOOK.button[2], LOOK.button[3], c.hot and 0.65 or 0.6)
+            c:SetBackdropBorderColor(1, 1, 1, c.hot and 0.35 or 0.2)
+        end
+        whiteAt(c.label, on and 1 or (c.hot and 0.75 or 0.55))
+        whiteAt(c.count, on and 0.9 or 0.5)
         if c.iconRole then c.icon:SetVertexColor(Theme.Color(on and "accent" or (c.hot and "textDim" or "muted"))) end
         c.icon:SetDesaturated(not on and not c.hot and not c.iconRole)
         c.icon:SetAlpha((on or c.hot) and 1 or 0.75)
     end
     for i, item in ipairs(items) do
         local c = CreateFrame("Button", nil, bar, "BackdropTemplate")
-        UI.Skin(c, "button", "borderDim")
+        UI.Round(c)
         c:SetHeight(24)
         c.value, c.text = item.value, item.text
         if type(item.icon) == "string" then
@@ -1148,7 +1536,7 @@ function UI.FilterChips(parent, items, get, set)
         c.count = UI.Text(c, 10, "muted", "LEFT", nil, true)
         c:SetScript("OnClick", function(self)
             if get() == self.value then return end
-            ns.Safe(set, self.value)
+            UI.FadeSwitch(parent, set, self.value)
             bar:Refresh()
         end)
         c:SetScript("OnEnter", function(self)
@@ -1306,7 +1694,7 @@ function UI.ScrollBar(scroll, child, x)
     thumb:SetScript("OnMouseDown", function(self)
         local _, cy = GetCursorPosition()
         self.dragging = { y = cy / (self:GetEffectiveScale() or 1), v = scroll:GetVerticalScroll() or 0 }
-        self:SetScript("OnUpdate", function()
+        ns.OnUpdate(self, "Widgets.lua:1621", function()
             local _, y = GetCursorPosition()
             y = y / (self:GetEffectiveScale() or 1)
             local h, _, max = range()
@@ -1318,14 +1706,39 @@ function UI.ScrollBar(scroll, child, x)
     end)
     thumb:SetScript("OnMouseUp", function(self)
         self.dragging = nil
-        self:SetScript("OnUpdate", nil)
+        ns.OnUpdate(self, "Widgets.lua:1633", nil)
         tt:SetVertexColor(1, 1, 1, 0.27)
+    end)
+    -- the wheel glides to its target (quick at first, slowing down); several
+    -- notches add up; motion "off": at once
+    local target, last
+    local glider = CreateFrame("Frame", nil, scroll)
+    glider:Hide()
+    ns.OnUpdate(glider, "Widgets.lua:1641", function(self, elapsed)
+        local _, _, max = range()
+        local cur = scroll:GetVerticalScroll() or 0
+        -- moved by something else meanwhile (jump to a setting, drag): stop
+        if last and math.abs(cur - last) > 1 then self:Hide(); target = nil; return end
+        target = math.max(0, math.min(max, target or cur))
+        local diff = target - cur
+        local nextV = math.abs(diff) < 0.5 and target or cur + diff * math.min(1, 12 * elapsed)
+        scroll:SetVerticalScroll(nextV)
+        last = nextV
+        sb.Update()
+        if nextV == target then self:Hide(); target, last = nil, nil end
     end)
     scroll:EnableMouseWheel(true)
     scroll:SetScript("OnMouseWheel", function(self, delta)
         local _, _, max = range()
-        self:SetVerticalScroll(math.min(max, math.max(0, self:GetVerticalScroll() - delta * 60)))
-        sb.Update()
+        local base = (glider:IsShown() and target) or self:GetVerticalScroll() or 0
+        local to = math.min(max, math.max(0, base - delta * 60))
+        if not Motion.On() then
+            self:SetVerticalScroll(to)
+            sb.Update()
+            return
+        end
+        target, last = to, self:GetVerticalScroll() or 0
+        glider:Show()
     end)
     sb.track, sb.thumb = track, thumb
     return sb
@@ -1356,13 +1769,17 @@ function UI.Slider(parent, label, minV, maxV, step, get, set, fmt)
     f:SetSize(compact and 200 or 300, compact and 20 or 36)
     f.value = UI.Text(f, 11, "text", "RIGHT")
     if compact then
-        f.box = UI.Panel(f, "input", "borderDim")
+        f.box = CreateFrame("Frame", nil, f, "BackdropTemplate")
+        UI.Round(f.box)
+        f.box:SetBackdropColor(LOOK.box[1], LOOK.box[2], LOOK.box[3], 0.25)
+        f.box:SetBackdropBorderColor(1, 1, 1, 0.12)
         f.box:SetSize(42, 24)
         f.box:SetPoint("RIGHT")
         f.value:SetParent(f.box)
         f.value:SetPoint("CENTER", f.box, "CENTER", 0, 0)
         f.value:SetJustifyH("CENTER")
         f.value:SetWidth(40)
+        whiteAt(f.value, 0.53)
     else
         f.label = UI.Text(f, 11, "textDim")
         f.label:SetPoint("TOPLEFT")
@@ -1377,19 +1794,25 @@ function UI.Slider(parent, label, minV, maxV, step, get, set, fmt)
         s:SetPoint("TOPLEFT", 0, -18)
         s:SetPoint("TOPRIGHT", 0, -18)
     end
-    -- dark 4 px track, accent fill, white rectangular knob
+    -- the UI addon's slider: 4 px round track (white 0.16), accent fill 0.75,
+    -- round accent knob 14 px
     s:SetHeight(16)
-    s.track = s:CreateTexture(nil, "BACKGROUND")
-    s.track:SetTexture(WHITE); s.track:SetVertexColor(1, 1, 1, 0.16)
+    s.track = UI.RoundFill(s, 2)
+    s.track:SetFrameLevel(math.max(0, s:GetFrameLevel() - 1))
+    s.track:SetBackdropColor(1, 1, 1, 0.16)
     s.track:SetHeight(4)
     s.track:SetPoint("LEFT"); s.track:SetPoint("RIGHT")
-    s.fill = UI.Fill(s, "accent", "BORDER")
+    s.fill = UI.RoundFill(s, 2)
+    s.fill:SetFrameLevel(math.max(0, s:GetFrameLevel() - 1))
     s.fill:SetHeight(4)
     s.fill:SetPoint("LEFT")
+    local function fillColor() local r, g, b = Theme.Color("accent"); s.fill:SetBackdropColor(r, g, b, 0.75) end
+    fillColor()
+    Theme.OnApply(fillColor)
     s:SetOrientation("HORIZONTAL")
-    s:SetThumbTexture(Theme.ICONS .. "dot")
+    s:SetThumbTexture(SHAPES .. "circle")
     local thumb = s:GetThumbTexture()
-    thumb:SetSize(16, 16)
+    thumb:SetSize(14, 14)
     thumb:SetVertexColor(Theme.Color("accent"))
     Theme.RegisterFill(thumb, "accent")
     s:SetMinMaxValues(minV, maxV)
@@ -1402,28 +1825,45 @@ function UI.Slider(parent, label, minV, maxV, step, get, set, fmt)
         s.fill:SetWidth(math.max(1, w * (v - minV) / math.max(0.0001, maxV - minV)))
     end
     -- f.defer = true: while the knob is dragged only the number changes, the
-    -- value is set on release (sliders that scale their own window would
-    -- otherwise move away under the cursor and jump)
-    local updating, dragging, pending = false, false, nil
-    s:SetScript("OnValueChanged", function(_, v)
-        if step then v = math.floor(v / step + 0.5) * step end
-        show(v)
-        if updating then return end
-        if f.defer and dragging then pending = v; return end
-        ns.Safe(set, v)
-    end)
+    -- value is set once the mouse button is up (sliders that scale their own
+    -- window would otherwise move away under the cursor and run off). The
+    -- client may change the value before OnMouseDown fires, so the button
+    -- state is asked directly; a watcher (only while a value waits) sets it
+    -- after release, mouse wheel steps a moment after the last notch.
+    local updating, pending, lastWheel, dragging = false, nil, 0, false
+    local WHEEL_WAIT = 0.35
+    local function buttonDown() return IsMouseButtonDown and IsMouseButtonDown("LeftButton") end
     local function release()
         dragging = false
+        ns.OnUpdate(f, "Widgets.lua:1760", nil)
         if pending ~= nil then
             local v = pending
             pending = nil
             ns.Safe(set, v)
         end
     end
+    local function watch()
+        if buttonDown() or GetTime() - lastWheel < WHEEL_WAIT then return end
+        release()
+    end
+    s:SetScript("OnValueChanged", function(_, v)
+        if step then v = math.floor(v / step + 0.5) * step end
+        show(v)
+        if updating then return end
+        -- typed values (and keys) apply at once; drags and wheel steps wait
+        if f.defer and (dragging or buttonDown() or GetTime() - lastWheel < WHEEL_WAIT) then
+            pending = v
+            if not f:GetScript("OnUpdate") then ns.OnUpdate(f, "Widgets.lua:1778", watch) end
+            return
+        end
+        ns.Safe(set, v)
+    end)
+    s:EnableMouse(true)
     s:HookScript("OnMouseDown", function() dragging = true end)
-    s:HookScript("OnMouseUp", release)
+    s:HookScript("OnMouseUp", function() if not (GetTime() - lastWheel < WHEEL_WAIT) then release() end end)
     s:HookScript("OnHide", release)
     s:SetScript("OnMouseWheel", function(self, delta)
+        lastWheel = GetTime()
         self:SetValue(math.min(maxV, math.max(minV, self:GetValue() + delta * (step or 1))))
     end)
     s:SetScript("OnSizeChanged", function() show(s:GetValue() or minV) end)
@@ -1481,45 +1921,297 @@ function UI.Slider(parent, label, minV, maxV, step, get, set, fmt)
 end
 
 ---------------------------------------------------------------------------
--- Color picker (works with the old and the new ColorPickerFrame API)
 ---------------------------------------------------------------------------
-function UI.PickColor(r, g, b, a, hasAlpha, callback)
-    local function current()
-        local nr, ng, nb = ColorPickerFrame:GetColorRGB()
-        local na = a
-        if hasAlpha then
-            if ColorPickerFrame.GetColorAlpha then na = ColorPickerFrame:GetColorAlpha()
-            elseif OpacitySliderFrame then na = 1 - OpacitySliderFrame:GetValue() end
+---------------------------------------------------------------------------
+-- Color picker in the UI addon's look: saturation/brightness field, hue bar
+-- (and an opacity bar), New / Prev, Hex, cancel / OK and the last colours.
+-- Every change is handed to the callback right away; cancel (also the cross
+-- and Escape) gives the old colour back.
+---------------------------------------------------------------------------
+local function hsv2rgb(h, s, v)
+    local i = math.floor(h * 6) % 6
+    local f = h * 6 - math.floor(h * 6)
+    local p, q, t = v * (1 - s), v * (1 - f * s), v * (1 - (1 - f) * s)
+    if i == 0 then return v, t, p elseif i == 1 then return q, v, p elseif i == 2 then return p, v, t
+    elseif i == 3 then return p, q, v elseif i == 4 then return t, p, v end
+    return v, p, q
+end
+local function rgb2hsv(r, g, b)
+    local mx, mn = math.max(r, g, b), math.min(r, g, b)
+    local d = mx - mn
+    local h = 0
+    if d > 0 then
+        if mx == r then h = ((g - b) / d) % 6 elseif mx == g then h = (b - r) / d + 2 else h = (r - g) / d + 4 end
+        h = h / 6
+    end
+    return h, mx > 0 and d / mx or 0, mx
+end
+UI.HSV2RGB, UI.RGB2HSV = hsv2rgb, rgb2hsv
+
+local picker
+local PICK_SQ, BAR_W = 236, 18
+local function gradient(tex, dir, c1, c2)
+    tex:SetColorTexture(1, 1, 1, 1)
+    if tex.SetGradient and CreateColor then
+        tex:SetGradient(dir, CreateColor(c1[1], c1[2], c1[3], c1[4]), CreateColor(c2[1], c2[2], c2[3], c2[4]))
+    elseif tex.SetGradientAlpha then
+        tex:SetGradientAlpha(dir, c1[1], c1[2], c1[3], c1[4], c2[1], c2[2], c2[3], c2[4])
+    end
+end
+local function recentList()
+    local st = ns.db and ns.db.settings
+    if not st then return {} end
+    st.recentColors = st.recentColors or {}
+    return st.recentColors
+end
+
+local function buildPicker()
+    local p = CreateFrame("Frame", "LiebeGruesseColorPicker", UIParent, "BackdropTemplate")
+    UI.Round(p, 6)
+    p:SetBackdropColor(LOOK.dark[1], LOOK.dark[2], LOOK.dark[3], 0.97)
+    p:SetBackdropBorderColor(1, 1, 1, 0.1)
+    p:SetSize(440, 372)
+    p:SetPoint("CENTER")
+    p:SetFrameStrata("FULLSCREEN_DIALOG")
+    p:SetClampedToScreen(true)
+    p:EnableMouse(true)
+    p:SetMovable(true)
+    p:RegisterForDrag("LeftButton")
+    p:SetScript("OnDragStart", p.StartMoving)
+    p:SetScript("OnDragStop", p.StopMovingOrSizing)
+    p:Hide()
+    tinsert(UISpecialFrames, "LiebeGruesseColorPicker")
+    p.title = UI.Text(p, 14, "text", "CENTER")
+    p.title:SetPoint("TOP", 0, -14)
+    p.title:SetText(ns.L.COLOR_PICKER or "Color Picker")
+    whiteAt(p.title, 0.85)
+    local close = UI.IconButton(p, "x", 24, function() p.Cancel() end)
+    close:SetPoint("TOPRIGHT", -10, -9)
+
+    -- saturation (left → right) and brightness (bottom → top) for the current hue
+    local sq = CreateFrame("Button", nil, p)
+    sq:SetSize(PICK_SQ, PICK_SQ)
+    sq:SetPoint("TOPLEFT", 16, -46)
+    sq.hue = sq:CreateTexture(nil, "BACKGROUND")
+    sq.hue:SetAllPoints()
+    local white = sq:CreateTexture(nil, "BORDER")
+    white:SetAllPoints()
+    gradient(white, "HORIZONTAL", { 1, 1, 1, 1 }, { 1, 1, 1, 0 })
+    local black = sq:CreateTexture(nil, "ARTWORK")
+    black:SetAllPoints()
+    gradient(black, "VERTICAL", { 0, 0, 0, 1 }, { 0, 0, 0, 0 })
+    sq.mark = sq:CreateTexture(nil, "OVERLAY")
+    sq.mark:SetTexture(SHAPES .. "circle")
+    sq.mark:SetSize(10, 10)
+    sq.markIn = sq:CreateTexture(nil, "OVERLAY", nil, 1)
+    sq.markIn:SetTexture(SHAPES .. "circle")
+    sq.markIn:SetSize(6, 6)
+    sq.markIn:SetPoint("CENTER", sq.mark)
+    sq.markIn:SetVertexColor(0, 0, 0, 1)
+
+    -- hue bar: six gradients from red at the top back to red at the bottom
+    local hue = CreateFrame("Button", nil, p)
+    hue:SetSize(BAR_W, PICK_SQ)
+    hue:SetPoint("TOPLEFT", sq, "TOPRIGHT", 12, 0)
+    local stops = { { 1, 0, 0 }, { 1, 0, 1 }, { 0, 0, 1 }, { 0, 1, 1 }, { 0, 1, 0 }, { 1, 1, 0 }, { 1, 0, 0 } }
+    for i = 1, 6 do
+        local t = hue:CreateTexture(nil, "ARTWORK")
+        t:SetPoint("TOPLEFT", 0, -(PICK_SQ / 6) * (6 - i))
+        t:SetSize(BAR_W, PICK_SQ / 6)
+        local lo, hi = stops[i], stops[i + 1]
+        gradient(t, "VERTICAL", { lo[1], lo[2], lo[3], 1 }, { hi[1], hi[2], hi[3], 1 })
+    end
+    hue.mark = hue:CreateTexture(nil, "OVERLAY")
+    hue.mark:SetColorTexture(1, 1, 1, 1)
+    hue.mark:SetSize(BAR_W + 6, 2)
+
+    -- opacity bar (only for colours with opacity)
+    local alpha = CreateFrame("Button", nil, p)
+    alpha:SetSize(BAR_W, PICK_SQ)
+    alpha:SetPoint("TOPLEFT", hue, "TOPRIGHT", 10, 0)
+    alpha.bg = alpha:CreateTexture(nil, "BACKGROUND")
+    alpha.bg:SetAllPoints()
+    alpha.bg:SetColorTexture(0.15, 0.15, 0.15, 1)
+    alpha.fill = alpha:CreateTexture(nil, "ARTWORK")
+    alpha.fill:SetAllPoints()
+    alpha.mark = alpha:CreateTexture(nil, "OVERLAY")
+    alpha.mark:SetColorTexture(1, 1, 1, 1)
+    alpha.mark:SetSize(BAR_W + 6, 2)
+
+    -- right column: New, Prev, Hex, cancel, OK
+    local col = CreateFrame("Frame", nil, p)
+    col:SetPoint("TOPLEFT", sq, "TOPRIGHT", 78, 0)
+    col:SetSize(86, PICK_SQ)
+    local function label(text, y)
+        local l = UI.Text(col, 11, "text")
+        l:SetPoint("TOPLEFT", 0, y)
+        l:SetText(text)
+        whiteAt(l, 0.6)
+        return l
+    end
+    label(ns.L.COLOR_NEW or "New", 0)
+    local new = UI.RoundFill(col, 3)
+    new:SetPoint("TOPLEFT", 0, -16); new:SetSize(84, 30)
+    local prev = CreateFrame("Button", nil, col)
+    prev:SetPoint("TOPLEFT", 0, -50); prev:SetSize(84, 30)
+    prev.fill = UI.RoundFill(prev, 3)
+    prev.fill:SetAllPoints()
+    p.prevFill = prev.fill
+    label(ns.L.COLOR_PREV or "Prev", -84)
+    label("Hex#", -116)
+    local hex = UI.EditBox(col, 84, 26)
+    hex:SetPoint("TOPLEFT", 0, -132)
+    hex:SetJustifyH("CENTER")
+    hex:SetMaxLetters(8)
+    local cancel = CreateFrame("Button", nil, col)
+    cancel:SetSize(84, 20)
+    cancel:SetPoint("TOPLEFT", 0, -172)
+    cancel.text = UI.Text(cancel, 11, "text", "CENTER")
+    cancel.text:SetPoint("CENTER")
+    cancel.text:SetText(ns.L.COLOR_CANCEL or "cancel")
+    whiteAt(cancel.text, 0.55)
+    cancel:SetScript("OnEnter", function(self) whiteAt(self.text, 0.9) end)
+    cancel:SetScript("OnLeave", function(self) whiteAt(self.text, 0.55) end)
+    cancel:SetScript("OnClick", function() p.Cancel() end)
+    local ok = UI.Button(col, "OK", 84, 26, function() p.Confirm() end)
+    ok:SetPoint("TOPLEFT", 0, -198)
+
+    -- last used colours
+    local recentHead = UI.Text(p, 11, "text")
+    recentHead:SetPoint("TOPLEFT", sq, "BOTTOMLEFT", 0, -18)
+    recentHead:SetText(ns.L.COLOR_RECENT or "Recent Colors")
+    whiteAt(recentHead, 0.6)
+    p.recent = {}
+    for i = 1, 10 do
+        local b = CreateFrame("Button", nil, p, "BackdropTemplate")
+        UI.Round(b, 3)
+        b:SetSize(22, 22)
+        b:SetPoint("TOPLEFT", recentHead, "BOTTOMLEFT", (i - 1) * 28, -6)
+        b:SetBackdropBorderColor(1, 1, 1, 0.25)
+        b:SetScript("OnEnter", function(self) self:SetBackdropBorderColor(1, 1, 1, 0.8) end)
+        b:SetScript("OnLeave", function(self) self:SetBackdropBorderColor(1, 1, 1, 0.25) end)
+        b:SetScript("OnClick", function(self)
+            local c = self.color
+            if not c then return end
+            p.h, p.s, p.v = rgb2hsv(c[1], c[2], c[3])
+            if p.hasAlpha and c[4] then p.a = c[4] end
+            p.Update(true)
+        end)
+        p.recent[i] = b
+    end
+
+    -- state → everything on screen; notify = hand the colour to the callback
+    function p.RGB() return hsv2rgb(p.h, p.s, p.v) end
+    function p.Update(notify, keepHex)
+        local r, g, b = p.RGB()
+        sq.hue:SetColorTexture(hsv2rgb(p.h, 1, 1))
+        sq.mark:ClearAllPoints()
+        sq.mark:SetPoint("CENTER", sq, "BOTTOMLEFT", p.s * PICK_SQ, p.v * PICK_SQ)
+        sq.mark:SetVertexColor(1, 1, 1, 1)
+        hue.mark:ClearAllPoints()
+        hue.mark:SetPoint("CENTER", hue, "TOP", 0, -(p.h * PICK_SQ))
+        alpha:SetShown(p.hasAlpha)
+        gradient(alpha.fill, "VERTICAL", { r, g, b, 0 }, { r, g, b, 1 })
+        alpha.mark:ClearAllPoints()
+        alpha.mark:SetPoint("CENTER", alpha, "BOTTOM", 0, (p.a or 1) * PICK_SQ)
+        new:SetBackdropColor(r, g, b, p.hasAlpha and (p.a or 1) or 1)
+        if not keepHex then hex:SetText(("%02X%02X%02X"):format(r * 255 + 0.5, g * 255 + 0.5, b * 255 + 0.5)) end
+        if notify and p.callback then ns.Safe(p.callback, r, g, b, p.hasAlpha and p.a or p.old[4]) end
+    end
+    -- dragging in the field or a bar
+    local function track(which)
+        return function(self)
+            p.dragging = which
+            ns.OnUpdate(self, "Widgets.lua: color picker drag", function()
+                if not IsMouseButtonDown("LeftButton") then ns.OnUpdate(self, "", nil); p.dragging = nil; return end
+                local x, y = GetCursorPosition()
+                local sc = self:GetEffectiveScale()
+                x, y = x / sc - self:GetLeft(), y / sc - self:GetBottom()
+                local fx = math.max(0, math.min(1, x / self:GetWidth()))
+                local fy = math.max(0, math.min(1, y / self:GetHeight()))
+                if which == "sq" then p.s, p.v = fx, fy
+                elseif which == "hue" then p.h = math.min(0.9999, 1 - fy)
+                else p.a = fy end
+                p.Update(true)
+            end)
         end
-        return nr, ng, nb, na
     end
-    local function changed() ns.Safe(callback, current()) end
-    local function cancel() ns.Safe(callback, r, g, b, a) end
-    if ColorPickerFrame.SetupColorPickerAndShow then
-        ColorPickerFrame:SetupColorPickerAndShow({
-            r = r, g = g, b = b, opacity = a, hasOpacity = hasAlpha,
-            swatchFunc = changed, opacityFunc = changed, cancelFunc = cancel,
-        })
-    else
-        ColorPickerFrame.func, ColorPickerFrame.opacityFunc, ColorPickerFrame.cancelFunc = changed, changed, cancel
-        ColorPickerFrame.hasOpacity, ColorPickerFrame.opacity = hasAlpha, hasAlpha and (1 - (a or 1)) or nil
-        ColorPickerFrame:SetColorRGB(r, g, b)
-        ColorPickerFrame:Hide()
-        ColorPickerFrame:Show()
+    sq:SetScript("OnMouseDown", track("sq"))
+    hue:SetScript("OnMouseDown", track("hue"))
+    alpha:SetScript("OnMouseDown", track("alpha"))
+    hex:SetScript("OnTextChanged", function(self, user)
+        if not user then return end
+        local t = (self:GetText() or ""):gsub("#", "")
+        if #t == 6 and t:match("^%x+$") then
+            local r, g, b = tonumber(t:sub(1, 2), 16) / 255, tonumber(t:sub(3, 4), 16) / 255, tonumber(t:sub(5, 6), 16) / 255
+            p.h, p.s, p.v = rgb2hsv(r, g, b)
+            p.Update(true, true)
+        end
+    end)
+    prev:SetScript("OnClick", function()
+        local o = p.old
+        p.h, p.s, p.v = rgb2hsv(o[1], o[2], o[3])
+        p.a = o[4]
+        p.Update(true)
+    end)
+    function p.Cancel()
+        local o, cb = p.old, p.callback
+        p.callback = nil
+        p:Hide()
+        if cb and o then ns.Safe(cb, o[1], o[2], o[3], o[4]) end
     end
+    function p.Confirm()
+        local r, g, b = p.RGB()
+        local list = recentList()
+        for i = #list, 1, -1 do
+            local c = list[i]
+            if math.abs(c[1] - r) + math.abs(c[2] - g) + math.abs(c[3] - b) < 0.01 then table.remove(list, i) end
+        end
+        table.insert(list, 1, { r, g, b, p.hasAlpha and p.a or nil })
+        while #list > 10 do table.remove(list) end
+        p.callback = nil
+        p:Hide()
+    end
+    -- closed by Escape: like cancel
+    p:SetScript("OnHide", function() if p.callback then p.Cancel() end end)
+    return p
+end
+
+function UI.PickColor(r, g, b, a, hasAlpha, callback)
+    picker = picker or buildPicker()
+    local p = picker
+    if p:IsShown() and p.callback then p.Cancel() end
+    p.old = { r or 1, g or 1, b or 1, a or 1 }
+    p.hasAlpha = hasAlpha and true or false
+    p.h, p.s, p.v = rgb2hsv(r or 1, g or 1, b or 1)
+    p.a = a or 1
+    p.callback = callback
+    for i, btn in ipairs(p.recent) do
+        local c = recentList()[i]
+        btn.color = c
+        btn:SetShown(c ~= nil)
+        if c then btn:SetBackdropColor(c[1], c[2], c[3], 1) end
+    end
+    -- Prev shows the colour the picker started with
+    p.prevFill:SetBackdropColor(r or 1, g or 1, b or 1, a or 1)
+    p:Show()
+    p.Update(false)
 end
 
 -- Color swatch; with a label the label sits to the right
 function UI.ColorSwatch(parent, label, get, set, hasAlpha)
     local f = CreateFrame("Button", nil, parent)
-    f:SetSize(label and 150 or 34, 20)
-    f.box = UI.Panel(f, "input", "border")
-    f.box:SetSize(34, 18)
+    f:SetSize(label and 150 or 24, 22)
+    -- the UI addon's swatch: the colour in a rounded square with a white 1 px edge
+    f.box = CreateFrame("Frame", nil, f, "BackdropTemplate")
+    UI.Round(f.box)
+    f.box:SetSize(22, 22)
     f.box:SetPoint(label and "LEFT" or "RIGHT")
-    f.color = f.box:CreateTexture(nil, "ARTWORK")
-    f.color:SetTexture(WHITE)
-    f.color:SetPoint("TOPLEFT", 3, -3)
-    f.color:SetPoint("BOTTOMRIGHT", -3, 3)
+    f.box:SetBackdropColor(0, 0, 0, 0)
+    f.box:SetBackdropBorderColor(1, 1, 1, 1)
+    f.color = UI.RoundFill(f.box, 3)
+    f.color:SetPoint("TOPLEFT", 1, -1)
+    f.color:SetPoint("BOTTOMRIGHT", -1, 1)
     if label then
         f.label = UI.Text(f, 12, "textDim")
         f.label:SetPoint("LEFT", f.box, "RIGHT", 8, 0)
@@ -1527,10 +2219,10 @@ function UI.ColorSwatch(parent, label, get, set, hasAlpha)
     end
     function f:Refresh()
         local r, g, b, a = get()
-        self.color:SetVertexColor(r or 1, g or 1, b or 1, a or 1)
+        self.color:SetBackdropColor(r or 1, g or 1, b or 1, a or 1)
     end
     f:SetScript("OnEnter", function(self) self.box:SetBackdropBorderColor(Theme.Color("accent")) end)
-    f:SetScript("OnLeave", function(self) self.box:SetBackdropBorderColor(Theme.Color("border")) end)
+    f:SetScript("OnLeave", function(self) self.box:SetBackdropBorderColor(1, 1, 1, 1) end)
     f:SetScript("OnClick", function(self)
         local r, g, b, a = get()
         UI.PickColor(r or 1, g or 1, b or 1, a or 1, hasAlpha, function(nr, ng, nb, na)
@@ -1571,6 +2263,24 @@ function UI.SubTabs(parent, tabs, onSelect)
         b.compact = tab.iconOnly and w or math.max(48, math.min(w, (b.text:GetStringWidth() or (#tab.title * 6)) + 14))
         b.line = UI.Fill(b, "accent", "ARTWORK")
         b.line:SetPoint("BOTTOMLEFT", 6, 0); b.line:SetPoint("BOTTOMRIGHT", -6, 0); b.line:SetHeight(2)
+        -- glow of the active tab: a soft accent light rising from its line
+        b.glow = b:CreateTexture(nil, "BORDER")
+        b.glow:SetTexture(WHITE)
+        b.glow:SetBlendMode("ADD")
+        b.glow:SetPoint("BOTTOMLEFT", 6, 2); b.glow:SetPoint("BOTTOMRIGHT", -6, 2); b.glow:SetHeight(14)
+        b.glow:Hide()
+        local function glowColor()
+            local r, g, bl = Theme.Color("accent")
+            if b.glow.SetGradient and CreateColor then
+                b.glow:SetGradient("VERTICAL", CreateColor(r, g, bl, 0.28), CreateColor(r, g, bl, 0))
+            elseif b.glow.SetGradientAlpha then
+                b.glow:SetGradientAlpha("VERTICAL", r, g, bl, 0.28, r, g, bl, 0)
+            else
+                b.glow:SetVertexColor(r, g, bl, 0.12)
+            end
+        end
+        glowColor()
+        Theme.OnApply(glowColor)
         b:SetScript("OnClick", function() bar:Select(tab.key) end)
         local function tint(self, role)
             self.text:SetTextColor(Theme.Color(role))
@@ -1646,6 +2356,9 @@ function UI.SubTabs(parent, tabs, onSelect)
         for _, b in ipairs(self.buttons) do
             local on = b.key == key
             b.line:SetShown(on)
+            -- no alpha fade on the glow: an Alpha animation on a gradient
+            -- texture drops the gradient and flashes a white box
+            b.glow:SetShown(on)
             b.tint(b, on and "text" or "textDim")
         end
         -- tab switch: whatever the new tab shows fades in (frames that were hidden before)
@@ -1733,6 +2446,7 @@ function UI.ApplyWindowPosition(frame, key, default)
     frame:SetPoint(p[1], UIParent, p[2], p[3], p[4])
 end
 function UI.RememberPosition(frame, key, default)
+    frame.lgPosKey, frame.lgPosDefault = key, default   -- "⋮" › Reset position
     local pos = windowPositions()[key]
     -- older versions kept these windows in the move-elements mode
     local m = ns.Database.Settings().movers
@@ -1784,12 +2498,14 @@ function UI.Resizable(frame, key, minW, minH, maxW, maxH, onResize)
     end)
     grip:SetScript("OnEnter", function(self) UI.Tooltip(self, ns.L.RESIZE_TIP) end)
     grip:SetScript("OnLeave", function() GameTooltip:Hide() end)
-    -- double-click the grip: back to the default size
-    grip:SetScript("OnDoubleClick", function()
+    -- double-click the grip (or "⋮" › Reset size): back to the default size
+    local function resetSize()
         st.sizes[key] = nil
         if frame.defaultSize then frame:SetSize(frame.defaultSize[1], frame.defaultSize[2]) end
         if onResize then ns.Safe(onResize, frame) end
-    end)
+    end
+    grip:SetScript("OnDoubleClick", resetSize)
+    frame.lgSizeReset = resetSize
     if onResize then
         frame:HookScript("OnSizeChanged", function() ns.Debounce("resize-" .. key, 0.05, function() ns.Safe(onResize, frame) end) end)
     end
@@ -1823,6 +2539,80 @@ function UI.Form(parent)
     local form = { scroll = scroll, body = body, sections = {}, page = ns.Window and ns.Window.building }
     UI.forms[#UI.forms + 1] = form
 
+    -- a setting that differs from its default gets a small glowing dot left of
+    -- its label; a click on it sets the default again
+    local function same(a, b)
+        if type(a) == "number" and type(b) == "number" then return math.abs(a - b) < 0.0005 end
+        return a == b
+    end
+    local function isDefault(row)
+        local d = row.defaultFn and row.defaultFn()
+        if d == nil then return true end
+        if row.isColor then
+            if type(d) ~= "table" then return true end
+            local cur = { row.getFn() }
+            for i = 1, 3 do if not same(cur[i] or 1, d[i] or 1) then return false end end
+            return row.hasAlpha ~= true or same(cur[4] or 1, d[4] or 1)
+        end
+        if type(d) == "table" then return true end
+        return same(row.getFn(), d)
+    end
+    local function watch(row, get, set, o, isColor)
+        local defFn = o.default or UI.DefaultOf[get]
+        if not defFn or type(get) ~= "function" then return set end
+        row.getFn, row.defaultFn, row.isColor, row.hasAlpha = get, defFn, isColor, o.alpha
+        local dot = CreateFrame("Button", nil, row)
+        dot:SetSize(14, 14)
+        dot:SetPoint("LEFT", 4, 0)
+        dot:SetFrameLevel(row:GetFrameLevel() + 4)
+        dot.halo = UI.Icon(dot, "dot", 14, "accent", "BACKGROUND")
+        dot.halo:SetPoint("CENTER")
+        dot.halo:SetAlpha(0.45)
+        dot.core = UI.Icon(dot, "dot", 6, "accent", "ARTWORK")
+        dot.core:SetPoint("CENTER")
+        -- the halo breathes a few times when the dot appears, then stays still
+        -- (an endless loop on every changed setting kept the window redrawing)
+        local pulse = dot.halo:CreateAnimationGroup()
+        ns.Loop(pulse, "BOUNCE", "Widgets.lua:2249")
+        pulse:SetScript("OnLoop", function(self)
+            self.loops = (self.loops or 0) + 1
+            if self.loops >= 4 then self:Stop() end
+        end)
+        local fade = pulse:CreateAnimation("Alpha")
+        fade:SetFromAlpha(0.25); fade:SetToAlpha(1)
+        fade:SetDuration(0.9)
+        if fade.SetSmoothing then fade:SetSmoothing("IN_OUT") end
+        dot.pulse = pulse
+        dot:SetScript("OnShow", function(self)
+            self.pulse.loops = 0
+            if Motion.On() then self.pulse:Play() end
+        end)
+        dot:SetScript("OnHide", function(self) self.pulse:Stop() end)
+        dot:SetScript("OnEnter", function(self)
+            self.halo:SetAlpha(0.8)
+            UI.Tooltip(self, ns.L.CHANGED_SETTING, { ns.L.CHANGED_SETTING_TIP })
+        end)
+        dot:SetScript("OnLeave", function(self) self.halo:SetAlpha(0.45); GameTooltip:Hide() end)
+        dot:SetScript("OnClick", function()
+            local d = defFn()
+            if d == nil then return end
+            if isColor and type(d) == "table" then ns.Safe(set, d[1], d[2], d[3], d[4] or 1)
+            elseif type(d) ~= "table" then ns.Safe(set, d) end
+            form:Refresh()
+        end)
+        dot:Hide()
+        row.dot = dot
+        function row.UpdateDot()
+            local ok, def = pcall(isDefault, row)
+            dot:SetShown(ok and not def)
+        end
+        row.UpdateDot()
+        return function(...)
+            ns.Safe(set, ...)
+            row.UpdateDot()
+        end
+    end
+
     local function newRow(label, opts)
         local row = CreateFrame("Frame", nil, body)
         row:SetHeight(opts.height or ROW_H)
@@ -1855,12 +2645,12 @@ function UI.Form(parent)
             c:ClearAllPoints()
             if stacked then
                 self:SetHeight(base + 26)
-                self.label:SetPoint("TOPLEFT", 20, -10)
+                self.label:SetPoint("TOPLEFT", self.labelLeft or 20, -10)
                 self.label:SetPoint("RIGHT", self, "RIGHT", -20, 0)
                 c:SetPoint("BOTTOMRIGHT", -20, 10)
             else
                 self:SetHeight(base)
-                self.label:SetPoint("LEFT", 20, 0)
+                self.label:SetPoint("LEFT", self.labelLeft or 20, 0)
                 self.label:SetPoint("RIGHT", self, "RIGHT", -right, 0)
                 c:SetPoint("RIGHT", -20, 0)
             end
@@ -1908,6 +2698,19 @@ function UI.Form(parent)
         local function add(row, control, opts2)
             row.control = control
             row.col = opts2.col or 1
+            -- "⋮" left of the control: a popover with further options of this row
+            if opts2.more and control and control ~= row then
+                local right = (opts2.labelRight or (CONTROL_W + 32)) + 22
+                opts2.labelRight = right
+                if row.label then row.label:SetPoint("RIGHT", row, "RIGHT", -right, 0) end
+                row.more = UI.MoreButton(row, function(btn)
+                    UI.Popover(btn, opts2.moreTitle or row.labelText or "", opts2.more, function() form:Refresh() end)
+                end, opts2.moreTip)
+                row.more:SetPoint("RIGHT", control, "LEFT", -6, 0)
+                -- the search finds the options inside the popover too
+                local labels = UI.PopoverLabels(opts2.more)
+                if labels ~= "" then row.searchText = ((row.searchText or "") .. " " .. labels) end
+            end
             section.rows[#section.rows + 1] = row
             return control, row
         end
@@ -1917,6 +2720,7 @@ function UI.Form(parent)
             -- the switch is 40 px wide: the label may use the rest of the row
             o.labelRight = o.labelRight or 76
             local row = newRow(label, o)
+            set = watch(row, get, set, o)
             local t = UI.Toggle(row, get, function(v) ns.Safe(set, v); form:Refresh() end)
             t:SetPoint("RIGHT", -20, 0)
             row:EnableMouse(true)
@@ -1926,6 +2730,7 @@ function UI.Form(parent)
         function section:Slider(label, minV, maxV, step, get, set, o)
             o = o or {}
             local row = newRow(label, o)
+            set = watch(row, get, set, o)
             local s = UI.Slider(row, nil, minV, maxV, step, get, set, o.fmt)
             s.defer = o.defer
             s:SetWidth(CONTROL_W)
@@ -1935,6 +2740,7 @@ function UI.Form(parent)
         function section:Dropdown(label, items, get, set, o)
             o = o or {}
             local row = newRow(label, o)
+            set = watch(row, get, set, o)
             local d = UI.Dropdown(row, o.width or CONTROL_W, items, get, function(v) ns.Safe(set, v); form:Refresh() end)
             d:SetPoint("RIGHT", -20, 0)
             return add(row, d, o)
@@ -1943,6 +2749,7 @@ function UI.Form(parent)
             o = o or {}
             o.labelRight = (o.width or 280) + 24
             local row = newRow(label, o)
+            set = watch(row, get, set, o)
             local sgm = UI.Segmented(row, o.width or 280, options, get, function(v) ns.Safe(set, v); form:Refresh() end)
             sgm:SetPoint("RIGHT", -20, 0)
             return add(row, sgm, o)
@@ -1951,6 +2758,7 @@ function UI.Form(parent)
             o = o or {}
             o.labelRight = 70
             local row = newRow(label, o)
+            set = watch(row, get, set, o, true)
             local c = UI.ColorSwatch(row, nil, get, set, o.alpha)
             c:SetPoint("RIGHT", -20, 0)
             return add(row, c, o)
@@ -1965,6 +2773,8 @@ function UI.Form(parent)
                 ns.Safe(set, text)
             end
             e.onEnter, e.onCommit = commit, commit
+            -- o.live: every typed character goes to set (search fields)
+            if o.live then e.onChange = function(self, text, user) if user then ns.Safe(set, text or "") end end end
             e.Refresh = function(self) if not self:HasFocus() then self:SetText(get() or "") end end
             return add(row, e, o)
         end
@@ -2367,11 +3177,17 @@ function UI.Form(parent)
         for _, section in ipairs(self.sections) do
             for _, row in ipairs(section.rows) do
                 if row.control and row.control.Refresh then row.control:Refresh() end
+                if row.UpdateDot then row.UpdateDot() end
             end
         end
         self:Layout()
     end
 
+    -- timed while /lg perf records
+    local rawLayout = form.Layout
+    function form.Layout(self, ...)
+        return ns.Prof.Run("layout", "settings form " .. tostring(self.page or "?"), rawLayout, self, ...)
+    end
     return form
 end
 
@@ -2498,15 +3314,20 @@ end
 
 ---------------------------------------------------------------------------
 -- Motion preview (Appearance › Motion): a menu that unrolls, a bar that
--- glides, a number that counts and a small window that fades – played with
+-- glides, a number that counts and a small window that opens – played with
 -- the chosen preset. It replays every few seconds only while it is on screen.
 ---------------------------------------------------------------------------
 UI.MOTION_PREVIEW_H = 150
+UI.MOTION_GRID_H = 244
 local PREVIEW_LOOP = 3.2
-function UI.MotionPreview(parent)
+-- grid = true: the cards of Appearance › Motion (the UI addon's look) – menu top
+-- left, bar and numbers top right, two windows below
+function UI.MotionPreview(parent, preset, grid)
     local L = ns.L
     local p = CreateFrame("Frame", nil, parent)
-    p:SetHeight(UI.MOTION_PREVIEW_H)
+    p.preset = preset
+    p.grid = grid
+    p:SetHeight(grid and UI.MOTION_GRID_H or UI.MOTION_PREVIEW_H)
     p.cells = {}
     local function cell(title)
         local c = CreateFrame("Frame", nil, p)
@@ -2559,7 +3380,7 @@ function UI.MotionPreview(parent)
     track:SetHeight(10)
     track:SetPoint("TOPLEFT", name, "BOTTOMLEFT", 0, -6)
     track:SetPoint("RIGHT", barCell, "RIGHT", -16, 0)
-    local fill = UI.Fill(barCell, "accent", "ARTWORK")
+    local fill = UI.Fill(barCell, grid and "bad" or "accent", "ARTWORK")
     fill:SetHeight(10)
     fill:SetPoint("TOPLEFT", track, "TOPLEFT")
     fill:SetWidth(1)
@@ -2573,6 +3394,14 @@ function UI.MotionPreview(parent)
     number:SetPoint("TOPLEFT", 0, -34)
     local delta = UI.Text(numCell, 12, "bad", nil, nil, true)
     delta:SetPoint("LEFT", number, "RIGHT", 8, 0)
+    if grid then
+        local coin = numCell:CreateTexture(nil, "ARTWORK")
+        coin:SetTexture("Interface\\MoneyFrame\\UI-GoldIcon")
+        coin:SetSize(12, 12)
+        coin:SetPoint("LEFT", number, "RIGHT", 6, 0)
+        delta:ClearAllPoints()
+        delta:SetPoint("LEFT", coin, "RIGHT", 6, 0)
+    end
     p.number, p.delta = number, delta
 
     -- window: a small card with lines that fades in
@@ -2590,10 +3419,35 @@ function UI.MotionPreview(parent)
         m:SetPoint("TOPLEFT", 20, y - 7)
     end
     p.win = win
+    -- the cards show a second, bigger window next to the small one
+    if grid then
+        local big = UI.Panel(winCell, "bg", "borderDim")
+        big:SetPoint("TOPLEFT", win, "TOPRIGHT", 8, 0)
+        big:SetPoint("RIGHT", winCell, "RIGHT", -8, 0)
+        big:SetHeight(84)
+        local a = UI.Fill(big, "gold", "ARTWORK"); a:SetHeight(2); a:SetWidth(90); a:SetPoint("TOPLEFT", 10, -10)
+        local b2 = UI.Fill(big, "accent", "ARTWORK"); b2:SetHeight(2); b2:SetPoint("TOPLEFT", 10, -22); b2:SetPoint("RIGHT", -12, 0)
+        for i = 1, 4 do
+            local m = UI.Fill(big, "muted", "ARTWORK"); m:SetHeight(2)
+            m:SetPoint("TOPLEFT", 10, -22 - i * 12); m:SetPoint("RIGHT", -(12 + (i % 2) * 30), 0)
+        end
+        p.win2 = big
+    end
 
     local function layout()
         local w = p:GetWidth() or 0
         if w <= 0 then return end
+        if p.grid then
+            -- menu | bar + numbers, windows below across the width
+            local half = math.floor((w - 28) / 2)
+            local mc, bc, nc, wc = p.cells[1], p.cells[2], p.cells[3], p.cells[4]
+            mc:ClearAllPoints(); mc:SetPoint("TOPLEFT", p, "TOPLEFT", 14, 0); mc:SetSize(half, 118)
+            bc:ClearAllPoints(); bc:SetPoint("TOPLEFT", p, "TOPLEFT", 14 + half + 14, 0); bc:SetSize(half - 14, 70)
+            nc:ClearAllPoints(); nc:SetPoint("TOPLEFT", bc, "BOTTOMLEFT", 0, 4); nc:SetSize(half - 14, 52)
+            wc:ClearAllPoints(); wc:SetPoint("TOPLEFT", p, "TOPLEFT", 14, -124); wc:SetSize(w - 28, 116)
+            Motion.GlideWidth(fill, fill.lgFrac or 0.86, math.max(20, half - 14 - 16), 1)
+            return
+        end
         local cw = w / #p.cells
         for i, c in ipairs(p.cells) do
             c:ClearAllPoints()
@@ -2607,9 +3461,10 @@ function UI.MotionPreview(parent)
 
     -- two states the preview swings between
     p.state = false
-    local function show(state, animate)
+    local show
+    local function showAs(state, animate)
         local tw = p.track:GetWidth() or 0
-        if tw <= 1 then tw = math.max(20, (p:GetWidth() or 400) / 4 - 30) end
+        if tw <= 1 then tw = math.max(20, (p:GetWidth() or 400) / (p.grid and 2 or 4) - 30) end
         local frac = state and 0.42 or 0.86
         if not animate then
             Motion.Stop(fill, "glide"); fill.lgFrac = nil
@@ -2622,10 +3477,14 @@ function UI.MotionPreview(parent)
         p.delta:SetTextColor(Theme.Color(state and "good" or "bad"))
         if animate then
             Motion.Unroll(p.list, LIST_H)
-            Motion.FadeIn(p.win)
+            Motion.Open(p.win)
+            if p.win2 then Motion.Open(p.win2) end
         else
             Motion.Stop(p.list, "unroll"); p.list:SetHeight(LIST_H); p.list:SetAlpha(1)
         end
+    end
+    show = function(state, animate)
+        if p.preset then Motion.Using(p.preset, showAs, state, animate) else showAs(state, animate) end
     end
     function p:Play()
         p.state = not p.state
@@ -2634,7 +3493,8 @@ function UI.MotionPreview(parent)
     -- replay loop: only while the preview is visible and motion is on
     local token = 0
     local function loop(my)
-        if my ~= token or not p:IsVisible() or not Motion.On() then return end
+        -- a card of one preset always plays ("Off" swings at once)
+        if my ~= token or not p:IsVisible() or not (p.preset or Motion.On()) then return end
         p:Play()
         ns.After(PREVIEW_LOOP, function() loop(my) end)
     end
@@ -2649,7 +3509,7 @@ function UI.MotionPreview(parent)
     function p:Restart()
         token = token + 1
         local my = token
-        if Motion.On() then loop(my) else show(p.state, false) end
+        if p.preset or Motion.On() then loop(my) else show(p.state, false) end
     end
     p:SetScript("OnHide", function() token = token + 1 end)
     show(false, false)
@@ -2660,7 +3520,218 @@ end
 function Motion.Report()
     local p = Motion.PRESETS[Motion.Preset()]
     ns.Print(("Motion: %s%s, idle: %s"):format(Motion.Preset(),
-        p and (" (fade %.2f s, menus %.2f s, bars %.2f s, numbers %.2f s)"):format(p.fade, p.unroll, p.glide, p.count) or "",
+        p and (" (fade %.2f s, windows %.2f s, menus %.2f s, bars %.2f s, numbers %.2f s, curve %s)"):format(p.fade, p.open, p.unroll, p.glide, p.count, p.ease) or "",
         Motion.Busy() and "animating" or "nothing running"))
     if ns.Window and ns.Window.ShowSettings then ns.Window.ShowSettings("appearance", ns.L.SET_MOTION) end
+end
+
+---------------------------------------------------------------------------
+-- "⋮" button and option popover: further options of a settings row in a
+-- small panel next to it (closes on a click elsewhere or Escape)
+--   UI.Popover(anchor, title, function(pop)
+--       pop:Slider(label, min, max, step, get, set, fmt)
+--       pop:Dropdown(label, items, get, set)   pop:Toggle(label, get, set)
+--   end, onChange)
+---------------------------------------------------------------------------
+-- size: a square button (control strips), dots closer together
+function UI.MoreButton(parent, onClick, tip, size)
+    local b = CreateFrame("Button", nil, parent)
+    b:SetSize(size and math.max(16, math.floor(size * 0.8)) or 20, size or 26)
+    -- the UI addon's "⋮": three round 4 px dots 6.5 px apart, white 0.55 (hover 0.75)
+    local dot = size and math.max(3, math.floor(size * 4 / 30 + 0.5)) or 4
+    local gap = size and math.max(dot + 2, size * 6.5 / 30) or 6.5
+    b.dots = {}
+    for i = 1, 3 do
+        local d = UI.Shape(b:CreateTexture(nil, "OVERLAY"), "circle")
+        d:SetSize(dot, dot)
+        d:SetPoint("CENTER", 0, (2 - i) * gap)
+        d:SetVertexColor(1, 1, 1, 0.55)
+        b.dots[i] = d
+    end
+    local function tint(a) for _, d in ipairs(b.dots) do d:SetVertexColor(1, 1, 1, a) end end
+    b:SetScript("OnEnter", function(self)
+        tint(0.75)
+        UI.Tooltip(self, tip or ns.L.MORE_OPTIONS)
+    end)
+    b:SetScript("OnLeave", function() tint(0.55); GameTooltip:Hide() end)
+    b:SetScript("OnClick", function(self) GameTooltip:Hide(); ns.Safe(onClick, self) end)
+    return b
+end
+
+local popover
+local POP_W, POP_ROW = 300, 34
+local function getPopover()
+    if popover then return popover end
+    local p = UI.Panel(UIParent, "panel", "border")
+    _G.LiebeGruessePopover = p
+    if UISpecialFrames then table.insert(UISpecialFrames, "LiebeGruessePopover") end
+    p:SetFrameStrata("FULLSCREEN_DIALOG")
+    p:SetFrameLevel(50)
+    p:SetClampedToScreen(true)
+    p:EnableMouse(true)
+    p:SetWidth(POP_W)
+    p.title = UI.Text(p, 12, "text", "CENTER", nil, true)
+    p.title:SetPoint("TOP", 0, -10)
+    -- a click anywhere else closes it
+    p.catcher = CreateFrame("Button", nil, UIParent)
+    p.catcher:SetAllPoints(UIParent)
+    p.catcher:SetFrameStrata("FULLSCREEN_DIALOG")
+    p.catcher:SetFrameLevel(10)
+    p.catcher:RegisterForClicks("AnyUp")
+    p.catcher:SetScript("OnClick", function() p:Hide() end)
+    p.catcher:Hide()
+    p:SetScript("OnHide", function() p.catcher:Hide(); p.anchor = nil end)
+    p.rows = {}
+    p:Hide()
+    popover = p
+    return p
+end
+function UI.PopoverShown() return popover ~= nil and popover:IsShown() end
+
+-- default values of settings rows: UI.WithDefault(get, defaultFn) returns get;
+-- a form row with that get marks itself when the value differs
+UI.DefaultOf = setmetatable({}, { __mode = "k" })
+function UI.WithDefault(get, defaultFn)
+    if type(get) == "function" and type(defaultFn) == "function" then UI.DefaultOf[get] = defaultFn end
+    return get
+end
+
+---------------------------------------------------------------------------
+-- Text and position options of an element, the the UI addon way: one "⋮"
+-- popover per text with size, outline, colour (or class colour) and an X / Y
+-- offset. The values live in a table under prefix keys:
+--   <p>Size, <p>Outline ("" | "OUTLINE" | "THICKOUTLINE" | "SHADOW"),
+--   <p>Color = { r, g, b }, <p>Class (bool), <p>X, <p>Y
+--   s:Slider(L.FONT_SIZE, ..., { more = function(pop) UI.TextOptions(pop, store, "name", { x = 60 }) end })
+--   UI.ApplyText(fs, store, "name", { size = 12 }) -> x, y (the offsets to place it with)
+-- o: { size = {min, max}, x = range, y = range, color = false, class = true, noSize = true }
+---------------------------------------------------------------------------
+UI.TEXT_OUTLINES = { "", "OUTLINE", "THICKOUTLINE", "SHADOW" }
+function UI.TextOptions(pop, store, prefix, o)
+    o = o or {}
+    local L = ns.L
+    local function key(k) return prefix .. k end
+    local function get(k, d) return function() local v = store[key(k)]; if v == nil then v = d end; return v end end
+    local function set(k) return function(v) store[key(k)] = v end end
+    if not o.noSize then
+        local sz = o.size or { 6, 40 }
+        pop:Slider(L.FONT_SIZE, sz[1], sz[2], 1, get("Size", o.sizeDefault or 12), set("Size"))
+    end
+    pop:Dropdown(L.TEXT_OUTLINE, function()
+        return { { value = "", text = L.TEXT_OUTLINE_NONE }, { value = "SHADOW", text = L.TEXT_OUTLINE_SHADOW },
+            { value = "OUTLINE", text = L.TEXT_OUTLINE_THIN }, { value = "THICKOUTLINE", text = L.TEXT_OUTLINE_THICK } }
+    end, get("Outline", o.outlineDefault or "SHADOW"), set("Outline"))
+    if o.class then pop:Toggle(L.TEXT_CLASS_COLOR, get("Class", false), set("Class")) end
+    if o.color ~= false then
+        pop:Color(L.TEXT_COLOR, function()
+            local c = store[key("Color")] or o.colorDefault or { 1, 1, 1 }
+            return c[1], c[2], c[3]
+        end, function(r, g, b) store[key("Color")] = { r, g, b } end, nil, function() store[key("Color")] = nil end)
+    end
+    local rx, ry = o.x or 100, o.y or 60
+    if rx then pop:Slider(L.TEXT_OFFSET_X, -rx, rx, 1, get("X", 0), set("X")) end
+    if ry then pop:Slider(L.TEXT_OFFSET_Y, -ry, ry, 1, get("Y", 0), set("Y")) end
+end
+
+-- applies size, outline and colour of UI.TextOptions to a font string;
+-- returns the X / Y offset. classColor: r, g, b used when <p>Class is on.
+function UI.ApplyText(fs, store, prefix, d, cr, cg, cb)
+    d = d or {}
+    local function v(k, def) local x = store[prefix .. k]; if x == nil then x = def end; return x end
+    local outline = v("Outline", d.outline or "SHADOW")
+    local path = select(1, fs:GetFont()) or Theme.Font()
+    Theme.SetFont(fs, path, v("Size", d.size or 12), (outline == "SHADOW" or outline == "") and "" or outline)
+    if outline == "SHADOW" then fs:SetShadowOffset(1, -1); fs:SetShadowColor(0, 0, 0, 0.9)
+    else fs:SetShadowOffset(0, 0) end
+    if v("Class", false) and cr then
+        fs:SetTextColor(cr, cg, cb)
+    else
+        local c = v("Color", d.color or { 1, 1, 1 })
+        fs:SetTextColor(c[1] or 1, c[2] or 1, c[3] or 1)
+    end
+    return v("X", d.x or 0), v("Y", d.y or 0)
+end
+
+-- the labels a popover would show (for the search of the settings)
+function UI.PopoverLabels(build)
+    local out = {}
+    local api = setmetatable({}, { __index = function() return function(_, label) out[#out + 1] = tostring(label or "") end end })
+    pcall(build, api)
+    return table.concat(out, " ")
+end
+
+function UI.Popover(anchor, title, build, onChange)
+    local p = getPopover()
+    -- the same button again: closes it
+    if p:IsShown() and p.anchor == anchor then p:Hide(); return end
+    for _, r in ipairs(p.rows) do r:Hide() end
+    wipe(p.rows)
+    p.anchor = anchor
+    p.title:SetText(title or "")
+    local y = 32
+    local controls = {}
+    local function changed() for _, c in ipairs(controls) do if c.Refresh then c:Refresh() end end; if onChange then ns.Safe(onChange) end end
+    local function row(label)
+        local r = CreateFrame("Frame", nil, p)
+        r:SetHeight(POP_ROW)
+        r:SetPoint("TOPLEFT", 0, -y)
+        r:SetPoint("TOPRIGHT", 0, -y)
+        r.label = UI.Text(r, 12, "textDim")
+        r.label:SetPoint("LEFT", 12, 0)
+        r.label:SetText(label or "")
+        y = y + POP_ROW
+        p.rows[#p.rows + 1] = r
+        return r
+    end
+    local api = {}
+    function api:Slider(label, minV, maxV, step, get, set, fmt)
+        local r = row(label)
+        local s = UI.Slider(r, nil, minV, maxV, step, get, function(v) ns.Safe(set, v); if onChange then ns.Safe(onChange) end end, fmt)
+        s:SetWidth(180)
+        s:SetPoint("RIGHT", -12, 0)
+        controls[#controls + 1] = s
+        return s
+    end
+    function api:Dropdown(label, items, get, set)
+        local r = row(label)
+        local d = UI.Dropdown(r, 180, items, get, function(v) ns.Safe(set, v); changed() end)
+        d:SetPoint("RIGHT", -12, 0)
+        controls[#controls + 1] = d
+        return d
+    end
+    function api:Toggle(label, get, set)
+        local r = row(label)
+        local t = UI.Toggle(r, get, function(v) ns.Safe(set, v); changed() end)
+        t:SetPoint("RIGHT", -12, 0)
+        controls[#controls + 1] = t
+        return t
+    end
+    -- the game's colour picker lies below this panel: the panel closes first.
+    -- reset: fn back to the default colour – a small arrow left of the swatch
+    function api:Color(label, get, set, hasAlpha, reset)
+        local r = row(label)
+        local c = UI.ColorSwatch(r, nil, get, function(...) ns.Safe(set, ...); if onChange then ns.Safe(onChange) end end, hasAlpha)
+        c:SetPoint("RIGHT", -12, 0)
+        if reset then
+            local back = UI.IconButton(r, "rotate-ccw", 16, function()
+                ns.Safe(reset)
+                changed()
+            end)
+            back:SetPoint("RIGHT", c, "LEFT", -8, 0)
+            back.tip = ns.L.TEXT_COLOR_RESET
+        end
+        local click = c:GetScript("OnClick")
+        c:SetScript("OnClick", function(self, ...) p:Hide(); click(self, ...) end)
+        controls[#controls + 1] = c
+        return c
+    end
+    ns.Safe(build, api)
+    for _, c in ipairs(controls) do if c.Refresh then c:Refresh() end end
+    p:SetHeight(y + 8)
+    p:ClearAllPoints()
+    p:SetPoint("TOPRIGHT", anchor, "BOTTOMRIGHT", 8, -4)
+    p.catcher:Show()
+    p:Show()
+    Motion.Open(p)
+    return p
 end

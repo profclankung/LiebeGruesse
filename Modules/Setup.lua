@@ -100,6 +100,11 @@ local CHECKS = {
           return "done", L.SETUP_CDS_DONE:format(table.concat(on, ", ")), L.SETUP_GO, open
       end },
 }
+-- the checks show the icon of the page they belong to
+do
+    local pageOf = { version = "versions", profs = "professions", main = "roster", role = "role", bless = "blessings", cds = "cooldowns" }
+    for _, c in ipairs(CHECKS) do c.icon = (pageOf[c.key] and ns.Theme.PageIcon(pageOf[c.key])) or c.icon end
+end
 Setup.CHECKS = CHECKS
 
 -- current rows: { def, state, detail, button text, fn }

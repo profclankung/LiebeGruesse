@@ -25,6 +25,8 @@ local QUICK = {
     { icon = "timer", title = "PAGE_COOLDOWNS", sub = "HELP_Q_CD", cmd = "cd", page = "cooldowns" },
     { icon = "settings", title = "HELP_Q_SETTINGS_T", sub = "HELP_Q_SETTINGS", cmd = "config", page = "general" },
 }
+-- the quick cards show the icon of their page in the menu
+for _, q in ipairs(QUICK) do q.icon = (q.page and ns.Theme.PageIcon(q.page)) or q.icon end
 
 local ROW_H = 32
 

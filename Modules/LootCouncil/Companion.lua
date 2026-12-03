@@ -372,6 +372,9 @@ function Bar.Layout()
         r.icon:SetTexture(Items.Icon(row.s) or 134400)
         local info = Items.Info(row.s)
         local c = info and info.quality and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[info.quality]
+        -- own look of item name and state line (settings page "⋮")
+        ns.CouncilText.Apply(r.name, o, "name", 12, false, "text")
+        ns.CouncilText.Apply(r.status, o, "status", 11, false, "textDim")
         r.name:SetText((c and ns.QHex(c) or "|cffffffff") .. (info and info.name or (Items.Link(row.s) or row.s)) .. "|r")
         r.name:SetWidth(math.max(40, w - 26 - 6 - 7 - 34))
         r.status:SetText(statusText(row))
@@ -444,7 +447,7 @@ function Bar.Layout()
     end
     frame.footRule:SetShown(not mini)
     frame:SetHeight(mini and (HEAD_H + 2) or (HEAD_H + bodyH + FOOT_H + 2))
-    frame:SetScale(o.scale)
+    ns.UI.Motion.GlideScale(frame, o.scale)
     frame:SetAlpha(o.alpha)
     frame:ClearAllPoints()
     if docked then

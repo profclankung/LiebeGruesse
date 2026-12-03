@@ -357,16 +357,44 @@ UI.AddPage("quick", L.QB_TITLE, 91.5, function(content, page)
         { L.QK_NOTIFY_OPTIONS, function() ns.Window.ShowSettings("notifications", L.NTF_STACK) end, width = 210, icon = "newspaper" } },
         { col = 0 })
 
+    -- "⋮" of a line text: size (0 = its own), outline (unset = soft shadow), colour
+    -- (unset = the theme's) and an X / Y offset; UI/QuickBar.lua applies them on every layout
+    local function textMore(prefix, color)
+        local Q = ns.QoLKit
+        local size = Q.TextOptions(q, prefix, nil, changed, nil, { noOutline = true, noColor = true })
+        local rest = Q.TextOptions(q, prefix, nil, changed, true, { noOutline = true, color = color, offsets = true })
+        return function(pop)
+            size(pop)
+            pop:Dropdown(L.TEXT_OUTLINE, Q.OutlineItems, function() return q()[prefix .. "Outline"] or "SHADOW" end,
+                function(v) q()[prefix .. "Outline"] = v; changed() end)
+            rest(pop)
+        end
+    end
+    -- own colours: unset follows the theme; picking the theme's colour (or the reset dot) unsets it
+    local function themeColor(role) return function() return { Theme.Color(role) } end end
+    local function colorGet(k, fn) return function() return fn(q()) end end
+    local function colorSet(k, role)
+        return function(r, g, b, a)
+            local tr, tg, tb, ta = Theme.Color(role)
+            local same = math.abs(r - tr) < 0.002 and math.abs(g - tg) < 0.002 and math.abs(b - tb) < 0.002
+                and math.abs((a or 1) - (ta or 1)) < 0.002
+            q()[k] = (not same) and { r, g, b, a } or nil
+            changed()
+        end
+    end
+
     -- Look: style, size and how many first; then direction, order, spacing and extras
     local look = form:Section(L.QB_LOOK, { grid = true, show = on })
     look:Segment(L.QB_STYLE, { { value = "full", text = L.QB_STYLE_full }, { value = "text", text = L.QB_STYLE_text },
         { value = "icons", text = L.QB_STYLE_icons } }, get("style"), set("style"), { width = 240, tip = L.QB_STYLE_TIP })
     look:Segment(L.QK_SIZE, { { value = "normal", text = L.QK_SIZE_normal }, { value = "compact", text = L.QK_SIZE_compact } },
-        get("size"), set("size"), { width = 220, tip = L.QK_SIZE_TIP })
+        get("size"), set("size"), { width = 220, tip = L.QK_SIZE_TIP,
+            more = textMore("sub", { Theme.Color("muted") }), moreTitle = L.QK_TEXT_SUB })
     look:Slider(L.QB_MAX, 1, 8, 1, get("max"), set("max"), { tip = L.QK_MAX_TIP, fmt = function(v) return ("%d"):format(v) end })
     look:Slider(L.CD_SCALE, 0.6, 1.6, 0.05, get("scale"), set("scale"), { fmt = pct })
     look:Slider(L.QB_WIDTH, QB.MIN_W, QB.MAX_W, 10, get("width"), set("width"),
-        { fmt = px, show = function() return q().style ~= "icons" end })
+        { fmt = px, show = function() return q().style ~= "icons" end,
+          more = textMore("text", { Theme.Color("text") }), moreTitle = L.QK_TEXT_TITLE })
     look:Dropdown(L.QB_GROW, function()
         local list = {}
         for _, g in ipairs({ "auto", "down", "up", "right", "left" }) do list[#list + 1] = { value = g, text = L["QB_GROW_" .. g] } end
@@ -379,6 +407,10 @@ UI.AddPage("quick", L.QB_TITLE, 91.5, function(content, page)
     look:Toggle(L.QB_SHOW_CLOSE, get("close"), set("close"),
         { tip = L.QB_SHOW_CLOSE_TIP, show = function() return q().style ~= "icons" end })
     look:Toggle(L.QB_SHOW_MORE, get("more"), set("more"), { tip = L.QB_SHOW_MORE_TIP })
+    look:Color(L.QK_ACCENT_COLOR, colorGet("accentColor", QB.Accent), colorSet("accentColor", "accent"),
+        { tip = L.QK_ACCENT_COLOR_TIP, default = themeColor("accent") })
+    look:Color(L.QK_BG_COLOR, colorGet("bgColor", QB.Background), colorSet("bgColor", "bg"),
+        { alpha = true, tip = L.QK_BG_COLOR_TIP, default = themeColor("bg") })
 
     -- Test
     local test = form:Section(L.NOTIFY_TEST)
