@@ -288,27 +288,36 @@ local function sendNow(id, duration, expires)
     end
     local channel = ns.GroupChannel()
     if not channel or not (C_ChatInfo and C_ChatInfo.SendAddonMessage) then return end
+    -- a buff on someone else: his name goes along (active buffs show "caster › target";
+    -- older versions read only the numbers before it)
+    local target = ns.CooldownBuffs and ns.CooldownBuffs.SentTarget and ns.CooldownBuffs.SentTarget(id)
     local ok, result = pcall(C_ChatInfo.SendAddonMessage, PREFIX,
-        ("3;%d;%.3f;%.3f;%.3f"):format(id, duration, remaining, 1), channel)
+        ("3;%d;%.3f;%.3f;%.3f"):format(id, duration, remaining, 1) .. (target and (";" .. target) or ""), channel)
     if diag then
         diag.sent = (diag.sent or 0) + 1
         diag.lastResult = ok and tostring(result) or ("error: " .. tostring(result))
     end
+    -- handed over: no answer, true, or the result "success" (0)
+    return ok and (result == nil or result == true or result == 0)
 end
 
+-- Held back only while the game itself says addon messages are blocked (its
+-- own lockdown check; a boss fight only where the game can't tell) or when it
+-- refused the message – then it goes out when the fight ends. Where the game
+-- lets addon messages through in boss fights, casts reach the raid at once.
+local function hold(id, duration, expires)
+    heldCasts[id] = { duration = duration, expires = expires }
+    local diag = Cooldowns.castDiag
+    if diag then diag.held = (diag.held or 0) + 1 end
+end
 local function sendCast(id, duration, expires)
     if not IsInGroup() then return end
-    if ns.EncounterInProgress() then
-        heldCasts[id] = { duration = duration, expires = expires }
-        local diag = Cooldowns.castDiag
-        if diag then diag.held = (diag.held or 0) + 1 end
-        return
-    end
-    sendNow(id, duration, expires)
+    if ns.AddonMessagesBlocked() then hold(id, duration, expires); return end
+    if not sendNow(id, duration, expires) then hold(id, duration, expires) end
 end
 
 local function flushHeld()
-    if not next(heldCasts) or ns.EncounterInProgress() then return end
+    if not next(heldCasts) or ns.AddonMessagesBlocked() then return end
     local ids = {}
     for id in pairs(heldCasts) do ids[#ids + 1] = id end
     table.sort(ids)
@@ -569,6 +578,11 @@ Comm.Listen(PREFIX, function(text, channel, sender)
         if not duration or not remaining or duration <= 0 or duration > 3600
             or remaining <= 0 or remaining > duration + 0.01 then return end
         if spellId and m then record(m, spellId, duration, remaining) end
+        -- active buffs: the cast of a watched buff (the only source while the game hides buffs and casts)
+        if spellId and ns.CooldownBuffs and ns.CooldownBuffs.FromComm then
+            local target = text:match("^3;%d+;[%d%.]+;[%d%.]+;[%d%.]+;([^;]+)")
+            ns.Safe(ns.CooldownBuffs.FromComm, spellId, sender, duration - remaining, tonumber(id), target)
+        end
     end
 end)
 

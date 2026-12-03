@@ -1,4 +1,5 @@
--- Tracked cooldowns (World of Warcraft: Forever spell ids and base cooldowns).
+-- Tracked cooldowns (World of Warcraft: Forever spell ids and base cooldowns;
+-- checked 2026-12-03 against the game data azeroth.wiki lists for Forever).
 -- group: default bar group ("raid", "kick" or "off"); the player can change it.
 local _, ns = ...
 local Spells = {}
@@ -95,10 +96,10 @@ local LIST = {
     { 5246, "WARRIOR", 180, "cc", "off", "Intimidating Shout" },
     -- Added for the display templates. Group "none": not placed in any built-in
     -- display by default (taunts every few seconds would flood the group icons).
-    { 16979, "DRUID", 15, "interrupt", "kick", "Feral Charge" },
-    { 355, "WARRIOR", 10, "tank", "none", "Taunt" },
+    { 1238122, "DRUID", 15, "interrupt", "kick", "Feral Charge" },   -- (WoW: Forever id; classic 16979 is not used there)
+    { 355, "WARRIOR", 8, "tank", "none", "Taunt" },
     { 694, "WARRIOR", 120, "tank", "none", "Mocking Blow" },
-    { 6795, "DRUID", 10, "tank", "none", "Growl" },
+    { 6795, "DRUID", 8, "tank", "none", "Growl" },
     { 20216, "PALADIN", 120, "util", "none", "Divine Favor" },
     { 20608, "SHAMAN", 3600, "util", "none", "Reincarnation" },
     { 498, "PALADIN", 300, "defensive", "off", "Divine Protection" },
@@ -131,6 +132,16 @@ local TALENTS = {
     [8177] = { "Guardian Totems", 14, 13 },
 }
 Spells.TALENTS = TALENTS
+-- the talents' spell ids on WoW: Forever (found by id first, so every client
+-- language works; the name stays as the fallback). Values above and ids
+-- checked 2026-12-03 against the game data azeroth.wiki lists for Forever.
+local TALENT_IDS = {
+    ["Improved Frost Nova"] = 11165, ["Sacred Duty"] = 1224697, ["Improved Tranquility"] = 17123,
+    ["Improved Hammer of Justice"] = 20487, ["Improved Shield Wall"] = 12312, ["Guardian's Favor"] = 20174,
+    ["Survivalist's Discipline"] = 1310496, ["Elusiveness"] = 13981, ["Endurance"] = 13742, ["Rapid Killing"] = 415405,
+    ["Brutal Impact"] = 16940, ["Reverberation"] = 16040, ["Improved Psychic Scream"] = 15392, ["Guardian Totems"] = 16258,
+}
+Spells.TALENT_IDS = TALENT_IDS
 
 Spells.list = {}
 Spells.byId = {}
@@ -443,6 +454,7 @@ function Spells.TalentRanks()
                 if ns.Num(spellID) then
                     local name = C_Spell and C_Spell.GetSpellName and ns.Call(C_Spell.GetSpellName, spellID)
                     note(name, node.ranksPurchased)
+                    if node.ranksPurchased > (ranks[spellID] or 0) then ranks[spellID] = node.ranksPurchased end
                 end
             end
         end
@@ -464,9 +476,11 @@ end
 -- and the learned value below (read from the game) covers the talent instead.
 local function talentRank(name)
     local ranks = Spells.TalentRanks()
+    local id = TALENT_IDS[name]
+    if id and ranks[id] then return ranks[id] end
     if ranks[name] then return ranks[name] end
     local key = name:lower()
-    for n, r in pairs(ranks) do if n:lower() == key then return r end end
+    for n, r in pairs(ranks) do if type(n) == "string" and n:lower() == key then return r end end
     return 0
 end
 

@@ -9,6 +9,8 @@ local MODULES = {
     { key = "council", settings = true, icon = "gem", page = "council" },
     { key = "blessings", settings = true, icon = "sparkles", page = "blessings" },
     { key = "readycheck", settings = true, icon = "check", page = "readycheck" },
+    { key = "reminders", settings = true, icon = "bell", page = "reminders" },
+    { key = "macros", settings = true, icon = "scroll-text", page = "macros" },
     { key = "community", icon = "crown", page = "community" },
     { key = "professions", settings = true, icon = "scroll-text", page = "professions" },
     { key = "feed", settings = true, icon = "newspaper", page = "feed" },

@@ -164,5 +164,13 @@ local strings = {
     -- tests
     CD_TEST_KICKS_STARTED = "Test: interrupts at five sample party frames for 30 seconds (nothing is sent).",
     CD_TEST_FADE_STARTED = "Test: the game pretends to block addon messages for 20 seconds – the test players' entries fade, running timers keep counting.",
+    CD_BUFFS_LEARNED = "Active buffs: %s puts the buff \"%s\" (id %d) on its caster – learned. Please tell the addon author this id.",
+    CD_BUFFS_SAME_ID = "Active buffs: %s puts a buff with the spell's own id (%d) on its caster – the game does not draw it in combat; in boss fights it can't show.",
+    SPELLSCAN_STARTED = "Searching the game's spell data for the WoW: Forever ids – a few seconds, the game keeps running.",
+    SPELLSCAN_PROGRESS = "Spell id search: %d%%",
+    SPELLSCAN_DONE = "Spell id search done – %d new buff ids learned for the active buffs.",
+    SPELLSCAN_BUSY = "The spell id search is already running.",
+    SPELLSCAN_TITLE = "Spell ids found",
+    SPELLSCAN_HINT = "Every id of the game with the name of a tracked spell. Buff ids are already in use; send this list to the addon author to make them built-in.",
 }
 for k, v in pairs(strings) do L[k] = v end

@@ -455,7 +455,7 @@ UI.AddPage("runs", L.PAGE_RUNS, 52, function(content, page)
     -- left: Dungeons | Raids and every instance with its record
     local side = UI.Panel(lb, "panel", "borderDim")
     side:SetPoint("TOPLEFT"); side:SetPoint("BOTTOMLEFT")
-    side:SetWidth(210)
+    side:SetWidth(250)
     local kindSeg = UI.Segmented(side, 190, { { value = "party", text = L.RUN_DUNGEONS }, { value = "raid", text = L.RUN_RAIDS } },
         function() return state.kind end, function(v) state.kind = v; state.wing = "all"; page.OnShow() end)
     kindSeg:SetPoint("TOPLEFT", 8, -8); kindSeg:SetPoint("TOPRIGHT", -8, -8)
@@ -481,7 +481,7 @@ UI.AddPage("runs", L.PAGE_RUNS, 52, function(content, page)
                   return Theme.HexColor("text", r.name) .. "\n"
                       .. Theme.HexColor("muted", (r.count == 1 and L.RUN_HEAD_ONE or L.RUN_HEAD_COUNT):format(r.count))
               end },
-            { key = "rec", width = 74, align = "RIGHT", wrap = true, noHighlight = true,
+            { key = "rec", width = 80, align = "RIGHT", wrap = true, noHighlight = true,
               text = function(r)
                   if r.kind == "head" then return Theme.HexColor("muted", tostring(r.count)) end
                   if not r.best then return "" end
@@ -635,10 +635,10 @@ UI.AddPage("runs", L.PAGE_RUNS, 52, function(content, page)
     local function layout()
         local W = lb:GetWidth() or 0
         if W <= 0 then return end
-        local sideW = W < 1000 and 180 or 200
+        local sideW = W < 1000 and 220 or 250
         side:SetWidth(sideW)
         local dw = math.max(260, math.min(320, math.floor(W * 0.28)))
-        wide = W - sideW - 24 - dw >= 360
+        wide = W - sideW - 24 - dw >= 340
         detail:SetShown(wide)
         detail:SetWidth(dw)
         center:ClearAllPoints()

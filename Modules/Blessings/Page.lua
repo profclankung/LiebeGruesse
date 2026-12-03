@@ -28,6 +28,8 @@ UI.AddPage("blessings", L.PAGE_BLESSINGS, 33, function(root, page)
         local function o() return B.Settings() end
         local function barUpdate() ns.AfterCombat("bless-bar", ns.BlessingsBar.Update) end
         local bar = form:Section(L.BLESS_BAR)
+        -- the bar with sample classes, as it looks with these settings (drawn only while visible)
+        bar:Custom(UI.LivePreview(ns.BlessingsBar.PaintPreview, { fixed = true, title = L.QOL_LIVE }), 250)
         bar:Toggle(L.BLESS_SHOW_BAR, function() return o().bar end, function(v) o().bar = v; barUpdate() end, { tip = L.BLESS_SHOW_BAR_TIP })
         bar:Toggle(L.BLESS_RAID_ONLY, function() return o().raidOnly end, function(v) o().raidOnly = v; barUpdate() end)
         bar:Toggle(L.BLESS_SOLO, function() return o().solo end, function(v) o().solo = v; barUpdate() end, { tip = L.BLESS_SOLO_TIP })
@@ -161,7 +163,7 @@ UI.AddPage("blessings", L.PAGE_BLESSINGS, 33, function(root, page)
     end, "sparkles")
     suggest:SetPoint("TOPLEFT", 0, -62)
     suggest.tip = { L.BLESS_SMART_TIP }
-    local single = UI.Button(content, L.BLESS_SINGLE_ADD_BTN, 120, 26, function(self)
+    local single = UI.Button(content, L.BLESS_SINGLE_ADD_BTN, 140, 26, function(self)
         if not B.Me() then ns.Print(L.BLESS_SINGLE_NOT_PALADIN); return end
         ns.BlessingsBar.AddSingle(self)
     end, "users")
@@ -174,7 +176,7 @@ UI.AddPage("blessings", L.PAGE_BLESSINGS, 33, function(root, page)
     announce:SetPoint("TOPRIGHT", 0, -62)
     local whisper = UI.Button(content, L.BLESS_WHISPER_BTN, 110, 26, function() B.WhisperAll() end, "message-circle")
     whisper:SetPoint("RIGHT", announce, "LEFT", -8, 0)
-    local quick = UI.Button(content, L.BLESS_QUICK_SHORT, 110, 26, function() ns.BlessAssign.Toggle() end, "layout-grid")
+    local quick = UI.Button(content, L.BLESS_QUICK_SHORT, 130, 26, function() ns.BlessAssign.Toggle() end, "layout-grid")
     quick:SetPoint("RIGHT", whisper, "LEFT", -8, 0)
     quick.tipTitle, quick.tip = L.BLESS_QUICK, { L.BLESS_QUICK_TIP }
     local info = UI.Text(content, 11, "muted")

@@ -1258,28 +1258,9 @@ end
 local lockBtn
 local function moveBorder(on)
     if not frame then return end
-    if frame.shine == nil then
-        frame.shine = false
-        for _, tpl in ipairs({ "AutoCastShineTemplate", "AutoCastOverlayTemplate" }) do
-            local ok, f = pcall(CreateFrame, "Frame", nil, frame, tpl)
-            if ok and f then
-                f:SetPoint("TOPLEFT", -3, 3); f:SetPoint("BOTTOMRIGHT", 3, -3)
-                f:SetFrameLevel(frame:GetFrameLevel() + 20)
-                frame.shine = f
-                break
-            end
-        end
-    end
-    local sh = frame.shine
-    if sh and AutoCastShine_AutoCastStart then
-        if on then sh:Show(); pcall(AutoCastShine_AutoCastStart, sh, 1, 0.82, 0.2) else pcall(AutoCastShine_AutoCastStop, sh); sh:Hide() end
-        frame.edge:Hide()
-    elseif sh and sh.ShowAutoCastEnabled then
-        pcall(sh.ShowAutoCastEnabled, sh, on); sh:SetShown(on)
-        frame.edge:Hide()
-    else
-        frame.edge:SetShown(on)
-    end
+    -- the shared look (every element with a padlock): sparkles, else running dashes
+    local shine = ns.Movers.MoveShine(frame, on)
+    frame.edge:SetShown(on and not shine)
 end
 function IM.StartMove()
     if InCombatLockdown() then return end
@@ -1293,35 +1274,20 @@ end
 local function paintLock()
     if not lockBtn then return end
     local open = IM.Settings().unlocked
-    lockBtn.icon:SetTexture(Theme.Icon(open and "lock-open" or "lock", 11))
-    lockBtn.icon:SetVertexColor(1, 0.82, 0.2, 1)
+    ns.Movers.PaintPadlock(lockBtn, open)
 end
 function IM.ShowLock(on)
     if not frame then return end
     -- (the border shows only while the bar is being moved)
     if not lockBtn then
         lockBtn = CreateFrame("Button", nil, frame)
-        lockBtn:SetSize(18, 18)
+        ns.Movers.PadlockLook(lockBtn)
         lockBtn:SetPoint("CENTER", frame, "BOTTOMRIGHT", 0, 0)
         -- above everything around it (other elements must not take its clicks)
         lockBtn:SetFrameStrata("HIGH")
         lockBtn:SetToplevel(true)
         lockBtn:EnableMouse(true)
         lockBtn:RegisterForClicks("LeftButtonUp")
-        lockBtn.plate = UI.Shape(lockBtn:CreateTexture(nil, "BACKGROUND"), "circle")
-        lockBtn.plate:SetAllPoints()
-        lockBtn.plate:SetVertexColor(0, 0, 0, 0.85)
-        lockBtn.ring = UI.Shape(lockBtn:CreateTexture(nil, "BORDER"), "circle")
-        lockBtn.ring:SetPoint("CENTER")
-        lockBtn.ring:SetSize(18, 18)
-        lockBtn.ring:SetVertexColor(1, 0.82, 0.2, 0.35)
-        lockBtn.inner = UI.Shape(lockBtn:CreateTexture(nil, "BORDER", nil, 1), "circle")
-        lockBtn.inner:SetPoint("CENTER")
-        lockBtn.inner:SetSize(16, 16)
-        lockBtn.inner:SetVertexColor(0.04, 0.04, 0.04, 1)
-        lockBtn.icon = lockBtn:CreateTexture(nil, "OVERLAY")
-        lockBtn.icon:SetPoint("CENTER", 0, 0)
-        lockBtn.icon:SetSize(11, 11)
         lockBtn:SetScript("OnClick", function()
             if InCombatLockdown() then ns.Print(L.MOVE_ALT_COMBAT); return end
             local st = IM.Settings()
@@ -1379,24 +1345,14 @@ end
 -- the swap menu at its side. Returns width, height.
 function IM.PaintPreview(stage, now, key)
     local s = IM.Settings()
-    stage.icons, stage.menuIcons = stage.icons or {}, stage.menuIcons or {}
+    stage.icons = stage.icons or {}
     local list = {}
     for _, id in ipairs(IM.Profile(key).slots) do if byId[id] then list[#list + 1] = id end end
     if #list == 0 then list = { 13, 14 } end
     local size, gap = s.size, s.gap
-    local ms = s.menuSize
-    local n = 3
-    local _, _, mw, mh = IM.Grid(n - 1, n, ms, 2, s.menuPerRow, "RIGHT")
+    -- only the item buttons (the pick menu is left out: it only opens on hover)
     local _, _, w, h = IM.Grid(#list - 1, #list, size, gap, s.perRow, s.grow)
-    local fx, fy = IM.Grid(0, #list, size, gap, s.perRow, s.grow)
-    local mx, my
-    if s.menuPos == "BELOW" then mx, my = fx, fy - size - 4
-    elseif s.menuPos == "LEFT" then mx, my = fx - 4 - mw, fy
-    elseif s.menuPos == "RIGHT" then mx, my = fx + size + 4, fy
-    else mx, my = fx, fy + 4 + mh end
-    local minX, maxX = math.min(0, mx), math.max(w, mx + mw)
-    local maxY, minY = math.max(0, my), math.min(-h, my - mh)
-    local function put(f, x, y) f:ClearAllPoints(); f:SetPoint("TOPLEFT", stage, "TOPLEFT", x - minX, y - maxY) end
+    local function put(f, x, y) f:ClearAllPoints(); f:SetPoint("TOPLEFT", stage, "TOPLEFT", x, y) end
     for i, slot in ipairs(list) do
         local b = stage.icons[i]
         if not b then b = IM.NewIcon(stage); b:EnableMouse(false); stage.icons[i] = b end
@@ -1420,18 +1376,7 @@ function IM.PaintPreview(stage, now, key)
         b:Show()
     end
     for i = #list + 1, #stage.icons do stage.icons[i]:Hide() end
-    for i = 1, n do
-        local b = stage.menuIcons[i]
-        if not b then b = IM.NewIcon(stage); b:EnableMouse(false); stage.menuIcons[i] = b end
-        IM.StyleIcon(b, ms)
-        local x, y = IM.Grid(i - 1, n, ms, 2, s.menuPerRow, "RIGHT")
-        put(b, mx + x, my + y)
-        b.icon:SetTexture(SAMPLE_ICONS[i + 2])
-        b.queued:Hide()
-        IM.SetCooldown(b, 0, 0, 1)
-        b:Show()
-    end
-    return maxX - minX, maxY - minY
+    return w, h
 end
 
 ---------------------------------------------------------------------------
@@ -1487,43 +1432,7 @@ local function create()
     frame.alert = frame:CreateFontString(nil, "OVERLAY")
     frame.alert:SetJustifyH("CENTER")
     -- the bar's edge while the mouse is on it or the padlock is open
-    frame.edge = CreateFrame("Frame", nil, frame)
-    frame.edge:SetPoint("TOPLEFT", -2, 2); frame.edge:SetPoint("BOTTOMRIGHT", 2, -2)
-    frame.edge:SetFrameLevel(frame:GetFrameLevel() + 20)
-    frame.edge.dashes = {}
-    -- gold dashes along the four sides (rebuilt when the size changes)
-    frame.edge.phase = 0
-    local function drawDashes(self, w, h)
-        for _, d in ipairs(self.dashes) do d:Hide() end
-        local n, DASH, STEP = 0, 4, 7
-        local ph = self.phase or 0
-        local function dash(point, x, y, horizontal)
-            n = n + 1
-            local d = self.dashes[n]
-            if not d then d = self:CreateTexture(nil, "OVERLAY"); d:SetColorTexture(1, 0.82, 0.2, 0.9); self.dashes[n] = d end
-            d:ClearAllPoints()
-            d:SetPoint(point, x, y)
-            if horizontal then d:SetSize(DASH, 1) else d:SetSize(1, DASH) end
-            d:Show()
-        end
-        w, h = w or 0, h or 0
-        -- the dashes run around the bar: top to the right, right side down, bottom to the left, left side up
-        for x = ph - STEP, w - DASH, STEP do if x >= 0 then dash("TOPLEFT", x, 0, true) end end
-        for x = ph - STEP, w - DASH, STEP do if x >= 0 then dash("BOTTOMRIGHT", -x, 0, true) end end
-        for y = ph - STEP, h - DASH, STEP do if y >= 0 then dash("TOPRIGHT", 0, -y, false) end end
-        for y = ph - STEP, h - DASH, STEP do if y >= 0 then dash("BOTTOMLEFT", 0, y, false) end end
-    end
-    frame.edge:SetScript("OnSizeChanged", function(self, w, h) drawDashes(self, w, h) end)
-    -- (moves only while the padlock is open, a few steps a second)
-    local edgeAcc = 0
-    ns.OnUpdate(frame.edge, "Items.lua: unlocked edge", function(self, elapsed)
-        edgeAcc = edgeAcc + (elapsed or 0)
-        if edgeAcc < 0.09 then return end
-        edgeAcc = 0
-        self.phase = ((self.phase or 0) + 1) % 7
-        drawDashes(self, self:GetWidth(), self:GetHeight())
-    end)
-    frame.edge:Hide()
+    frame.edge = ns.Movers.DashedEdge(frame)
     local alertAcc = 0
     -- time texts and the ready flash: a few times a second while shown
     local acc = 0
@@ -1610,7 +1519,8 @@ ns.On("LG_READY", function()
     rideFrame:Hide()
     ns.Movers.Attach("qolRide", rideFrame)
     holder = ns.Movers.Anchor("qolItems", L.QOL_IT_MOVER, { "CENTER", "CENTER", 0, -190 }, s.size * 2 + s.gap, s.size, nil,
-        { icon = "arrow-left-right", scalable = true, settings = function() ns.Window.ShowSettings("qol", L.QOL_IT) end,
+        { icon = "arrow-left-right", scalable = true, padlock = false,   -- (its own padlock, the same look)
+          settings = function() ns.Window.ShowSettings("qol", L.QOL_IT) end,
           preview = function(kit)
               local st = IM.Settings()
               local sz = math.min(kit.h, st.size)

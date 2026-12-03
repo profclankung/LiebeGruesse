@@ -15,6 +15,14 @@ Messages.DEFS = {
     lcAward = { "MSG_DEF_LC_AWARD", { "item", "player", "first", "response" } },
     lcRoll = { "MSG_DEF_LC_ROLL", { "item" } },
     blessWhisper = { "MSG_DEF_BLESS_WHISPER", { "blessings", "player", "first" } },
+    -- healer mana (click on a line): {player} = the healer; without it the name goes in front
+    manaPct = { "QOL_MANA_MSG_PCT", { "mana", "player", "first" } },
+    manaLow = { "QOL_MANA_MSG_LOW", { "mana", "player", "first" } },
+    manaGood = { "QOL_MANA_MSG_GOOD", { "mana", "player", "first" } },
+    manaDrink = { "QOL_MANA_MSG_DRINK", { "mana", "player", "first" } },
+    manaOom = { "QOL_MANA_MSG_OOM", { "mana", "player", "first" } },
+    -- buffs & consumables: someone else buffed you
+    buffThanks = { "MSG_DEF_BUFF_THANKS", { "buff", "player", "first" } },
 }
 local MAX = 200
 
@@ -71,13 +79,18 @@ function Messages.VarsText(key)
     return table.concat(out, "  ")
 end
 
+-- sample values for the test and the preview under each field
+function Messages.Sample()
+    local me = ns.Names.Display(ns.Names.Me()) or "Name"
+    return { player = me, level = 60, item = "[Lionheart Helm]", profession = "Blacksmithing", skill = 300,
+        response = "BiS", blessings = "Warrior: Might, Rogue: Might", mana = 42, buff = "Arcane Intellect" }
+end
+
 -- /lg test messages: every text with sample values (only printed)
 function Messages.Test()
-    local me = ns.Names.Display(ns.Names.Me())
-    local sample = { player = me, level = 60, item = "[Lionheart Helm]", profession = "Blacksmithing", skill = 300,
-        response = "BiS", blessings = "Warrior: Might, Rogue: Might" }
-    for _, key in ipairs({ "gratzLevel", "gratzLoot", "gratzProf", "welcome", "lcAward", "lcRoll", "blessWhisper" }) do
-        ns.Print("%s %s: %s", L.TEST_TAG, L["MSG_" .. key] or key, Messages.Format(key, sample))
+    for _, key in ipairs({ "gratzLevel", "gratzLoot", "gratzProf", "welcome", "lcAward", "lcRoll", "blessWhisper",
+        "manaPct", "manaLow", "manaGood", "manaDrink", "manaOom", "buffThanks" }) do
+        ns.Print("%s %s: %s", L.TEST_TAG, L["MSG_" .. key] or key, Messages.Format(key, Messages.Sample()))
     end
 end
 
@@ -124,6 +137,20 @@ function Messages.Rows(section, keys)
             if prev then c:SetPoint("LEFT", prev, "RIGHT", 4, 0) else c:SetPoint("TOPLEFT", edit, "BOTTOMLEFT", 0, -5) end
             prev = c
         end
+        -- live preview right of the chips: the text as it goes out, with sample values
+        -- (follows every key press; only the text, nothing runs while the page is closed)
+        local preview = ns.UI.Text(row, 10, "muted")
+        preview:SetPoint("LEFT", prev, "RIGHT", 10, 0)
+        preview:SetPoint("RIGHT", edit, "RIGHT", 0, 0)
+        preview:SetWordWrap(false)
+        row.preview = preview
+        local function showPreview(text)
+            text = Messages.Clean(text)
+            if text == "" then text = Messages.Default(key) end
+            preview:SetText(ns.Theme.HexColor("textDim", "» ") .. Messages.Fill(text, Messages.Sample()))
+        end
+        if edit.HookScript then edit:HookScript("OnTextChanged", function(self) showPreview(self:GetText()) end) end
+        showPreview(store()[key])
         -- the field grows with the card, but leaves room for its label
         if row and row.HookScript then
             row:HookScript("OnSizeChanged", function(r)

@@ -944,7 +944,7 @@ ns.On("LG_READY", function()
     local function n() return ns.Notify.Settings() end
     local function changed() UI.ToastAnchor(); if ns.Notify.PreviewChanged then ns.Notify.PreviewChanged() end end
     local holder = ns.Movers.Anchor("toasts", L.MOVER_TOASTS, { "TOP", "TOP", 0, -110 }, WIDTH, HOLDER_H, nil, { icon = "newspaper",
-        preview = false,   -- sample toasts of its own in unlock mode
+        preview = false, padlock = false,   -- sample toasts of its own in unlock mode; toasts move with Shift
         settings = function() ns.Window.ShowSettings("notifications", L.NTF_STACK) end,
         sizes = {
             { label = L.MOVE_SCALE, min = 0.6, max = 1.6, step = 0.05, pct = true, get = UI.ToastScale,

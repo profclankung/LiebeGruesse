@@ -388,7 +388,7 @@ function Popup.Check()
 end
 
 ns.On("LG_READY", function()
-    ns.Movers.Anchor("testPopup", L.TESTPOP_MOVER, { "TOP", "TOP", 0, -64 }, 300, 64, nil, { icon = "zap", placeholder = false,
+    ns.Movers.Anchor("testPopup", L.TESTPOP_MOVER, { "TOP", "TOP", 0, -64 }, 300, 64, nil, { icon = "zap", placeholder = false, padlock = false,
         preview = function(kit)
             kit:Icon("zap", 12, 9, 13, "accent")
             kit:Rect(32, 13, 90, 5, "accent", 0.85)

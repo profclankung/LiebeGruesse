@@ -242,22 +242,28 @@ local function groupChannel()
     if IsInRaid and IsInRaid() then return "RAID" end
     if IsInGroup and IsInGroup() then return "PARTY" end
 end
-function Mana.Post(row, text)
+-- msgKey: one of the editable texts (Messages: manaPct, manaLow …); without {player} / {first}
+-- in it the healer's name goes in front (not for yourself)
+function Mana.Post(row, msgKey)
     local ch = groupChannel()
     local me = row.unit == "player" or plain(ns.Call(UnitIsUnit, row.unit, "player"))
-    local msg = me and text or ((row.who or "?") .. ": " .. text)
+    local template = ns.Messages.Get(msgKey)
+    local named = template:find("{player}", 1, true) or template:find("{first}", 1, true)
+    local text = ns.Messages.Fill(template, { mana = row.pctValue and math.floor(row.pctValue + 0.5) or "?", player = row.who or "?" })
+    local msg = (me or named) and text or ((row.who or "?") .. ": " .. text)
     if not ch then ns.Print(msg); return end
     local ok = pcall(SendChatMessage, msg, ch)
     if not ok then ns.Print(msg) end
 end
+Mana.MESSAGES = { "manaPct", "manaLow", "manaGood", "manaDrink", "manaOom" }
 function Mana.PostMenu(row)
     local entries = { { title = row.who or "" } }
     if row.pctValue then
-        entries[#entries + 1] = { text = L.QOL_MANA_POST_PCT:format(row.pctValue), func = function()
-            Mana.Post(row, L.QOL_MANA_MSG_PCT:format(row.pctValue)) end }
+        entries[#entries + 1] = { text = L.QOL_MANA_POST_PCT:format(row.pctValue), func = function() Mana.Post(row, "manaPct") end }
     end
     for _, key in ipairs({ "LOW", "GOOD", "DRINK", "OOM" }) do
-        entries[#entries + 1] = { text = L["QOL_MANA_POST_" .. key], func = function() Mana.Post(row, L["QOL_MANA_MSG_" .. key]) end }
+        local msgKey = "mana" .. key:sub(1, 1) .. key:sub(2):lower()
+        entries[#entries + 1] = { text = L["QOL_MANA_POST_" .. key], func = function() Mana.Post(row, msgKey) end }
     end
     UI.ContextMenu(entries)
 end

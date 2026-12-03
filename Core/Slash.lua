@@ -281,6 +281,8 @@ local GROUPS = {
           run = function() ns.CooldownBars.Report() end },
         { cmd = "test talents", desc = "What the game's talent and cooldown APIs return for your character (talent spell ids, ranks, base cooldowns) – raw, in a window to copy; nothing is changed or sent",
           run = function() ns.TalentReport.Show() end },
+        { cmd = "test spellids", desc = "Searches the game's spell data for the WoW: Forever ids of the tracked cooldowns, active buffs and reminders (a few seconds); buff ids are learned at once, the list opens in a window to copy",
+          run = function() if not ns.SpellScan.Start() then ns.Print(ns.L.SPELLSCAN_BUSY) end end },
         { cmd = "test auras", desc = "Records for 20 minutes what the game hands out about buffs and casts of the group – in boss fights, other combat and out of combat; run it again for the report (nothing is sent)",
           run = function() ns.CooldownBuffs.ToggleDiag() end,
           toggle = true, active = function() return ns.CooldownBuffs.DiagActive() end, stop = function() ns.CooldownBuffs.StopDiag() end },

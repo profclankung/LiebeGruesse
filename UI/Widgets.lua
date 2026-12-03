@@ -765,12 +765,24 @@ function UI.Button(parent, text, width, height, onClick, icon)
         GameTooltip:Hide()
     end)
     b:SetScript("OnClick", function(self, ...) if onClick then ns.Safe(onClick, self, ...) end end)
-    function b:SetText(t) self.label:SetText(t) end
+    -- the text never spills over the edge: a button only ever grows to fit its label
+    function b:NeededWidth()
+        local t = self.label:GetText()
+        if not t or t == "" or not self.label:IsShown() then return 0 end
+        return math.ceil((self.label:GetStringWidth() or 0) + (self.icon and 19 or 0) + 24)
+    end
+    function b:FitText()
+        if self.noFit then return end
+        local need = self:NeededWidth()
+        if need > (self:GetWidth() or 0) then self:SetWidth(need) end
+    end
+    function b:SetText(t) self.label:SetText(t); self:FitText() end
     hooksecurefunc(b, "Disable", function(self) paintButton(self, false) end)
     hooksecurefunc(b, "Enable", function(self) paintButton(self, false) end)
     hooksecurefunc(b, "SetEnabled", function(self) paintButton(self, false) end)
-    Theme.OnApply(function() paintButton(b, false) end)
+    Theme.OnApply(function() paintButton(b, false); b:FitText() end)
     paintButton(b, false)
+    b:FitText()
     return b
 end
 
@@ -2391,7 +2403,8 @@ function UI.Toolbar(parent, buttons)
         local b = UI.Button(bar, def.text, def.width or 110, 26, def.onClick, def.icon)
         if def.text == "" and b.icon then b.icon:ClearAllPoints(); b.icon:SetPoint("CENTER") end
         if def.tip then b.tip = { def.tip } end
-        b.fullW = def.width or 110
+        b.noFit = true   -- the toolbar sizes its buttons itself
+        b.fullW = math.max(def.width or 110, b:NeededWidth())
         bar.buttons[i] = b
     end
     -- too narrow: buttons with an icon shrink to the icon (last ones first), the name moves into the tooltip

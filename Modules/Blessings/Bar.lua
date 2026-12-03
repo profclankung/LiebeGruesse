@@ -1176,6 +1176,179 @@ function Bar.SetScale(v)
     if ns.Movers.SetScale then ns.Movers.SetScale("blessingsBar", v) end
 end
 
+---------------------------------------------------------------------------
+-- Live preview (settings tab): the bar with sample classes as it looks with
+-- the current settings. Plain frames, no secure buttons; drawn only while the
+-- settings are on screen (the preview's OnUpdate stops when it is hidden).
+---------------------------------------------------------------------------
+local SAMPLE_ROWS = {
+    { class = "WARRIOR", b = "might", have = 5, total = 5, left = 812,
+      players = { { "Thorgar", "might", true, 812 }, { "Brunhild", "kings", true, 1240, single = true }, { "Grimbar", "might", false } } },
+    { class = "ROGUE", b = "might", have = 2, total = 3, left = 245 },
+    { class = "PRIEST", b = "wisdom", have = 0, total = 3 },
+    { class = "MAGE", b = "wisdom", have = 4, total = 4, left = 1490 },
+}
+local SAMPLE_SELF = { aura = { "Interface\\Icons\\Spell_Holy_DevotionAura", true }, seal = { "Interface\\Icons\\Ability_ThunderBolt", false },
+    fury = { 135962, true }, oath = { 135981, true } }
+
+function Bar.PaintPreview(stage, now)
+    local o = opt()
+    local c = compact()
+    local width = Bar.Width()
+    local p = stage.bar
+    if not p then
+        p = {}
+        stage.bar = p
+        p.box = CreateFrame("Frame", nil, stage)
+        p.box:SetPoint("TOPLEFT")
+        p.panel = UI.Panel(p.box, "bg", "border")
+        p.head = {}
+        for i, icon in ipairs({ "users", "layout-grid", "sparkles", "arrow-left-right" }) do
+            local h = CreateFrame("Frame", nil, p.panel, "BackdropTemplate")
+            h:SetSize(22, 22)
+            UI.Round(h)
+            h:SetBackdropColor(1, 1, 1, 0.04); h:SetBackdropBorderColor(1, 1, 1, 0.12)
+            h.icon = UI.Icon(h, icon, 12, "textDim"); h.icon:SetPoint("CENTER")
+            p.head[i] = h
+        end
+        p.self = {}
+        for _, kind in ipairs({ "aura", "seal", "fury", "oath" }) do
+            local b = CreateFrame("Frame", nil, p.panel, "BackdropTemplate")
+            UI.Skin(b, "rowAlt", "border")
+            b.icon = b:CreateTexture(nil, "ARTWORK"); b.icon:SetPoint("TOPLEFT", 2, -2); b.icon:SetPoint("BOTTOMRIGHT", -2, 2)
+            b.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+            b.icon:SetTexture(SAMPLE_SELF[kind][1])
+            p.self[kind] = b
+        end
+        p.auto = CreateFrame("Frame", nil, p.panel, "BackdropTemplate")
+        p.auto:SetHeight(26)
+        UI.Skin(p.auto, "button", "border")
+        p.auto.icon = UI.Icon(p.auto, "zap", 14, "accent"); p.auto.icon:SetPoint("LEFT", 8, 0)
+        p.auto.left = UI.Text(p.auto, 12, "good", "RIGHT"); p.auto.left:SetPoint("RIGHT", -8, 0)
+        p.auto.label = UI.Text(p.auto, 12, "text"); p.auto.label:SetPoint("LEFT", p.auto.icon, "RIGHT", 8, 0)
+        p.auto.label:SetText(L.BLESS_AUTO)
+        p.rows = {}
+        for i = 1, #SAMPLE_ROWS do
+            local r = CreateFrame("Frame", nil, p.panel)
+            r:SetHeight(ROW_H - 2)
+            rowTexts(r)
+            p.rows[i] = r
+        end
+        p.fly = CreateFrame("Frame", nil, p.box, "BackdropTemplate")
+        UI.Skin(p.fly, "bg", "border")
+        p.fly:SetSize(FLY_W, #SAMPLE_ROWS[1].players * PROW_H + 4)
+        p.fly.buttons = {}
+        for j = 1, #SAMPLE_ROWS[1].players do
+            local b = CreateFrame("Frame", nil, p.fly)
+            b:SetSize(FLY_W - 4, PROW_H - 2)
+            b:SetPoint("TOPLEFT", 2, -2 - (j - 1) * PROW_H)
+            b.bg = b:CreateTexture(nil, "BACKGROUND"); b.bg:SetTexture(Theme.WHITE); b.bg:SetAllPoints()
+            b.base = UI.Fill(b, "row", "BACKGROUND"); b.base:SetAllPoints(); b.base:SetDrawLayer("BACKGROUND", -1)
+            b.mark = UI.Fill(b, "accent", "ARTWORK")
+            b.mark:SetPoint("TOPLEFT"); b.mark:SetPoint("BOTTOMLEFT"); b.mark:SetWidth(2)
+            b.spec = b:CreateTexture(nil, "ARTWORK"); b.spec:SetSize(16, 16); b.spec:SetPoint("LEFT", 5, 0)
+            b.bless = b:CreateTexture(nil, "ARTWORK"); b.bless:SetSize(18, 18); b.bless:SetPoint("LEFT", b.spec, "RIGHT", 4, 0)
+            b.bless:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+            b.left = UI.Text(b, 12, "good", "RIGHT"); b.left:SetPoint("RIGHT", -5, 0)
+            b.name = UI.Text(b, 12, "text"); b.name:SetPoint("LEFT", b.bless, "RIGHT", 6, 0); b.name:SetPoint("RIGHT", b.left, "LEFT", -4, 0)
+            b.name:SetWordWrap(false)
+            p.fly.buttons[j] = b
+        end
+    end
+    local tick = now % 60   -- the times run down a little
+    local function timeText(fs, left)
+        left = left and math.max(0, left - tick)
+        fs:SetText(showTimes() and left and fmtLeft(left) or "")
+        fs:SetTextColor(Theme.Color(left and left < 300 and "warn" or "good"))
+    end
+    -- header: page, quick window, smart assign … compact (only smart assign and compact when narrow)
+    local hx = 4
+    for i, h in ipairs(p.head) do
+        local show = not c or i >= 3
+        h:SetShown(show)
+        h:ClearAllPoints()
+        if i == 4 then h:SetPoint("TOPRIGHT", p.panel, "TOPRIGHT", -4, -4)
+        elseif show then h:SetPoint("TOPLEFT", p.panel, "TOPLEFT", hx, -4); hx = hx + 25 end
+    end
+    local y = HEAD_H + 4
+    local size, x, icons = c and ICON_S_COMPACT or ICON_S, 4, 0
+    for _, kind in ipairs({ "aura", "seal", "fury", "oath" }) do
+        local b = p.self[kind]
+        local want = (kind == "oath") and o.oath ~= false or o[kind] == true
+        b:SetShown(want)
+        if want then
+            local on = SAMPLE_SELF[kind][2]
+            b:SetSize(size, size)
+            b:ClearAllPoints(); b:SetPoint("TOPLEFT", p.panel, "TOPLEFT", x, -y)
+            b:SetBackdropBorderColor(Theme.Color(on and "good" or "bad"))
+            b.icon:SetDesaturated(not on); b.icon:SetAlpha(on and 1 or 0.6)
+            x = x + size + 3
+            icons = icons + 1
+        end
+    end
+    if icons > 0 then y = y + size + 4 end
+    p.auto:SetWidth(width - 8)
+    p.auto:ClearAllPoints(); p.auto:SetPoint("TOPLEFT", p.panel, "TOPLEFT", 4, -y)
+    p.auto.label:SetShown(not c)
+    Bar.TextLook(p.auto.left, o, "barTime", 12)
+    p.auto.left:ClearAllPoints(); p.auto.left:SetPoint("RIGHT", -8 + num(o.barTimeX), num(o.barTimeY))
+    timeText(p.auto.left, SAMPLE_ROWS[2].left)
+    y = y + 26 + 4
+    local firstY = y
+    for i, sr in ipairs(SAMPLE_ROWS) do
+        local r = p.rows[i]
+        layoutRow(r)
+        ns.SetClassIcon(r.class, sr.class)
+        r.bless:SetTexture(B.Icon(sr.b))
+        Bar.TextLook(r.count, o, "barCount", 13)
+        Bar.TextLook(r.left, o, "barTime", 13)
+        r.count:SetText(o.counts ~= false and countText(sr.have, sr.total) or "")
+        timeText(r.left, sr.left)
+        tint(r.bg, sr.have, sr.total, true)
+        r.mark:SetShown(sr.have < sr.total)
+        r:ClearAllPoints(); r:SetPoint("TOPLEFT", p.panel, "TOPLEFT", 4, -y)
+        r:Show()
+        y = y + ROW_H
+    end
+    p.panel:SetSize(width, y + 2)
+    p.panel:ClearAllPoints()
+    -- pop-out of the first class (player buttons), on the side the bar opens to
+    local fly = o.players ~= false
+    local right = Bar.Side() == "right"
+    p.fly:SetShown(fly)
+    local flyW = fly and FLY_W or 0
+    if fly then
+        for j, e in ipairs(SAMPLE_ROWS[1].players) do
+            local b = p.fly.buttons[j]
+            ns.SetClassIcon(b.spec, SAMPLE_ROWS[1].class)
+            b.bless:SetTexture(B.Icon(e[2]))
+            Bar.TextLook(b.name, o, "barName", 12)
+            Bar.TextLook(b.left, o, "barTime", 12)
+            b.left:ClearAllPoints(); b.left:SetPoint("RIGHT", -5 + num(o.barTimeX), num(o.barTimeY))
+            if o.barNameClass ~= false then
+                local cr, cg, cb = ns.ClassColor(SAMPLE_ROWS[1].class)
+                b.name:SetText(ns.Hex(cr, cg, cb, e[1]))
+            else
+                b.name:SetText(e[1])
+                local col = o.barNameColor
+                if type(col) == "table" then b.name:SetTextColor(col[1] or 1, col[2] or 1, col[3] or 1) else b.name:SetTextColor(Theme.Color("text")) end
+            end
+            if e[3] then timeText(b.left, e[4]) else b.left:SetText(Theme.HexColor("bad", L.BLESS_SINGLE_MISSING)) end
+            tint(b.bg, e[3] and 1 or 0, 1, true)
+            b.mark:SetShown(e.single or false)
+        end
+    end
+    if right then p.panel:SetPoint("TOPLEFT", p.box, "TOPLEFT", 0, 0) else p.panel:SetPoint("TOPLEFT", p.box, "TOPLEFT", flyW + 4, 0) end
+    p.fly:ClearAllPoints()
+    if right then p.fly:SetPoint("TOPLEFT", p.rows[1], "TOPRIGHT", 4, 2) else p.fly:SetPoint("TOPRIGHT", p.rows[1], "TOPLEFT", -4, 2) end
+    local w = width + (fly and flyW + 4 or 0)
+    local h = math.max(y + 2, fly and firstY + p.fly:GetHeight() or 0)
+    p.box:SetSize(w, h)
+    local scale = Bar.Scale()
+    p.box:SetScale(scale)
+    return w * scale, h * scale
+end
+
 ns.On("LG_BLESSINGS", function() Bar.Update() end)
 -- a theme change resets every font: put the own looks back on
 if Theme.OnApply then Theme.OnApply(function() textLooks(true) end) end

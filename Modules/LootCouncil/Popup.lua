@@ -461,7 +461,7 @@ ns.On("LG_ITEMS", function() if frame and frame:IsShown() then refresh() end end
 
 ns.On("LG_READY", function()
     ns.Movers.Anchor("lcPopup", L.MOVER_LC_POPUP, { "TOP", "TOP", 0, -290 }, 700, 220, nil,
-        { icon = "gem", scalable = true, placeholder = false, settings = function() ns.Window.ShowSettings("council", L.LC_MY_POPUP) end,
+        { icon = "gem", scalable = true, placeholder = false, padlock = false, settings = function() ns.Window.ShowSettings("council", L.LC_MY_POPUP) end,
           preview = function(kit)
               local y = kit:Head("gem", 30, 1)
               for i = 1, 4 do

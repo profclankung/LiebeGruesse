@@ -124,62 +124,20 @@ local function listFrame(form, fill, onMove)
     end
     return f
 end
+-- (shared: the reminders page lists its entries the same way)
+Q.ListFrame = listFrame
+
 
 ---------------------------------------------------------------------------
 -- Live previews at the top of the tabs: the element as it looks with the
 -- current settings, animated with sample content
 ---------------------------------------------------------------------------
 local textMore
-local function livePreview(form, paint)
-    local f = CreateFrame("Frame")
-    f.bg = UI.Fill(f, "input", "BACKGROUND")
-    f.bg:SetAllPoints()
-    f.stage = CreateFrame("Frame", nil, f)
-    f.stage:SetPoint("CENTER", 0, -6)
-    f.stage:SetSize(10, 10)
-    f:EnableMouse(false)
-    function f.Paint()
-        local w, h = paint(f.stage, GetTime())
-        w, h = w or 10, h or 10
-        f.stage:SetSize(math.max(1, w), math.max(1, h))
-        local room = (f:GetWidth() or 0) - 24
-        local scale = (room > 0 and w > room) and room / w or 1
-        f.stage:SetScale(scale)
-        local want = math.floor(h * scale + 40)
-        if math.abs((f:GetHeight() or 0) - want) > 1 then
-            f:SetHeight(want)
-        end
-    end
-    local acc = 0
-    ns.OnUpdate(f, "Page.lua:145", function(_, elapsed)
-        acc = acc + elapsed
-        if acc < 0.05 then return end
-        acc = 0
-        f.Paint()
-    end)
-    f:SetScript("OnShow", function() f.Paint() end)
-    f.Paint()
-    f.ready = true
-    return f
-end
+-- (UI.LivePreview / UI.StickyPreview, shared with other pages)
+local function livePreview(form, paint) return UI.LivePreview(paint) end
+local function sticky(form, live) UI.StickyPreview(form, live) end
 
 local function font(fs, size) Theme.SetFont(fs, Theme.Font(true), size, "OUTLINE") end
-
--- the preview stays at the top of the tab (above the scrolling settings): every
--- change can be watched while it is made
-local function sticky(form, live)
-    local pane = form.scroll:GetParent()
-    live:SetParent(pane)
-    live:ClearAllPoints()
-    live:SetPoint("TOPLEFT", pane, "TOPLEFT", 0, 0)
-    live:SetPoint("TOPRIGHT", pane, "TOPRIGHT", -8, 0)
-    live.title = UI.Text(live, 10, "muted", nil, nil, true)
-    live.title:SetPoint("TOPLEFT", 10, -7)
-    live.title:SetText(ns.Upper(L.QOL_LIVE))
-    form.scroll:ClearAllPoints()
-    form.scroll:SetPoint("TOPLEFT", live, "BOTTOMLEFT", 0, -8)
-    form.scroll:SetPoint("BOTTOMRIGHT", pane, "BOTTOMRIGHT", -8, 0)
-end
 
 -- "⋮" of a text: where it sits, its size and a fine offset
 textMore = Q.TextOptions
@@ -543,6 +501,10 @@ UI.AddPage("qol", L.PAGE_QOL, 55, function(content, page)
         look:Toggle(L.QOL_MANA_PCT, get(Mana.Settings, "showPct"), set(Mana.Settings, "showPct", up),
             { more = textMore(Mana.Settings, "pct", Q.POS_BAR, up), moreTitle = L.QOL_MANA_PCT })
         look:Buttons(buttons("mana"))
+        -- what a click on a line posts (editable, placeholders)
+        local msgs = form:Section(L.MSG_SECTION, { wide = true })
+        msgs:Note(L.QOL_MANA_MSG_HINT, { col = 0, height = 30 })
+        ns.Messages.Rows(msgs, Mana.MESSAGES)
     end)
 
     -- auto need

@@ -69,7 +69,9 @@ local strings = {
 
     -- healer mana
     QOL_MANA_CLICK = "Click a line: post to the group", QOL_MANA_CLICK_TIP = "Click: post this healer's mana to the group (mana low, good, drinking, out of mana or the percent).",
-    QOL_MANA_POST_PCT = "Post: %d%% mana", QOL_MANA_MSG_PCT = "%d%% mana",
+    QOL_MANA_POST_PCT = "Post: %d%% mana", QOL_MANA_MSG_PCT = "{mana}% mana",
+    MSG_manaPct = "Mana in percent", MSG_manaLow = "Mana low", MSG_manaGood = "Mana good", MSG_manaDrink = "Drinking", MSG_manaOom = "Out of mana",
+    MSG_VAR_mana = "Mana left in percent", QOL_MANA_MSG_HINT = "What a click on a healer line posts to the group. Without {player} or {first} the healer's name goes in front (not for yourself). An empty field uses the default text.",
     QOL_MANA_POST_LOW = "Mana low", QOL_MANA_MSG_LOW = "mana low",
     QOL_MANA_POST_GOOD = "Mana good", QOL_MANA_MSG_GOOD = "mana good",
     QOL_MANA_POST_DRINK = "Drinking", QOL_MANA_MSG_DRINK = "drinking – wait a moment",

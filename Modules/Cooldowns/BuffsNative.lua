@@ -31,12 +31,39 @@ function Native.On()
     return available() and Native.failed == nil and Native.Secret()
 end
 
+-- the buff ids the game's lists look for: the watched spells plus the buff ids
+-- learned for them out of combat (on Forever a buff often has another id than its spell)
 local function wantedMap()
     local m, any = {}, false
     for _, b in ipairs(Buffs.List()) do
-        if Buffs.Wanted(b.id) and not b.enemy then m[b.id] = true; any = true end
+        -- a buff the game's lists never draw (Bulwark) is left to the caster's addon report
+        if Buffs.Wanted(b.id) and not b.enemy and not (Buffs.NativeMisses and Buffs.NativeMisses(b.id)) then m[b.id] = true; any = true end
+    end
+    for raw, id in pairs(Buffs.builtinAlias or {}) do
+        if m[id] then m[raw] = true end
+    end
+    for raw, id in pairs(Buffs.Settings().aliases or {}) do
+        if m[id] then m[raw] = true end
     end
     return m, any
+end
+-- does the game's list of this member draw a buff right now? (then a buff
+-- reported by his addon is left to it: no double icon)
+function Native.UnitShowsAny(unit)
+    if not unit or not Native.On() then return false end
+    for _, l in ipairs(lists) do
+        if l.on and l.unit == unit then
+            for _, e in ipairs(l.buttons) do
+                local ok, shown = pcall(e.button.IsShown, e.button)
+                if ok and shown == true and not ns.IsSecret(shown) then return true end
+            end
+        end
+    end
+    return false
+end
+-- a buff id was learned: the lists take the new filter with their next layout
+function Native.FilterChanged()
+    for _, l in ipairs(lists) do l.filterKey = nil end
 end
 
 local function cellHeight(s)
@@ -241,8 +268,44 @@ function Native.Hide()
     for _, l in ipairs(lists) do off(l) end
 end
 
+-- the lists are made out of combat, one per group member (the game may refuse
+-- new ones during a fight); they stay hidden until the auras turn secret
+function Native.Prepare()
+    if not available() or Native.failed or ns.InCombat() or not Buffs.frame then return end
+    if not Buffs.Settings().enabled or not IsInGroup() then return end
+    local _, any = wantedMap()
+    if not any then return end
+    for i = 1, #units() do
+        local fresh = lists[i] == nil
+        local l = list(i)
+        if not l then break end
+        if fresh then off(l) end
+    end
+end
+
+-- what /lg test auras adds to its report
+function Native.Diag()
+    local ids = {}
+    for id in pairs((wantedMap())) do ids[#ids + 1] = id end
+    table.sort(ids)
+    local shown = 0
+    for _, l in ipairs(lists) do if l.on then shown = shown + 1 end end
+    return {
+        ("game aura lists: available %s · auras hidden now %s · in use now %s · refused: %s"):format(
+            tostring(available()), tostring(Native.Secret()), tostring(Native.On()), tostring(Native.failed or "no")),
+        ("  lists made %d, switched on %d · buff ids they look for: %s"):format(#lists, shown, table.concat(ids, ", ")),
+    }
+end
+
 -- the game switches to hidden auras or back
 ns.On("ADDON_RESTRICTION_STATE_CHANGED", function() Buffs.Refresh() end)
 ns.On("ENCOUNTER_START", function() Buffs.Refresh() end)
 ns.On("ENCOUNTER_END", function() ns.After(0.5, Buffs.Refresh) end)
-ns.On("GROUP_ROSTER_UPDATE", function() if Native.On() then Buffs.Refresh() end end)
+ns.On("GROUP_ROSTER_UPDATE", function()
+    if Native.On() then Buffs.Refresh() end
+    if not ns.InCombat() then ns.Debounce("cd-buffs-native-prep", 1, Native.Prepare) end
+end)
+-- every fight (not only boss fights): the auras may turn secret now
+ns.On("PLAYER_REGEN_DISABLED", function() Native.Prepare(); Buffs.Refresh() end)
+ns.On("PLAYER_REGEN_ENABLED", function() ns.After(0.5, Buffs.Refresh) end)
+ns.On("PLAYER_ENTERING_WORLD", function() ns.After(3, Native.Prepare) end)

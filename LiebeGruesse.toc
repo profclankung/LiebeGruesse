@@ -4,7 +4,7 @@
 ## Notes-enUS: Guild tools for Liebe Grüße: roster, inspect, feed, loot council, cooldowns, speedruns, achievements and version check.
 ## Author: Liebe Grüße
 ## X-Curse-Project-ID: 1828767
-## Version: 1.1.3
+## Version: 1.1.4
 ## SavedVariables: LiebeGruesseDB
 ## OptionalDeps: PriceGraphForever, Auctionator, TradeSkillMaster, LibSharedMedia-3.0, EllesmereUI
 ## IconTexture: Interface\AddOns\LiebeGruesse\Media\icon
@@ -25,6 +25,7 @@ Core\Locale_Theme.lua
 Core\Locale_Movers.lua
 Core\Locale_Greet.lua
 Core\Locale_QoL.lua
+Core\Locale_Reminders.lua
 Core\Changelog.lua
 Core\Util.lua
 Core\DB.lua
@@ -68,6 +69,10 @@ Modules\QoL\HealerMana.lua
 Modules\QoL\ItemBuffs.lua
 Modules\QoL\Items.lua
 Modules\QoL\Page.lua
+Modules\Reminders\Reminders.lua
+Modules\Reminders\Page.lua
+Modules\Macros\Macros.lua
+Modules\Macros\Page.lua
 Modules\Greet.lua
 Modules\RaidCheck.lua
 Modules\ReadyCheck.lua
@@ -106,6 +111,7 @@ Modules\Cooldowns\Buffs.lua
 Modules\Cooldowns\BuffsNative.lua
 Modules\Cooldowns\Page.lua
 Modules\Cooldowns\TalentReport.lua
+Modules\Cooldowns\SpellScan.lua
 Modules\Professions.lua
 Modules\Crafts.lua
 Modules\CraftsPage.lua

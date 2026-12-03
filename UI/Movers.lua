@@ -1072,6 +1072,8 @@ function Movers.Attach(key, frame)
     frame:HookScript("OnHide", function() if Movers.active then updatePreview(a) end end)
     -- (a new frame is shown from the start: no OnShow for it)
     if Movers.active then ns.After(0, function() updatePreview(a) end) end
+    -- the padlock in its corner (elements the mouse can reach; after the element's own setup)
+    ns.After(0, function() Movers.AutoPadlock(key, frame) end)
     if frame.IsMovable and frame:IsMovable() then
         frame:HookScript("OnDragStop", function(self)
             -- the frame was dragged itself: move the anchor there
@@ -1124,29 +1126,129 @@ function Movers.Place(key)
     if a then placeHolder(a) end
 end
 
+
 ---------------------------------------------------------------------------
--- Lock button on a single element: unlocks just this element so it can be
--- dragged where it sits, without the "Move elements" mode.
---   Movers.LockButton(key, frame, parent, size) -> icon button
--- While unlocked a tinted cover lies over the element (its own clicks pause),
--- right-click on the cover opens the element's menu. Combat and the
--- "Move elements" mode lock it again.
+-- Padlock on a single element (the same everywhere, first made for the item
+-- manager): while the mouse is over the element a small gold padlock sits in
+-- its corner. Open it and the element can be dragged where it sits – it
+-- snaps to other elements and the centre lines like in unlock mode (Shift:
+-- free); while open, gold dashes run around it and its own clicks pause.
+-- Combat and the "Move elements" mode lock it again.
+--   Movers.LockButton(key, frame) -> padlock button (shown by its owner:
+--       the control strip, or Movers.Padlock's own hover)
+--   Movers.Padlock(key, frame, opts)  -> padlock for an element without a strip
+--   Movers.PadlockLook(button), Movers.PaintPadlock(button, open),
+--   Movers.DashedEdge(frame), Movers.MoveShine(frame, on)   (the looks, shared)
+-- Elements the mouse cannot reach (warnings, icons that let clicks through)
+-- keep Shift + drag and unlock mode: catching the mouse there would block
+-- clicks into the world.
 ---------------------------------------------------------------------------
-local locks = {}   -- [key] = { button, cover, unlocked }
+local locks = {}   -- [key] = { button, cover, unlocked, frame }
+local GOLD = { 1, 0.82, 0.2 }
+
+-- round dark plate, thin gold ring, gold padlock (button of 18 × 18)
+function Movers.PadlockLook(b)
+    b:SetSize(18, 18)
+    b.plate = UI.Shape(b:CreateTexture(nil, "BACKGROUND"), "circle")
+    b.plate:SetAllPoints()
+    b.plate:SetVertexColor(0, 0, 0, 0.85)
+    b.ring = UI.Shape(b:CreateTexture(nil, "BORDER"), "circle")
+    b.ring:SetPoint("CENTER")
+    b.ring:SetSize(18, 18)
+    b.ring:SetVertexColor(GOLD[1], GOLD[2], GOLD[3], 0.35)
+    b.inner = UI.Shape(b:CreateTexture(nil, "BORDER", nil, 1), "circle")
+    b.inner:SetPoint("CENTER")
+    b.inner:SetSize(16, 16)
+    b.inner:SetVertexColor(0.04, 0.04, 0.04, 1)
+    b.icon = b:CreateTexture(nil, "OVERLAY")
+    b.icon:SetPoint("CENTER", 0, 0)
+    b.icon:SetSize(11, 11)
+    return b
+end
+function Movers.PaintPadlock(b, open)
+    b.icon:SetTexture(Theme.Icon(open and "lock-open" or "lock", 11))
+    b.icon:SetVertexColor(GOLD[1], GOLD[2], GOLD[3], 1)
+end
+
+-- gold dashes running around a frame (only while shown: the OnUpdate stops with it)
+function Movers.DashedEdge(frame)
+    if frame.lgEdge then return frame.lgEdge end
+    local edge = CreateFrame("Frame", nil, frame)
+    edge:SetPoint("TOPLEFT", -2, 2); edge:SetPoint("BOTTOMRIGHT", 2, -2)
+    edge:SetFrameLevel((frame:GetFrameLevel() or 1) + 20)
+    edge.dashes, edge.phase = {}, 0
+    local function draw(self, w, h)
+        for _, d in ipairs(self.dashes) do d:Hide() end
+        local n, DASH, STEP = 0, 4, 7
+        local ph = self.phase or 0
+        local function dash(point, x, y, horizontal)
+            n = n + 1
+            local d = self.dashes[n]
+            if not d then d = self:CreateTexture(nil, "OVERLAY"); d:SetColorTexture(GOLD[1], GOLD[2], GOLD[3], 0.9); self.dashes[n] = d end
+            d:ClearAllPoints()
+            d:SetPoint(point, x, y)
+            if horizontal then d:SetSize(DASH, 1) else d:SetSize(1, DASH) end
+            d:Show()
+        end
+        w, h = w or 0, h or 0
+        -- top to the right, right side down, bottom to the left, left side up
+        for x = ph - STEP, w - DASH, STEP do if x >= 0 then dash("TOPLEFT", x, 0, true) end end
+        for x = ph - STEP, w - DASH, STEP do if x >= 0 then dash("BOTTOMRIGHT", -x, 0, true) end end
+        for y = ph - STEP, h - DASH, STEP do if y >= 0 then dash("TOPRIGHT", 0, -y, false) end end
+        for y = ph - STEP, h - DASH, STEP do if y >= 0 then dash("BOTTOMLEFT", 0, y, false) end end
+    end
+    edge.Draw = draw
+    edge:SetScript("OnSizeChanged", function(self, w, h) draw(self, w, h) end)
+    local acc = 0
+    ns.OnUpdate(edge, "Movers.lua: padlock edge", function(self, elapsed)
+        acc = acc + (elapsed or 0)
+        if acc < 0.09 then return end
+        acc = 0
+        self.phase = ((self.phase or 0) + 1) % 7
+        draw(self, self:GetWidth(), self:GetHeight())
+    end)
+    edge:Hide()
+    frame.lgEdge = edge
+    return edge
+end
+
+-- the game's sparkling border while an element is being dragged (else the dashes)
+function Movers.MoveShine(frame, on)
+    if frame.lgShine == nil then
+        frame.lgShine = false
+        for _, tpl in ipairs({ "AutoCastShineTemplate", "AutoCastOverlayTemplate" }) do
+            local ok, f = pcall(CreateFrame, "Frame", nil, frame, tpl)
+            if ok and f then
+                f:SetPoint("TOPLEFT", -3, 3); f:SetPoint("BOTTOMRIGHT", 3, -3)
+                f:SetFrameLevel((frame:GetFrameLevel() or 1) + 20)
+                frame.lgShine = f
+                break
+            end
+        end
+    end
+    local sh = frame.lgShine
+    if sh and AutoCastShine_AutoCastStart then
+        if on then sh:Show(); pcall(AutoCastShine_AutoCastStart, sh, GOLD[1], GOLD[2], GOLD[3]) else pcall(AutoCastShine_AutoCastStop, sh); sh:Hide() end
+        return true
+    elseif sh and sh.ShowAutoCastEnabled then
+        pcall(sh.ShowAutoCastEnabled, sh, on); sh:SetShown(on)
+        return true
+    end
+    return false
+end
 
 local function paintLock(l)
-    local r, g, b = Theme.Color("accent")
-    Theme.SetIcon(l.button.icon, l.unlocked and "lock-open" or "lock")
+    Movers.PaintPadlock(l.button, l.unlocked)
     if l.unlocked then
-        l.button.icon:SetVertexColor(r, g, b)
-        l.cover:SetBackdropColor(r, g, b, 0.22)
-        l.cover:SetBackdropBorderColor(r, g, b, 1)
         l.button.tip, l.button.tipLines = L.MOVE_LOCK_ONE, { L.MOVE_LOCK_ONE_TIP }
     else
-        l.button.icon:SetVertexColor(Theme.Color("textDim"))
         l.button.tip, l.button.tipLines = L.MOVE_UNLOCK_ONE, { L.MOVE_UNLOCK_ONE_TIP }
     end
-    l.cover:SetShown(l.unlocked)
+    -- in combat the cover stays away (the element's own clicks – secure buttons – keep working)
+    local cover = l.unlocked and not InCombatLockdown()
+    l.cover:SetShown(cover)
+    l.edge:SetShown(false)   -- (the border shows only while the element is being dragged)
+    if l.Apply then l.Apply() end
 end
 
 function Movers.SetUnlocked(key, on)
@@ -1163,45 +1265,129 @@ function Movers.SetUnlocked(key, on)
 end
 
 function Movers.IsUnlocked(key) return locks[key] and locks[key].unlocked or false end
+function Movers.HasPadlock(key) return locks[key] ~= nil end
 
-function Movers.LockButton(key, frame, parent, size)
-    local l = { unlocked = false }
-    l.button = UI.IconButton(parent or frame, "lock", size or 16, function() Movers.SetUnlocked(key, not l.unlocked) end)
-    local cover = CreateFrame("Frame", nil, frame, "BackdropTemplate")
+function Movers.LockButton(key, frame)
+    if locks[key] and locks[key].frame == frame then return locks[key].button end
+    local l = { unlocked = false, frame = frame }
+    local b = Movers.PadlockLook(CreateFrame("Button", nil, frame))
+    b:SetPoint("CENTER", frame, "BOTTOMRIGHT", 0, 0)
+    -- above everything around it (other elements must not take its clicks)
+    b:SetFrameStrata("HIGH")
+    if b.SetToplevel then b:SetToplevel(true) end
+    b:EnableMouse(true)
+    b:RegisterForClicks("LeftButtonUp")
+    b:SetScript("OnClick", function() Movers.SetUnlocked(key, not l.unlocked) end)
+    b:SetScript("OnEnter", function(self) UI.Tooltip(self, self.tip, self.tipLines) end)
+    b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    b:Hide()
+    l.button = b
+    -- while open: a clear cover takes the mouse (drag = move, right click = menu)
+    local cover = CreateFrame("Button", nil, frame)
     cover:SetAllPoints()
-    cover:SetFrameLevel(frame:GetFrameLevel() + 20)
-    cover:SetBackdrop({ bgFile = Theme.WHITE, edgeFile = Theme.WHITE, edgeSize = 1 })
+    cover:SetFrameLevel((frame:GetFrameLevel() or 1) + 20)
     cover:EnableMouse(true)
     cover:RegisterForDrag("LeftButton")
+    cover:RegisterForClicks("RightButtonUp")
     -- no text on the cover (it would sit on the element's own texts): the hint is a tooltip
     cover:SetScript("OnEnter", function(self) UI.Tooltip(self, L.MOVE_DRAG_HINT, { L.CD_MOVER_HINT, L.MOVE_ALT_HINT }) end)
     cover:SetScript("OnLeave", function() GameTooltip:Hide() end)
     cover:SetScript("OnDragStart", function()
-        local a = anchors[key]
-        if not a or (InCombatLockdown and InCombatLockdown()) then return end
-        a.holder:StartMoving()
+        if InCombatLockdown and InCombatLockdown() then return end
+        GameTooltip:Hide()
+        if Movers.StartDrag(key) then
+            l.dragging = true
+            l.edge:SetShown(not Movers.MoveShine(frame, true))
+        end
     end)
     cover:SetScript("OnDragStop", function()
-        local a = anchors[key]
-        if not a then return end
-        a.holder:StopMovingOrSizing()
-        positions()[key] = Movers.Snap(a.holder)
-        Movers.Follow(key)
+        if not l.dragging then return end
+        l.dragging = nil
+        Movers.StopDrag(key)
+        Movers.MoveShine(frame, false)
+        paintLock(l)
     end)
-    cover:SetScript("OnMouseUp", function(self, button)
+    cover:SetScript("OnHide", function(self) if l.dragging then self:GetScript("OnDragStop")(self) end end)
+    cover:SetScript("OnClick", function(self, button)
         local a = anchors[key]
         if button == "RightButton" and a then Movers.Menu(a.label, a.opts, function() Movers.Reset(key) end, self) end
     end)
     cover:Hide()
     l.cover = cover
-    -- the button stays clickable above the cover
-    l.button:SetFrameLevel(cover:GetFrameLevel() + 5)
+    b.cover = cover
+    l.edge = Movers.DashedEdge(frame)
+    -- the padlock stays clickable above the cover
+    b:SetFrameLevel(cover:GetFrameLevel() + 5)
     locks[key] = l
     paintLock(l)
-    return l.button
+    return b
 end
 
-local function lockAll() for key in pairs(locks) do Movers.SetUnlocked(key, false) end end
+-- an element without a control strip: the padlock comes out with the mouse
+-- (OnEnter / OnLeave only, a short grace to reach it; no OnUpdate)
+function Movers.Padlock(key, frame, opts)
+    opts = opts or {}
+    if locks[key] then return locks[key].button end
+    local b = Movers.LockButton(key, frame)
+    local l = locks[key]
+    local hooked = {}
+    local function apply()
+        local show = (l.hover or l.unlocked) and not Movers.active
+            and not (opts.secure and InCombatLockdown()) and (not opts.when or opts.when())
+        b:SetShown(show and true or false)
+    end
+    l.Apply = apply
+    local function check()
+        l.checking = nil
+        if not l.hover then return end
+        if frame:IsVisible() and (frame:IsMouseOver() or b:IsMouseOver()) then
+            l.checking = true
+            ns.After(0.4, check)
+            return
+        end
+        l.hover = false
+        apply()
+    end
+    local function enter() if Movers.active then return end; l.hover = true; apply() end
+    local function leave() if l.checking then return end; l.checking = true; ns.After(0.25, check) end
+    local function hover(f)
+        if not f or not f.HookScript or hooked[f] then return end
+        hooked[f] = true
+        f:HookScript("OnEnter", enter)
+        f:HookScript("OnLeave", leave)
+    end
+    local function tree(f, depth)
+        if depth > 2 or not f.GetChildren then return end
+        for _, child in ipairs({ f:GetChildren() }) do
+            if child ~= b and not (child.IsProtected and child:IsProtected()) then
+                if child.IsMouseEnabled and child:IsMouseEnabled() then hover(child) end
+                tree(child, depth + 1)
+            end
+        end
+    end
+    hover(frame); hover(b); hover(l.cover)
+    tree(frame, 1)
+    frame:HookScript("OnHide", function() l.hover = false; apply() end)
+    function b.Hover(_, f) hover(f) end
+    apply()
+    return b
+end
+
+-- every element the mouse can reach gets its padlock (unless it has a control
+-- strip or opts.padlock == false): called after Movers.Attach
+function Movers.AutoPadlock(key, frame)
+    local a = anchors[key]
+    if not a or a.opts.padlock == false or locks[key] or (controls[key] and #controls[key] > 0) then return end
+    if not (frame.IsMouseEnabled and frame:IsMouseEnabled()) then return end
+    Movers.Padlock(key, frame, { secure = frame.IsProtected and frame:IsProtected() and true or false })
+end
+
+local function lockAll()
+    for key, l in pairs(locks) do
+        Movers.SetUnlocked(key, false)
+        if l.Apply then l.Apply() end
+    end
+end
 ns.On("PLAYER_REGEN_DISABLED", lockAll)
 ns.On("LG_MOVERS", lockAll)
 
@@ -1250,11 +1436,10 @@ end
 local function ctlLayout(c)
     local list = {}
     if c.gear then c.gear:Hide() end   -- its action sits in the "⋮" menu
-    for _, b in ipairs({ c.min or false, c.more or false, c.lock or false, c.close or false }) do
+    -- (the padlock sits in the element's corner, not on the strip: ctlApply shows it)
+    for _, b in ipairs({ c.min or false, c.more or false, c.close or false }) do
         if b then
             local show = true
-            -- the lock stays on the strip only while unlocked (to lock it again); else in the menu
-            if b == c.lock then show = lockShown(c) and Movers.IsUnlocked(c.key) end
             b:SetShown(show)
             if show then list[#list + 1] = b end
         end
@@ -1284,6 +1469,7 @@ end
 local function ctlApply(c)
     local unlocked = c.lock ~= nil and Movers.IsUnlocked(c.key)
     local show = (c.hover or unlocked) and not Movers.active and not (c.opts.secure and InCombatLockdown())
+    if c.lock then c.lock:SetShown((show and lockShown(c)) and true or false) end
     if show and not c.strip:IsShown() then
         ctlPaint(c)
         c.strip:Show()
