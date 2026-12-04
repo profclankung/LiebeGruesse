@@ -128,6 +128,23 @@ UI.AddPage("reminders", L.PAGE_REMINDERS, 56, function(content, page)
                             function() return Rem.Min(r) end, function(v) Rem.SetMin(r, v) end)
                     end, rebuild)
                 end
+            elseif Rem.PICK_KINDS[r.kind] then
+                -- which one a click uses: the best you carry, or one you choose
+                return function(t)
+                    UI.Popover(t, Rem.Title(r), function(pop)
+                        pop:Dropdown(L.REM_PICK, function()
+                            local out = { { value = 0, text = L.REM_PICK_AUTO } }
+                            for _, id in ipairs(r.items) do
+                                local n = Rem.ItemCount(id)
+                                local name = Rem.ItemName(id) or ("#" .. id)
+                                out[#out + 1] = { value = id, text = ("|T%s:14|t %s"):format(tostring(Rem.ItemIcon(id)),
+                                    n > 0 and ("%s (%d)"):format(name, n) or Theme.HexColor("muted", name)) }
+                            end
+                            return out
+                        end, function() return Rem.Picked(r) or 0 end,
+                        function(v) Rem.SetPick(r, v ~= 0 and v or nil) end)
+                    end, rebuild)
+                end
             elseif r.kind == "durability" then
                 return function(t)
                     UI.Popover(t, Rem.Title(r), function(pop)
@@ -144,8 +161,10 @@ UI.AddPage("reminders", L.PAGE_REMINDERS, 56, function(content, page)
             elseif r.kind == "durability" then
                 sub = L.REM_SUB_BELOW:format(s().durPct or 30) .. "%"
             elseif r.items then
-                local best, n = Rem.BestItem(r.items)
+                local best, n = Rem.BestFor(r)
                 sub = best and L.REM_SUB_CARRY:format(Rem.ItemName(best) or ("#" .. best), n) or L.REM_TIP_NONE
+                local p = Rem.Picked(r)
+                if p and best ~= p then sub = sub .. " · " .. L.REM_SUB_PICKED_GONE:format(Rem.ItemName(p) or ("#" .. p)) end
             elseif r.custom then
                 sub = L.REM_SUB_OWN
             end

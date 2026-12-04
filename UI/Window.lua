@@ -97,6 +97,7 @@ function Window.ToggleModule(page)
     local on = mods[page.module] ~= false
     mods[page.module] = not on
     if on and current == page then
+        if page.frame then page.frame:Hide() end
         current = nil
         for _, p in ipairs(pageList) do
             if p.section ~= "top" and Window.PageVisible(p) then Window.Show(p.key); break end
@@ -1693,6 +1694,13 @@ function Window.Show(key)
         st.seenNew[page.key] = page.newIn
     end
     ns.Prof.Run("build", "page " .. tostring(page.key), build, page)
+    -- (a page opened while this one was built has taken over)
+    if current ~= page then return end
+    -- only this page shows: every other built page goes (also one left
+    -- standing by a module switched off or a page opened while another was built)
+    for _, p in pairs(pages) do
+        if p ~= page and p.frame and p.frame:IsShown() then p.frame:Hide() end
+    end
     page.frame:Show()
     if switching then UI.Motion.FadeIn(page.frame, "page") end
     Window.UpdateNav()

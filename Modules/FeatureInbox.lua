@@ -51,6 +51,9 @@ function Inbox.Receive(r, sender)
     local id = r.id:sub(1, 80)
     local list = store()
     if list[id] then return list[id], true end
+    -- deleted here before: confirmed (the sender stops), not shown again
+    local g = ns.Database.Guild()
+    if g.featuresGone and g.featuresGone[id] then return { id = id, gone = true }, true end
     local title = clip(r.ti, F.MAX_TITLE)
     if not title or title == "" then return nil end
     local t = tonumber(r.t)
@@ -78,8 +81,27 @@ function Inbox.SetStatus(id, status)
     ns.Fire("LG_FEATURES")
 end
 
-function Inbox.Delete(id) store()[id] = nil; if state.selected == id then state.selected = nil end; ns.Fire("LG_FEATURES") end
-function Inbox.DeleteAll() wipe(store()); state.selected = nil; ns.Fire("LG_FEATURES") end
+-- deleted requests are remembered (id -> time, 60 days): one sent again by an
+-- older sender is confirmed but not taken in again (no new toast)
+local GONE_KEEP = 60 * 86400
+local function gone()
+    local g = ns.Database.Guild()
+    g.featuresGone = g.featuresGone or {}
+    local now = ns.Now()
+    for id, t in pairs(g.featuresGone) do if type(t) ~= "number" or now - t > GONE_KEEP then g.featuresGone[id] = nil end end
+    return g.featuresGone
+end
+function Inbox.Delete(id)
+    if store()[id] then gone()[id] = ns.Now() end
+    store()[id] = nil
+    if state.selected == id then state.selected = nil end
+    ns.Fire("LG_FEATURES")
+end
+function Inbox.DeleteAll()
+    local g, now = gone(), ns.Now()
+    for id in pairs(store()) do g[id] = now end
+    wipe(store()); state.selected = nil; ns.Fire("LG_FEATURES")
+end
 
 -- requests: only to officers, only from guild members, at most 5 per player
 -- in 10 minutes (officers handing them on are not limited). No receipt while

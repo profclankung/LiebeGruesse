@@ -19,6 +19,7 @@ local MAX_TITLE, MAX_TEXT, MAX_WHY = 80, 600, 300
 local MIN_TEXT = 15
 local MAX_QUEUE, MAX_MINE = 30, 20
 local RESEND, MAX_AGE = 180, 30 * 86400
+local MAX_TRIES = 3   -- sends to one officer without an answer
 Features.MAX_TITLE, Features.MAX_TEXT, Features.MAX_WHY = MAX_TITLE, MAX_TEXT, MAX_WHY
 
 -- kinds, areas and importance (values are what is sent; texts come from Locale)
@@ -183,12 +184,17 @@ function Features.Flush(force)
     for _, r in ipairs(q) do
         if force or not r.sentAt or ns.Now() - r.sentAt > RESEND then
             local any = false
+            r.tries = type(r.tries) == "table" and r.tries or {}
             for i, name in ipairs(names) do
                 local key = keys[i]
-                if not hasAck(r, key) and not (r.from and Names.Same(key, r.from)) then
+                -- an officer who never answers (no addon, an old one) gets it MAX_TRIES
+                -- times, then no more – it used to go out every 3 minutes for 30 days
+                local n = tonumber(r.tries[key]) or 0
+                if not hasAck(r, key) and not (r.from and Names.Same(key, r.from)) and n < MAX_TRIES then
                     local out = {}
-                    for k, v in pairs(r) do if k ~= "sentAt" and k ~= "acked" and k ~= "queuedAt" then out[k] = v end end
+                    for k, v in pairs(r) do if k ~= "sentAt" and k ~= "acked" and k ~= "queuedAt" and k ~= "tries" then out[k] = v end end
                     Comm.Send("RQ", { r = out }, "WHISPER", { target = name, priority = "normal" })
+                    r.tries[key] = n + 1
                     any = true
                 end
             end
@@ -359,7 +365,11 @@ local function createDialog()
     d.name.onChange = function(_, v) if d.draft then d.draft.title = v end end
     d.text.onChange = function(v) if d.draft then d.draft.text = v end end
     d.why.onChange = function(v) if d.draft then d.draft.why = v end end
-    d:SetScript("OnHide", function() d.name:ClearFocus(); d.text.edit:ClearFocus(); d.why.edit:ClearFocus() end)
+    d:SetScript("OnHide", function()
+        d.name:ClearFocus(); d.text.edit:ClearFocus(); d.why.edit:ClearFocus()
+        -- a test form closed without sending: the next form is a real one again
+        if Features.testing then Features.testing = false; d.testDraft = nil end
+    end)
     d:Hide()
 end
 

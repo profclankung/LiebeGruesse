@@ -2,6 +2,12 @@
 
 All notable changes to Liebe Grüße – Guild Tools. Newest first.
 
+## [1.2.0] – 2026-12-04
+
+- feat(reminders): Choose your food, flask and oil – right-click the icon, click the one to use; the icon keeps using it
+- fix(ui): Window – switching pages or a module off no longer leaves the old page showing underneath
+- fix(features): Feature requests – no longer sent again and again to officers who don't answer; deleted ones stay deleted
+
 ## [1.1.9] – 2026-12-04
 
 - change(professions): !lg answers link the recipe – its tooltip shows the materials; no quick actions line when nothing is found

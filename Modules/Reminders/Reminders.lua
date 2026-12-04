@@ -90,6 +90,8 @@ local DEFAULTS = {
     glowSpeed = 1,          -- how fast pulse and light breathe (1 = normal)
     -- weapon oil / poison: also when it runs out within this many minutes (0: only missing)
     weaponWarn = 1,
+    -- [key] = item id a click uses first (food, flask, elixir, oil per hand; unset: the best you carry)
+    pick = {},
 }
 function Rem.Settings()
     local s = Q.Settings("reminders", DEFAULTS)
@@ -154,6 +156,42 @@ function Rem.BestItem(list)
         local n = itemCount(id)
         if n > 0 then return id, n end
     end
+end
+
+-- Your choice of which one a click uses (buff food, flask, elixir, oil per hand):
+-- picked by a right-click on the icon or in the tile's menu on the page
+Rem.PICK_KINDS = { food = true, flask = true, elixir = true, weapon = true }
+function Rem.Picked(r)
+    if not (r and Rem.PICK_KINDS[r.kind]) then return nil end
+    local p = Rem.Settings().pick
+    return p and tonumber(p[r.key]) or nil
+end
+-- the reminder's items, your choice first
+function Rem.Order(r)
+    local list = r.items or {}
+    local p = Rem.Picked(r)
+    if not p then return list end
+    local out = { p }
+    for _, id in ipairs(list) do if id ~= p then out[#out + 1] = id end end
+    return out
+end
+-- the one a click uses now: id, count
+function Rem.BestFor(r) return Rem.BestItem(Rem.Order(r)) end
+-- the ones you carry, in the reminder's order: { { item, count } }
+function Rem.Carried(r)
+    local out = {}
+    for _, id in ipairs(r.items or {}) do
+        local n = itemCount(id)
+        if n > 0 then out[#out + 1] = { item = id, count = n } end
+    end
+    return out
+end
+-- id: the item to use first (nil: the best one you carry)
+function Rem.SetPick(r, id)
+    local s = Rem.Settings()
+    s.pick = s.pick or {}
+    s.pick[r.key] = tonumber(id)
+    Rem.Refresh()
 end
 
 -- a spell you know (by name: ranks share it): name, id
@@ -223,7 +261,7 @@ function Rem.Icon(r)
     end
     if r.kind == "spell" then return Q.SpellIcon(r.spells[1]) or 134400 end
     if r.kind == "reagent" then return itemIcon(r.items[1]) end
-    local best = Rem.BestItem(r.items)
+    local best = Rem.BestFor(r)
     return best and itemIcon(best) or r.icon or 134400
 end
 
@@ -510,7 +548,7 @@ local function evaluate(r, byName, byKind, warnS)
             e.spell = name
         end
     end
-    if r.items then e.item, e.count = Rem.BestItem(r.items) end
+    if r.items then e.item, e.count = Rem.BestFor(r) end
     e.left = left
     e.missing = not has
     if r.kind == "weapon" then warnS = (tonumber(Rem.Settings().weaponWarn) or 0) * 60 end
@@ -570,9 +608,13 @@ function Rem.NewIcon(parent, secure)
     local b
     if secure then
         b = CreateFrame("Button", nil, parent, "SecureActionButtonTemplate, BackdropTemplate")
-        -- left / right use the item; the middle button is not a click here (it hides them)
-        b:RegisterForClicks("LeftButtonUp", "LeftButtonDown", "RightButtonUp", "RightButtonDown")
-        b:HookScript("OnMouseUp", function(_, button) if button == "MiddleButton" then Rem.HideForSession() end end)
+        -- left uses the item; right opens the choice (food, flask, oil …: which one);
+        -- the middle button is not a click here (it hides them)
+        b:RegisterForClicks("LeftButtonUp", "LeftButtonDown")
+        b:HookScript("OnMouseUp", function(self, button)
+            if button == "MiddleButton" then Rem.HideForSession()
+            elseif button == "RightButton" then Rem.TogglePicker(self) end
+        end)
     else
         b = CreateFrame("Frame", nil, parent, "BackdropTemplate")
     end
@@ -725,8 +767,110 @@ local function iconTip(self)
     if e.item then lines[#lines + 1] = L.REM_TIP_USE:format(itemName(e.item) or ("#" .. e.item), e.count or 0)
     elseif e.spell then lines[#lines + 1] = L.REM_TIP_CAST:format(e.spell)
     elseif e.r.items and not e.plain then lines[#lines + 1] = Theme.HexColor("muted", L.REM_TIP_NONE) end
+    if Rem.PICK_KINDS[e.r.kind] then lines[#lines + 1] = Theme.HexColor("muted", L.REM_TIP_RIGHT) end
     lines[#lines + 1] = Theme.HexColor("muted", L.REM_TIP_MIDDLE)
     UI.Tooltip(self, Rem.Title(e.r), lines)
+end
+
+---------------------------------------------------------------------------
+-- The choice: a right-click on a food / flask / elixir / oil icon opens a row
+-- of what you carry of it. A click on one uses it right away and is
+-- remembered as the one the icon uses from then on. (Secure buttons: opened
+-- and closed only outside of combat.)
+---------------------------------------------------------------------------
+local picker
+local function pickerHide()
+    if picker and picker:IsShown() and not InCombatLockdown() then picker:Hide() end
+end
+Rem.HidePicker = pickerHide
+
+local function pickerButton(i)
+    local pb = picker.buttons[i]
+    if pb then return pb end
+    pb = Rem.NewIcon(picker, true)
+    -- (Rem.NewIcon's right / middle click are for the reminder icons: none here)
+    pb.inPicker = true
+    -- only the icon and its count here: no time, no name
+    pb.time:Hide(); pb.name:Hide()
+    pb:SetScript("OnEnter", function(self)
+        if not self.item then return end
+        local lines = { L.REM_TIP_USE:format(itemName(self.item) or ("#" .. self.item), self.n or 0),
+            Theme.HexColor("muted", L.REM_PICK_TIP) }
+        UI.Tooltip(self, itemName(self.item) or ("#" .. self.item), lines)
+    end)
+    pb:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    -- after the item is used: remember it, the row goes a moment later
+    -- (not at once: with "use on key down" the button must still be there for the up)
+    pb:HookScript("OnClick", function(self)
+        if picker.r and self.item then Rem.SetPick(picker.r, self.item) end
+        ns.After(0.25, pickerHide)
+    end)
+    picker.buttons[i] = pb
+    return pb
+end
+
+function Rem.TogglePicker(owner)
+    if InCombatLockdown() then return end
+    local e = owner and owner.entry
+    if owner.inPicker or not e or not Rem.PICK_KINDS[e.r.kind] then return end
+    if picker and picker:IsShown() and picker.owner == owner then pickerHide(); return end
+    if not picker then
+        picker = CreateFrame("Frame", "LiebeGruesseReminderPick", UIParent, "BackdropTemplate")
+        picker:SetFrameStrata("DIALOG")
+        picker:SetClampedToScreen(true)
+        UI.Skin(picker, "bg", "border")
+        picker.title = UI.Text(picker, 11, "muted")
+        picker.title:SetPoint("TOPLEFT", 8, -6)
+        picker.empty = UI.Text(picker, 11, "muted")
+        picker.empty:SetPoint("TOPLEFT", picker.title, "BOTTOMLEFT", 0, -8)
+        picker.buttons = {}
+        picker:Hide()
+        -- closes once the mouse has left it (and its icon) for a moment
+        local away = 0
+        ns.OnUpdate(picker, "Reminders.lua: pick", function(self, elapsed)
+            if self:IsMouseOver() or (self.owner and self.owner:IsMouseOver()) then away = 0; return end
+            away = away + elapsed
+            if away > 1.2 then away = 0; pickerHide() end
+        end)
+    end
+    local s = Rem.Settings()
+    local r = e.r
+    picker.r, picker.owner = r, owner
+    picker.title:SetText(L.REM_PICK_TITLE:format(Rem.Title(r)))
+    local list = Rem.Carried(r)
+    local chosen = Rem.Picked(r) or e.item
+    local size, gap = s.size, 4
+    for i, c in ipairs(list) do
+        local pb = pickerButton(i)
+        pb.item, pb.n = c.item, c.count
+        pb:SetSize(size, size)
+        pb.icon:SetTexture(itemIcon(c.item))
+        pb.icon:SetDesaturated(false); pb.icon:SetAlpha(1)
+        pb:SetBackdropBorderColor(Theme.Color(c.item == chosen and "accent" or "borderDim"))
+        Theme.SetFont(pb.count, Theme.Font(), math.max(8, math.floor(size * 0.28)), "OUTLINE")
+        pb.count:SetText(c.count > 1 and c.count or "")
+        if r.kind == "weapon" then
+            pb:SetAttribute("type", "macro")
+            pb:SetAttribute("macrotext", ("/use item:%d\n/use %d"):format(c.item, r.slot or 16))
+            pb:SetAttribute("item", nil)
+        else
+            pb:SetAttribute("type", "item")
+            pb:SetAttribute("item", "item:" .. c.item)
+            pb:SetAttribute("macrotext", nil)
+        end
+        pb:ClearAllPoints()
+        pb:SetPoint("TOPLEFT", picker, "TOPLEFT", 8 + (i - 1) * (size + gap), -24)
+        pb:Show()
+    end
+    for i = #list + 1, #picker.buttons do picker.buttons[i]:Hide(); picker.buttons[i].item = nil end
+    picker.empty:SetShown(#list == 0)
+    picker.empty:SetText(L.REM_PICK_NONE)
+    local w = math.max(#list * (size + gap) - gap + 16, (picker.title:GetStringWidth() or 100) + 16)
+    if #list == 0 then w = math.max(w, (picker.empty:GetStringWidth() or 120) + 16) end
+    picker:SetSize(w, 24 + (#list > 0 and size or 14) + 10)
+    picker:ClearAllPoints()
+    picker:SetPoint("BOTTOM", owner, "TOP", 0, 6)
+    picker:Show()
 end
 
 local function create()
@@ -779,6 +923,7 @@ function Rem.Update()
     else list = {} end
     if #list == 0 then
         if frame then frame:Hide() end
+        pickerHide()
         Rem.UpdateHealth()
         return
     end
@@ -964,6 +1109,7 @@ ns.On("UNIT_INVENTORY_CHANGED", function(_, unit) if unit == "player" and Rem.Se
 -- the fight starts (still allowed here): out of sight when they hide in combat
 ns.On("PLAYER_REGEN_DISABLED", function()
     if frame and frame:IsShown() and Rem.Settings().noCombat and not Q.Sample("reminders") then frame:Hide() end
+    if picker and picker:IsShown() then picker:Hide() end
 end)
 ns.On("LG_MOVERS", function() Rem.Update(); Rem.UpdateTexts() end)
 ns.On("LG_QOL", function(_, key) if key == "reminders" then Rem.Update(); Rem.UpdateHealth(); Rem.UpdateTexts() end end)
