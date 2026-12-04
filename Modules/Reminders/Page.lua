@@ -105,53 +105,79 @@ UI.AddPage("reminders", L.PAGE_REMINDERS, 56, function(content, page)
     -- Reminders: tiles by group, quick adding, text reminders on gear
     tabs.list = UI.SettingsPane(holder, function(form)
         preview(form)
-        -- right-click on a tile: its edit menu
-        local function editMenu(r, rebuild)
+        -- right-click on a tile: its edit menu – first what only this kind has,
+        -- then the reminder's own settings (unset: the ones of all)
+        local TIMED = { food = true, flask = true, elixir = true, weapon = true, spell = true, custom = true }
+        local function specific(pop, r)
             if r.custom then
-                return function(t)
-                    local c = r.data
-                    UI.Popover(t, Rem.Title(r), function(pop)
-                        pop:Edit(L.REM_EDIT_NAME, function() return c.label or c.name or "" end,
-                            function(v) Rem.EditCustom(r.index, nil, v) end)
-                        pop:Edit(L.REM_EDIT_WHAT, function()
-                            return c.item and ("item:" .. c.item) or (c.spell and tostring(c.spell)) or c.name or ""
-                        end, function(v)
-                            local ok, why = Rem.EditCustom(r.index, v)
-                            if not ok and why then ns.Print(why) end
-                        end, L.REM_ADD_PH)
-                    end, rebuild)
-                end
+                local c = r.data
+                pop:Edit(L.REM_EDIT_NAME, function() return c.label or c.name or "" end,
+                    function(v) Rem.EditCustom(r.index, nil, v) end)
+                pop:Edit(L.REM_EDIT_WHAT, function()
+                    return c.item and ("item:" .. c.item) or (c.spell and tostring(c.spell)) or c.name or ""
+                end, function(v)
+                    local ok, why = Rem.EditCustom(r.index, v)
+                    if not ok and why then ns.Print(why) end
+                end, L.REM_ADD_PH)
             elseif r.kind == "reagent" or r.kind == "ammo" then
-                return function(t)
-                    UI.Popover(t, Rem.Title(r), function(pop)
-                        pop:Slider(L.REM_EDIT_MIN, 1, r.kind == "ammo" and 2000 or 100, r.kind == "ammo" and 50 or 1,
-                            function() return Rem.Min(r) end, function(v) Rem.SetMin(r, v) end)
-                    end, rebuild)
-                end
+                pop:Slider(L.REM_EDIT_MIN, 1, r.kind == "ammo" and 2000 or 100, r.kind == "ammo" and 50 or 1,
+                    function() return Rem.Min(r) end, function(v) Rem.SetMin(r, v) end)
             elseif Rem.PICK_KINDS[r.kind] then
                 -- which one a click uses: the best you carry, or one you choose
-                return function(t)
-                    UI.Popover(t, Rem.Title(r), function(pop)
-                        pop:Dropdown(L.REM_PICK, function()
-                            local out = { { value = 0, text = L.REM_PICK_AUTO } }
-                            for _, id in ipairs(r.items) do
-                                local n = Rem.ItemCount(id)
-                                local name = Rem.ItemName(id) or ("#" .. id)
-                                out[#out + 1] = { value = id, text = ("|T%s:14|t %s"):format(tostring(Rem.ItemIcon(id)),
-                                    n > 0 and ("%s (%d)"):format(name, n) or Theme.HexColor("muted", name)) }
-                            end
-                            return out
-                        end, function() return Rem.Picked(r) or 0 end,
-                        function(v) Rem.SetPick(r, v ~= 0 and v or nil) end)
-                    end, rebuild)
-                end
+                pop:Dropdown(L.REM_PICK, function()
+                    local out = { { value = 0, text = L.REM_PICK_AUTO } }
+                    for _, id in ipairs(r.items) do
+                        local n = Rem.ItemCount(id)
+                        local name = Rem.ItemName(id) or ("#" .. id)
+                        out[#out + 1] = { value = id, text = ("|T%s:14|t %s"):format(tostring(Rem.ItemIcon(id)),
+                            n > 0 and ("%s (%d)"):format(name, n) or Theme.HexColor("muted", name)) }
+                    end
+                    return out
+                end, function() return Rem.Picked(r) or 0 end,
+                function(v) Rem.SetPick(r, v ~= 0 and v or nil) end)
             elseif r.kind == "durability" then
-                return function(t)
-                    UI.Popover(t, Rem.Title(r), function(pop)
-                        pop:Slider(L.REM_DUR, 5, 90, 5, function() return s().durPct end, function(v) s().durPct = v; up() end,
-                            function(v) return ("%d%%"):format(v) end)
-                    end, rebuild)
-                end
+                pop:Slider(L.REM_DUR, 5, 90, 5, function() return s().durPct end, function(v) s().durPct = v; up() end,
+                    function(v) return ("%d%%"):format(v) end)
+            end
+        end
+        local function own(pop, r)
+            local function per() return Rem.Per(r) or {} end
+            pop:Dropdown(L.REM_PER_GLOW, function()
+                local out = { { value = "", text = L.REM_PER_SAME } }
+                for _, c in ipairs(ns.Glows.Choices()) do out[#out + 1] = c end
+                return out
+            end, function() return per().glow or "" end, function(v) Rem.SetPer(r, "glow", v ~= "" and v or nil) end)
+            pop:Color(L.REM_PER_COLOR, function() local _, c = Rem.GlowOf(r); c = c or {}; return c[1], c[2], c[3], nil, c.m end,
+                function(cr, cg, cb, _, m) Rem.SetPer(r, "glowColor", UI.ColorTable(cr, cg, cb, nil, m)) end, nil,
+                function() Rem.SetPer(r, "glowColor", nil) end)
+            if TIMED[r.kind] then
+                pop:Slider(L.REM_PER_WARN, -1, 15, 1, function() local w = per().warn; return w == nil and -1 or w end,
+                    function(v) Rem.SetPer(r, "warn", v >= 0 and v or nil) end,
+                    function(v) return v < 0 and L.REM_PER_SAME or (v == 0 and L.REM_PER_MISSING or ("%d min"):format(v)) end)
+            end
+            -- places: the ones of all, until you set its own
+            pop:Toggle(L.REM_PER_OWN_PLACES, function() return per().zones ~= nil end, function(v)
+                local z
+                if v then z = {}; for k, on in pairs(s().zones or {}) do z[k] = on end end
+                Rem.SetPer(r, "zones", z)
+            end)
+            for _, place in ipairs(Rem.PLACES) do
+                pop:Toggle("   " .. L["REM_PLACE_" .. place:upper()], function() return Rem.ZoneOK(r, place) end, function(v)
+                    local z = {}
+                    for k, on in pairs(per().zones or s().zones or {}) do z[k] = on end
+                    z[place] = v and true or false
+                    Rem.SetPer(r, "zones", z)
+                end)
+            end
+            pop:Toggle(L.REM_PER_PREPULL, function() return per().prepull == true end,
+                function(v) Rem.SetPer(r, "prepull", v and true or nil) end)
+        end
+        local function editMenu(r, rebuild)
+            return function(t)
+                UI.Popover(t, Rem.Title(r), function(pop)
+                    specific(pop, r)
+                    own(pop, r)
+                end, rebuild)
             end
         end
         local function tile(r, rebuild)
@@ -300,9 +326,7 @@ UI.AddPage("reminders", L.PAGE_REMINDERS, 56, function(content, page)
         look:Toggle(L.REM_TIMES, get("times"), set("times"))
         -- glow: a small icon shows the chosen glow live, its colour and "⋮" (thickness, speed) beside it
         look:Dropdown(L.REM_GLOW, function()
-            local out = {}
-            for _, k in ipairs(Rem.GLOWS) do out[#out + 1] = { value = k, text = L["REM_GLOW_" .. k:upper()] } end
-            return out
+            return ns.Glows.Choices()
         end, get("glow"), set("glow"), { tip = L.REM_GLOW_TIP, swatch = { cget("glowColor"), cset("glowColor") },
             thumb = function(holder)
                 if not holder.icon then
@@ -311,7 +335,8 @@ UI.AddPage("reminders", L.PAGE_REMINDERS, 56, function(content, page)
                     holder.icon.icon:SetTexture(134821)
                 end
                 local st = s()
-                Rem.Glow(holder.icon, st.glow, st.glowColor, st)
+                local g, c = Rem.GlowOf(nil)
+                Rem.Glow(holder.icon, g, c, st)
             end,
             more = function(pop)
                 pop:Slider(L.REM_GLOW_SIZE, 1, 4, 1, get("glowSize"), set("glowSize"))

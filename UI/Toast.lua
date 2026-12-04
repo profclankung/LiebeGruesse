@@ -66,10 +66,10 @@ function UI.ToastTextSize(prefix, size)
     return size, false
 end
 local function textLook(fs, prefix, path, size)
-    local outline = opt(prefix .. "Outline", nil)
+    local outline = Theme.TextOutline(opt(prefix .. "Outline", nil), "SHADOW")
     local flags = (outline == "OUTLINE" or outline == "THICKOUTLINE") and outline or ""
-    Theme.SetFont(fs, path, (UI.ToastTextSize(prefix, size)), flags)
-    if outline == nil or outline == "SHADOW" then fs:SetShadowOffset(1, -1); fs:SetShadowColor(0, 0, 0, 0.8)
+    Theme.SetFont(fs, path, (UI.ToastTextSize(prefix, size)), flags, true)
+    if outline == "SHADOW" then fs:SetShadowOffset(1, -1); fs:SetShadowColor(0, 0, 0, 0.8)
     else fs:SetShadowOffset(0, 0) end
     local c = opt(prefix .. "Color", nil)
     if type(c) == "table" then fs:SetTextColor(c[1] or 1, c[2] or 1, c[3] or 1); return true end
@@ -300,7 +300,7 @@ local function make()
     t.icon = t:CreateTexture(nil, "ARTWORK")
     t.icon:SetPoint("TOPLEFT", t.iconBorder, "TOPLEFT", 1, -1)
     t.icon:SetPoint("BOTTOMRIGHT", t.iconBorder, "BOTTOMRIGHT", -1, 1)
-    t.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    ns.Theme.Crop(t.icon)
     -- card/highlight look: round portrait in a ring and the logo as a faint watermark
     -- (a client without masks keeps the square icon)
     local okMask, mask = pcall(function() return t.CreateMaskTexture and t:CreateMaskTexture() end)
@@ -621,7 +621,7 @@ function UI.ToastFill(t, title, text, icon, opts)
         t.badge:Show()
     else
         t.icon:SetTexture(icon or (ns.media .. "icon"))
-        t.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+        ns.Theme.Crop(t.icon)
         t.icon:SetVertexColor(1, 1, 1, 1)
         t.badge:Hide()
     end

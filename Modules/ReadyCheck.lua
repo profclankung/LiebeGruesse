@@ -813,9 +813,9 @@ end
 local function styleText(fs, prefix, base, role)
     local o = RC.Settings()
     local size = tonumber(o[prefix .. "Size"]) or 0
-    local outline = o[prefix .. "Outline"] or "SHADOW"
+    local outline = Theme.TextOutline(o[prefix .. "Outline"], "SHADOW")
     local flags = (outline == "OUTLINE" or outline == "THICKOUTLINE") and outline or ""
-    Theme.SetFont(fs, Theme.Font(true), Theme.FontSize(size > 0 and size or base), flags)
+    Theme.SetFont(fs, Theme.Font(true), Theme.FontSize(size > 0 and size or base), flags, true)
     if outline == "SHADOW" then fs:SetShadowOffset(1, -1); fs:SetShadowColor(0, 0, 0, 0.8)
     else fs:SetShadowOffset(0, 0) end
     local c = o[prefix .. "Color"]

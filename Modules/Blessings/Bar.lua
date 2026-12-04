@@ -172,6 +172,7 @@ local function rotation(button, class, first, needList, pool)
 end
 
 local function fmtLeft(sec)
+    local own = ns.Theme.FormatTime(sec); if own then return own end
     if not sec or sec == math.huge then return "" end
     if sec >= 60 then return ("%dm"):format(math.floor(sec / 60)) end
     return ("%ds"):format(math.max(0, math.floor(sec)))
@@ -185,7 +186,7 @@ local function showTimes() return opt().times ~= false end
 -- (also used by the blessing overview)
 function Bar.TextLook(fs, s, prefix, base, force)
     local size = tonumber(s[prefix .. "Size"]) or 0
-    local outline = s[prefix .. "Outline"] or "SHADOW"
+    local outline = Theme.TextOutline(s[prefix .. "Outline"], "SHADOW")
     local c = s[prefix .. "Color"]
     if type(c) ~= "table" then c = nil end
     local key = size .. outline .. (c and table.concat(c, ",") or "")
@@ -197,7 +198,7 @@ function Bar.TextLook(fs, s, prefix, base, force)
     end
     fs.lgLook = key
     local flags = (outline == "OUTLINE" or outline == "THICKOUTLINE") and outline or ""
-    Theme.SetFont(fs, Theme.Font(fs.isHead), size > 0 and size or Theme.FontSize(base), flags)
+    Theme.SetFont(fs, Theme.Font(fs.isHead), size > 0 and size or Theme.FontSize(base), flags, true)
     if outline == "SHADOW" then fs:SetShadowOffset(1, -1); fs:SetShadowColor(0, 0, 0, 0.8)
     else fs:SetShadowOffset(0, 0) end
     if c then fs:SetTextColor(c[1] or 1, c[2] or 1, c[3] or 1); return true end
@@ -423,7 +424,7 @@ local function rowTexts(r, withClass)
     r.bless = r:CreateTexture(nil, "ARTWORK")
     r.bless:SetSize(20, 20)
     r.bless:SetPoint("LEFT", r.class, "RIGHT", 4, 0)
-    r.bless:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    ns.Theme.Crop(r.bless)
     r.count = UI.Text(r, 13, "text")
     r.count:SetPoint("LEFT", r.bless, "RIGHT", 8, 0)
     r.left = UI.Text(r, 13, "good", "RIGHT")
@@ -481,7 +482,7 @@ local function playerButton(fly, i)
     b.mark:SetPoint("TOPLEFT"); b.mark:SetPoint("BOTTOMLEFT"); b.mark:SetWidth(2)
     b.spec = b:CreateTexture(nil, "ARTWORK"); b.spec:SetSize(16, 16); b.spec:SetPoint("LEFT", 5, 0)
     b.bless = b:CreateTexture(nil, "ARTWORK"); b.bless:SetSize(18, 18); b.bless:SetPoint("LEFT", b.spec, "RIGHT", 4, 0)
-    b.bless:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    ns.Theme.Crop(b.bless)
     b.left = UI.Text(b, 12, "good", "RIGHT"); b.left:SetPoint("RIGHT", -5, 0)
     b.name = UI.Text(b, 12, "text"); b.name:SetPoint("LEFT", b.bless, "RIGHT", 6, 0); b.name:SetPoint("RIGHT", b.left, "LEFT", -4, 0)
     b.name:SetWordWrap(false)
@@ -614,7 +615,7 @@ local function makeSelfButton(kind)
     b.kind = kind
     UI.Skin(b, "rowAlt", "border")
     b.icon = b:CreateTexture(nil, "ARTWORK"); b.icon:SetPoint("TOPLEFT", 2, -2); b.icon:SetPoint("BOTTOMRIGHT", -2, 2)
-    b.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    ns.Theme.Crop(b.icon)
     b.hl = UI.Fill(b, "hover", "HIGHLIGHT"); b.hl:SetAllPoints()
     b:SetScript("OnEnter", function(self)
         local state = self.active and Theme.HexColor("good", L.BLESS_SELF_ON) or Theme.HexColor("bad", L.BLESS_SELF_OFF)
@@ -1216,7 +1217,7 @@ function Bar.PaintPreview(stage, now)
             local b = CreateFrame("Frame", nil, p.panel, "BackdropTemplate")
             UI.Skin(b, "rowAlt", "border")
             b.icon = b:CreateTexture(nil, "ARTWORK"); b.icon:SetPoint("TOPLEFT", 2, -2); b.icon:SetPoint("BOTTOMRIGHT", -2, 2)
-            b.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+            ns.Theme.Crop(b.icon)
             b.icon:SetTexture(SAMPLE_SELF[kind][1])
             p.self[kind] = b
         end
@@ -1248,7 +1249,7 @@ function Bar.PaintPreview(stage, now)
             b.mark:SetPoint("TOPLEFT"); b.mark:SetPoint("BOTTOMLEFT"); b.mark:SetWidth(2)
             b.spec = b:CreateTexture(nil, "ARTWORK"); b.spec:SetSize(16, 16); b.spec:SetPoint("LEFT", 5, 0)
             b.bless = b:CreateTexture(nil, "ARTWORK"); b.bless:SetSize(18, 18); b.bless:SetPoint("LEFT", b.spec, "RIGHT", 4, 0)
-            b.bless:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+            ns.Theme.Crop(b.bless)
             b.left = UI.Text(b, 12, "good", "RIGHT"); b.left:SetPoint("RIGHT", -5, 0)
             b.name = UI.Text(b, 12, "text"); b.name:SetPoint("LEFT", b.bless, "RIGHT", 6, 0); b.name:SetPoint("RIGHT", b.left, "LEFT", -4, 0)
             b.name:SetWordWrap(false)

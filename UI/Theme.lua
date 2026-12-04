@@ -371,7 +371,20 @@ end
 
 -- Sets a font and falls back to Arial Narrow only when the client refuses the file
 Theme.refused = {}
-function Theme.SetFont(fs, path, size, flags)
+function Theme.SetFont(fs, path, size, flags, own)
+    -- "OUTLINE" is what the texts on the screen without an outline option ask
+    -- for: the outline of Appearance › On screen when one is set there (own:
+    -- the module chose it, nothing is changed)
+    local o = (not own and flags == "OUTLINE" and Theme.HudOutline) and Theme.HudOutline() or nil
+    if o then
+        if o == "SHADOW" then
+            flags = ""
+            if fs.SetShadowOffset then fs:SetShadowOffset(1, -1); fs:SetShadowColor(0, 0, 0, 1) end
+        else
+            flags = (o == "NONE") and "" or o
+            if fs.SetShadowOffset then fs:SetShadowOffset(0, 0) end
+        end
+    end
     local ok, set = pcall(fs.SetFont, fs, path, size, flags or "")
     if not ok or set == false then
         Theme.refused[path] = true
@@ -559,14 +572,14 @@ function Theme.Refont(root)
         local p = fs:GetParent()
         while p and p ~= root do p = p:GetParent() end
         if p == root then
-            Theme.SetFont(fs, info[4] and headFont or font, Theme.FontSize(info[1]), info[3] or "")
+            Theme.SetFont(fs, info[4] and headFont or font, Theme.FontSize(info[1]), info[3] or "", info[5])
             local t = fs:GetText()
             if t then fs:SetText(""); fs:SetText(t) end
         end
     end
 end
 
-function Theme.RegisterText(fs, size, role, flags, head) texts[fs] = { size, role, flags, head } end
+function Theme.RegisterText(fs, size, role, flags, head, own) texts[fs] = { size, role, flags, head, own } end
 -- fn() is called after every theme change (for widgets with own color logic)
 function Theme.OnApply(fn) hooks[#hooks + 1] = fn end
 -- /lg test perf: how many frames/textures/texts the theme keeps and how many repaint hooks
@@ -593,7 +606,7 @@ function Theme.Apply(fontOnly)
         for tex, role in pairs(fills) do tex:SetVertexColor(Theme.Color(role)) end
     end
     for fs, info in pairs(texts) do
-        Theme.SetFont(fs, info[4] and headFont or font, Theme.FontSize(info[1]), info[3] or "")
+        Theme.SetFont(fs, info[4] and headFont or font, Theme.FontSize(info[1]), info[3] or "", info[5])
         if info[2] and not fontOnly then fs:SetTextColor(Theme.Color(info[2])) end
     end
     for _, fn in ipairs(hooks) do ns.Safe(fn) end
@@ -678,4 +691,122 @@ end
 do
     local raw = Theme.Apply
     Theme.Apply = function(...) return ns.Prof.Run("redraw", "Theme.Apply (repaints everything)", raw, ...) end
+end
+
+---------------------------------------------------------------------------
+-- On screen (Appearance › On screen): one look for every element the addon
+-- puts on the screen – the outline of its texts, how icons are cut and
+-- framed, the texture of its bars and how times are written. "auto" (unset):
+-- every element keeps its own look.
+---------------------------------------------------------------------------
+local function hud() return (ns.Database and ns.Database.Settings().theme) or {} end
+
+-- Order everywhere: what a module set itself > Appearance › On screen > the
+-- module's own default. nil / "auto" / "" in the global settings = not set.
+local function globalSet(k)
+    local v = hud()[k]
+    if v == nil or v == "auto" or v == "" then return nil end
+    return v
+end
+Theme.GlobalSet = globalSet
+
+-- text outline: "OUTLINE" | "THICKOUTLINE" | "NONE" | "SHADOW" (nil: each its own)
+Theme.OUTLINES = { "auto", "OUTLINE", "THICKOUTLINE", "SHADOW", "NONE" }
+function Theme.HudOutline() return globalSet("hudOutline") end
+-- the outline a text gets: its own (set in the module) > global > its default
+function Theme.TextOutline(own, default)
+    if own ~= nil and own ~= "auto" then return own end
+    return globalSet("hudOutline") or default or "OUTLINE"
+end
+-- sets the font with an outline name ("" / "NONE" = none, "SHADOW" = a shadow)
+function Theme.SetFontOutline(fs, path, size, outline, shadowAlpha)
+    local flags = (outline == "OUTLINE" or outline == "THICKOUTLINE") and outline or ""
+    Theme.SetFont(fs, path, size, flags, true)
+    if fs.SetShadowOffset then
+        if outline == "SHADOW" then fs:SetShadowOffset(1, -1); fs:SetShadowColor(0, 0, 0, shadowAlpha or 0.9)
+        else fs:SetShadowOffset(0, 0) end
+    end
+end
+-- the font of a module that has its own choice: its own (when changed) > the
+-- global font of the addon
+function Theme.ModuleFont(own, head)
+    if own and own ~= "" and own ~= "auto" then return Theme.FontPath(own) end
+    return Theme.Font(head)
+end
+
+-- icons: how much of the edge is cut away (0 = the whole icon with its frame)
+function Theme.IconCrop()
+    local v = tonumber(hud().iconCrop)
+    return v and math.max(0, math.min(0.3, v)) or 0.08
+end
+-- the global crop only when one is set (nil: the element keeps its own zoom)
+function Theme.IconCropSet()
+    local v = tonumber(hud().iconCrop)
+    return v and math.max(0, math.min(0.3, v)) or nil
+end
+function Theme.Crop(tex)
+    if not tex then return end
+    local c = Theme.IconCrop()
+    tex:SetTexCoord(c, 1 - c, c, 1 - c)
+end
+-- the frame around icons: thickness in pixels (nil: the element's own)
+function Theme.IconBorder(own)
+    local v = tonumber(hud().iconBorder)
+    if v == nil then return own end
+    return math.max(0, math.min(4, math.floor(v)))
+end
+-- its colour: "auto" keeps the element's own (red = missing …), else black,
+-- the accent or your class colour
+function Theme.IconBorderColor(r, g, b, a)
+    local mode = hud().iconBorderColor or "auto"
+    if mode == "black" then return 0, 0, 0, a or 1 end
+    if mode == "accent" then local cr, cg, cb = Theme.Color("accent"); return cr, cg, cb, a or 1 end
+    if mode == "class" then
+        local _, class = UnitClass("player")
+        local c = class and RAID_CLASS_COLORS and RAID_CLASS_COLORS[class]
+        if c then return c.r, c.g, c.b, a or 1 end
+    end
+    return r, g, b, a
+end
+
+-- bars: own texture (set in the module) > global > the module's default
+function Theme.BarTexture(ownKey, defaultKey)
+    if ownKey and ownKey ~= "" then return Theme.TexturePath(ownKey) end
+    local key = globalSet("barTexture")
+    if key then return Theme.TexturePath(key) end
+    if defaultKey then return Theme.TexturePath(defaultKey) end
+    return Theme.WHITE
+end
+
+-- times: "auto" (each its own) | "short" (5m, 42s) | "clock" (5:03) | "long" (5m 3s)
+Theme.TIME_FORMATS = { "auto", "short", "clock", "long" }
+function Theme.FormatTime(sec)
+    local f = hud().timeFormat
+    if not f or f == "auto" or type(sec) ~= "number" then return nil end
+    sec = math.max(0, sec)
+    if f == "clock" then
+        if sec >= 3600 then
+            local h = math.floor(sec / 3600)
+            return ("%d:%02d:%02d"):format(h, math.floor((sec - h * 3600) / 60), math.floor(sec % 60))
+        end
+        if sec >= 60 then return ("%d:%02d"):format(math.floor(sec / 60), math.floor(sec % 60)) end
+        return ("%d"):format(math.floor(sec))
+    end
+    if f == "long" then
+        if sec >= 3600 then return ("%dh %dm"):format(math.floor(sec / 3600), math.floor(sec % 3600 / 60)) end
+        if sec >= 60 then
+            local s = math.floor(sec % 60)
+            return s > 0 and ("%dm %ds"):format(math.floor(sec / 60), s) or ("%dm"):format(math.floor(sec / 60))
+        end
+        return ("%ds"):format(math.floor(sec))
+    end
+    if sec >= 3600 then return ("%dh"):format(math.floor(sec / 3600 + 0.5)) end
+    if sec >= 60 then return ("%dm"):format(math.floor(sec / 60 + 0.5)) end
+    return ("%ds"):format(math.floor(sec))
+end
+
+-- after a change: every element draws again
+function Theme.RefreshHud()
+    for _, key in ipairs({ "reminders", "debuffs", "mana", "items", "lava", "rf" }) do ns.Fire("LG_QOL", key) end
+    ns.Fire("LG_COOLDOWNS")
 end

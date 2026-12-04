@@ -258,7 +258,7 @@ function UI.List(parent, opts)
                 cell.icon = cell:CreateTexture(nil, "ARTWORK")
                 cell.icon:SetSize(size, size)
                 cell.icon:SetPoint("LEFT", col.iconBorder and 1 or 0, 0)
-                cell.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+                ns.Theme.Crop(cell.icon)
                 if col.iconBorder then
                     -- 1px frame around the icon (e.g. class color)
                     cell.iconBorder = cell:CreateTexture(nil, "BORDER")

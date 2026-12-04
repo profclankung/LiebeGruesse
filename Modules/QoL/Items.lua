@@ -689,7 +689,7 @@ function IM.NewIcon(parent, name, secure)
     b.icon = b:CreateTexture(nil, "ARTWORK")
     b.icon:SetPoint("TOPLEFT", 1, -1)
     b.icon:SetPoint("BOTTOMRIGHT", -1, 1)
-    b.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    ns.Theme.Crop(b.icon)
     b.cd = CreateFrame("Cooldown", nil, b, "CooldownFrameTemplate")
     b.cd:SetAllPoints(b.icon)
     if b.cd.SetDrawEdge then b.cd:SetDrawEdge(false) end
@@ -706,7 +706,7 @@ function IM.NewIcon(parent, name, secure)
     b.queued.tex = b.queued:CreateTexture(nil, "ARTWORK")
     b.queued.tex:SetPoint("TOPLEFT", 1, -1)
     b.queued.tex:SetPoint("BOTTOMRIGHT", -1, 1)
-    b.queued.tex:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    ns.Theme.Crop(b.queued.tex)
     b.queued:SetPoint("BOTTOMRIGHT", -1, 1)
     b.queued:Hide()
     -- ready flash: a small one-shot fade on the icon (no loop)
@@ -739,6 +739,7 @@ end
 local fmtLeft
 function IM.FormatLeft(left) return fmtLeft(left) end
 fmtLeft = function(left)
+    local own = ns.Theme.FormatTime(left); if own then return own end
     if left >= 3600 then
         local h = math.floor(left / 3600)
         return ("%d:%02d:%02d"):format(h, math.floor((left - h * 3600) / 60), math.floor(left % 60))

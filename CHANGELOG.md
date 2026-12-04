@@ -2,6 +2,15 @@
 
 All notable changes to Liebe Grüße – Guild Tools. Newest first.
 
+## [1.2.1] – 2026-12-04
+
+- feat(reminders): Each reminder its own – right-click: glow and colour, warning time, places and "only before a pull" (ready check, countdown, pull timer)
+- feat(ui): Glows – sparkles, proc loop, rotation ants, classic ants, shine and blackout join pulse, dashes and soft light
+- feat(ui): Appearance › On screen – one outline, glow, icon zoom and frame, bar texture and time format for everything the addon shows; what a module sets itself wins
+- feat(ui): CPU use of the addon small under the version number
+- change(reminders): New installs start with every reminder off – switch on the ones you want
+- fix(council): The gear on the loot popup and the setup link open your own popup settings again
+
 ## [1.2.0] – 2026-12-04
 
 - feat(reminders): Choose your food, flask and oil – right-click the icon, click the one to use; the icon keeps using it

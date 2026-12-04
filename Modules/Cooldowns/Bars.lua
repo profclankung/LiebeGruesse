@@ -686,7 +686,7 @@ local function createBar(parent)
     b:EnableMouse(true)
     b.bg = b:CreateTexture(nil, "BACKGROUND")
     b.icon = b:CreateTexture(nil, "ARTWORK")
-    b.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    ns.Theme.Crop(b.icon)
     b.sep = b:CreateTexture(nil, "OVERLAY")
     b.sep:SetColorTexture(0, 0, 0, 1)
     b.sep:SetWidth(1)
@@ -711,7 +711,7 @@ local function createIcon(parent)
     b.icon = b:CreateTexture(nil, "ARTWORK")
     b.icon:SetPoint("TOPLEFT", 1, -1)
     b.icon:SetPoint("BOTTOMRIGHT", -1, 1)
-    b.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    ns.Theme.Crop(b.icon)
     b.cooldown = CreateFrame("Cooldown", nil, b, "CooldownFrameTemplate")
     b.cooldown:EnableMouse(false)
     b.cooldown:SetAllPoints(b.icon)
@@ -759,6 +759,43 @@ local function readyLabel(style, st)
 end
 
 -- Applies size/font/texture to one bar
+-- Font, outline, texture and icon zoom: what was changed for this display wins,
+-- else Appearance › On screen (and the addon's font), else the display's default.
+local keyCache = setmetatable({}, { __mode = "k" })
+local function keyOf(style)
+    local k = keyCache[style]
+    if k == nil then
+        k = false
+        for key, d in pairs(settings().displays) do if d == style then k = key; break end end
+        keyCache[style] = k
+    end
+    return k or ""
+end
+-- the value only when it differs from the display's default (changed in the settings)
+local function ownValue(style, field)
+    local v = style[field]
+    if v == nil or v == Bars.DefaultOf(keyOf(style), field) then return nil end
+    return v
+end
+Bars.OwnValue = ownValue
+local function barFont(style) return Theme.ModuleFont(ownValue(style, "font")) end
+local function barOutline(style) return Theme.TextOutline(ownValue(style, "outline"), style.outline) end
+local function barFlags(style)
+    local o = barOutline(style)
+    return (o == "OUTLINE" or o == "THICKOUTLINE") and o or ""
+end
+local function barShadow(fs, style)
+    if barOutline(style) == "SHADOW" then fs:SetShadowColor(0, 0, 0, 1); fs:SetShadowOffset(1, -1) end
+end
+local function barTexture(style) return Theme.BarTexture(ownValue(style, "texture"), style.texture) end
+local function iconCut(style)
+    local own = ownValue(style, "iconZoom")
+    local global = Theme.IconCropSet and Theme.IconCropSet()
+    if own == nil and global then return global end
+    return math.max(0, math.min(0.9, style.iconZoom or 0.3)) * 0.25 + 0.04
+end
+Bars.BarFont, Bars.BarFlags, Bars.BarTexture = barFont, barFlags, barTexture
+
 local function styleBar(b, style)
     local h, w = style.height, style.width
     local icon = style.showIcon and h or 0
@@ -767,7 +804,7 @@ local function styleBar(b, style)
     b.icon:ClearAllPoints()
     b.bar:ClearAllPoints()
     b.icon:SetSize(h, h)
-    local z = math.max(0, math.min(0.9, style.iconZoom or 0.3)) * 0.25 + 0.04
+    local z = iconCut(style)
     b.icon:SetTexCoord(z, 1 - z, z, 1 - z)
     b.sep:ClearAllPoints()
     b.sep:SetShown(style.showIcon and style.border)
@@ -780,17 +817,18 @@ local function styleBar(b, style)
         b.bar:SetPoint("TOPLEFT", icon, 0); b.bar:SetPoint("BOTTOMRIGHT")
         b.sep:SetPoint("TOPLEFT", b.icon, "TOPRIGHT"); b.sep:SetPoint("BOTTOMLEFT", b.icon, "BOTTOMRIGHT")
     end
-    b.bar:SetStatusBarTexture(Theme.TexturePath(style.texture))
+    b.bar:SetStatusBarTexture(barTexture(style))
     if b.bar.SetReverseFill then b.bar:SetReverseFill(style.reverse == true) end
-    b.bar.bg:SetTexture(Theme.TexturePath(style.texture))
+    b.bar.bg:SetTexture(barTexture(style))
     local bg = style.bgColor
     b.bar.bg:SetVertexColor(bg[1], bg[2], bg[3], bg[4])
-    local font, size, flags = Theme.FontPath(style.font), style.fontSize, style.outline == "NONE" and "" or style.outline
-    Theme.SetFont(b.left, font, size, flags)
-    Theme.SetFont(b.right, font, size, flags)
+    local font, size, flags = barFont(style), style.fontSize, barFlags(style)
+    Theme.SetFont(b.left, font, size, flags, true)
+    Theme.SetFont(b.right, font, size, flags, true)
     for _, fs in ipairs({ b.left, b.right }) do
         fs:SetShadowColor(0, 0, 0, 1)
         fs:SetShadowOffset(0, 0)
+        barShadow(fs, style)
     end
     b.left:ClearAllPoints(); b.right:ClearAllPoints()
     b.left:SetPoint("LEFT", style.labelOffset or 4, 0)
@@ -836,10 +874,10 @@ local function styleIcon(b, style)
     if style.iconBorder == "none" then b:SetBackdropBorderColor(0, 0, 0, 0)
     elseif style.iconBorder == "black" then b:SetBackdropBorderColor(0, 0, 0, 1) end
     local size = math.min(w, h)
-    local font, flags = Theme.FontPath(style.font), style.outline == "NONE" and "" or style.outline
+    local font, flags = barFont(style), barFlags(style)
     local ts, nsz = tonumber(style.iconTimeSize) or 0, tonumber(style.iconNameSize) or 0
-    Theme.SetFont(b.right, font, ts > 0 and ts or math.max(8, math.floor(size * 0.42)), flags)
-    Theme.SetFont(b.left, font, nsz > 0 and nsz or math.max(7, style.fontSize - 2), flags)
+    Theme.SetFont(b.right, font, ts > 0 and ts or math.max(8, math.floor(size * 0.42)), flags, true)
+    Theme.SetFont(b.left, font, nsz > 0 and nsz or math.max(7, style.fontSize - 2), flags, true)
     if ns.QoLKit then
         ns.QoLKit.PlaceText(b.right, b.icon, style.iconTimePos or "CENTER", style.iconTimeX, style.iconTimeY, 1)
         ns.QoLKit.PlaceText(b.left, b, style.iconNamePos or "BELOW", style.iconNameX, style.iconNameY, 1)
@@ -1320,8 +1358,8 @@ local function nameLabel(f, used, style)
         label:SetWordWrap(false)
         f.rowNames[used] = label
     end
-    local font, flags = Theme.FontPath(style.font), style.outline == "NONE" and "" or style.outline
-    Theme.SetFont(label, font, math.max(8, style.fontSize or 10), flags)
+    local font, flags = barFont(style), barFlags(style)
+    Theme.SetFont(label, font, math.max(8, style.fontSize or 10), flags, true)
     label:SetShadowColor(0, 0, 0, 1)
     label:SetShadowOffset(1, -1)
     return label
@@ -1397,7 +1435,7 @@ local function layoutRows(f, style, columns, maxPlayers, maxIcons)
     local nameW = math.max(30, style.nameWidth or 64)
     local textX = nameW + 6
     f.rowNames = f.rowNames or {}
-    local font, flags = Theme.FontPath(style.font), style.outline == "NONE" and "" or style.outline
+    local font, flags = barFont(style), barFlags(style)
     local n, y, width = 0, 0, 0
     local rows = playerRows(style, columns)
     local used = 0
@@ -1411,7 +1449,7 @@ local function layoutRows(f, style, columns, maxPlayers, maxIcons)
             f.rowNames[used] = label
         end
         label:SetJustifyH("RIGHT")
-        Theme.SetFont(label, font, math.max(8, style.fontSize or 10), flags)
+        Theme.SetFont(label, font, math.max(8, style.fontSize or 10), flags, true)
         label:SetShadowColor(0, 0, 0, 1)
         label:SetShadowOffset(1, -1)
         label:SetWidth(nameW)

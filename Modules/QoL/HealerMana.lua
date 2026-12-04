@@ -143,7 +143,7 @@ function Mana.NewRow(parent)
     row.fieldBg:SetColorTexture(0.035, 0.055, 0.084, 1)
     row.bar = CreateFrame("StatusBar", nil, row.field)
     row.bar:SetAllPoints()
-    row.bar:SetStatusBarTexture(Theme.WHITE)
+    row.bar:SetStatusBarTexture(Theme.BarTexture())
     row.texts = CreateFrame("Frame", nil, row.field)
     row.texts:SetAllPoints()
     row.texts:SetFrameLevel(row.bar:GetFrameLevel() + 3)
@@ -286,7 +286,7 @@ function Mana.Identify(row, name, class)
         row.icon:SetTexCoord(l + dx, rr - dx, t + dy, bt - dy)
     else
         row.icon:SetTexture(134400)
-        row.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+        ns.Theme.Crop(row.icon)
     end
 end
 

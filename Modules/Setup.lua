@@ -238,7 +238,7 @@ local function cdBar(parent, icon, text, class, time, pct)
     local f = CreateFrame("Frame", nil, parent)
     f:SetSize(250, 20)
     local ic = f:CreateTexture(nil, "ARTWORK")
-    ic:SetSize(20, 20); ic:SetPoint("LEFT"); ic:SetTexture(icon); ic:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    ic:SetSize(20, 20); ic:SetPoint("LEFT"); ic:SetTexture(icon); ns.Theme.Crop(ic)
     local bg = f:CreateTexture(nil, "BACKGROUND")
     bg:SetTexture(Theme.WHITE); bg:SetVertexColor(0, 0, 0, 0.5)
     bg:SetPoint("TOPLEFT", ic, "TOPRIGHT", 1, 0); bg:SetPoint("BOTTOMRIGHT")
@@ -823,7 +823,7 @@ STEPS = {
           p.off:SetShown(not on("raid") and not on("kick"))
       end },
 
-    { key = "lc", title = "SETUP_STEP_LC", head = "SETUP_HEAD_LC", more = { "council", L.LC_MY_POPUP },
+    { key = "lc", title = "SETUP_STEP_LC", head = "SETUP_HEAD_LC", more = { "council", L.LC_PERSONAL_SECTION },
       show = function() return modOn("council") end,
       build = function(p)
           local pop = UI.Panel(p.preview, "bg", "border")
@@ -832,7 +832,7 @@ STEPS = {
           local ib = UI.Fill(pop, "borderDim", "BORDER"); ib:SetSize(40, 40); ib:SetPoint("TOPLEFT", 12, -12)
           local ic = pop:CreateTexture(nil, "ARTWORK")
           ic:SetPoint("TOPLEFT", ib, "TOPLEFT", 1, -1); ic:SetPoint("BOTTOMRIGHT", ib, "BOTTOMRIGHT", -1, 1)
-          ic:SetTexture(itemIcon(12640, 133073)); ic:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+          ic:SetTexture(itemIcon(12640, 133073)); ns.Theme.Crop(ic)
           local name = UI.Text(pop, 14, "text")
           name:SetPoint("TOPLEFT", ib, "TOPRIGHT", 10, -2)
           name:SetText("|cffa335ee[Lionheart Helm]|r")

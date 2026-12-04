@@ -186,7 +186,7 @@ function ns.SetSpecIcon(texture, classFile, points)
     local icon = ns.SpecIcon(classFile, points)
     if icon then
         texture:SetTexture(icon)
-        texture:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+        ns.Theme.Crop(texture)
         return true
     end
     return ns.SetClassIcon(texture, classFile)

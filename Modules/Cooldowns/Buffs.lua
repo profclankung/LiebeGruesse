@@ -1141,9 +1141,9 @@ Buffs.CellSize = cellSize
 
 -- font, outline and colour of a text; default colour when none is picked in its "⋮"
 function Buffs.TextFont(fs, s, prefix, size, r, g, b)
-    local outline = s[prefix .. "Outline"] or "OUTLINE"
+    local outline = Theme.TextOutline(s[prefix .. "Outline"], "OUTLINE")
     local flags = (outline == "OUTLINE" or outline == "THICKOUTLINE") and outline or ""
-    Theme.SetFont(fs, Theme.Font(), size, flags)
+    Theme.SetFont(fs, Theme.Font(), size, flags, true)
     if outline == "SHADOW" then fs:SetShadowOffset(1, -1); fs:SetShadowColor(0, 0, 0, 0.9)
     else fs:SetShadowOffset(0, 0) end
     local c = s[prefix .. "Color"]
@@ -1203,7 +1203,7 @@ local function newIcon(parent)
     b.bg:SetTexture(Theme.WHITE)
     b.bg:SetVertexColor(0, 0, 0, 1)
     b.tex = b:CreateTexture(nil, "ARTWORK")
-    b.tex:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    ns.Theme.Crop(b.tex)
     b.cd = CreateFrame("Cooldown", nil, b, "CooldownFrameTemplate")
     b.cd:SetAllPoints(b.tex)
     if b.cd.SetHideCountdownNumbers then b.cd:SetHideCountdownNumbers(true) end
@@ -1227,6 +1227,7 @@ local function newIcon(parent)
 end
 
 local function timeText(left)
+    local own = ns.Theme.FormatTime(left); if own then return own end
     if left >= 60 then return ("%d:%02d"):format(math.floor(left / 60), math.floor(left % 60)) end
     if left < 10 then return ("%.1f"):format(left) end
     return ("%d"):format(math.floor(left))
@@ -1330,7 +1331,8 @@ function Buffs.FillIcon(b, e, s, i, cw, ch, timeSize)
         b:SetPoint("TOPLEFT", x, -y)
         Buffs.PlaceParts(b, b.bg, b.name, b.spell, s, cw)
         b.bg:SetShown(s.border)
-        local inset = s.border and 1 or 0
+        local inset = s.border and Theme.IconBorder(1) or 0
+        b.bg:SetVertexColor(Theme.IconBorderColor(0, 0, 0, 1))
         b.tex:ClearAllPoints()
         b.tex:SetPoint("TOPLEFT", b.bg, "TOPLEFT", inset, -inset)
         b.tex:SetPoint("BOTTOMRIGHT", b.bg, "BOTTOMRIGHT", -inset, inset)

@@ -732,7 +732,7 @@ local function ownLeft(id)
     return math.max(0, start + duration - GetTime()), true
 end
 
-local function fmtLeft(sec) return ("%d:%02d"):format(math.floor(sec / 60), math.floor(sec % 60)) end
+local function fmtLeft(sec) return ns.Theme.FormatTime(sec) or ("%d:%02d"):format(math.floor(sec / 60), math.floor(sec % 60)) end
 
 local function showAnswer(m, spell, left, exact)
     local text = (exact and L.CD_ANSWER_LEFT or L.CD_ANSWER_GUESS):format(Names.Display(m.name), Spells.Name(spell), fmtLeft(left))

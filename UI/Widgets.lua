@@ -1566,7 +1566,7 @@ function UI.FilterChips(parent, items, get, set)
             c.icon = c:CreateTexture(nil, "ARTWORK")
             c.icon:SetSize(14, 14)
             c.icon:SetTexture(item.icon or 134400)
-            c.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+            ns.Theme.Crop(c.icon)
         end
         c.label = UI.Text(c, 11, "muted", "LEFT")
         c.label:SetText(item.text)
@@ -1664,7 +1664,7 @@ function UI.ItemIcon(parent, size)
     f.tex = f:CreateTexture(nil, "ARTWORK")
     f.tex:SetPoint("TOPLEFT", 1, -1)
     f.tex:SetPoint("BOTTOMRIGHT", -1, 1)
-    f.tex:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    ns.Theme.Crop(f.tex)
     function f:SetItem(item)
         self.item = item
         if item then
@@ -3973,9 +3973,9 @@ end
 function UI.ApplyText(fs, store, prefix, d, cr, cg, cb)
     d = d or {}
     local function v(k, def) local x = store[prefix .. k]; if x == nil then x = def end; return x end
-    local outline = v("Outline", d.outline or "SHADOW")
+    local outline = Theme.TextOutline(store[prefix .. "Outline"], d.outline or "SHADOW")
     local path = select(1, fs:GetFont()) or Theme.Font()
-    Theme.SetFont(fs, path, v("Size", d.size or 12), (outline == "SHADOW" or outline == "") and "" or outline)
+    Theme.SetFont(fs, path, v("Size", d.size or 12), (outline == "OUTLINE" or outline == "THICKOUTLINE") and outline or "", true)
     if outline == "SHADOW" then fs:SetShadowOffset(1, -1); fs:SetShadowColor(0, 0, 0, 0.9)
     else fs:SetShadowOffset(0, 0) end
     if v("Class", false) and cr then

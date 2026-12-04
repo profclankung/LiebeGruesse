@@ -199,6 +199,45 @@ UI.AddPage("appearance", L.PAGE_APPEARANCE, 1.5, function(content, page)
         mo:Custom(row, CARD_H + 8)
     end)
 
+    -- on screen: one look for everything the addon puts on the screen
+    -- (reminders, cooldowns, buffs, helpers); "own" keeps each element's look
+    tabs.hud = UI.SettingsPane(holder, function(form)
+        local function hset(key) return function(v) theme[key] = v; ns.Debounce("theme-hud", 0.15, Theme.RefreshHud) end end
+        local texts = form:Section(L.HUD_TEXTS)
+        texts:Segment(L.HUD_OUTLINE, { { value = "auto", text = L.HUD_OWN }, { value = "OUTLINE", text = L.HUD_OUTLINE_THIN }, { value = "THICKOUTLINE", text = L.HUD_OUTLINE_THICK },
+                { value = "SHADOW", text = L.HUD_OUTLINE_SHADOW }, { value = "NONE", text = L.HUD_OUTLINE_NONE } },
+            tget("hudOutline", "auto"), hset("hudOutline"), { tip = L.HUD_OUTLINE_TIP, width = 380 })
+        texts:Segment(L.HUD_TIME, { { value = "auto", text = L.HUD_OWN }, { value = "short", text = "5m · 42s" },
+                { value = "clock", text = "5:03" }, { value = "long", text = "5m 3s" } },
+            tget("timeFormat", "auto"), hset("timeFormat"), { tip = L.HUD_TIME_TIP, width = 320 })
+        local icons = form:Section(L.HUD_ICONS)
+        icons:Slider(L.HUD_ICON_CROP, 0, 0.3, 0.01, tget("iconCrop", 0.08), hset("iconCrop"),
+            { fmt = function(v) return ("%d%%"):format(v * 100 + 0.5) end, tip = L.HUD_ICON_CROP_TIP })
+        icons:Slider(L.HUD_ICON_BORDER, -1, 4, 1, UI.WithDefault(function() return theme.iconBorder or -1 end, function() return -1 end),
+            function(v) theme.iconBorder = v >= 0 and v or nil; ns.Debounce("theme-hud", 0.15, Theme.RefreshHud) end,
+            { fmt = function(v) return v < 0 and L.HUD_OWN or ("%d px"):format(v) end })
+        icons:Segment(L.HUD_ICON_COLOR, { { value = "auto", text = L.HUD_OWN }, { value = "black", text = L.HUD_BLACK },
+                { value = "accent", text = L.HUD_ACCENT }, { value = "class", text = L.HUD_CLASS } },
+            tget("iconBorderColor", "auto"), hset("iconBorderColor"), { tip = L.HUD_ICON_COLOR_TIP, width = 320 })
+        local glow = form:Section(L.HUD_GLOW)
+        glow:Dropdown(L.HUD_GLOW_STYLE, function()
+            local out = { { value = "", text = L.HUD_OWN } }
+            for _, c in ipairs(ns.Glows.Choices()) do out[#out + 1] = c end
+            return out
+        end, tget("glow", ""), function(v) theme.glow = v ~= "" and v or nil; ns.Debounce("theme-hud", 0.15, Theme.RefreshHud) end,
+            { tip = L.HUD_GLOW_TIP, swatch = {
+                function() local c = theme.glowColor or { 1, 0.8, 0.2 }; return c[1], c[2], c[3], nil, c.m end,
+                function(r, g, b, _, m) theme.glowColor = UI.ColorTable(r, g, b, nil, m); ns.Debounce("theme-hud", 0.15, Theme.RefreshHud) end } })
+        local bars = form:Section(L.HUD_BARS)
+        bars:Dropdown(L.HUD_BAR_TEXTURE, function()
+            local out = { { value = "", text = L.HUD_OWN } }
+            for _, t in ipairs(Theme.Textures()) do out[#out + 1] = t end
+            return out
+        end, tget("barTexture", ""), function(v) theme.barTexture = v ~= "" and v or nil; ns.Debounce("theme-hud", 0.15, Theme.RefreshHud) end,
+            { tip = L.HUD_BAR_TIP })
+        form:Section(L.HUD_NOTE_TITLE):Note(L.HUD_NOTE)
+    end)
+
     -- colors of the theme
     tabs.colors = UI.SettingsPane(holder, function(form)
         local c = form:Section(L.SET_COLORS)
@@ -213,7 +252,8 @@ UI.AddPage("appearance", L.PAGE_APPEARANCE, 1.5, function(content, page)
 
     local bar = UI.SubTabs(content, {
         { key = "style", title = L.APP_TAB_STYLE, icon = "palette" }, { key = "window", title = L.APP_TAB_WINDOW, icon = "layout-grid" },
-        { key = "motion", title = L.APP_TAB_MOTION, icon = "zap" }, { key = "colors", title = L.APP_TAB_COLORS, icon = "gem" },
+        { key = "motion", title = L.APP_TAB_MOTION, icon = "zap" }, { key = "hud", title = L.APP_TAB_HUD, icon = "eye" },
+        { key = "colors", title = L.APP_TAB_COLORS, icon = "gem" },
     }, function(key)
         for k, t in pairs(tabs) do t:SetShown(k == key) end
         tabs[key].Refresh()

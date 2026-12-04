@@ -421,14 +421,26 @@ end
 local frame, holder
 local cells = {}
 
+-- the frame of a cell: thickness and colour (Appearance › On screen)
+local function frameCell(c)
+    local bw = Theme.IconBorder(1)
+    if c.bw ~= bw then
+        c.bw = bw
+        c.tex:ClearAllPoints()
+        c.tex:SetPoint("TOPLEFT", bw, -bw)
+        c.tex:SetPoint("BOTTOMRIGHT", -bw, bw)
+    end
+    c.border:SetVertexColor(Theme.IconBorderColor(0, 0, 0, 1))
+    ns.Theme.Crop(c.tex)
+end
 local function cell(i)
     local c = cells[i]
-    if c then return c end
+    if c then frameCell(c); return c end
     c = CreateFrame("Frame", nil, frame)
     c.tex = c:CreateTexture(nil, "ARTWORK")
     c.tex:SetPoint("TOPLEFT", 1, -1)
     c.tex:SetPoint("BOTTOMRIGHT", -1, 1)
-    c.tex:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    ns.Theme.Crop(c.tex)
     c.border = c:CreateTexture(nil, "BACKGROUND")
     c.border:SetAllPoints()
     c.border:SetTexture(Theme.WHITE)
@@ -473,6 +485,7 @@ local function cell(i)
         if ok then GameTooltip:Show() else GameTooltip:Hide() end
     end)
     c:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    frameCell(c)
     cells[i] = c
     return c
 end
@@ -510,7 +523,7 @@ local function buildButton(n, button)
     pcall(button.EnableMouse, button, false)
     local icon = button:CreateTexture(nil, "ARTWORK")
     icon:SetAllPoints(button)
-    icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    ns.Theme.Crop(icon)
     button:SetIcon(icon)
     local cd = CreateFrame("Cooldown", nil, button, "CooldownFrameTemplate")
     cd:SetAllPoints(button)
@@ -603,6 +616,7 @@ local function placeNative(n, c, on)
 end
 
 local function fmtTime(left)
+    local own = ns.Theme.FormatTime(left); if own then return own end
     if left >= 60 then return ("%dm"):format(math.floor(left / 60 + 0.5)) end
     if left >= 10 then return ("%d"):format(math.floor(left + 0.5)) end
     return ("%.1f"):format(left)

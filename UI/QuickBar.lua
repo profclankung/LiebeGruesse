@@ -269,10 +269,10 @@ end
 -- <p>X / <p>Y offset. prefix "text" = title, "sub" = small second line. Returns x, y.
 local function textLook(fs, q, prefix, size, role)
     local own = tonumber(q[prefix .. "Size"]) or 0
-    local outline = q[prefix .. "Outline"]
+    local outline = Theme.TextOutline(q[prefix .. "Outline"], "SHADOW")
     local flags = (outline == "OUTLINE" or outline == "THICKOUTLINE") and outline or ""
-    Theme.SetFont(fs, Theme.Font(false), own > 0 and own or Theme.FontSize(size), flags)
-    if outline == nil or outline == "SHADOW" then fs:SetShadowOffset(1, -1); fs:SetShadowColor(0, 0, 0, 0.8)
+    Theme.SetFont(fs, Theme.Font(false), own > 0 and own or Theme.FontSize(size), flags, true)
+    if outline == "SHADOW" then fs:SetShadowOffset(1, -1); fs:SetShadowColor(0, 0, 0, 0.8)
     else fs:SetShadowOffset(0, 0) end
     local c = q[prefix .. "Color"]
     if type(c) == "table" then fs:SetTextColor(c[1] or 1, c[2] or 1, c[3] or 1)
@@ -327,7 +327,7 @@ end
 
 -- icon and the two lines of an entry (armed = waits for the second click)
 local function paint(r, e, icons, compact)
-    if type(e.icon) == "number" then r.icon:SetTexture(e.icon); r.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92); r.icon:SetVertexColor(1, 1, 1)
+    if type(e.icon) == "number" then r.icon:SetTexture(e.icon); ns.Theme.Crop(r.icon); r.icon:SetVertexColor(1, 1, 1)
     else Theme.SetIcon(r.icon, e.icon or "message-circle"); r.icon:SetTexCoord(0, 1, 0, 1); r.icon:SetVertexColor(QB.Accent()) end
     local sub = e.armed and Theme.HexColor("accent", L.QK_CLICK_AGAIN) or e.sub
     if icons then

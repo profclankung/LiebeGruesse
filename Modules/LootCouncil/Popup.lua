@@ -59,12 +59,12 @@ ns.CouncilText = Text
 function Text.Apply(fs, o, prefix, size, head, role)
     local own = tonumber(o[prefix .. "Size"]) or 0
     if own > 0 then size = own end
-    local outline = o[prefix .. "Outline"] or "SHADOW"
+    local outline = Theme.TextOutline(o[prefix .. "Outline"], "SHADOW")
     local flags = (outline == "OUTLINE" or outline == "THICKOUTLINE") and outline or ""
     local c = o[prefix .. "Color"]
     if type(c) ~= "table" then c = nil end
-    Theme.RegisterText(fs, size, not c and role or nil, flags, head)
-    Theme.SetFont(fs, Theme.Font(head), Theme.FontSize(size), flags)
+    Theme.RegisterText(fs, size, not c and role or nil, flags, head, true)
+    Theme.SetFont(fs, Theme.Font(head), Theme.FontSize(size), flags, true)
     if outline == "SHADOW" then fs:SetShadowOffset(1, -1); fs:SetShadowColor(0, 0, 0, 0.8)
     else fs:SetShadowOffset(0, 0) end
     if c then fs:SetTextColor(c[1] or 1, c[2] or 1, c[3] or 1)
@@ -461,7 +461,7 @@ ns.On("LG_ITEMS", function() if frame and frame:IsShown() then refresh() end end
 
 ns.On("LG_READY", function()
     ns.Movers.Anchor("lcPopup", L.MOVER_LC_POPUP, { "TOP", "TOP", 0, -290 }, 700, 220, nil,
-        { icon = "gem", scalable = true, placeholder = false, padlock = false, settings = function() ns.Window.ShowSettings("council", L.LC_MY_POPUP) end,
+        { icon = "gem", scalable = true, placeholder = false, padlock = false, settings = function() ns.Window.ShowSettings("council", L.LC_PERSONAL_SECTION) end,
           preview = function(kit)
               local y = kit:Head("gem", 30, 1)
               for i = 1, 4 do

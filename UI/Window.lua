@@ -60,6 +60,25 @@ end
 
 -- newer addon version confirmed (nil: none): chip next to the version
 local pendingUpdate
+-- the addon's CPU time (the game's profiler; nil where the game has none)
+function Window.CPUAvailable()
+    return C_AddOnProfiler and C_AddOnProfiler.GetAddOnMetric and Enum and Enum.AddOnProfilerMetric
+        and Enum.AddOnProfilerMetric.RecentAverageTime and true or false
+end
+function Window.CPU()
+    if not Window.CPUAvailable() then return nil end
+    local ok, ms = pcall(C_AddOnProfiler.GetAddOnMetric, ns.name, Enum.AddOnProfilerMetric.RecentAverageTime)
+    if not ok or not ns.Num(ms) then return nil end
+    local fps = GetFramerate and GetFramerate() or 0
+    local pct = (ns.Num(fps) and fps > 0) and ms / (1000 / fps) * 100 or 0
+    return ms, pct
+end
+function Window.UpdateCPU()
+    if not frame or not frame.cpuText then return end
+    local ms, pct = Window.CPU()
+    frame.cpuText:SetText(ms and ("CPU %.2f ms · %.1f%%"):format(ms, pct) or "")
+end
+
 function Window.SetUpdate(v)
     pendingUpdate = v
     if not frame or not frame.updChip then return end
@@ -234,7 +253,14 @@ local function create()
     local ver = UI.Text(brand, 11, "muted")
     ver:SetPoint("TOPLEFT", name2, "BOTTOMLEFT", 0, 0)
     ver:SetText("v" .. ns.version)
-    frame.brandTexts = { name1, name2, ver }
+    -- the addon's CPU time under the version (the game's own profiler: the recent
+    -- average per frame and its share of the frame time); read every 5 s, only
+    -- while the window is open; not shown where the game has no profiler
+    local cpu = UI.Text(brand, 10, "muted", "LEFT")
+    cpu:SetPoint("TOPLEFT", ver, "BOTTOMLEFT", 0, -1)
+    cpu:SetAlpha(0.75)
+    frame.cpuText = cpu
+    frame.brandTexts = { name1, name2, ver, cpu }
     -- small "update available" chip next to the version (Window.SetUpdate)
     local upd = CreateFrame("Button", nil, brand, "BackdropTemplate")
     UI.Skin(upd, "selected", "accent")
@@ -632,7 +658,10 @@ local function create()
 
     frame:HookScript("OnSizeChanged", function() Window.Responsive() end)
     -- the looping animations only run while the window is open
-    frame:HookScript("OnHide", function() frame.flashAnim:Stop(); frame.shineAnim:Stop(); Window.ClearMark() end)
+    frame:HookScript("OnHide", function()
+        frame.flashAnim:Stop(); frame.shineAnim:Stop(); Window.ClearMark()
+        if frame.cpuTicker then frame.cpuTicker:Cancel(); frame.cpuTicker = nil end
+    end)
     frame:SetScript("OnShow", function()
         -- the UI addon colours (UI addon theme) are looked at again whenever the window opens
         if Theme.EUI and Theme.EUIAvailable() then ns.Safe(Theme.EUI.Refresh) end
@@ -641,6 +670,11 @@ local function create()
         frame.flashAnim:Play()
         frame.shineAnim:Play()
         Window.UpdateMoveButton()
+        -- CPU under the version: now and every 5 s while open
+        Window.UpdateCPU()
+        if not frame.cpuTicker and Window.CPUAvailable() then
+            frame.cpuTicker = ns.NewTicker("Window.lua: cpu", 5, Window.UpdateCPU)
+        end
         -- the window rises and fades in (Appearance › Motion)
         UI.Motion.Open(frame)
         if current and current.OnShow then ns.Safe(current.OnShow, current) end

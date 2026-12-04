@@ -62,7 +62,9 @@ Rem.BUILTIN = {
     { key = "hunterTrueshot", kind = "spell", class = "HUNTER", spells = { 19506 }, on = false },
 }
 local byKey = {}
-for i, r in ipairs(Rem.BUILTIN) do r.order = i; byKey[r.key] = r end
+-- since 1.2.1 every reminder starts off – you switch on what you want (the
+-- module stays on). r.wasOn: the default before, kept for who had it already.
+for i, r in ipairs(Rem.BUILTIN) do r.order = i; byKey[r.key] = r; r.wasOn = r.on; r.on = false end
 
 local DEFAULTS = {
     enabled = true,
@@ -95,6 +97,8 @@ local DEFAULTS = {
 }
 function Rem.Settings()
     local s = Q.Settings("reminders", DEFAULTS)
+    -- (an older install: its settings went through the earlier steps already)
+    local existing = s.v4 ~= nil
     -- the first version showed items you don't carry: from now on only carried ones (once)
     if not s.v2 then s.v2 = true; s.onlyCarried = true end
     -- "where" became a choice of places (once, from the old setting)
@@ -112,8 +116,94 @@ function Rem.Settings()
         s.v4 = true
         if s.warn == 5 then s.warn = 0 end
     end
+    -- reminders start off now: who had the addon keeps what was on for him (once)
+    if not s.v5 then
+        s.v5 = true
+        if existing then
+            s.on = s.on or {}
+            for _, r in ipairs(Rem.BUILTIN) do
+                if s.on[r.key] == nil and r.wasOn then s.on[r.key] = true end
+            end
+        end
+    end
+    s.per = s.per or {}
     return s
 end
+
+---------------------------------------------------------------------------
+-- One reminder's own settings (right-click on its tile): glow and colour,
+-- warning time, places, only before a pull. Unset: the settings of all.
+---------------------------------------------------------------------------
+-- the reminder's own table (create: make it when there is none)
+function Rem.Per(r, create)
+    if r.custom then
+        if create and not r.data.per then r.data.per = {} end
+        return r.data.per
+    end
+    local s = Rem.Settings()
+    if create and not s.per[r.key] then s.per[r.key] = {} end
+    return s.per[r.key]
+end
+function Rem.SetPer(r, k, v)
+    local p = Rem.Per(r, true)
+    p[k] = v
+    if next(p) == nil and not r.custom then Rem.Settings().per[r.key] = nil end
+    Rem.Refresh()
+end
+-- glow style, colour
+-- the glow of a reminder: its own > the Reminders look (when changed there) >
+-- Appearance › On screen > the default
+local function sameValue(a, b)
+    if type(a) == "table" and type(b) == "table" then
+        for i = 1, 4 do if math.abs((a[i] or 1) - (b[i] or 1)) > 0.001 then return false end end
+        return a.m == b.m
+    end
+    return a == b
+end
+local function lookOwn(s, k)
+    local v = s[k]
+    if v == nil or sameValue(v, DEFAULTS[k]) then return nil end
+    return v
+end
+function Rem.GlowOf(r)
+    local s, p = Rem.Settings(), r and Rem.Per(r)
+    local G = ns.Theme.GlobalSet
+    local glow = (p and p.glow) or lookOwn(s, "glow") or (G and G("glow")) or s.glow
+    local color = (p and p.glowColor) or lookOwn(s, "glowColor") or (G and G("glowColor")) or s.glowColor
+    return glow, color
+end
+-- minutes before it runs out that count as "soon" (0: only when missing)
+function Rem.WarnOf(r)
+    local s, p = Rem.Settings(), Rem.Per(r)
+    if p and p.warn ~= nil then return tonumber(p.warn) or 0 end
+    if r.kind == "weapon" then return tonumber(s.weaponWarn) or 0 end
+    return tonumber(s.warn) or 0
+end
+-- may it show in this place?
+function Rem.ZoneOK(r, place)
+    local s, p = Rem.Settings(), Rem.Per(r)
+    local zones = (p and p.zones) or s.zones or {}
+    return zones[place or Rem.Place()] == true
+end
+function Rem.PrepullOnly(r)
+    local p = Rem.Per(r)
+    return p and p.prepull == true or false
+end
+
+-- Before a pull: from a ready check or a pull countdown until it ends (the
+-- game's countdown, and the pull timers of the usual boss addons)
+Rem.prepullUntil = 0
+function Rem.InPrepull() return GetTime() < (Rem.prepullUntil or 0) end
+local prepullTimer
+local function prepull(seconds)
+    Rem.prepullUntil = seconds > 0 and (GetTime() + seconds) or 0
+    if prepullTimer then prepullTimer:Cancel(); prepullTimer = nil end
+    if seconds > 0 and C_Timer and C_Timer.NewTimer then
+        prepullTimer = C_Timer.NewTimer(seconds + 0.2, function() prepullTimer = nil; Rem.Refresh() end)
+    end
+    Rem.Refresh()
+end
+Rem.Prepull = prepull
 -- how many of a reagent / how much ammo is enough (own value in the settings)
 function Rem.Min(r)
     local own = Rem.Settings().min
@@ -551,7 +641,7 @@ local function evaluate(r, byName, byKind, warnS)
     if r.items then e.item, e.count = Rem.BestFor(r) end
     e.left = left
     e.missing = not has
-    if r.kind == "weapon" then warnS = (tonumber(Rem.Settings().weaponWarn) or 0) * 60 end
+    warnS = Rem.WarnOf(r) * 60
     e.soon = has and left ~= nil and warnS > 0 and left <= warnS
     if not e.missing and not e.soon then return nil end
     if Rem.Settings().onlyCarried and r.items and not r.spells and not e.item then return nil end
@@ -573,7 +663,8 @@ function Rem.Allowed()
     local s = Rem.Settings()
     if not s.enabled or not moduleOn() then return false end
     if s.noCombat and ns.InCombat() then return false end
-    return (s.zones or {})[Rem.Place()] == true
+    -- (the places: each reminder its own or the ones of all, see Rem.Missing)
+    return true
 end
 
 -- what shows now: list of entries (also used by the page)
@@ -582,8 +673,9 @@ function Rem.Missing()
     local byName, byKind = auraMap()
     local warnS = (tonumber(s.warn) or 0) * 60
     local out = {}
+    local place, before = Rem.Place(), Rem.InPrepull()
     for _, r in ipairs(Rem.List()) do
-        if Rem.IsOn(r) then
+        if Rem.IsOn(r) and Rem.ZoneOK(r, place) and (before or not Rem.PrepullOnly(r)) then
             local e = evaluate(r, byName, byKind, warnS)
             if e then out[#out + 1] = e end
         end
@@ -598,6 +690,7 @@ local frame, holder
 local buttons = {}
 
 local function fmtLeft(sec)
+    local own = ns.Theme.FormatTime(sec); if own then return own end
     if not sec then return "" end
     if sec >= 60 then return ("%dm"):format(math.floor(sec / 60 + 0.5)) end
     return ("%ds"):format(math.max(0, math.floor(sec)))
@@ -622,7 +715,7 @@ function Rem.NewIcon(parent, secure)
     b:SetBackdropColor(0, 0, 0, 0.7)
     b.icon = b:CreateTexture(nil, "ARTWORK")
     b.icon:SetPoint("TOPLEFT", 1, -1); b.icon:SetPoint("BOTTOMRIGHT", -1, 1)
-    b.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    ns.Theme.Crop(b.icon)
     b.time = b:CreateFontString(nil, "OVERLAY")
     b.time:SetPoint("CENTER", 0, 0)
     b.count = b:CreateFontString(nil, "OVERLAY")
@@ -634,6 +727,22 @@ function Rem.NewIcon(parent, secure)
     return b
 end
 
+-- the frame around an icon: thickness and colour (Appearance › On screen)
+local function frameIcon(b, r, g, bl)
+    local bw = Theme.IconBorder(1)
+    if b.bw ~= bw then
+        b.bw = bw
+        b:SetBackdrop({ bgFile = Theme.WHITE, edgeFile = Theme.WHITE, edgeSize = math.max(1, bw) })
+        b:SetBackdropColor(0, 0, 0, 0.7)
+        b.icon:ClearAllPoints()
+        b.icon:SetPoint("TOPLEFT", bw, -bw); b.icon:SetPoint("BOTTOMRIGHT", -bw, bw)
+    end
+    local cr, cg, cb, ca = Theme.IconBorderColor(r, g, bl, 1)
+    b:SetBackdropBorderColor(cr, cg, cb, bw == 0 and 0 or (ca or 1))
+    ns.Theme.Crop(b.icon)
+end
+Rem.FrameIcon = frameIcon
+
 -- e = { r, missing, soon, left, item, count, spell }
 function Rem.PaintIcon(b, e, s)
     s = s or Rem.Settings()
@@ -642,7 +751,7 @@ function Rem.PaintIcon(b, e, s)
     b.icon:SetTexture(e.item and itemIcon(e.item) or Rem.Icon(r))
     -- missing: red edge; runs out soon: yellow edge and the time; nothing to use: grey
     local role = e.missing and "bad" or "warn"
-    b:SetBackdropBorderColor(Theme.Color(role))
+    frameIcon(b, Theme.Color(role))
     local usable = e.plain or e.item or e.spell or not (r.items or r.spells)
     b.icon:SetDesaturated(not usable)
     b.icon:SetAlpha(usable and 1 or 0.55)
@@ -655,70 +764,13 @@ function Rem.PaintIcon(b, e, s)
     b.name:SetWidth(Rem.CellWidth and Rem.CellWidth(s) or s.size)
     b.name:SetText(s.names and Rem.Title(r) or "")
     b.name:SetTextColor(Theme.Color(e.missing and "text" or "warn"))
-    Rem.Glow(b, s.glow, s.glowColor, s)
+    local glow, color = Rem.GlowOf(r)
+    Rem.Glow(b, glow, color, s)
 end
 
--- the glow of an icon: a pulsing edge or dashes running around it
--- kinds: "none" | "pulse" (a pulsing edge) | "dashes" (dashes run around it)
--- | "light" (a soft halo breathing around the icon); o: glowSize, glowSpeed
-Rem.GLOWS = { "none", "pulse", "dashes", "light" }
-function Rem.Glow(b, kind, color, o)
-    local c = color or { 1, 0.8, 0.2 }
-    o = o or {}
-    local speed = math.max(0.25, tonumber(o.glowSpeed) or 1)
-    local size = math.max(1, math.floor(tonumber(o.glowSize) or 2))
-    if kind == "pulse" then
-        if not b.pulse then
-            b.pulse = CreateFrame("Frame", nil, b, "BackdropTemplate")
-            b.pulse:SetFrameLevel(b:GetFrameLevel() + 6)
-            b.pulse.anim = b.pulse:CreateAnimationGroup()
-            ns.Loop(b.pulse.anim, "BOUNCE", "Reminders.lua: glow")
-            b.pulse.fade = b.pulse.anim:CreateAnimation("Alpha")
-            b.pulse.fade:SetFromAlpha(1); b.pulse.fade:SetToAlpha(0.2)
-        end
-        if b.pulse.size ~= size then
-            b.pulse.size = size
-            b.pulse:ClearAllPoints()
-            b.pulse:SetPoint("TOPLEFT", -size, size); b.pulse:SetPoint("BOTTOMRIGHT", size, -size)
-            b.pulse:SetBackdrop({ edgeFile = Theme.WHITE, edgeSize = size })
-        end
-        b.pulse.fade:SetDuration(0.5 / speed)
-        b.pulse:SetBackdropBorderColor(c[1], c[2], c[3], 1)
-        b.pulse:Show()
-        if not b.pulse.anim:IsPlaying() then b.pulse.anim:Play() end
-    elseif b.pulse then
-        b.pulse.anim:Stop(); b.pulse:Hide()
-    end
-    if kind == "light" then
-        if not b.light then
-            -- the game's soft button glow, laid around the icon and breathing
-            b.light = b:CreateTexture(nil, "OVERLAY", nil, 7)
-            b.light:SetTexture("Interface\\Buttons\\UI-ActionButton-Border")
-            b.light:SetBlendMode("ADD")
-            b.light.anim = b.light:CreateAnimationGroup()
-            ns.Loop(b.light.anim, "BOUNCE", "Reminders.lua: light")
-            b.light.fade = b.light.anim:CreateAnimation("Alpha")
-            b.light.fade:SetFromAlpha(1); b.light.fade:SetToAlpha(0.35)
-        end
-        local w = b:GetWidth() or 36
-        b.light:ClearAllPoints()
-        b.light:SetPoint("CENTER")
-        b.light:SetSize(w * 1.85, w * 1.85)
-        b.light:SetVertexColor(c[1], c[2], c[3], 1)
-        b.light.fade:SetDuration(0.7 / speed)
-        b.light:Show()
-        if not b.light.anim:IsPlaying() then b.light.anim:Play() end
-    elseif b.light then
-        b.light.anim:Stop(); b.light:Hide()
-    end
-    if kind == "dashes" then
-        local edge = ns.Movers.DashedEdge(b)
-        edge:SetColor(c[1], c[2], c[3])
-        edge:Show()
-    elseif b.lgEdge then
-        b.lgEdge:Hide()
-    end
-end
+-- the glow of an icon: one of the shared styles (UI/Glows.lua)
+Rem.GLOWS = ns.Glows.STYLES
+function Rem.Glow(b, kind, color, o) ns.Glows.Apply(b, kind, color, o) end
 
 -- x, y of icon i (0-based) and the block size
 -- width of one cell: the icon, or with names the room the name needs (names never run into each other)
@@ -961,26 +1013,36 @@ end
 local function planNext()
     if nextCheck then nextCheck:Cancel(); nextCheck = nil end
     local s = Rem.Settings()
-    local warnS = (tonumber(s.warn) or 0) * 60
-    local weaponS = (tonumber(s.weaponWarn) or 0) * 60
-    if (warnS <= 0 and weaponS <= 0) or not s.enabled or not moduleOn() then return end
+    if not s.enabled or not moduleOn() then return end
+    -- every warning time in use: the one of all and the reminders' own ones
+    local warns, seen = {}, {}
+    local function addWarn(m)
+        local v = (tonumber(m) or 0) * 60
+        if v > 0 and not seen[v] then seen[v] = true; warns[#warns + 1] = v end
+    end
+    addWarn(s.warn)
+    for _, p in pairs(s.per or {}) do if type(p) == "table" then addWarn(p.warn) end end
+    for _, c in ipairs(s.custom or {}) do if type(c.per) == "table" then addWarn(c.per.warn) end end
+    local weapons = {}
+    for _, k in ipairs({ "weaponMH", "weaponOH" }) do
+        local v = Rem.WarnOf(byKey[k]) * 60
+        if v > 0 then weapons[#weapons + 1] = v end
+    end
+    if #warns == 0 and #weapons == 0 then return end
     local soonest
-    if warnS > 0 then
+    local function consider(t) if t > 0 and (not soonest or t < soonest) then soonest = t end end
+    if #warns > 0 then
         for _, a in ipairs(ns.RaidCheck and ns.RaidCheck.Auras("player") or {}) do
             if ns.Num(a.exp) and a.exp > 0 then
-                local t = a.exp - GetTime() - warnS
-                if t > 0 and (not soonest or t < soonest) then soonest = t end
+                for _, w in ipairs(warns) do consider(a.exp - GetTime() - w) end
             end
         end
     end
     -- weapon oil / poison: its own warning time
-    if weaponS > 0 then
+    if #weapons > 0 then
         local hasMH, mhExp, _, _, hasOH, ohExp = ns.Call(GetWeaponEnchantInfo)
         for _, x in ipairs({ hasMH and mhExp, hasOH and ohExp }) do
-            if ns.Num(x) then
-                local t = x / 1000 - weaponS
-                if t > 0 and (not soonest or t < soonest) then soonest = t end
-            end
+            if ns.Num(x) then for _, w in ipairs(weapons) do consider(x / 1000 - w) end end
         end
     end
     if soonest and C_Timer and C_Timer.NewTimer then
@@ -1110,6 +1172,22 @@ ns.On("UNIT_INVENTORY_CHANGED", function(_, unit) if unit == "player" and Rem.Se
 ns.On("PLAYER_REGEN_DISABLED", function()
     if frame and frame:IsShown() and Rem.Settings().noCombat and not Q.Sample("reminders") then frame:Hide() end
     if picker and picker:IsShown() then picker:Hide() end
+end)
+-- before a pull (reminders set to "only before a pull"): a ready check, the
+-- game's countdown and the pull timers of the usual boss addons
+ns.On("READY_CHECK", function(_, _, timeLeft) prepull((ns.Num(timeLeft) and timeLeft or 35) + 5) end)
+ns.On("START_PLAYER_COUNTDOWN", function(_, _, timeLeft) prepull((ns.Num(timeLeft) and timeLeft or 10) + 2) end)
+ns.On("CANCEL_PLAYER_COUNTDOWN", function() prepull(0) end)
+-- (their messages reach us only when the prefix is registered on this client)
+if C_ChatInfo and C_ChatInfo.RegisterAddonMessagePrefix then
+    for _, p in ipairs({ "D5", "D4", "BigWigs" }) do pcall(C_ChatInfo.RegisterAddonMessagePrefix, p) end
+end
+ns.On("CHAT_MSG_ADDON", function(_, prefix, text)
+    if type(prefix) ~= "string" or type(text) ~= "string" or ns.IsSecret(text) then return end
+    local sec
+    if prefix == "D5" or prefix == "D4" then sec = tonumber(text:match("^PT\t(%d+)") or text:match("\tPT\t(%d+)"))
+    elseif prefix == "BigWigs" then sec = tonumber(text:match("^P%^Pull%^(%d+)")) end
+    if sec then prepull(sec > 0 and sec + 2 or 0) end
 end)
 ns.On("LG_MOVERS", function() Rem.Update(); Rem.UpdateTexts() end)
 ns.On("LG_QOL", function(_, key) if key == "reminders" then Rem.Update(); Rem.UpdateHealth(); Rem.UpdateTexts() end end)

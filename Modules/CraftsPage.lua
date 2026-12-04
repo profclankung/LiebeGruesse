@@ -406,7 +406,7 @@ function Page.Build(parent)
     local headIcon = head:CreateTexture(nil, "ARTWORK")
     headIcon:SetSize(32, 32)
     headIcon:SetPoint("LEFT", 2, 0)
-    headIcon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    ns.Theme.Crop(headIcon)
     local title = UI.Text(head, 22, "text", "LEFT", nil, true)
     title:SetPoint("LEFT", headIcon, "RIGHT", 12, 0)
     title:SetWordWrap(false)
@@ -675,7 +675,7 @@ function Page.Build(parent)
             headIcon:SetTexture(Theme.Icon("star-filled", 32)); headIcon:SetTexCoord(0, 1, 0, 1)
             title:SetText(ns.Upper(L.CRAFT_FAVORITES))
         else
-            headIcon:SetTexture(info and info.icon or 134400); headIcon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+            headIcon:SetTexture(info and info.icon or 134400); ns.Theme.Crop(headIcon)
             title:SetText(ns.Upper(Crafts.ProfName(state.prof)))
         end
         if count then

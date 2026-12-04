@@ -120,7 +120,7 @@ local function build(l, button)
     e.bg:SetTexture(Theme.WHITE)
     e.bg:SetVertexColor(0, 0, 0, 1)
     e.icon = button:CreateTexture(nil, "ARTWORK")
-    e.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    ns.Theme.Crop(e.icon)
     button:SetIcon(e.icon)
     e.cd = CreateFrame("Cooldown", nil, button, "CooldownFrameTemplate")
     if e.cd.SetDrawEdge then e.cd:SetDrawEdge(false) end

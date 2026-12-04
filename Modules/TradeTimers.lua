@@ -115,7 +115,7 @@ TT.Format = fmt
 local function look(fs, prefix, base, force)
     local s = TT.Settings()
     local size = tonumber(s[prefix .. "Size"]) or 0
-    local outline = s[prefix .. "Outline"] or "SHADOW"
+    local outline = Theme.TextOutline(s[prefix .. "Outline"], "SHADOW")
     local c = s[prefix .. "Color"]
     if type(c) ~= "table" then c = nil end
     local key = size .. outline .. (c and table.concat(c, ",") or "")
@@ -123,7 +123,7 @@ local function look(fs, prefix, base, force)
     if fs.lgLook ~= key or force then
         fs.lgLook = key
         local flags = (outline == "OUTLINE" or outline == "THICKOUTLINE") and outline or ""
-        Theme.SetFont(fs, Theme.Font(fs.isHead), size > 0 and size or Theme.FontSize(base), flags)
+        Theme.SetFont(fs, Theme.Font(fs.isHead), size > 0 and size or Theme.FontSize(base), flags, true)
         if outline == "SHADOW" then fs:SetShadowOffset(1, -1); fs:SetShadowColor(0, 0, 0, 0.8)
         else fs:SetShadowOffset(0, 0) end
     end
@@ -181,7 +181,7 @@ local function row(i)
     r.bar:SetTexture(Theme.WHITE)
     r.bar:SetPoint("TOPLEFT"); r.bar:SetPoint("BOTTOMLEFT")
     r.icon = r:CreateTexture(nil, "ARTWORK")
-    r.icon:SetPoint("TOPLEFT"); r.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    r.icon:SetPoint("TOPLEFT"); ns.Theme.Crop(r.icon)
     r.time = UI.Text(r, 12, "text", "RIGHT")
     r.time:SetPoint("RIGHT", -5, 0)
     r.name = UI.Text(r, 12, "text")

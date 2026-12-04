@@ -550,7 +550,7 @@ UI.AddPage("professions", L.PAGE_PROFESSIONS, 60, function(content, page)
         local prices = key ~= "settings"
         source:SetShown(prices and not source.noRoom); sourceLabel:SetShown(prices and not source.compact and not source.noRoom)
         cart:SetShown(prices and key ~= "shop" and not cart.noRoom)
-        tabs[key].Refresh()
+        if tabs[key] then tabs[key].Refresh() end
     end)
     bar:SetPoint("TOPLEFT")
     bar:SetPoint("TOPRIGHT")

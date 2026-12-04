@@ -80,9 +80,9 @@ end
 -- picked in its "⋮" – its own colour. Returns true when it set a colour.
 -- classColor: r, g, b for texts with a class colour switch (on unless switched off)
 function Q.Font(fs, s, prefix, size, cr, cg, cb)
-    local outline = s[prefix .. "Outline"] or "OUTLINE"
+    local outline = Theme.TextOutline(s[prefix .. "Outline"], "OUTLINE")
     local flags = (outline == "OUTLINE" or outline == "THICKOUTLINE") and outline or ""
-    Theme.SetFont(fs, Theme.Font(true), size, flags)
+    Theme.SetFont(fs, Theme.Font(true), size, flags, true)
     if outline == "SHADOW" then fs:SetShadowOffset(1, -1); fs:SetShadowColor(0, 0, 0, 0.9)
     else fs:SetShadowOffset(0, 0) end
     if cr and s[prefix .. "Class"] ~= false then fs:SetTextColor(cr, cg, cb); return true end

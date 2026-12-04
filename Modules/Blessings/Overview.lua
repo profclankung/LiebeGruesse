@@ -63,6 +63,7 @@ function Ov.Data()
 end
 
 local function fmtLeft(sec)
+    local own = ns.Theme.FormatTime(sec); if own then return own end
     if not sec or sec == math.huge then return "" end
     if sec >= 60 then return ("%dm"):format(math.floor(sec / 60)) end
     return ("%ds"):format(math.max(0, math.floor(sec)))
@@ -142,7 +143,7 @@ local function makeRow(i)
         holder.icon = holder:CreateTexture(nil, "ARTWORK")
         holder.icon:SetSize(ICON, ICON)
         holder.icon:SetPoint("LEFT")
-        holder.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+        ns.Theme.Crop(holder.icon)
         holder.count = UI.Text(holder, 10, "muted", "LEFT", nil, true)
         holder.count:SetPoint("LEFT", holder.icon, "RIGHT", 2, 0)
         holder:SetPoint("LEFT", r, "LEFT", 96 + (k - 1) * (ICON + 18), 0)
