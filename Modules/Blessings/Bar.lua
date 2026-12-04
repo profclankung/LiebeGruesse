@@ -44,6 +44,8 @@ function Bar.Side()
 end
 
 local function inRange(spellName, unit)
+    -- too far away to be seen: the range checks below answer nil then (not "no")
+    if ns.Call(UnitIsVisible, unit) == false then return false end
     if C_Spell and C_Spell.IsSpellInRange then
         local r = ns.Call(C_Spell.IsSpellInRange, spellName, unit)
         if r ~= nil then return r == true or r == 1 end
@@ -94,6 +96,31 @@ local function noteClick(button, mouse)
     if attr(button, "type" .. which) ~= "spell" then return end
     local unit, spell = attr(button, "unit" .. which), attr(button, "spell" .. which)
     if unit and spell then B.NoteCastTarget(unit, spell) end
+end
+
+-- The bar picks its targets when it redraws; the player may have walked out of
+-- range since. Right before the cast (outside of combat): the chosen one out of
+-- range → the first of the class list who is in range. button.lgPick1/2: who
+-- may get the spell of that mouse button (nil: only the chosen one).
+local function rangeFix(button, mouse)
+    if inCombat() or B.test then return end
+    local which = (mouse == "RightButton") and "2" or "1"
+    local spell, unit = attr(button, "spell" .. which), attr(button, "unit" .. which)
+    if not (spell and unit) or (usable(unit) and inRange(spell, unit)) then return end
+    for _, u in ipairs(button["lgPick" .. which] or {}) do
+        if u ~= unit and usable(u) and inRange(spell, u) then
+            setSecure(button, { ["unit" .. which] = u })
+            return
+        end
+    end
+end
+-- the class list for rangeFix: who misses the blessing first, then the rest
+local function pickList(need, pool)
+    local list, seen = {}, {}
+    for _, t in ipairs({ need or {}, pool or {} }) do
+        for _, u in ipairs(t) do if not seen[u] then seen[u] = true; list[#list + 1] = u end end
+    end
+    return list
 end
 
 -- In combat the attributes are frozen, so a right-click would always hit the
@@ -474,6 +501,7 @@ local function playerButton(fly, i)
     b:SetSize(FLY_W - 4, PROW_H - 2)
     b:SetPoint("TOPLEFT", 2, -2 - (i - 1) * PROW_H)
     b:RegisterForClicks("AnyUp", "AnyDown")
+    b:HookScript("PreClick", function(self, mouse) rangeFix(self, mouse) end)
     b:HookScript("PostClick", function(self, mouse) noteClick(self, mouse) end)
     b.bg = b:CreateTexture(nil, "BACKGROUND"); b.bg:SetTexture(Theme.WHITE); b.bg:SetAllPoints()
     b.base = UI.Fill(b, "row", "BACKGROUND"); b.base:SetAllPoints(); b.base:SetDrawLayer("BACKGROUND", -1)
@@ -544,6 +572,7 @@ local function makeRow(i)
     rowTexts(r)
     do
         -- down and up: the cast follows the key-down setting, noting twice is harmless
+        r:HookScript("PreClick", function(self, mouse) rangeFix(self, mouse) end)
         r:HookScript("PostClick", function(self, mouse) noteClick(self, mouse) end)
         wrap(r, "OnClick", ROTATE)
         r:SetScript("OnEnter", function(self)
@@ -738,6 +767,7 @@ local function create()
     auto.label:SetText(L.BLESS_AUTO)
     -- registered for down and up (the cast follows the key-down setting):
     -- PostClick runs for both, the assignment only once on release
+    auto:SetScript("PreClick", function(self, button) if button == "LeftButton" then rangeFix(self, button) end end)
     auto:SetScript("PostClick", function(_, button, down)
         if button == "LeftButton" then noteClick(auto, button) end
         if down then return end
@@ -901,6 +931,9 @@ local function fillFly(i, row, list)
         local spell = e.blessing and B.SpellName(B.SpellFor(e.blessing, "single"))
         local greater = e.blessing and not e.single and B.SpellName(B.SpellFor(e.blessing, "greater"))
         local ok = (spell or greater) and m and usable(m.unit)
+        -- a greater blessing reaches the whole class: he is out of range at the
+        -- click → someone of his class in range gets it (the normal one stays his)
+        b.lgPick1 = (ok and greater and row.cls) and B.classUnits[row.cls] or nil
         setSecure(b, { type1 = ok and "spell" or nil, spell1 = ok and (greater or spell) or nil, unit1 = ok and m.unit or nil,
             type2 = (ok and spell) and "spell" or nil, spell2 = ok and spell or nil, unit2 = (ok and spell) and m.unit or nil })
         b:Show()
@@ -1060,9 +1093,9 @@ function Bar.Update()
     local n = 0
     local nextCast
     local shortest
-    local function candidate(score, spell, unit, blessing)
+    local function candidate(score, spell, unit, blessing, pick)
         if not nextCast or score > nextCast.score then
-            nextCast = { score = score, spell = spell, unit = unit, blessing = blessing }
+            nextCast = { score = score, spell = spell, unit = unit, blessing = blessing, pick = pick }
         end
     end
     for _, class in ipairs(B.CLASSES) do
@@ -1107,6 +1140,11 @@ function Bar.Update()
                     end
                 end
                 local gUnit = greater and pickUnit(class, greater, rs.classNeed)
+                -- who else may get it when the chosen one is out of range at the click
+                local classList = pickList(rs.classNeed, rs.classUnits)
+                local sList = (sPool == rs.classUnits) and classList or nil
+                r.lgPick1 = greater and classList or sList
+                r.lgPick2 = sList
                 setSecure(r, {
                     type1 = (greater or sSpell) and "spell" or nil, spell1 = greater or sSpell, unit1 = greater and gUnit or sUnit,
                     type2 = (sSpell and sUnit) and "spell" or nil, spell2 = sUnit and sSpell or nil, unit2 = sUnit,
@@ -1116,7 +1154,7 @@ function Bar.Update()
                 -- the next cast: the class with the most missing, then the shortest time left;
                 -- class blessings first (a greater one replaces your single on that class)
                 if (#rs.classNeed > 0 or (left and left < 300)) and (greater or normal) then
-                    candidate(1000000 + #rs.classNeed * 10000 - (left or 0), greater or normal, greater and gUnit or sUnit, classB)
+                    candidate(1000000 + #rs.classNeed * 10000 - (left or 0), greater or normal, greater and gUnit or sUnit, classB, greater and classList or sList)
                 end
                 for _, e in ipairs(rs.players) do
                     local spell = e.single and B.SpellName(B.SpellFor(e.blessing, "single"))
@@ -1150,6 +1188,7 @@ function Bar.Update()
         end
         ns.Safe(ns.BlessNative.Layout, live)
     end
+    auto.lgPick1 = nextCast and nextCast.pick or nil
     setSecure(auto, { type1 = nextCast and "spell" or nil, spell1 = nextCast and nextCast.spell, unit1 = nextCast and nextCast.unit })
     auto.left:SetText(showTimes() and shortest and fmtLeft(shortest) or "")
     auto.left:SetTextColor(Theme.Color(shortest and shortest < 300 and "warn" or "good"))

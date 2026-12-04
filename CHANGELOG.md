@@ -2,6 +2,10 @@
 
 All notable changes to Liebe Grüße – Guild Tools. Newest first.
 
+## [1.2.5] – 2026-12-04
+
+- fix(blessings): Bar – a player out of range or out of sight is skipped at the click: the blessing, the greater one too, goes to one of the class in range
+
 ## [1.2.3] – 2026-12-04
 
 - change(reminders): Every reminder switched off once for everyone – switch on again the ones you want
