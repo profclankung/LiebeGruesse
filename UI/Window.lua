@@ -171,6 +171,13 @@ local function create()
     frame:SetMovable(true)
     frame:SetResizable(true)
     frame:SetClampedToScreen(true)
+    -- it may be dragged mostly off the screen: the header and 140 px of it stay in reach
+    local function clampLoose()
+        local w, h = frame:GetWidth() or 1160, frame:GetHeight() or 760
+        frame:SetClampRectInsets(math.max(0, w - 140), -math.max(0, w - 140), 0, math.max(0, h - 70))
+    end
+    clampLoose()
+    frame:HookScript("OnSizeChanged", clampLoose)
     frame:EnableMouse(true)
     if frame.SetResizeBounds then frame:SetResizeBounds(760, 480, 1900, 1300) end
     frame:Hide()
@@ -283,6 +290,9 @@ local function create()
     frame.status = status
     local function chip(icon, role, onClick)
         local b = UI.Button(status, "", 56, 22, onClick, icon)
+        -- the three share the sidebar's width: a long text is cut, the chip never grows over its neighbour
+        b.noFit = true
+        b.label:SetWordWrap(false)
         UI.Skin(b, "bg", "borderDim")
         b:HookScript("OnLeave", function(self) self:SetBackdropColor(Theme.Color("bg")); self:SetBackdropBorderColor(Theme.Color("borderDim")) end)
         Theme.SetFont(b.label, Theme.Font(), Theme.FontSize(11), "")
@@ -499,16 +509,17 @@ local function create()
         ns.Debounce("lg-page-search", 0.12, function() if current == page then Window.RunPageSearch(page) end end)
     end
     frame.pageSearch = ps
-    local hline = UI.Fill(header, "borderDim", "ARTWORK")
-    hline:SetPoint("BOTTOMLEFT"); hline:SetPoint("BOTTOMRIGHT"); hline:SetHeight(1)
+    -- the light edge under the header (the addon's own border: accent light rising from a thin line)
+    frame.headerEdge = UI.GlowEdge(header, "BOTTOM", 0.3)
 
     -- window buttons in the top right corner (Unlock mode lives in the sidebar)
     local close = UI.IconButton(header, "x", 34, function() Window.Close() end, true)
     close:SetPoint("TOPRIGHT", -14, -14)
     close.tip = L.CLOSE
-    local minimize = UI.IconButton(header, "minus", 34, function() Window.Collapse(not frame.collapsed) end)
+    frame.closeBtn = close
+    local minimize = UI.IconButton(header, "arrow-down-left", 34, function() Window.Collapse(not frame.collapsed) end)
     minimize:SetPoint("RIGHT", close, "LEFT", -6, 0)
-    minimize.tip = L.MINIMIZE
+    minimize.tip = L.WIN_COLLAPSE
     -- refresh: asks the guild for fresh data (profiles, versions, roster) and redraws
     local refreshBtn = UI.IconButton(header, "rotate-ccw", 34, function() if ns.RefreshData then ns.RefreshData() end end)
     refreshBtn:SetPoint("RIGHT", minimize, "LEFT", -6, 0)
@@ -533,14 +544,16 @@ local function create()
     end
     local fontS, fontL = headerSlider(L.HEADER_FONT, 0.8, 1.4, function() return theme.fontScale or 1 end, function(v)
         theme.fontScale = v
-        ns.Debounce("theme-apply", 0.3, Theme.Apply)
+        ns.Debounce("theme-font", 0.3, function() Theme.Apply(true) end)
     end)
     fontS.defer = true
-    local scale, scaleLabel = headerSlider(L.HEADER_SCALE, 0.6, 1.4, function() return theme.windowScale or 1 end, function(v)
+    -- window scale: 75 % up to the largest size at which the window still fits the screen (at most 200 %)
+    local scale, scaleLabel = headerSlider(L.HEADER_SCALE, 0.75, 2, function() return theme.windowScale or 1 end, function(v)
         theme.windowScale = v
         applyLook()
     end)
     scale.defer = true   -- applied on release: the window would move under the cursor
+    frame.scaleSlider = scale
     local alpha, alphaLabel = headerSlider(L.OPACITY, 0.3, 1, function() return theme.windowAlpha or 1 end, function(v)
         theme.windowAlpha = v
         applyLook()
@@ -551,7 +564,7 @@ local function create()
     -- texts change width with the font size: lay the header out again
     Theme.OnApply(function() if frame and frame:IsShown() then Window.Responsive() end end)
     -- a new accent: the active entry's glow takes it
-    Theme.OnApply(function() if frame then Window.UpdateNav() end end)
+    Theme.OnApply(function() if frame then Window.BuildNav(); Window.UpdateNav() end end)
 
     -------------------------------------------------------------------
     -- footer
@@ -562,8 +575,7 @@ local function create()
     footer:SetHeight(FOOTER_H)
     local fbg = UI.Fill(footer, "header")
     fbg:SetAllPoints()
-    local fline = UI.Fill(footer, "borderDim", "ARTWORK")
-    fline:SetPoint("TOPLEFT"); fline:SetPoint("TOPRIGHT"); fline:SetHeight(1)
+    frame.footerEdge = UI.GlowEdge(footer, "TOP", 0.7)
     -- Reload UI on the left, Close (accent edge and text) on the right, the hint between
     local reload = UI.Button(footer, L.RELOAD_UI, 170, 34, function() ReloadUI() end)
     reload:SetPoint("LEFT", 24, 0)
@@ -588,8 +600,9 @@ local function create()
         local room = w - 24 - 170 - (showIdea and 178 or 0) - 32 - 160 - 24
         hint:SetShown(room >= 120)
     end
-    footer:SetScript("OnSizeChanged", fitFooter)
-    footer:SetScript("OnShow", fitFooter)
+    -- hooked, not set: the light edge above listens to the size as well
+    footer:HookScript("OnSizeChanged", fitFooter)
+    footer:HookScript("OnShow", fitFooter)
     ns.On("LG_MODULES", fitFooter)
     frame.footer = footer
     frame.footerIdea = idea
@@ -613,7 +626,7 @@ local function create()
     gt:SetTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Up")
     gt:SetAllPoints()
     grip:SetScript("OnMouseDown", function() frame:StartSizing("BOTTOMRIGHT") end)
-    grip:SetScript("OnMouseUp", function() frame:StopMovingOrSizing(); save() end)
+    grip:SetScript("OnMouseUp", function() frame:StopMovingOrSizing(); save(); Window.FitScale() end)
     frame.grip = grip
 
     frame:HookScript("OnSizeChanged", function() Window.Responsive() end)
@@ -811,13 +824,16 @@ function Window.BuildNav()
         for _, page in ipairs(pageList) do if page.section == section.key and Window.InNav(page) then n = n + 1 end end
         if n > 0 then count = count + n; groups = groups + 1 end
     end
-    local headH = compact and 0 or NAV_HEAD_H
+    -- bigger text (header "Font size"): taller rows and headings
+    local grow = UI.FontGrow()
+    local itemMax, itemMin = math.floor(NAV_ITEM_MAX * grow + 0.5), math.floor(NAV_ITEM_MIN * grow + 0.5)
+    local headH = compact and 0 or math.floor(NAV_HEAD_H * grow + 0.5)
     local gap = compact and 8 or NAV_GAP
     local fixed = 4 + groups * headH + math.max(0, groups - 1) * gap
-    local itemH = NAV_ITEM_MAX
+    local itemH = itemMax
     if avail > 50 and count > 0 then
         local fit = math.floor((avail - fixed) / count)
-        itemH = math.max(NAV_ITEM_MIN, math.min(NAV_ITEM_MAX, fit))
+        itemH = math.max(itemMin, math.min(itemMax, fit))
     end
     local y, n, heads = 4, 0, 0
     for _, section in ipairs(Window.SECTIONS) do
@@ -949,27 +965,109 @@ end
 ---------------------------------------------------------------------------
 -- Collapse and movers
 ---------------------------------------------------------------------------
-function Window.Collapse(on)
+-- Collapsed: the window itself shrinks to a small piece in its top right
+-- corner – crest, "Expand" and the cross, the cross exactly where the
+-- window's cross was (same distance from the corner); all else in it is
+-- hidden. "Expand" puts the window back exactly where it was (moved only by
+-- as much as the piece was dragged). One window, nothing new.
+local CREST = 64
+local function miniLayer()
+    if frame.mini then return frame.mini end
+    local m = CreateFrame("Frame", nil, frame)
+    m:SetAllPoints()
+    m:SetFrameLevel(frame:GetFrameLevel() + 20)
+    -- the piece is dragged like the window
+    m:EnableMouse(true)
+    m:RegisterForDrag("LeftButton")
+    m:SetScript("OnDragStart", function() frame:StartMoving() end)
+    m:SetScript("OnDragStop", function() frame:StopMovingOrSizing() end)
+    -- the crest sits half outside the piece on its left, like a badge
+    local ring = CreateFrame("Button", nil, m)
+    ring:SetSize(CREST, CREST)
+    ring:SetPoint("RIGHT", m, "LEFT", 22, 0)
+    ring:RegisterForDrag("LeftButton")
+    ring:SetScript("OnDragStart", function() frame:StartMoving() end)
+    ring:SetScript("OnDragStop", function() frame:StopMovingOrSizing() end)
+    ring:SetScript("OnClick", function() Window.Show() end)
+    local crest = ring:CreateTexture(nil, "ARTWORK")
+    crest:SetTexture(ns.media .. "logo")
+    crest:SetAllPoints()
+    ring:SetScript("OnEnter", function(self) UI.Tooltip(self, ns.title, { L.WIN_EXPAND }) end)
+    ring:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    m.ring = ring
+    local close = UI.IconButton(m, "x", 34, function() Window.Collapse(false, true) end, true)
+    close.tip = L.CLOSE
+    local open = UI.IconButton(m, "arrow-up-right", 34, function() Window.Show() end)
+    open:SetPoint("RIGHT", close, "LEFT", -6, 0)
+    open.tip = L.WIN_EXPAND
+    m.open, m.close = open, close
+    m:Hide()
+    frame.mini = m
+    return m
+end
+function Window.MiniPiece() return frame and miniLayer() end
+
+-- on: shrink into the small piece; off: grow back (close: and close it). At once.
+function Window.Collapse(on, close, key)
     if not frame then return end
-    frame.collapsed = on
+    local m = miniLayer()
     local win = settings().window
-    frame.content:SetShown(not on)
-    frame.footer:SetShown(not on)
-    frame.navScroll:SetShown(not on)
-    frame.topNav:SetShown(not on)
-    frame.status:SetShown(not on and not frame.compact)
-    frame.grip:SetShown(not on)
-    -- collapsed: only the brand and the header stay
-    frame.searchStrip:SetHeight(on and 0.1 or SEARCH_STRIP_H)
-    frame.globalSearch:SetShown(not on)
-    Window.LayoutPageSearch()
-    if on then frame:SetHeight(HEADER_H + 8) else frame:SetHeight(win.h or 760) end
+    if on then
+        if frame.collapsed then return end
+        frame.collapsed = true
+        if not frame:IsShown() then frame:Show() end
+        -- where the window's cross sits, from the top right corner
+        local cb = frame.closeBtn
+        local dx = math.floor((frame:GetRight() or 0) - (cb:GetRight() or 0) + 0.5)
+        local dy = math.floor((frame:GetTop() or 0) - (cb:GetTop() or 0) + 0.5)
+        local cw = cb:GetWidth() or 34
+        m.close:ClearAllPoints()
+        m.close:SetPoint("TOPRIGHT", m, "TOPRIGHT", -dx, -dy)
+        -- the window as it is (to come back exactly there)
+        local point, rel, relPoint, x, y = frame:GetPoint(1)
+        frame.restore = { point = point, rel = rel, relPoint = relPoint, x = x, y = y,
+            right = frame:GetRight(), top = frame:GetTop(), w = frame:GetWidth(), h = frame:GetHeight() }
+        win.w, win.h = frame:GetWidth(), frame:GetHeight()
+        -- everything of the window goes, the piece stays
+        frame.hiddenParts = {}
+        for _, child in ipairs({ frame:GetChildren() }) do
+            if child ~= m and child:IsShown() then child:Hide(); frame.hiddenParts[#frame.hiddenParts + 1] = child end
+        end
+        local r, t = frame.restore.right or 0, frame.restore.top or 0
+        if frame.SetResizeBounds then frame:SetResizeBounds(1, 1, 1900, 1300) end
+        frame:ClearAllPoints()
+        frame:SetPoint("TOPRIGHT", UIParent, "BOTTOMLEFT", r, t)
+        -- as high as the cross with the same room above and below, as wide as both buttons plus the crest
+        frame:SetSize(dx + cw + 6 + cw + dx, dy + cw + dy)
+        m:Show()
+        return
+    end
+    if not frame.collapsed then
+        if close then Window.Close() end
+        return
+    end
+    frame.collapsed = false
+    m:Hide()
+    local rs = frame.restore or {}
+    -- moved by as much as the piece was dragged
+    local mx = (frame:GetRight() or rs.right or 0) - (rs.right or 0)
+    local my = (frame:GetTop() or rs.top or 0) - (rs.top or 0)
+    if frame.SetResizeBounds then frame:SetResizeBounds(760, 480, 1900, 1300) end
+    frame:SetSize(rs.w or win.w or 1160, rs.h or win.h or 760)
+    frame:ClearAllPoints()
+    frame:SetPoint(rs.point or "CENTER", rs.rel or UIParent, rs.relPoint or rs.point or "CENTER", (rs.x or 0) + mx, (rs.y or 0) + my)
+    local point, _, relPoint, x, y = frame:GetPoint(1)
+    win.point, win.x, win.y = point, x, y
+    for _, child in ipairs(frame.hiddenParts or {}) do child:Show() end
+    frame.hiddenParts, frame.restore = nil, nil
+    Window.Responsive()
+    if close then frame:Hide() end
 end
 
 -- Responsive layout: narrow windows get an icon sidebar and a slimmer header
 local COMPACT_SIDEBAR = 60
 function Window.Responsive()
-    if not frame then return end
+    if not frame or frame.collapsed then return end
     -- sidebar list follows the window height (tighter rows before it scrolls)
     local navH = frame.navScroll and frame.navScroll:GetHeight() or 0
     if navH > 0 and math.abs((frame.navBuiltH or 0) - navH) > 1 then Window.BuildNav() end
@@ -1093,6 +1191,11 @@ function Window.LayoutStatus()
         b:ClearAllPoints()
         b:SetWidth(bw)
         b:SetPoint("LEFT", frame.status, "LEFT", pad + (i - 1) * (bw + gap), 0)
+        -- label + icon stay inside: the label is cut ("…") when it is too long
+        local room = bw - 10 - (b.icon and 17 or 0)
+        b.label:SetWidth(0)
+        local tw = b.label:GetStringWidth() or 0
+        b.label:SetWidth(math.min(tw + 1, room))
     end
 end
 
@@ -1112,6 +1215,7 @@ function Window.UpdateStatus(animate)
     local new = ns.Feed and ns.Feed.NewCount and ns.Feed.NewCount() or 0
     c3:SetText(L.STATUS_NEW:format(new))
     c3.tipTitle, c3.tip = L.PAGE_FEED, { L.STATUS_NEW_TIP }
+    Window.LayoutStatus()
     local w = frame.rail:GetWidth() or 0
     local frac = total > 0 and online / total or 0
     local fillW = math.max(1, w * frac)
@@ -1393,18 +1497,8 @@ function Window.SearchEntries(q)
     end
     add(L.SEARCH_SETTINGS, sorted(list), 6)
 
-    -- guide topics
-    list = {}
-    for _, e in ipairs(ns.Guide and ns.Guide.LIST or {}) do
-        local sc = score(e.name, q)
-        if not sc and #q >= 3 and (e.sum or ""):lower():find(q, 1, true) then sc = 3 end
-        if sc then
-            list[#list + 1] = { score = sc, sort = e.name, text = e.name,
-                sub = L.PAGE_GUIDE .. (sectionTitle[e.section] and (CRUMB .. sectionTitle[e.section]) or ""),
-                value = { kind = "guide", key = e.key }, setIcon = iconSetter(e.icon) }
-        end
-    end
-    add(L.SEARCH_GUIDE, sorted(list), 4)
+    -- (guide topics and the test suite are not searched here: the Guide and
+    -- Test suite pages have their own search)
 
     -- members of the guild
     list = {}
@@ -1432,7 +1526,7 @@ function Window.SearchEntries(q)
     -- commands
     list = {}
     for _, g in ipairs(ns.Commands or {}) do
-        for _, c in ipairs(g.key == "test" and not ns.CanTest() and {} or g.commands) do
+        for _, c in ipairs(g.key == "test" and {} or g.commands) do
             local text = ns.CommandText(c, g)
             local sc = score(c.cmd, q) or score(text, q)
             if not sc and #q >= 3 and (c.desc or ""):lower():find(q, 1, true) then sc = 3 end
@@ -1515,10 +1609,24 @@ local function build(page)
     if page.frame then return end
     page.frame = CreateFrame("Frame", nil, frame.content)
     page.frame:SetAllPoints()
-    Window.building = page.key
+    Window.building, Window.buildingFrame, Window.ownTabs = page.key, page.frame, nil
     ns.Safe(page.builder, page.frame, page)
-    Window.building = nil
-    if page.head then
+    local own = Window.ownTabs
+    Window.building, Window.buildingFrame, Window.ownTabs = nil, nil, nil
+    -- (only a tab row at the very top is the page's top row)
+    if own then
+        local _, _, _, _, y = own:GetPoint(1)
+        if not y or math.abs(y) > 1 then own = nil end
+    end
+    if own then
+        -- the page's own tabs are the top row (the page search on its right, one line under both)
+        page.tabBar = own
+        if own.divider then
+            own.divider:ClearAllPoints()
+            own.divider:SetPoint("BOTTOMLEFT", own, "BOTTOMLEFT")
+            own.divider:SetPoint("RIGHT", frame.content, "RIGHT")
+        end
+    elseif page.head then
         local bar = Window.PageTabs(page)
         page.frame:ClearAllPoints()
         page.frame:SetPoint("TOPLEFT", 0, -Window.TAB_ROW_H)
@@ -1548,14 +1656,34 @@ function Window.BuildAll()
     end
 end
 
+-- the largest window scale at which the window still fits the screen (5 % steps, 100 %–200 %)
+function Window.MaxScale()
+    local win = settings().window
+    local w, h = win.w or (frame and frame:GetWidth()) or 1160, win.h or (frame and frame:GetHeight()) or 760
+    local fit = math.min((UIParent:GetWidth() or 1920) / w, (UIParent:GetHeight() or 1080) / h)
+    return math.max(1, math.min(2, math.floor(fit * 20) / 20))
+end
+function Window.FitScale()
+    if not frame or not frame.scaleSlider then return end
+    local maxS = Window.MaxScale()
+    frame.scaleSlider:SetRange(0.75, maxS)
+    local theme = settings().theme
+    if (theme.windowScale or 1) > maxS + 0.001 or (theme.windowScale or 1) < 0.75 - 0.001 then
+        theme.windowScale = math.max(0.75, math.min(maxS, theme.windowScale or 1))
+        applyLook()
+    end
+end
+
 function Window.Show(key)
     if not frame then create() end
+    Window.FitScale()
     UI.Motion.CancelClose(frame)
     local first
     for _, p in ipairs(pageList) do if p.section ~= "top" and Window.PageVisible(p) then first = p break end end
     local page = pages[key or (current and current.key) or ""] or current or first or pageList[1]
     if not page then return end
-    if frame.collapsed then Window.Collapse(false) end
+    -- folded into the small piece: unfold first (then this page opens)
+    if frame.collapsed then Window.Collapse(false, nil, key) end
     local switching = current and current ~= page and frame:IsShown()
     if current and current ~= page and current.frame then current.frame:Hide(); Window.ClearMark() end
     current = page
@@ -1602,6 +1730,8 @@ function Window.Close()
 end
 
 function Window.Toggle(key)
+    -- collapsed to the small piece: /lg and the minimap button expand it
+    if frame and frame.collapsed and frame:IsShown() then Window.Show(key); return end
     if frame and frame:IsShown() and (not key or (current and current.key == key)) then
         Window.Close()
     else
@@ -1646,3 +1776,7 @@ do
         if raw then Window[name] = function(...) return P.Run("window", "Window." .. name, raw, ...) end end
     end
 end
+
+-- another screen size or UI scale: the largest window scale follows
+ns.On("DISPLAY_SIZE_CHANGED", function() if Window.FitScale then Window.FitScale() end end)
+ns.On("UI_SCALE_CHANGED", function() if Window.FitScale then Window.FitScale() end end)

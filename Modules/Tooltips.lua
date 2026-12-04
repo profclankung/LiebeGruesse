@@ -195,21 +195,35 @@ local function previewMember()
 end
 
 UI.AddPage("tooltips", L.PAGE_TOOLTIPS, 92, function(content, page)
-    local preview = UI.Panel(content, "panel", "borderDim")
-    preview:SetWidth(320)
-    preview.kicker = UI.CardTitle(preview, L.TIPS_PREVIEW)
-    preview.box = UI.Panel(preview, "bg", "borderDim")
-    preview.box:SetPoint("TOPLEFT", 12, -30)
-    preview.box:SetPoint("TOPRIGHT", -12, -30)
-    preview.note = UI.Text(preview, 10, "muted")
-    preview.note:SetWordWrap(true)
-    preview.lines = {}
-
-    local form = UI.Form(content)
-    page.Search = function(text) return form:Filter(text) end
-    page.SearchEnter = function() form:JumpFirst() end
     page.head = L.HEAD_TOOLTIPS
     local o = Tips.Settings
+    -- the settings with the tooltip as a live preview above them (as on the
+    -- Quality of life page); what it shows as tiles
+    local pane = UI.FormPane(content)
+    pane:Show()
+    local form = pane.form
+    page.Search = function(text) return form:Filter(text) end
+    page.SearchEnter = function() form:JumpFirst() end
+
+    -- the sample tooltip: filled on a change only, the preview just shows it
+    local box = UI.Panel(content, "bg", "borderDim")
+    box:SetWidth(300)
+    box:SetHeight(80)
+    box.lines = {}
+    local live = UI.LivePreview(function(stage)
+        if box:GetParent() ~= stage then
+            box:SetParent(stage)
+            box:ClearAllPoints()
+            box:SetPoint("TOPLEFT")
+        end
+        return box:GetWidth(), box:GetHeight()
+    end)
+    UI.StickyPreview(form, live)
+    live.note = UI.Text(live, 10, "muted")
+    live.note:SetPoint("LEFT", live.title, "RIGHT", 10, 0)
+    live.note:SetPoint("RIGHT", live, "RIGHT", -10, 0)
+    live.note:SetWordWrap(false)
+
     local function get(k) return function() return o()[k] end end
     local function set(k) return function(v) o()[k] = v; page.Preview() end end
     local function on() return o().unit end
@@ -221,7 +235,7 @@ UI.AddPage("tooltips", L.PAGE_TOOLTIPS, 92, function(content, page)
     s:Toggle(L.TIPS_SHIFT, get("shift"), set("shift"), { tip = L.TIPS_SHIFT_TIP, show = on })
     s:Toggle(L.TIPS_PARTNER, get("partner"), set("partner"), { tip = L.TIPS_PARTNER_TIP, show = on })
 
-    local w = form:Section(L.TIPS_WHAT)
+    local w = form:Section(L.TIPS_WHAT, { grid = true, show = on })
     for _, def in ipairs({
         { "ilvl", L.COL_ILVL }, { "enchants", L.COL_ENCHANTS_LONG }, { "spec", L.COL_SPEC }, { "talents", L.TIPS_TALENTS },
         { "profs", L.COL_PROFESSIONS }, { "skill", L.TIPS_SKILL, "profs" }, { "secondary", L.TIPS_SECONDARY, "profs" },
@@ -234,13 +248,14 @@ UI.AddPage("tooltips", L.PAGE_TOOLTIPS, 92, function(content, page)
     local other = form:Section(L.TIPS_OTHER)
     other:Toggle(L.SET_TIP_CURSOR, get("cursor"), set("cursor"), { tip = L.SET_TIP_CURSOR_TIP })
     other:Toggle(L.SET_TIP_CRAFTERS, get("crafters"), set("crafters"), { tip = L.SET_TIP_CRAFTERS_TIP })
+    form:Layout()
 
     local function line(i)
-        local fs = preview.lines[i]
+        local fs = box.lines[i]
         if not fs then
-            fs = UI.Text(preview.box, i == 1 and 14 or 12, "text")
+            fs = UI.Text(box, i == 1 and 14 or 12, "text")
             fs:SetWordWrap(false)
-            preview.lines[i] = fs
+            box.lines[i] = fs
         end
         return fs
     end
@@ -270,34 +285,11 @@ UI.AddPage("tooltips", L.PAGE_TOOLTIPS, 92, function(content, page)
             fs:Show()
             y = y - (i == 1 and 18 or 15)
         end
-        for i = #rows + 1, #preview.lines do preview.lines[i]:Hide() end
-        preview.box:SetHeight(-y + 6)
-        preview.note:ClearAllPoints()
-        preview.note:SetPoint("TOPLEFT", preview.box, "BOTTOMLEFT", 0, -8)
-        preview.note:SetPoint("TOPRIGHT", preview.box, "BOTTOMRIGHT", 0, -8)
-        preview.note:SetText(sample and L.TIPS_PREVIEW_SAMPLE or L.TIPS_PREVIEW_OWN)
-        preview:SetHeight(-y + 6 + 30 + 40)
+        for i = #rows + 1, #box.lines do box.lines[i]:Hide() end
+        box:SetHeight(-y + 6)
+        live.note:SetText(sample and L.TIPS_PREVIEW_SAMPLE or L.TIPS_PREVIEW_OWN)
         form:Refresh()
+        live.Paint()
     end
-
-    -- responsive: preview to the right, or above the settings when narrow
-    local function layout()
-        local W = content:GetWidth() or 900
-        preview:ClearAllPoints()
-        form.scroll:ClearAllPoints()
-        if W >= 760 then
-            preview:SetPoint("TOPRIGHT", content, "TOPRIGHT", 0, 0)
-            preview:SetWidth(320)
-            form.scroll:SetPoint("TOPLEFT")
-            form.scroll:SetPoint("BOTTOMRIGHT", content, "BOTTOMRIGHT", -340, 0)
-        else
-            preview:SetPoint("TOPLEFT", content, "TOPLEFT", 0, 0)
-            preview:SetPoint("TOPRIGHT", content, "TOPRIGHT", 0, 0)
-            form.scroll:SetPoint("TOPLEFT", preview, "BOTTOMLEFT", 0, -10)
-            form.scroll:SetPoint("BOTTOMRIGHT", content, "BOTTOMRIGHT", -8, 0)
-        end
-    end
-    content:HookScript("OnSizeChanged", function() ns.Debounce("tips-layout", 0.05, layout) end)
-    layout()
-    page.OnShow = function() layout(); page.Preview() end
+    page.OnShow = function() page.Preview() end
 end, { section = "settings", icon = "message-circle" })

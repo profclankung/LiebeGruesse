@@ -45,6 +45,7 @@ for k, v in pairs({
     QK_MOVED_NOTE = "The quick actions bar (\"!lg\" answers to click) has its own settings page now: Settings › Quick actions.",
     QK_OPEN_PAGE = "Quick actions settings",
     -- tests
+    QK_TAB_LINES = "Lines", QK_TAB_LOOK = "Spot & look", QK_TAB_TEST = "Test",
     QK_TEST_NOTE = "Nothing is sent: a click on a test line only prints its text.",
     QK_TEST_QUICK = "Test lines", QK_TEST_LAYOUT = "Layout test", QK_TEST_KINDS = "Print the kinds", QK_TEST_COMBAT = "Pretend a fight",
     QK_REPORT_HEAD = "Quick actions: on %s, answers for players without addon: %s, lines stay %d s, line height %s, in combat %s, shares the notifications' spot %s.",

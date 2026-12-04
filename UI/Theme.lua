@@ -578,19 +578,23 @@ function Theme.Stats()
     return s, f, x, #hooks
 end
 
-function Theme.Apply()
+-- fontOnly: only the font size changed – texts keep the colours their pages
+-- gave them (a selected entry, a coloured label), frames are not repainted
+function Theme.Apply(fontOnly)
     Theme.Load()
     local font, headFont = Theme.Font(), Theme.Font(true)
-    for frame, roles in pairs(skins) do
-        if frame.SetBackdropColor then
-            frame:SetBackdropColor(Theme.Color(roles[1]))
-            frame:SetBackdropBorderColor(Theme.Color(roles[2]))
+    if not fontOnly then
+        for frame, roles in pairs(skins) do
+            if frame.SetBackdropColor then
+                frame:SetBackdropColor(Theme.Color(roles[1]))
+                frame:SetBackdropBorderColor(Theme.Color(roles[2]))
+            end
         end
+        for tex, role in pairs(fills) do tex:SetVertexColor(Theme.Color(role)) end
     end
-    for tex, role in pairs(fills) do tex:SetVertexColor(Theme.Color(role)) end
     for fs, info in pairs(texts) do
         Theme.SetFont(fs, info[4] and headFont or font, Theme.FontSize(info[1]), info[3] or "")
-        if info[2] then fs:SetTextColor(Theme.Color(info[2])) end
+        if info[2] and not fontOnly then fs:SetTextColor(Theme.Color(info[2])) end
     end
     for _, fn in ipairs(hooks) do ns.Safe(fn) end
     ns.Fire("LG_THEME")

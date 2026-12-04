@@ -210,9 +210,34 @@ function IM.IsTicked(p, id)
     for _, x in ipairs(p.slots) do if x == id then return true end end
     return false
 end
+-- (the ticked slots keep the order they were put in: the bar shows them so)
 function IM.SetTicked(p, id, on)
     for i = #p.slots, 1, -1 do if p.slots[i] == id then table.remove(p.slots, i) end end
-    if on then p.slots[#p.slots + 1] = id; table.sort(p.slots) end
+    if on then p.slots[#p.slots + 1] = id end
+    IM.Refresh()
+end
+-- every slot for the settings: the ticked ones in their order, then the others
+function IM.SlotView(p)
+    local out, seen = {}, {}
+    for _, id in ipairs(p.slots) do
+        for _, d in ipairs(IM.SLOTS) do if d.id == id and not seen[id] then out[#out + 1] = id; seen[id] = true end end
+    end
+    for _, d in ipairs(IM.SLOTS) do if not seen[d.id] then out[#out + 1] = d.id end end
+    return out
+end
+-- a slot dragged from place "from" to "to" (places in IM.SlotView): a slot
+-- dropped among the ticked ones is ticked; the ticked ones take the new order
+function IM.MoveSlot(p, from, to)
+    local view = IM.SlotView(p)
+    local id = table.remove(view, from)
+    if not id then return end
+    table.insert(view, math.max(1, math.min(#view + 1, to)), id)
+    local ticked = {}
+    for _, x in ipairs(p.slots) do ticked[x] = true end
+    if not ticked[id] and to <= #p.slots + 1 then ticked[id] = true end
+    local slots = {}
+    for _, x in ipairs(view) do if ticked[x] then slots[#slots + 1] = x end end
+    p.slots = slots
     IM.Refresh()
 end
 

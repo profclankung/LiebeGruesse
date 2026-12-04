@@ -126,11 +126,14 @@ function UI.Round(frame, r, noEdge)
     end
     local fr, fg, fb, fa, er, eg, eb, ea = 0, 0, 0, 1, 1, 1, 1, 1
     frame.lgRound = { fill = fill, edge = edge }
+    -- coloured by its page (not by the button look): a theme repaint keeps these colours
     frame.SetBackdropColor = function(_, cr, cg, cb, ca)
+        if not UI.painting then frame.lgCustom = true end
         fr, fg, fb, fa = cr or 0, cg or 0, cb or 0, ca or 1
         for _, t in ipairs(fill) do t:SetVertexColor(fr, fg, fb, fa) end
     end
     frame.SetBackdropBorderColor = function(_, cr, cg, cb, ca)
+        if not UI.painting then frame.lgCustom = true end
         er, eg, eb, ea = cr or 1, cg or 1, cb or 1, ca or 1
         for _, t in ipairs(edge) do t:SetVertexColor(er, eg, eb, ea) end
     end
@@ -722,7 +725,14 @@ end
 ---------------------------------------------------------------------------
 -- grey button: dark fill, white edge 0.3, white text 0.55 (hover 0.45 / 0.7);
 -- accent button: darker fill, accent edge and text 0.7 (hover 1)
+local paintLook
 local function paintButton(b, hot)
+    UI.painting = true
+    local ok, err = pcall(paintLook, b, hot)
+    UI.painting = false
+    if not ok then error(err, 0) end
+end
+function paintLook(b, hot)
     local on = b:IsEnabled()
     local h = hot and on
     if b.lgAccent then
@@ -741,7 +751,12 @@ local function paintButton(b, hot)
         b:SetBackdropBorderColor(1, 1, 1, h and 0.45 or 0.3)
     end
     if b.label then whiteAt(b.label, not on and 0.25 or (h and 0.7 or 0.55)) end
-    if b.icon and not b.danger then whiteAt(b.icon, not on and 0.25 or (h and 0.8 or 0.55)) end
+    -- an icon with its own colour (b.iconColor, e.g. a padlock: red locked, green open)
+    if b.icon and b.iconColor then
+        local r, g, bl = Theme.Color(b.iconColor)
+        b.icon:SetVertexColor(r, g, bl)
+        b.icon:SetAlpha(not on and 0.3 or (h and 1 or 0.85))
+    elseif b.icon and not b.danger then whiteAt(b.icon, not on and 0.25 or (h and 0.8 or 0.55)) end
 end
 UI.PaintButton = paintButton
 
@@ -780,7 +795,8 @@ function UI.Button(parent, text, width, height, onClick, icon)
     hooksecurefunc(b, "Disable", function(self) paintButton(self, false) end)
     hooksecurefunc(b, "Enable", function(self) paintButton(self, false) end)
     hooksecurefunc(b, "SetEnabled", function(self) paintButton(self, false) end)
-    Theme.OnApply(function() paintButton(b, false); b:FitText() end)
+    -- (a button its page coloured itself keeps those colours: lgCustom)
+    Theme.OnApply(function() if not b.lgCustom then paintButton(b, false) end; b:FitText() end)
     paintButton(b, false)
     b:FitText()
     return b
@@ -815,7 +831,7 @@ function UI.IconButton(parent, icon, size, onClick, danger)
     end)
     b:SetScript("OnLeave", function(self) paintButton(self, false); GameTooltip:Hide() end)
     b:SetScript("OnClick", function(self, ...) if onClick then ns.Safe(onClick, self, ...) end end)
-    Theme.OnApply(function() paintButton(b, false) end)
+    Theme.OnApply(function() if not b.lgCustom then paintButton(b, false) end end)
     paintButton(b, false)
     return b
 end
@@ -1069,7 +1085,10 @@ function UI.Check(parent, label, get, set, tip)
     c.label = UI.Text(c, 12, "textDim")
     c.label:SetPoint("LEFT", c.toggle, "RIGHT", 8, 0)
     c.label:SetText(label)
-    c:SetWidth(48 + math.max(20, c.label:GetStringWidth() or 60))
+    -- as wide as switch + label: measured again when the font size changes
+    function c:Fit() self:SetWidth(48 + math.max(20, self.label:GetStringWidth() or 60)) end
+    c:Fit()
+    Theme.OnApply(function() c:Fit() end)
     function c:Refresh() self.toggle:Refresh() end
     c:SetScript("OnClick", function() c.toggle:Click() end)
     c:SetScript("OnEnter", function(self)
@@ -1934,6 +1953,12 @@ function UI.Slider(parent, label, minV, maxV, step, get, set, fmt)
         f.input = input
     end
     f.slider = s
+    -- a new range (e.g. the largest window scale that still fits the screen)
+    function f:SetRange(a, b)
+        minV, maxV = a, b
+        s:SetMinMaxValues(a, b)
+        if self.Refresh then self:Refresh() end
+    end
     f:Refresh()
     return f
 end
@@ -2253,6 +2278,186 @@ function UI.ColorSwatch(parent, label, get, set, hasAlpha)
 end
 
 ---------------------------------------------------------------------------
+-- Light edge: the addon's own border of header and footer – a dim line, on
+-- it a streak of accent light that is brightest at `at` (0..1 of the width)
+-- and fades to both ends, and a soft glow rising from it (side "BOTTOM":
+-- the edge under a frame, light rising up; "TOP": over it, light falling down)
+---------------------------------------------------------------------------
+local function gradient(tex, dir, r, g, b, a1, a2)
+    if tex.SetGradient and CreateColor then
+        tex:SetGradient(dir, CreateColor(r, g, b, a1), CreateColor(r, g, b, a2))
+    elseif tex.SetGradientAlpha then
+        tex:SetGradientAlpha(dir, r, g, b, a1, r, g, b, a2)
+    else
+        tex:SetVertexColor(r, g, b, math.max(a1, a2) * 0.5)
+    end
+end
+function UI.GlowEdge(parent, side, at)
+    at = at or 0.3
+    side = side or "BOTTOM"
+    local e = {}
+    local function tex(layer, blend)
+        local t = parent:CreateTexture(nil, layer or "ARTWORK")
+        t:SetTexture(WHITE)
+        if blend then t:SetBlendMode(blend) end
+        return t
+    end
+    e.base = tex("ARTWORK")
+    e.base:SetPoint(side .. "LEFT"); e.base:SetPoint(side .. "RIGHT"); e.base:SetHeight(1)
+    -- the streak in two halves (rising to `at`, falling after it)
+    e.left, e.right = tex("ARTWORK", "ADD"), tex("ARTWORK", "ADD")
+    -- the glow: one soft cone (Media/Shapes/edge-glow: brightest at the line's
+    -- middle, fading away from the line and to both sides – no hard edges),
+    -- centred on the streak's brightest point and never wider than the frame
+    e.glow = tex("BORDER", "ADD")
+    UI.Shape(e.glow, "edge-glow")
+    if side == "TOP" then e.glow:SetTexCoord(0, 1, 1, 0) end   -- light falling down from the line
+    local GLOW_H, GLOW_MAX = 22, 560
+    local function place()
+        local w = parent:GetWidth() or 0
+        local px = math.floor(w * at)
+        e.left:ClearAllPoints(); e.right:ClearAllPoints()
+        e.left:SetPoint(side .. "LEFT", 0, 0); e.left:SetSize(math.max(1, px), 1)
+        -- the right half hangs from both ends: it can never run past the frame
+        -- (a fixed width from an older size drew a line out of the window)
+        e.right:SetPoint(side .. "LEFT", px, 0); e.right:SetPoint(side .. "RIGHT", 0, 0); e.right:SetHeight(1)
+        -- as wide as fits on both sides of the brightest point (inside the frame)
+        local half = math.min(GLOW_MAX / 2, px, w - px, w * 0.35)
+        local dy = side == "BOTTOM" and 1 or -1
+        e.glow:ClearAllPoints()
+        e.glow:SetPoint(side .. "LEFT", px - half, dy)
+        e.glow:SetSize(math.max(1, half * 2), GLOW_H)
+    end
+    local function paint()
+        local r, g, b = Theme.Color("accent")
+        local br, bg, bb = Theme.Color("borderDim")
+        e.base:SetVertexColor(br, bg, bb, 1)
+        gradient(e.left, "HORIZONTAL", r, g, b, 0, 0.95)
+        gradient(e.right, "HORIZONTAL", r, g, b, 0.95, 0)
+        e.glow:SetVertexColor(r, g, b, 0.3)
+    end
+    parent:HookScript("OnSizeChanged", place)
+    Theme.OnApply(paint)
+    place(); paint()
+    e.Place, e.Paint = place, paint
+    return e
+end
+
+---------------------------------------------------------------------------
+-- Colour with a source: accent colour, class colour or an own colour.
+-- Stored as { r, g, b[, a], m = "accent" | "class" } (no m: own colour).
+-- Getters may return a 5th value (the source), setters get it as 5th value:
+-- set(r, g, b, a, m). The accent and class sources stay current: every
+-- stored colour with a source follows the theme's accent and the class of
+-- the character playing (UI.ResolveColors, on login and with every theme change).
+---------------------------------------------------------------------------
+function UI.SourceColor(m)
+    if m == "accent" then return Theme.Color("accent") end
+    if m == "class" then
+        local _, class = ns.Call(UnitClass, "player")
+        return ns.ClassColor(class)
+    end
+end
+-- a stored colour table with its source brought up to date (returns it)
+function UI.ResolveColor(c)
+    if type(c) == "table" and (c.m == "accent" or c.m == "class") then
+        local r, g, b = UI.SourceColor(c.m)
+        if r then c[1], c[2], c[3] = r, g, b end
+    end
+    return c
+end
+-- a colour table for a setter: set(r, g, b, a, m) -> { r, g, b, a, m = m }
+function UI.ColorTable(r, g, b, a, m)
+    local c = { r, g, b }
+    if a ~= nil then c[4] = a end
+    if m == "accent" or m == "class" then c.m = m end
+    return UI.ResolveColor(c)
+end
+-- every colour with a source in the settings (account and character)
+function UI.ResolveColors()
+    local seen = {}
+    local function walk(t, depth)
+        if seen[t] or depth > 8 then return end
+        seen[t] = true
+        if t.m and t[1] then UI.ResolveColor(t) end
+        for k, v in pairs(t) do
+            if type(v) == "table" and type(k) ~= "number" then walk(v, depth + 1) end
+        end
+    end
+    local ok, st = pcall(function() return ns.Database.Settings() end)
+    if ok and type(st) == "table" then walk(st, 0) end
+    if type(ns.char) == "table" then walk(ns.char, 0) end
+end
+ns.On("LG_READY", function() ns.Safe(UI.ResolveColors) end)
+Theme.OnApply(function() if ns.db then ns.Safe(UI.ResolveColors) end end)
+
+-- three small squares: accent colour, class colour, own colour (opens the
+-- colour picker). The one in use has an accent ring.
+local COLOR_SOURCES = { { "accent", "COLOR_SRC_ACCENT" }, { "class", "COLOR_SRC_CLASS" }, { "custom", "COLOR_SRC_CUSTOM" } }
+function UI.ColorChoice(parent, get, set, hasAlpha)
+    local f = CreateFrame("Frame", nil, parent)
+    f:SetSize(3 * 22 + 2 * 5, 22)
+    f.boxes = {}
+    local function current()
+        local r, g, b, a, m = get()
+        return r or 1, g or 1, b or 1, a or 1, (m == "accent" or m == "class") and m or "custom"
+    end
+    for i, src in ipairs(COLOR_SOURCES) do
+        local box = CreateFrame("Button", nil, f, "BackdropTemplate")
+        UI.Round(box)
+        box:SetSize(22, 22)
+        box:SetPoint("LEFT", (i - 1) * 27, 0)
+        box:SetBackdropColor(0, 0, 0, 0)
+        box.fill = UI.RoundFill(box, 3)
+        box.fill:SetPoint("TOPLEFT", 2, -2)
+        box.fill:SetPoint("BOTTOMRIGHT", -2, 2)
+        box.src = src[1]
+        box:SetScript("OnEnter", function(self)
+            self.hot = true; f:Refresh()
+            UI.Tooltip(self, ns.L[src[2]], self.src == "custom" and { ns.L.COLOR_SRC_CUSTOM_TIP } or nil)
+        end)
+        box:SetScript("OnLeave", function(self) self.hot = false; f:Refresh(); GameTooltip:Hide() end)
+        box:SetScript("OnClick", function(self)
+            local r, g, b, a = current()
+            if self.src == "custom" then
+                UI.PickColor(r, g, b, a, hasAlpha, function(nr, ng, nb, na)
+                    ns.Safe(set, nr, ng, nb, na, nil)
+                    f:Refresh()
+                end)
+            else
+                local sr, sg, sb = UI.SourceColor(self.src)
+                ns.Safe(set, sr, sg, sb, a, self.src)
+                f:Refresh()
+            end
+        end)
+        f.boxes[i] = box
+    end
+    function f:Refresh()
+        local r, g, b, a, m = current()
+        for _, box in ipairs(self.boxes) do
+            if box.src == "custom" then
+                -- the own colour: what is set now (or the last colour while a source is in use)
+                box.fill:SetBackdropColor(r, g, b, a)
+            else
+                local sr, sg, sb = UI.SourceColor(box.src)
+                box.fill:SetBackdropColor(sr or 1, sg or 1, sb or 1, 1)
+            end
+            local on = box.src == m
+            if on then
+                local ar, ag, ab = Theme.Color("accent")
+                box:SetBackdropBorderColor(ar, ag, ab, 1)
+            else
+                box:SetBackdropBorderColor(1, 1, 1, box.hot and 0.6 or 0.18)
+            end
+            box.fill:SetAlpha(on and 1 or 0.55)
+        end
+    end
+    Theme.OnApply(function() if f:IsVisible() then f:Refresh() end end)
+    f:Refresh()
+    return f
+end
+
+---------------------------------------------------------------------------
 -- Sub tabs inside a page: white active tab with accent underline
 ---------------------------------------------------------------------------
 function UI.SubTabs(parent, tabs, onSelect)
@@ -2331,9 +2536,14 @@ function UI.SubTabs(parent, tabs, onSelect)
     end
     local divider = UI.Divider(bar)
     divider:SetPoint("BOTTOMLEFT"); divider:SetPoint("BOTTOMRIGHT")
+    bar.divider = divider
+    -- the first tab row a page builds directly on itself is its top row (Window: no extra title row)
+    local W = ns.Window
+    if W and W.buildingFrame and parent == W.buildingFrame and not W.ownTabs then W.ownTabs = bar end
     -- little room: narrower tabs first, then tabs with an icon show only the icon
     -- (title in the tooltip). Returns the width the tabs take.
     function bar:Fit(maxW)
+        self.lastMax = maxW
         local function apply(mode)
             local x = 0
             for _, b in ipairs(self.buttons) do
@@ -2392,9 +2602,31 @@ function UI.SubTabs(parent, tabs, onSelect)
             end
         end
     end
-    Theme.OnApply(function() if bar.current then
-        for _, b in ipairs(bar.buttons) do b.tint(b, b.key == bar.current and "text" or "textDim") end
-    end end)
+    Theme.OnApply(function()
+        -- the font size changed: the tabs take the width of their titles again
+        local x = 0
+        for _, b in ipairs(bar.buttons) do
+            local def = b.def
+            if not def.iconOnly then
+                local shown = b.text:GetText()
+                b.text:SetText(def.title)
+                local tw = b.text:GetStringWidth() or 0
+                b.natural = math.max(60, tw + 28, tw == 0 and #def.title * 6.5 * UI.FontGrow() + 28 or 0)
+                b.compact = math.max(48, math.min(b.natural, tw + 14))
+                b.text:SetText(shown)
+            end
+            if not bar.lastMax then
+                b:SetWidth(b.natural)
+                b:ClearAllPoints()
+                b:SetPoint("LEFT", x, 0)
+                x = x + b.natural + 6
+            end
+        end
+        if bar.lastMax then bar:Fit(bar.lastMax) end
+        if bar.current then
+            for _, b in ipairs(bar.buttons) do b.tint(b, b.key == bar.current and "text" or "textDim") end
+        end
+    end)
     return bar
 end
 
@@ -2548,7 +2780,13 @@ end
 -- With room the rows sit in two columns (label left, control right in each
 -- half, a thin line between the halves); notes, buttons and custom content
 -- (col = 0) take a whole line.
-local ROW_H, CONTROL_W, HEAD_H, CARD_GAP, GRID_MIN = 50, 200, 40, 14, 640
+-- compact (Ben, 1.1.7): low lines, small headings, tight gaps – long pages get short
+local ROW_H, CONTROL_W, HEAD_H, CARD_GAP, GRID_MIN = 38, 200, 34, 10, 640
+-- bigger text (window header "Font size") → taller lines; the default size keeps them as they are
+function UI.FontGrow()
+    return math.max(1, Theme.FontSize(1000) / 950)
+end
+UI.FORM_ROW_H = ROW_H
 
 -- every form, with the page it was built on (settings search)
 UI.forms = {}
@@ -2557,6 +2795,8 @@ function UI.Form(parent)
     local scroll, body = UI.ScrollArea(parent)
     local form = { scroll = scroll, body = body, sections = {}, page = ns.Window and ns.Window.building }
     UI.forms[#UI.forms + 1] = form
+    -- another font size: lines and notes take their new heights
+    Theme.OnApply(function() if form.Layout and #form.sections > 0 then ns.Safe(form.Layout, form) end end)
 
     -- a setting that differs from its default gets a small glowing dot left of
     -- its label; a click on it sets the default again
@@ -2571,6 +2811,7 @@ function UI.Form(parent)
             if type(d) ~= "table" then return true end
             local cur = { row.getFn() }
             for i = 1, 3 do if not same(cur[i] or 1, d[i] or 1) then return false end end
+            if cur[5] ~= d.m then return false end   -- accent / class source
             return row.hasAlpha ~= true or same(cur[4] or 1, d[4] or 1)
         end
         if type(d) == "table" then return true end
@@ -2615,7 +2856,7 @@ function UI.Form(parent)
         dot:SetScript("OnClick", function()
             local d = defFn()
             if d == nil then return end
-            if isColor and type(d) == "table" then ns.Safe(set, d[1], d[2], d[3], d[4] or 1)
+            if isColor and type(d) == "table" then ns.Safe(set, d[1], d[2], d[3], d[4] or 1, d.m)
             elseif type(d) ~= "table" then ns.Safe(set, d) end
             form:Refresh()
         end)
@@ -2644,7 +2885,7 @@ function UI.Form(parent)
         row:SetScript("OnEnter", function(self) self.hover:Show() end)
         row:SetScript("OnLeave", function(self) self.hover:Hide() end)
         if label then
-            row.label = UI.Text(row, 14, "text", nil, nil, true)
+            row.label = UI.Text(row, 13, "text", nil, nil, true)
             row.label:SetPoint("LEFT", 20, 0)
             row.label:SetPoint("RIGHT", row, "RIGHT", -(opts.labelRight or (CONTROL_W + 32)), 0)
             -- long labels take a second line instead of being cut
@@ -2659,19 +2900,21 @@ function UI.Form(parent)
             if not self.label or not c or c == self or type(c) ~= "table" or not c.GetWidth or self.opts.labelWidth then return end
             local right = self.opts.labelRight or (CONTROL_W + 32)
             local stacked = right > 90 and (rw - 20 - right) < 120
-            local base = self.opts.height or ROW_H
+            local base = math.floor((self.opts.height or ROW_H) * UI.FontGrow() + 0.5)
             self.label:ClearAllPoints()
             c:ClearAllPoints()
             if stacked then
-                self:SetHeight(base + 26)
-                self.label:SetPoint("TOPLEFT", self.labelLeft or 20, -10)
+                self:SetHeight(base + 24)
+                self.label:SetPoint("TOPLEFT", self.labelLeft or 20, -8)
                 self.label:SetPoint("RIGHT", self, "RIGHT", -20, 0)
-                c:SetPoint("BOTTOMRIGHT", -20, 10)
+                c:SetPoint("BOTTOMRIGHT", -20, 7)
             else
-                self:SetHeight(base)
                 self.label:SetPoint("LEFT", self.labelLeft or 20, 0)
                 self.label:SetPoint("RIGHT", self, "RIGHT", -right, 0)
                 c:SetPoint("RIGHT", -20, 0)
+                -- a label on two lines (long, or big text) gets the room it needs
+                local lh = self.label:GetStringHeight() or 0
+                self:SetHeight(math.max(base, math.ceil(lh) + 14))
             end
             self.stacked = stacked
         end
@@ -2697,7 +2940,7 @@ function UI.Form(parent)
         -- heading: small upper-case title, chevron on the right
         head.text = UI.Text(head, 12, "muted", nil, nil, true)
         head.text:SetPoint("BOTTOMLEFT", 2, 9)
-        head.text:SetText(ns.Upper(title or ""))
+        head.text:SetText(ns.Upper(title or "") .. (opts.hint and ("  " .. Theme.HexColor("muted", "(" .. opts.hint .. ")")) or ""))
         head.chevron = UI.Icon(head, "chevron-down", 10, "muted")
         head.chevron:SetPoint("BOTTOMRIGHT", -6, 11)
         -- read-only card (opts.locked): a small lock left of the chevron
@@ -2717,7 +2960,10 @@ function UI.Form(parent)
         local function add(row, control, opts2)
             row.control = control
             row.col = opts2.col or 1
-            -- "⋮" left of the control: a popover with further options of this row
+            -- right to left after the control: "⋮" (further options of this row),
+            -- then the row's colour (opts.swatch = { get, set, alpha = bool,
+            -- plain = bool (own colour only) }) – the colour sits in the row it belongs to
+            local leftOf = control
             if opts2.more and control and control ~= row then
                 local right = (opts2.labelRight or (CONTROL_W + 32)) + 22
                 opts2.labelRight = right
@@ -2726,9 +2972,45 @@ function UI.Form(parent)
                     UI.Popover(btn, opts2.moreTitle or row.labelText or "", opts2.more, function() form:Refresh() end)
                 end, opts2.moreTip)
                 row.more:SetPoint("RIGHT", control, "LEFT", -6, 0)
+                leftOf = row.more
                 -- the search finds the options inside the popover too
                 local labels = UI.PopoverLabels(opts2.more)
                 if labels ~= "" then row.searchText = ((row.searchText or "") .. " " .. labels) end
+            end
+            local sw = opts2.swatch
+            if sw and control and control ~= row then
+                local function sset(...) ns.Safe(sw[2], ...); form:Refresh() end
+                local c = sw.plain and UI.ColorSwatch(row, nil, sw[1], sset, sw.alpha) or UI.ColorChoice(row, sw[1], sset, sw.alpha)
+                c:SetPoint("RIGHT", leftOf, "LEFT", -8, 0)
+                local right = (opts2.labelRight or (CONTROL_W + 32)) + (c:GetWidth() or 24) + 10
+                opts2.labelRight = right
+                if row.label then row.label:SetPoint("RIGHT", row, "RIGHT", -right, 0) end
+                row.swatch = c
+                local inner = control.Refresh
+                if type(control) == "table" then
+                    control.Refresh = function(self, ...)
+                        if inner then inner(self, ...) end
+                        c:Refresh()
+                    end
+                end
+            end
+            -- a small live picture of the setting (opts.thumb = fn(holder), e.g. an icon with the chosen glow)
+            if opts2.thumb and control and control ~= row then
+                local th = CreateFrame("Frame", nil, row)
+                th:SetSize(26, 26)
+                th:SetPoint("RIGHT", row.swatch or leftOf, "LEFT", -10, 0)
+                local right = (opts2.labelRight or (CONTROL_W + 32)) + 36
+                opts2.labelRight = right
+                if row.label then row.label:SetPoint("RIGHT", row, "RIGHT", -right, 0) end
+                row.thumb = th
+                ns.Safe(opts2.thumb, th)
+                local inner2 = control.Refresh
+                if type(control) == "table" then
+                    control.Refresh = function(self, ...)
+                        if inner2 then inner2(self, ...) end
+                        ns.Safe(opts2.thumb, th)
+                    end
+                end
             end
             section.rows[#section.rows + 1] = row
             return control, row
@@ -2764,6 +3046,33 @@ function UI.Form(parent)
             d:SetPoint("RIGHT", -20, 0)
             return add(row, d, o)
         end
+        -- several choices in one dropdown (check boxes; it stays open while ticking):
+        -- items = { { value, text }, ... }, get(value) -> bool, set(value, on)
+        function section:Multi(label, items, get, set, o)
+            o = o or {}
+            local row = newRow(label, o)
+            local list = function() return type(items) == "function" and items() or items end
+            local d = UI.Dropdown(row, o.width or CONTROL_W, list, function() return nil end, function() end)
+            d:SetPoint("RIGHT", -20, 0)
+            function d:Refresh()
+                local names = {}
+                for _, it in ipairs(list()) do if get(it.value) then names[#names + 1] = it.text end end
+                self.label:SetText(#names == 0 and (o.none or "–") or table.concat(names, ", "))
+            end
+            local function open(self)
+                local entries = {}
+                for _, it in ipairs(list()) do entries[#entries + 1] = { value = it.value, text = it.text, checked = get(it.value) and true or false } end
+                UI.OpenMenu(self, entries, function(value)
+                    ns.Safe(set, value, not get(value))
+                    self:Refresh()
+                    form:Refresh()
+                    open(self)   -- stays open for the next tick
+                end, self.menuWidth)
+            end
+            d:SetScript("OnClick", open)
+            d:Refresh()
+            return add(row, d, o)
+        end
         function section:Segment(label, options, get, set, o)
             o = o or {}
             o.labelRight = (o.width or 280) + 24
@@ -2775,10 +3084,11 @@ function UI.Form(parent)
         end
         function section:Color(label, get, set, o)
             o = o or {}
-            o.labelRight = 70
+            o.labelRight = 110
             local row = newRow(label, o)
             set = watch(row, get, set, o, true)
-            local c = UI.ColorSwatch(row, nil, get, set, o.alpha)
+            -- accent / class / own colour (o.plain: only the own colour)
+            local c = o.plain and UI.ColorSwatch(row, nil, get, set, o.alpha) or UI.ColorChoice(row, get, set, o.alpha)
             c:SetPoint("RIGHT", -20, 0)
             return add(row, c, o)
         end
@@ -2996,6 +3306,12 @@ function UI.Form(parent)
                     r.layoutY = blockTop + inner
                     r:SetWidth(rw)
                     if r.Fit then r:Fit(rw) end
+                    -- notes wrap: as tall as their text (big text, narrow window)
+                    if r.noteText and r.text then
+                        local o = r.opts or {}
+                        local th = r.text:GetStringHeight() or 0
+                        r:SetHeight(math.max((o.height or 20) + 12, math.ceil(th) + 12))
+                    end
                 end
                 local i = 1
                 while i <= #visibleRows do
@@ -3644,8 +3960,8 @@ function UI.TextOptions(pop, store, prefix, o)
     if o.color ~= false then
         pop:Color(L.TEXT_COLOR, function()
             local c = store[key("Color")] or o.colorDefault or { 1, 1, 1 }
-            return c[1], c[2], c[3]
-        end, function(r, g, b) store[key("Color")] = { r, g, b } end, nil, function() store[key("Color")] = nil end)
+            return c[1], c[2], c[3], nil, c.m
+        end, function(r, g, b, _, m) store[key("Color")] = UI.ColorTable(r, g, b, nil, m) end, nil, function() store[key("Color")] = nil end)
     end
     local rx, ry = o.x or 100, o.y or 60
     if rx then pop:Slider(L.TEXT_OFFSET_X, -rx, rx, 1, get("X", 0), set("X")) end
@@ -3718,6 +4034,22 @@ function UI.Popover(anchor, title, build, onChange)
         controls[#controls + 1] = d
         return d
     end
+    -- a text field: taken with Enter or when it loses the focus
+    function api:Edit(label, get, set, placeholder)
+        local r = row(label)
+        local e = UI.EditBox(r, 180, 24, placeholder)
+        e:SetPoint("RIGHT", -12, 0)
+        local function commit(self)
+            local text = (self:GetText() or ""):gsub("^%s+", ""):gsub("%s+$", "")
+            ns.Safe(set, text)
+            changed()
+        end
+        e.onEnter, e.onCommit = commit, commit
+        e.Refresh = function(self) if not self:HasFocus() then self:SetText(get() or "") end end
+        UI.AcceptLinks(e)
+        controls[#controls + 1] = e
+        return e
+    end
     function api:Toggle(label, get, set)
         local r = row(label)
         local t = UI.Toggle(r, get, function(v) ns.Safe(set, v); changed() end)
@@ -3729,7 +4061,7 @@ function UI.Popover(anchor, title, build, onChange)
     -- reset: fn back to the default colour – a small arrow left of the swatch
     function api:Color(label, get, set, hasAlpha, reset)
         local r = row(label)
-        local c = UI.ColorSwatch(r, nil, get, function(...) ns.Safe(set, ...); if onChange then ns.Safe(onChange) end end, hasAlpha)
+        local c = UI.ColorChoice(r, get, function(...) ns.Safe(set, ...); if onChange then ns.Safe(onChange) end end, hasAlpha)
         c:SetPoint("RIGHT", -12, 0)
         if reset then
             local back = UI.IconButton(r, "rotate-ccw", 16, function()
@@ -3739,13 +4071,36 @@ function UI.Popover(anchor, title, build, onChange)
             back:SetPoint("RIGHT", c, "LEFT", -8, 0)
             back.tip = ns.L.TEXT_COLOR_RESET
         end
-        local click = c:GetScript("OnClick")
-        c:SetScript("OnClick", function(self, ...) p:Hide(); click(self, ...) end)
+        -- the own colour: the popover makes way for the colour picker
+        local own = c.boxes[3]
+        local click = own:GetScript("OnClick")
+        own:SetScript("OnClick", function(self, ...) p:Hide(); click(self, ...) end)
         controls[#controls + 1] = c
         return c
     end
     ns.Safe(build, api)
     for _, c in ipairs(controls) do if c.Refresh then c:Refresh() end end
+    -- as wide as its longest label plus its controls: a label never runs under
+    -- its slider (the controls sit right, the labels left)
+    local need = POP_W
+    for _, r in ipairs(p.rows) do
+        local cw, n = 0, 0
+        for _, child in ipairs({ r:GetChildren() }) do
+            if child:IsShown() then cw = cw + (child:GetWidth() or 0); n = n + 1 end
+        end
+        cw = cw + math.max(0, n - 1) * 8 + 12
+        r.ctrlW = cw
+        local lw = (r.label.GetUnboundedStringWidth and r.label:GetUnboundedStringWidth()) or r.label:GetStringWidth() or 0
+        need = math.max(need, 12 + lw + 16 + cw)
+    end
+    need = math.min(math.floor(need + 0.5), 560)
+    p:SetWidth(need)
+    for _, r in ipairs(p.rows) do
+        r.label:ClearAllPoints()
+        r.label:SetPoint("LEFT", 12, 0)
+        r.label:SetPoint("RIGHT", r, "RIGHT", -((r.ctrlW or 0) + 10), 0)
+        r.label:SetWordWrap(false)
+    end
     p:SetHeight(y + 8)
     p:ClearAllPoints()
     p:SetPoint("TOPRIGHT", anchor, "BOTTOMRIGHT", 8, -4)
@@ -3753,4 +4108,34 @@ function UI.Popover(anchor, title, build, onChange)
     p:Show()
     Motion.Open(p)
     return p
+end
+
+---------------------------------------------------------------------------
+-- Links into fields: shift-click an item or a spell while a field marked
+-- with UI.AcceptLinks(box) has the focus puts its link in. Every way the
+-- game hands out the link is listened to (ChatEdit_InsertLink, the newer
+-- ChatFrameUtil.InsertLink, HandleModifiedItemClick) – once per click.
+---------------------------------------------------------------------------
+function UI.AcceptLinks(box)
+    if box then box.lgAcceptLinks = true end
+    return box
+end
+local lastLink, lastLinkAt = nil, 0
+function UI.TakeLink(link)
+    if type(link) ~= "string" or link == "" or ns.IsSecret(link) then return end
+    local focus = GetCurrentKeyBoardFocus and GetCurrentKeyBoardFocus()
+    if not (focus and focus.lgAcceptLinks and focus.Insert) then return end
+    local now = GetTime()
+    if link == lastLink and now - lastLinkAt < 0.25 then return end
+    lastLink, lastLinkAt = link, now
+    focus:Insert(link)
+end
+if hooksecurefunc then
+    if ChatEdit_InsertLink then hooksecurefunc("ChatEdit_InsertLink", UI.TakeLink) end
+    if ChatFrameUtil and ChatFrameUtil.InsertLink then hooksecurefunc(ChatFrameUtil, "InsertLink", UI.TakeLink) end
+    if HandleModifiedItemClick then
+        hooksecurefunc("HandleModifiedItemClick", function(link)
+            if IsModifiedClick and IsModifiedClick("CHATLINK") then UI.TakeLink(link) end
+        end)
+    end
 end

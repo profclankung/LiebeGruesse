@@ -10,8 +10,19 @@ local Buffs = ns.CooldownBuffs
 local Native = {}
 Buffs.Native = Native
 
-local lists = {}         -- [i] = { container, unit, buttons = { {button, icon, cd, name, spell} } }
+local lists = {}         -- [i] = { container, unit, roster, buttons = { {button, icon, cd, name, spell} } }
 Native.failed = nil      -- why the game refused (for /lg test auras)
+-- counts group changes: a unit token (raid3) can name another member after
+-- one, so every list reads its member anew (l.roster ~= roster)
+local roster = 0
+
+-- the game can lock a list (a death in combat): every change to it is
+-- refused then, until the fight is over
+local function locked(c)
+    if not c then return true end
+    if c.IsForbidden and c:IsForbidden() then return true end
+    return not pcall(c.GetParent, c)
+end
 
 local function available()
     return CustomAuraContainerAuraProcessingPolicy ~= nil and C_UnitAuras ~= nil and not Native.off
@@ -194,12 +205,12 @@ local function units()
 end
 
 -- does a list of the game draw this member's buffs now? A member without one
--- (it could not be made during the fight) keeps the own icons.
+-- (it could not be made during the fight) or with a locked one keeps the own icons.
 function Native.Covers(unit)
     if type(unit) ~= "string" or not Native.On() then return false end
     for i, u in ipairs(units()) do
         if u == unit or (unit == "player" and ns.Call(UnitIsUnit, u, "player") == true) then
-            return lists[i] ~= nil
+            return lists[i] ~= nil and not locked(lists[i].container)
         end
     end
     return false
@@ -207,7 +218,7 @@ end
 
 local function off(l)
     if l.on then l.on = false; pcall(l.container.SetEnabled, l.container, false) end
-    l.container:Hide()
+    pcall(l.container.Hide, l.container)
 end
 
 -- lays the lists out after "after" (the last own icon, or nil = the corner)
@@ -230,26 +241,35 @@ function Native.Layout(after, count)
             l.filterKey = key
             pcall(l.container.SetAuraGroupCandidateFilters, l.container, "B", { includeSpellIDs = map })
         end
-        layout(l)
         local c = l.container
-        c:ClearAllPoints()
-        if prev then
-            if s.orient == "V" then c:SetPoint("TOPLEFT", prev, "BOTTOMLEFT", 0, prev == after and -s.gap or 1)
-            else c:SetPoint("TOPLEFT", prev, "TOPRIGHT", prev == after and s.gap or -1, 0) end
-        else
-            c:SetPoint("TOPLEFT", Buffs.frame, "TOPLEFT", 0, 0)
+        -- a locked list is left as it is (each change would be refused and
+        -- stop the whole layout); the next list hangs from the previous one
+        if not locked(c) then
+            layout(l)
+            pcall(c.ClearAllPoints, c)
+            if prev then
+                if s.orient == "V" then pcall(c.SetPoint, c, "TOPLEFT", prev, "BOTTOMLEFT", 0, prev == after and -s.gap or 1)
+                else pcall(c.SetPoint, c, "TOPLEFT", prev, "TOPRIGHT", prev == after and s.gap or -1, 0) end
+            else
+                pcall(c.SetPoint, c, "TOPLEFT", Buffs.frame, "TOPLEFT", 0, 0)
+            end
+            prev = c
+            pcall(c.Show, c)
+            if l.unit ~= unit or not l.on then
+                l.unit = unit
+                pcall(c.SetEnabled, c, false)
+                pcall(c.SetUnit, c, unit)
+                l.on = true
+                pcall(c.SetEnabled, c, true)
+                pcall(c.UpdateAllAuras, c)
+                l.roster = roster
+            elseif l.roster ~= roster then
+                -- same token, maybe another member since the group changed
+                l.roster = roster
+                pcall(c.UpdateAllAuras, c)
+            end
+            for _, e in ipairs(l.buttons) do pcall(style, l, e) end
         end
-        prev = c
-        c:Show()
-        if l.unit ~= unit or not l.on then
-            l.unit = unit
-            pcall(c.SetEnabled, c, false)
-            pcall(c.SetUnit, c, unit)
-            l.on = true
-            pcall(c.SetEnabled, c, true)
-            pcall(c.UpdateAllAuras, c)
-        end
-        for _, e in ipairs(l.buttons) do pcall(style, l, e) end
         shown = shown + 1
     end
     for i = shown + 1, #lists do off(lists[i]) end
@@ -280,12 +300,15 @@ function Native.Diag()
     local ids = {}
     for id in pairs((wantedMap())) do ids[#ids + 1] = id end
     table.sort(ids)
-    local shown = 0
-    for _, l in ipairs(lists) do if l.on then shown = shown + 1 end end
+    local shown, lockedNow = 0, 0
+    for _, l in ipairs(lists) do
+        if l.on then shown = shown + 1 end
+        if locked(l.container) then lockedNow = lockedNow + 1 end
+    end
     return {
         ("game aura lists: available %s · auras hidden now %s · in use now %s · refused: %s"):format(
             tostring(available()), tostring(Native.Secret()), tostring(Native.On()), tostring(Native.failed or "no")),
-        ("  lists made %d, switched on %d · buff ids they look for: %s"):format(#lists, shown, table.concat(ids, ", ")),
+        ("  lists made %d, switched on %d, locked now %d · buff ids they look for: %s"):format(#lists, shown, lockedNow, table.concat(ids, ", ")),
     }
 end
 
@@ -294,6 +317,7 @@ ns.On("ADDON_RESTRICTION_STATE_CHANGED", function() Buffs.Refresh() end)
 ns.On("ENCOUNTER_START", function() Buffs.Refresh() end)
 ns.On("ENCOUNTER_END", function() ns.After(0.5, Buffs.Refresh) end)
 ns.On("GROUP_ROSTER_UPDATE", function()
+    roster = roster + 1
     if Native.On() then Buffs.Refresh() end
     if not ns.InCombat() then ns.Debounce("cd-buffs-native-prep", 1, Native.Prepare) end
 end)

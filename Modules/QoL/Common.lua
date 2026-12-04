@@ -60,8 +60,8 @@ function Q.TextOptions(settings, prefix, positions, after, noSize, o)
         if not o.noColor then
             pop:Color(L.TEXT_COLOR, function()
                 local c = settings()[prefix .. "Color"] or o.color or { 1, 1, 1 }
-                return c[1], c[2], c[3]
-            end, function(r, g, b) settings()[prefix .. "Color"] = { r, g, b }; if after then after() end end, nil,
+                return c[1], c[2], c[3], nil, c.m
+            end, function(r, g, b, _, m) settings()[prefix .. "Color"] = ns.UI.ColorTable(r, g, b, nil, m); if after then after() end end, nil,
                 function() settings()[prefix .. "Color"] = nil; if after then after() end end)
         end
         if positions or o.offsets then

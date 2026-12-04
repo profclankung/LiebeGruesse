@@ -18,7 +18,7 @@ local strings = {
     QOL_TEXT_SIZE = "Text size", QOL_COLOR = "Colour", QOL_SOUND = "Sound",
     QOL_ICON_SIZE = "Icon size", QOL_GAP = "Spacing", QOL_PER_LINE = "Icons per line",
     QOL_WIDTH = "Width", QOL_HEIGHT = "Height",
-    QOL_REMOVE = "Remove", QOL_ADDED = "Added: %s", QOL_LOOK = "Look",
+    QOL_REMOVE = "Remove", QOL_TILE_CLICK = "Click: on / off", QOL_TOOLTIPS = "Show tooltips", QOL_TOOLTIPS_TIP = "The tooltip of the buff, item or debuff while the mouse is over its icon.", QOL_TILE_DRAG = "Drag: order", QOL_TILE_EDIT = "Right-click: edit", QOL_ADDED = "Added: %s", QOL_LOOK = "Look",
     QOL_TAB_RF = "Righteous Fury", QOL_TAB_DB = "Target debuffs", QOL_TAB_LAVA = "Lava jump", QOL_TAB_NEED = "Auto need",
 
     -- Righteous Fury

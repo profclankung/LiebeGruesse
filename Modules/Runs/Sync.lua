@@ -40,6 +40,9 @@ local ROLES = { T = true, H = true, D = true }
 function Sync.Valid(r, sender, live, loose)
     if type(r) ~= "table" then return false, "no record" end
     if type(r.id) ~= "string" or #r.id > 80 then return false, "id" end
+    -- voided during the run (someone joined, left the instance alive, reset);
+    -- loose: the list of invalid runs takes them
+    if r.x ~= nil and not loose then return false, tostring(r.x) end
     local wing = Data.BY_KEY[r.w]
     if not wing then return false, "unknown wing" end
     if r.i ~= wing.inst or r.k ~= wing.kind then return false, "instance" end
@@ -84,6 +87,8 @@ local function clean(r)
     r = ns.Clean(r, 4)
     if type(r) ~= "table" then return nil end
     local out = { id = r.id, w = r.w, i = r.i, k = r.k, t = r.t, raw = r.raw, d = r.d, by = r.by, v = r.v, s = {}, g = {} }
+    if type(r.x) == "string" and #r.x <= 12 then out.x = r.x end
+    if type(r.xn) == "string" and #r.xn <= 40 then out.xn = r.xn end
     for i, sp in ipairs(type(r.s) == "table" and r.s or {}) do
         if i > 40 then break end
         if type(sp) == "table" then out.s[#out.s + 1] = { e = tonumber(sp.e) or 0, b = sp.b, s = sp.s } end

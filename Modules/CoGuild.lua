@@ -392,7 +392,7 @@ local function myPresence(on)
     local profs = {}
     for _, p in ipairs(m.pr or {}) do profs[#profs + 1] = tostring(p.n) .. ":" .. tostring(p.s or "") end
     return { n = me, g = guild, c = class, l = ns.Call(UnitLevel, "player"), z = zone, il = m.il, sp = m.sp, m = m.m,
-        v = ns.version, pr = table.concat(profs, ","), on = on ~= false and true or false }
+        v = ns.sharedVersion or ns.version, pr = table.concat(profs, ","), on = on ~= false and true or false }
 end
 
 function Co.Announce(on)

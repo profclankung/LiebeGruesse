@@ -446,7 +446,7 @@ function Profile.Capture()
     return {
         name = name, c = class, l = ns.Call(UnitLevel, "player"), r = race,
         il = Profile.AverageLevel(gear), sp = spec, tp = points, pr = readProfessions(),
-        g = gear, m = main, v = ns.version,
+        g = gear, m = main, v = ns.sharedVersion or ns.version,
         -- the main lists the account's alts (also those in other guilds)
         a = (not main and Account.Settings().autoAlts) and packAlts() or nil,
         at = ns.Attune and ns.Attune.ReadOwn() or nil,
@@ -890,7 +890,7 @@ function Profile:OnLogin()
     ns.After(8, function() Profile.Update(false) end)
     ns.After(12, function()
         if IsInGuild() then
-            Comm.Send("H", { v = ns.version }, "GUILD", { priority = "normal" })
+            Comm.Send("H", { v = ns.sharedVersion or ns.version }, "GUILD", { priority = "normal" })
         end
     end)
     ns.After(30, function()

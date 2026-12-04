@@ -232,12 +232,7 @@ UI.AddPage("macros", L.PAGE_MACROS, 57, function(content, page)
         if d then M.DeleteCustom(d); selected = nil; page.Refresh() end
     end)
     -- shift-click on an item or a spell while a field has the focus
-    if ChatEdit_InsertLink then
-        hooksecurefunc("ChatEdit_InsertLink", function(link)
-            if not content:IsVisible() or type(link) ~= "string" then return end
-            if addBox:HasFocus() then addBox:Insert(link) elseif fieldBox:HasFocus() then fieldBox:Insert(link) end
-        end)
-    end
+    UI.AcceptLinks(addBox); UI.AcceptLinks(fieldBox)
 
     local function row(i)
         local r = rowsUI[i]

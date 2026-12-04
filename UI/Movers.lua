@@ -1165,9 +1165,12 @@ function Movers.PadlockLook(b)
     b.icon:SetSize(11, 11)
     return b
 end
+-- locked: red, unlocked: green (padlock and its ring)
 function Movers.PaintPadlock(b, open)
     b.icon:SetTexture(Theme.Icon(open and "lock-open" or "lock", 11))
-    b.icon:SetVertexColor(GOLD[1], GOLD[2], GOLD[3], 1)
+    local r, g, bl = Theme.Color(open and "good" or "bad")
+    b.icon:SetVertexColor(r, g, bl, 1)
+    if b.ring then b.ring:SetVertexColor(r, g, bl, 0.55) end
 end
 
 -- gold dashes running around a frame (only while shown: the OnUpdate stops with it)
@@ -1184,7 +1187,9 @@ function Movers.DashedEdge(frame)
         local function dash(point, x, y, horizontal)
             n = n + 1
             local d = self.dashes[n]
-            if not d then d = self:CreateTexture(nil, "OVERLAY"); d:SetColorTexture(GOLD[1], GOLD[2], GOLD[3], 0.9); self.dashes[n] = d end
+            local c = self.color or GOLD
+            if not d then d = self:CreateTexture(nil, "OVERLAY"); self.dashes[n] = d end
+            d:SetColorTexture(c[1], c[2], c[3], 0.9)
             d:ClearAllPoints()
             d:SetPoint(point, x, y)
             if horizontal then d:SetSize(DASH, 1) else d:SetSize(1, DASH) end
@@ -1198,6 +1203,8 @@ function Movers.DashedEdge(frame)
         for y = ph - STEP, h - DASH, STEP do if y >= 0 then dash("BOTTOMLEFT", 0, y, false) end end
     end
     edge.Draw = draw
+    -- own colour (gold by default): edge:SetColor(r, g, b)
+    function edge.SetColor(self, r, g, b) self.color = { r, g, b }; draw(self, self:GetWidth(), self:GetHeight()) end
     edge:SetScript("OnSizeChanged", function(self, w, h) draw(self, w, h) end)
     local acc = 0
     ns.OnUpdate(edge, "Movers.lua: padlock edge", function(self, elapsed)
@@ -1566,8 +1573,8 @@ function Movers.Controls(key, frame, opts)
     if opts.minimize then
         c.min = UI.IconButton(strip, "minus", c.size, toggleMin)
     end
-    -- "⋮": every action of the element in one menu (options, size, lock,
-    -- minimise, reset position, close)
+    -- "⋮": every action of the element in one menu (options, size,
+    -- minimise, reset position, close – the padlock stays in the corner)
     c.more = UI.MoreButton(strip, function(btn)
         local a = anchors[key]
         local title = (a and a.label) or opts.title or L.MORE_OPTIONS
@@ -1576,12 +1583,7 @@ function Movers.Controls(key, frame, opts)
         if a and opts.settings and not a.opts.settings then
             table.insert(entries, 2, { text = L.MOVE_OPTIONS, func = opts.settings })
         end
-        if lockShown(c) then
-            local un = Movers.IsUnlocked(key)
-            entries[#entries + 1] = { text = un and L.MOVE_LOCK_ONE or L.MOVE_UNLOCK_ONE,
-                tip = un and L.MOVE_LOCK_ONE_TIP or L.MOVE_UNLOCK_ONE_TIP,
-                func = function() Movers.SetUnlocked(key, not un) end }
-        end
+        -- (lock / unlock: only the padlock in the element's corner, not twice)
         if opts.minimize then
             local mini = minState(c)
             entries[#entries + 1] = { text = mini and L.MOVE_CTL_EXPAND or L.MINIMIZE, func = toggleMin }

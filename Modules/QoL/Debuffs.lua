@@ -47,6 +47,7 @@ DB.GROUPS = {
 local DEFAULTS = { enabled = false, off = {}, extra = {}, custom = {}, order = {}, size = 32, gap = 3, perLine = 8,
     onlyHostile = true, onlyCombat = false, showMissing = true, missingAlpha = 0.5, showTime = true,
     warn = 5, glow = true, groupOnly = true, showCount = true,
+    tooltips = true,        -- the debuff's tooltip while the mouse is over its icon
     -- texts: where on the icon, size (0 = by the icon size), offset
     timePos = "CENTER", timeSize = 0, timeX = 0, timeY = 0,
     countPos = "BOTTOMRIGHT", countSize = 10, countX = 4, countY = 0,
@@ -675,9 +676,17 @@ function DB.FindTargetFrame(force)
     local count = 0
     while f and count < 200000 do
         count = count + 1
+        -- forbidden frames (the game's own, e.g. nameplates in restricted
+        -- content) refuse every call from an addon: left out
+        local okF, forbidden = pcall(function() return f.IsForbidden and f:IsForbidden() end)
         -- the outermost frame only (bars and icons inside carry the unit as well)
-        local parent = f.GetParent and f:GetParent()
-        if frameUnit(f) == "target" and not (parent and frameUnit(parent) == "target") then
+        local isTarget = okF and not forbidden and frameUnit(f) == "target"
+        local parent
+        if isTarget then
+            local okP, p = pcall(f.GetParent, f)
+            parent = okP and p or nil
+        end
+        if isTarget and not (parent and frameUnit(parent) == "target") then
             local name = frameName(f) or ""
             local lower = name:lower()
             if not lower:find("nameplate") then
@@ -685,8 +694,8 @@ function DB.FindTargetFrame(force)
                 local okV, vis = pcall(f.IsVisible, f)
                 if okV and vis == true then score = score + 10 end
                 if name ~= "TargetFrame" and name ~= "" then score = score + 2 end
-                local w, h = f:GetWidth(), f:GetHeight()
-                if ns.Num(w) and ns.Num(h) and w * h > 2000 then score = score + 1 end
+                local okS, w, h = pcall(function() return f:GetWidth(), f:GetHeight() end)
+                if okS and ns.Num(w) and ns.Num(h) and w * h > 2000 then score = score + 1 end
                 if score > bestScore then best, bestScore = f, score end
             end
         end
@@ -768,7 +777,7 @@ function DB.Layout()
                 c.tex:SetTexture((st and st.icon) or g.icon)
                 DB.PlaceTexts(c.time, c.count, c)
                 c.st = st
-                c:EnableMouse(st ~= nil and (st.index or st.inst or st.spell) ~= nil and not sample)
+                c:EnableMouse(st ~= nil and (st.index or st.inst or st.spell) ~= nil and not sample and DB.Settings().tooltips ~= false)
                 local durObj
                 if st and not st.exp and st.inst and s.showTime and C_UnitAuras and C_UnitAuras.GetAuraDuration then
                     local okD, d = pcall(C_UnitAuras.GetAuraDuration, "target", st.inst)

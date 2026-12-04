@@ -449,6 +449,14 @@ function Data.BossName(name)
     return name
 end
 
+-- instance ID and copy of the instance from a creature GUID
+function Data.CopyFromGuid(guid)
+    if type(guid) ~= "string" or ns.IsSecret(guid) then return nil end
+    local kind, inst, copy = guid:match("^(%a+)%-%d+%-%d+%-(%d+)%-(%d+)%-")
+    if kind ~= "Creature" and kind ~= "Vehicle" then return nil end
+    return tonumber(inst), copy
+end
+
 -- NPC ID from a creature GUID ("Creature-0-…-<npcID>-<spawn>")
 function Data.NpcFromGuid(guid)
     if type(guid) ~= "string" or ns.IsSecret(guid) then return nil end

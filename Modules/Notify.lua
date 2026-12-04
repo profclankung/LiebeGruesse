@@ -902,10 +902,16 @@ end
 
 UI.AddPage("notifications", L.PAGE_NOTIFY, 91, function(content, page)
     local n = Notify.Settings
-    local form = UI.Form(content)
-    page.Search = function(text) return form:Filter(text) end
-    page.SearchEnter = function() form:JumpFirst() end
     page.head = L.HEAD_NOTIFY
+    -- the page in tabs (as on the Quality of life page): the notifications with
+    -- their live preview, the congratulation messages, the history, bug reports & ideas
+    local holder = CreateFrame("Frame", nil, content)
+    holder:SetPoint("TOPLEFT", 0, -38)
+    holder:SetPoint("BOTTOMRIGHT")
+    local function newPane() return UI.FormPane(holder) end
+    local tabs = { toasts = newPane(), messages = newPane(), history = newPane(), more = newPane() }
+    local form = tabs.toasts.form
+    local fMsg, fLog, fMore = tabs.messages.form, tabs.history.form, tabs.more.form
 
     local pv
     local function layoutPreview()
@@ -924,7 +930,8 @@ UI.AddPage("notifications", L.PAGE_NOTIFY, 91, function(content, page)
         pv.replay:SetShown(open and w >= 640)
         pv.sub:SetShown(w >= 760)
     end
-    pv = buildPreview(content, function()
+    -- the preview stays above the scrolling settings of the first tab
+    pv = buildPreview(tabs.toasts, function()
         n().previewOpen = not (n().previewOpen ~= false)
         layoutPreview()
         if pv.Update then pv.Update() end
@@ -990,7 +997,7 @@ UI.AddPage("notifications", L.PAGE_NOTIFY, 91, function(content, page)
     general:Segment(L.NTF_INSTANCE, { { value = "show", text = L.NTF_INSTANCE_SHOW }, { value = "important", text = L.NTF_INSTANCE_IMPORTANT },
         { value = "hide", text = L.NTF_INSTANCE_HIDE } }, get("instance"), set("instance"), { width = 300, tip = L.NTF_INSTANCE_TIP })
 
-    -- 2. every type at a glance (on/off), plus the fail-pull vote
+    -- 2. every type at a glance (on/off)
     local what = form:Section(L.NOTIFY_WHAT, { grid = true })
     for _, def in ipairs(KINDS) do
         what:Toggle(L[def.label], function() return Notify.KindOn(def.key) end, function(v) Notify.SetKindOn(def.key, v); changed() end,
@@ -1126,12 +1133,12 @@ UI.AddPage("notifications", L.PAGE_NOTIFY, 91, function(content, page)
     }, { col = 0 })
 
     -- 8. what the congratulation clicks write (placeholders)
-    local msgs = form:Section(L.MSG_SECTION, { wide = true })
+    local msgs = fMsg:Section(L.MSG_SECTION, { wide = true })
     msgs:Note(L.MSG_HINT, { col = 0, height = 30 })
     ns.Messages.Rows(msgs, { "gratzLevel", "gratzLoot", "gratzProf", "welcome" })
 
     -- 9. history of every notification, the bell on screen
-    local logCard = form:Section(L.NLOG_SECTION, { show = function() return ns.NotifyLog.ModuleOn() end })
+    local logCard = fLog:Section(L.NLOG_SECTION, { show = function() return ns.NotifyLog.ModuleOn() end })
     local function lg() return ns.NotifyLog.Settings() end
     logCard:Toggle(L.NLOG_ENABLED, function() return lg().enabled end, function(v) lg().enabled = v; ns.NotifyLog.Layout() end,
         { tip = L.NLOG_ENABLED_TIP })
@@ -1144,16 +1151,16 @@ UI.AddPage("notifications", L.PAGE_NOTIFY, 91, function(content, page)
             ns.QoLKit.TextOptions(lg, "badgeText", nil, up, nil, { color = { 1, 1, 1 } })(pop)
             pop:Color(L.NLOG_BADGE_BG, function()
                 local c = lg().badgeBg
-                if type(c) == "table" then return c[1], c[2], c[3] end
+                if type(c) == "table" then return c[1], c[2], c[3], nil, c.m end
                 return Theme.Color("bad")
-            end, function(r, g, b) lg().badgeBg = { r, g, b }; up() end, nil, function() lg().badgeBg = nil; up() end)
+            end, function(r, g, b, _, m) lg().badgeBg = UI.ColorTable(r, g, b, nil, m); up() end, nil, function() lg().badgeBg = nil; up() end)
         end, moreTitle = L.NLOG_BADGE })
     logCard:Buttons({ { L.NLOG_OPEN, function() ns.NotifyLog.Show() end, width = 150, icon = "bell" },
         { L.NLOG_CLEAR, function() ns.NotifyLog.Clear() end, width = 150, icon = "trash-2" } }, { col = 0 })
 
     -- 10. not about notifications themselves: bug reports, ideas, update reminders, announcements
     -- bug reports (errors of this addon)
-    local bugs = form:Section(L.BUG_SECTION)
+    local bugs = fMore:Section(L.BUG_SECTION)
     local function bg() return ns.Bugs.Settings() end
     bugs:Toggle(L.BUG_SET_ENABLED, function() return bg().enabled end, function(v) bg().enabled = v end, { tip = L.BUG_SET_ENABLED_TIP })
     bugs:Toggle(L.BUG_SET_BUTTON, function() return bg().button end, function(v) bg().button = v end, { col = 2, tip = L.BUG_SET_BUTTON_TIP,
@@ -1162,20 +1169,20 @@ UI.AddPage("notifications", L.PAGE_NOTIFY, 91, function(content, page)
             ns.QoLKit.TextOptions(bg, "btnText", nil, up, nil, { color = { 1, 1, 1 } })(pop)
             pop:Color(L.BUG_BUTTON_EDGE, function()
                 local c = bg().btnEdge
-                if type(c) == "table" then return c[1], c[2], c[3] end
+                if type(c) == "table" then return c[1], c[2], c[3], nil, c.m end
                 return Theme.Color("bad")
-            end, function(r, g, b) bg().btnEdge = { r, g, b }; up() end, nil, function() bg().btnEdge = nil; up() end)
+            end, function(r, g, b, _, m) bg().btnEdge = UI.ColorTable(r, g, b, nil, m); up() end, nil, function() bg().btnEdge = nil; up() end)
         end, moreTitle = L.BUG_SET_BUTTON })
     bugs:Info(L.BUG_SET_QUEUE, function() return L.BUG_SET_QUEUE_N:format(#bg().queue) end)
     bugs:Toggle(L.BUG_SET_INBOX_TOAST, function() return bg().inboxToast end, function(v) bg().inboxToast = v end,
         { show = function() return ns.Bugs.IsReceiver() end, tip = L.BUG_SET_INBOX_TOAST_TIP })
-    bugs:Buttons({ { L.BUG_SET_CLEAR_QUEUE, function() wipe(bg().queue); form:Refresh() end, width = 170, icon = "trash-2" },
+    bugs:Buttons({ { L.BUG_SET_CLEAR_QUEUE, function() wipe(bg().queue); fMore:Refresh() end, width = 170, icon = "trash-2" },
         { L.BUG_SET_TEST, function() ns.Bugs.Test() end, width = 170, icon = "bug" } }, { col = 0 })
     bugs:Buttons({ { L.BUG_SET_INBOX, function() ns.BugInbox.Open() end, width = 170, icon = "bug" } },
         { col = 0, show = function() return ns.Bugs.IsReceiver() end })
 
     -- feature requests (ideas for the addon → officers)
-    local ideas = form:Section(L.FEAT_SECTION, { show = function() return ns.Features.On() end })
+    local ideas = fMore:Section(L.FEAT_SECTION, { show = function() return ns.Features.On() end })
     ideas:Note(L.FEAT_SET_NOTE, { col = 0, height = 30 })
     ideas:Toggle(L.FEAT_SET_INBOX_TOAST, function() return ns.Features.Settings().inboxToast end,
         function(v) ns.Features.Settings().inboxToast = v end, { show = function() return ns.Features.IsReceiver() end, tip = L.FEAT_SET_INBOX_TOAST_TIP })
@@ -1188,7 +1195,7 @@ UI.AddPage("notifications", L.PAGE_NOTIFY, 91, function(content, page)
         { col = 0, show = function() return ns.Features.IsReceiver() end })
 
     -- update reminders from officers, and the officers' side
-    local nudge = form:Section(L.NUDGE_SECTION)
+    local nudge = fMore:Section(L.NUDGE_SECTION)
     local function nd() return ns.Versions.NudgeSettings() end
     nudge:Toggle(L.NUDGE_SET_ACCEPT, function() return nd().accept end, function(v) nd().accept = v end, { tip = L.NUDGE_SET_ACCEPT_TIP })
     nudge:Slider(L.NUDGE_SET_COOLDOWN, 10, 120, 5, function() return nd().cooldown end, function(v) nd().cooldown = v end,
@@ -1196,7 +1203,7 @@ UI.AddPage("notifications", L.PAGE_NOTIFY, 91, function(content, page)
           lockTip = L.NUDGE_ONLY_OFFICERS, tip = L.NUDGE_SET_COOLDOWN_TIP })
 
     -- announcements are written in Guild admin › Announcement (officers); here only a link
-    local ann = form:Section(L.ANNOUNCE_SECTION)
+    local ann = fMore:Section(L.ANNOUNCE_SECTION)
     ann:Note(L.ANNOUNCE_MOVED, { col = 0, height = 30 })
     ann:Buttons({ { L.ANNOUNCE_OPEN, function() Notify.OpenAnnounce() end, width = 200, icon = "megaphone" } },
         { col = 0, show = function() return Notify.CanAnnounce() end })
@@ -1204,7 +1211,30 @@ UI.AddPage("notifications", L.PAGE_NOTIFY, 91, function(content, page)
     -- every change (also sliders, which do not refresh the form) updates the preview
     local baseRefresh = form.Refresh
     function form:Refresh() baseRefresh(self); pv.Update() end
-    page.OnShow = function() form:Refresh(); layoutPreview() end
+    for _, t in pairs(tabs) do t.form:Layout() end
+
+    local bar = UI.SubTabs(content, {
+        { key = "toasts", title = L.NTF_TAB_TOASTS, icon = "bell" },
+        { key = "messages", title = L.NTF_TAB_MESSAGES, icon = "message-circle" },
+        { key = "history", title = L.NTF_TAB_HISTORY, icon = "scroll-text" },
+        { key = "more", title = L.NTF_TAB_MORE, icon = "bug" },
+    }, function(key)
+        for k, t in pairs(tabs) do t:SetShown(k == key) end
+        tabs[key].Refresh()
+        if key == "toasts" then layoutPreview() end
+    end)
+    bar:SetPoint("TOPLEFT")
+    bar:SetPoint("TOPRIGHT", content, "TOPRIGHT", -ns.Window.SearchReserve(), 0)
+    bar:Select("toasts")
+    for key, t in pairs(tabs) do t.form.reveal = function() bar:Select(key) end end
+    page.ShowTab = function(key) if tabs[key] then bar:Select(key) end end
+
+    page.Search = function(text) return UI.TabSearch(bar, tabs, text) end
+    page.SearchEnter = function() tabs[bar.current].form:JumpFirst() end
+    page.OnShow = function()
+        tabs[bar.current].Refresh()
+        if bar.current == "toasts" then layoutPreview() end
+    end
     page.preview = pv
     layoutPreview()
 end, { section = "settings", icon = "newspaper" })

@@ -62,7 +62,7 @@ UI.AddPage("modules", L.PAGE_MODULES, 89, function(content, page)
         row.label:SetPoint("LEFT", 48, 0)
         row.searchText = L["MOD_" .. m.key:upper() .. "_TEXT"] or ""
         if m.settings then
-            local gear = UI.IconButton(row, "settings", 18, function() ns.Window.ShowSettings(m.page, m.section and L[m.section]) end)
+            local gear = UI.IconButton(row, "settings", 24, function() ns.Window.ShowSettings(m.page, m.section and L[m.section]) end)
             gear:SetPoint("RIGHT", toggle, "LEFT", -10, 0)
             gear.tip = L.MOD_OPEN_SETTINGS
             gear.key, gear.page = m.key, m.page

@@ -20,7 +20,8 @@ function Versions.Heard(key, version, raw)
 end
 
 function Versions.Newest()
-    local newest = ns.version
+    -- (a development build counts with the version committed last)
+    local newest = ns.sharedVersion or ns.version
     -- only plausible versions (a fake "9.9.9" would mark everyone outdated)
     for _, h in pairs(Versions.heard) do
         if ns.CompareVersions(h.v, newest) > 0 and Versions.Plausible(h.v) then newest = h.v end
@@ -170,7 +171,7 @@ end
 Comm.Register("VQ", function(data, sender, channel, raw)
     Versions.Heard(sender, data.v, raw)
     local reply = channel == "GUILD" and "GUILD" or "GROUP"
-    Comm.Send("VR", { v = ns.version }, reply, { priority = "normal" })
+    Comm.Send("VR", { v = ns.sharedVersion or ns.version }, reply, { priority = "normal" })
 end)
 
 Comm.Register("VR", function(data, sender, _, raw)
@@ -182,7 +183,7 @@ function Versions.CheckGroup()
     if not IsInGroup() then ns.Print(L.NOT_IN_GROUP); return end
     wipe(raidReplies)
     raidAskedAt = GetTime()
-    Comm.Send("VQ", { v = ns.version }, "GROUP", { priority = "alert" })
+    Comm.Send("VQ", { v = ns.sharedVersion or ns.version }, "GROUP", { priority = "alert" })
     ns.After(6, function()
         local missing, old = {}, {}
         local newest = Versions.Newest()
@@ -200,7 +201,7 @@ function Versions.CheckGroup()
 end
 
 function Versions.CheckGuild()
-    Comm.Send("VQ", { v = ns.version }, "GUILD", { priority = "normal" })
+    Comm.Send("VQ", { v = ns.sharedVersion or ns.version }, "GUILD", { priority = "normal" })
 end
 
 ---------------------------------------------------------------------------
@@ -625,7 +626,7 @@ function ns.RefreshData()
         Comm.Send("H", { v = ns.version }, "GUILD", { priority = "normal" })
         Versions.CheckGuild()
     end
-    if IsInGroup and IsInGroup() then Comm.Send("VQ", { v = ns.version }, "GROUP", { priority = "normal" }) end
+    if IsInGroup and IsInGroup() then Comm.Send("VQ", { v = ns.sharedVersion or ns.version }, "GROUP", { priority = "normal" }) end
     if ns.Blessings and ns.Blessings.Request then ns.Blessings.Request() end
     ns.Print(L.REFRESH_DONE)
     -- answers arrive over the next seconds

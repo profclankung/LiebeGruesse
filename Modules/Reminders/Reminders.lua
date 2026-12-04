@@ -68,7 +68,7 @@ local DEFAULTS = {
     enabled = true,
     where = "instance",     -- always | group | instance | raid
     noCombat = true,        -- hidden in combat (secure icons can't change there)
-    warn = 5,               -- minutes left that count as "runs out soon" (0 = only missing)
+    warn = 0,               -- minutes left that count as "runs out soon" (0 = only missing)
     click = true,           -- a click uses the item / casts the buff
     onlyCarried = true,     -- item reminders only when you carry one
     size = 36, gap = 4, names = true, times = true, grow = "RIGHT",
@@ -77,11 +77,39 @@ local DEFAULTS = {
     durPct = 30,            -- durability below this (percent) shows the repair icon
     lowHealth = false, lowPct = 35, lowSize = 22, lowColor = { 1, 0.25, 0.2 },
     thanks = false,
+    tooltips = true,        -- the icon's tooltip while the mouse is over it
+    -- where they show: open world, dungeons, raids, battlegrounds / arenas
+    zones = { world = false, dungeon = true, raid = true, pvp = false },
+    -- text reminders on what you wear: { type = "shield" | "item", item = id,
+    -- when = "on" | "off", text = "…", on = true }
+    conditions = {},
+    textSize = 18, textColor = { 1, 0.82, 0.25 },
+    -- the icons glow: "none" | "pulse" (the edge pulses) | "dashes" (dashes run around it)
+    glow = "pulse", glowColor = { 1, 0.8, 0.2 },
+    glowSize = 2,           -- thickness of the pulsing edge
+    glowSpeed = 1,          -- how fast pulse and light breathe (1 = normal)
+    -- weapon oil / poison: also when it runs out within this many minutes (0: only missing)
+    weaponWarn = 1,
 }
 function Rem.Settings()
     local s = Q.Settings("reminders", DEFAULTS)
     -- the first version showed items you don't carry: from now on only carried ones (once)
     if not s.v2 then s.v2 = true; s.onlyCarried = true end
+    -- "where" became a choice of places (once, from the old setting)
+    if not s.v3 then
+        s.v3 = true
+        local w = s.where
+        if w == "always" then s.zones = { world = true, dungeon = true, raid = true, pvp = true }
+        elseif w == "raid" then s.zones = { world = false, dungeon = false, raid = true, pvp = false }
+        elseif w == "group" then s.zones = { world = true, dungeon = true, raid = true, pvp = false }
+        else s.zones = { world = false, dungeon = true, raid = true, pvp = false } end
+    end
+    -- buffs remind only when missing (the old default was 5 minutes before they run out);
+    -- weapon oil / poison has its own time (1 minute)
+    if not s.v4 then
+        s.v4 = true
+        if s.warn == 5 then s.warn = 0 end
+    end
     return s
 end
 -- how many of a reagent / how much ammo is enough (own value in the settings)
@@ -199,9 +227,9 @@ function Rem.Icon(r)
     return best and itemIcon(best) or r.icon or 134400
 end
 
--- Adds an own reminder from "item:…" links, item ids, spell ids or names.
--- Returns the entry or nil, reason.
-function Rem.AddCustom(text)
+-- What a text means as an own reminder: "item:…" / "spell:…" links, item
+-- ids, spell ids or a buff name. Returns the entry or nil, reason.
+function Rem.ParseCustom(text)
     text = tostring(text or ""):gsub("^%s+", ""):gsub("%s+$", "")
     if text == "" then return nil, L.REM_ADD_EMPTY end
     local item = tonumber(text:match("item:(%d+)"))
@@ -227,6 +255,12 @@ function Rem.AddCustom(text)
         if not name then return nil, L.REM_ADD_UNKNOWN end
         entry = { name = name, spell = spell, on = true }
     end
+    return entry
+end
+-- Adds an own reminder (see Rem.ParseCustom). Returns the entry or nil, reason.
+function Rem.AddCustom(text)
+    local entry, why = Rem.ParseCustom(text)
+    if not entry then return nil, why end
     for _, c in ipairs(Rem.Settings().custom) do
         if c.name == entry.name then return nil, L.REM_ADD_DUP end
     end
@@ -234,9 +268,131 @@ function Rem.AddCustom(text)
     Rem.Update()
     return entry
 end
+-- Changes an own reminder: what it watches (text as for adding, "" keeps it)
+-- and the name it shows ("" = the item's or buff's own name)
+function Rem.EditCustom(index, what, label)
+    local c = Rem.Settings().custom[index]
+    if not c then return nil end
+    if what and what ~= "" then
+        local entry, why = Rem.ParseCustom(what)
+        if not entry then return nil, why end
+        c.name, c.item, c.spell = entry.name, entry.item, entry.spell
+        if not c.ownLabel then c.label = entry.label end
+    end
+    if label ~= nil then
+        if label == "" then c.label, c.ownLabel = c.item and itemName(c.item) or nil, nil
+        else c.label, c.ownLabel = label, true end
+    end
+    Rem.Update()
+    return c
+end
+-- the limit of a reagent / ammo reminder (nil: back to its default)
+function Rem.SetMin(r, v)
+    local s = Rem.Settings()
+    s.min = s.min or {}
+    s.min[r.key] = (v and v ~= r.min) and v or nil
+    Rem.Update()
+end
 function Rem.RemoveCustom(index)
     table.remove(Rem.Settings().custom, index)
     Rem.Update()
+end
+
+---------------------------------------------------------------------------
+-- Text reminders on what you wear: "shield on" (a tank piece left on), an
+-- item worn or not worn (riding gear in a raid, the trinket you forgot …)
+---------------------------------------------------------------------------
+local function shieldOn()
+    local id = ns.Call(GetInventoryItemID, "player", 17)
+    if not id or not (C_Item and C_Item.GetItemInfoInstant) then return false end
+    local _, _, _, _, _, classID, subID = ns.Call(C_Item.GetItemInfoInstant, id)
+    return classID == 4 and subID == 6
+end
+local function worn(item)
+    if not item then return false end
+    if IsEquippedItem then return ns.Call(IsEquippedItem, item) == true end
+    for slot = 1, 19 do if ns.Call(GetInventoryItemID, "player", slot) == item then return true end end
+    return false
+end
+Rem.ShieldOn, Rem.Worn = shieldOn, worn
+-- is condition c true now (switched on, the right place, the gear as it says)?
+function Rem.ConditionTrue(c)
+    if c.on == false then return false end
+    local where = c.where or "always"
+    local place = Rem.Place()
+    if where == "instance" and place == "world" then return false end
+    if where == "raid" and place ~= "raid" then return false end
+    local has = c.type == "shield" and shieldOn() or (c.type == "item" and worn(c.item))
+    if c.when == "off" then return not has end
+    return has
+end
+function Rem.ConditionTitle(c)
+    if c.type == "shield" then return L.REM_COND_SHIELD end
+    local n = c.item and itemName(c.item) or (c.item and ("#" .. c.item)) or "?"
+    return (c.when == "off" and L.REM_COND_ITEM_OFF or L.REM_COND_ITEM_ON):format(n)
+end
+function Rem.ConditionIcon(c)
+    if c.type == "shield" then return 134955 end
+    return c.item and itemIcon(c.item) or 134400
+end
+function Rem.AddCondition(c)
+    if not c or (c.type == "item" and not c.item) then return nil, L.REM_ADD_UNKNOWN end
+    c.text = (c.text and c.text ~= "") and c.text or Rem.ConditionTitle(c)
+    c.on = true
+    table.insert(Rem.Settings().conditions, c)
+    Rem.Refresh()
+    return c
+end
+function Rem.RemoveCondition(i)
+    table.remove(Rem.Settings().conditions, i)
+    Rem.Refresh()
+end
+-- the texts that show now
+function Rem.ActiveTexts(sample)
+    if sample then return { L.REM_COND_SAMPLE } end
+    local s = Rem.Settings()
+    local out = {}
+    if not s.enabled or not moduleOn() then return out end
+    for _, c in ipairs(s.conditions or {}) do
+        if Rem.ConditionTrue(c) then out[#out + 1] = c.text end
+    end
+    return out
+end
+
+-- adding by picking: the buffs you have on you now and the consumables in your bags
+function Rem.CurrentBuffs()
+    local out, seen = {}, {}
+    for _, a in ipairs(ns.RaidCheck and ns.RaidCheck.Auras("player") or {}) do
+        if a.name and not seen[a.name] then
+            seen[a.name] = true
+            out[#out + 1] = { name = a.name, icon = a.icon, spell = a.spellId or a.id }
+        end
+    end
+    table.sort(out, function(x, y) return x.name < y.name end)
+    return out
+end
+function Rem.BagConsumables()
+    local out, seen = {}, {}
+    local C = C_Container
+    local slots = (C and C.GetContainerNumSlots) or GetContainerNumSlots
+    local itemAt = (C and C.GetContainerItemID) or GetContainerItemID
+    if not (slots and itemAt) then return out end
+    for bag = 0, 4 do
+        for slot = 1, (ns.Call(slots, bag) or 0) do
+            local id = ns.Call(itemAt, bag, slot)
+            if id and not seen[id] then
+                seen[id] = true
+                local classID
+                if C_Item and C_Item.GetItemInfoInstant then classID = select(6, ns.Call(C_Item.GetItemInfoInstant, id)) end
+                local useSpell = (GetItemSpell and ns.Call(GetItemSpell, id)) or (C_Item and C_Item.GetItemSpell and ns.Call(C_Item.GetItemSpell, id))
+                if classID == 0 and useSpell then
+                    out[#out + 1] = { item = id, name = itemName(id) or ("#" .. id), icon = itemIcon(id) }
+                end
+            end
+        end
+    end
+    table.sort(out, function(x, y) return x.name < y.name end)
+    return out
 end
 
 -- class buff names for /lg test spellids (name -> first id)
@@ -357,6 +513,7 @@ local function evaluate(r, byName, byKind, warnS)
     if r.items then e.item, e.count = Rem.BestItem(r.items) end
     e.left = left
     e.missing = not has
+    if r.kind == "weapon" then warnS = (tonumber(Rem.Settings().weaponWarn) or 0) * 60 end
     e.soon = has and left ~= nil and warnS > 0 and left <= warnS
     if not e.missing and not e.soon then return nil end
     if Rem.Settings().onlyCarried and r.items and not r.spells and not e.item then return nil end
@@ -364,16 +521,21 @@ local function evaluate(r, byName, byKind, warnS)
 end
 
 -- where the reminders may show at all
+-- the place you are in: "world" | "dungeon" | "raid" | "pvp"
+function Rem.Place()
+    local inInstance, kind = ns.Call(IsInInstance)
+    if inInstance ~= true then return "world" end
+    if kind == "party" then return "dungeon" end
+    if kind == "raid" then return "raid" end
+    if kind == "pvp" or kind == "arena" then return "pvp" end
+    return "world"
+end
+Rem.PLACES = { "world", "dungeon", "raid", "pvp" }
 function Rem.Allowed()
     local s = Rem.Settings()
     if not s.enabled or not moduleOn() then return false end
     if s.noCombat and ns.InCombat() then return false end
-    local where = s.where
-    if where == "always" then return true end
-    local inInstance, kind = ns.Call(IsInInstance)
-    if where == "group" then return IsInGroup() or inInstance == true end
-    if where == "raid" then return kind == "raid" end
-    return inInstance == true and (kind == "party" or kind == "raid")
+    return (s.zones or {})[Rem.Place()] == true
 end
 
 -- what shows now: list of entries (also used by the page)
@@ -451,6 +613,69 @@ function Rem.PaintIcon(b, e, s)
     b.name:SetWidth(Rem.CellWidth and Rem.CellWidth(s) or s.size)
     b.name:SetText(s.names and Rem.Title(r) or "")
     b.name:SetTextColor(Theme.Color(e.missing and "text" or "warn"))
+    Rem.Glow(b, s.glow, s.glowColor, s)
+end
+
+-- the glow of an icon: a pulsing edge or dashes running around it
+-- kinds: "none" | "pulse" (a pulsing edge) | "dashes" (dashes run around it)
+-- | "light" (a soft halo breathing around the icon); o: glowSize, glowSpeed
+Rem.GLOWS = { "none", "pulse", "dashes", "light" }
+function Rem.Glow(b, kind, color, o)
+    local c = color or { 1, 0.8, 0.2 }
+    o = o or {}
+    local speed = math.max(0.25, tonumber(o.glowSpeed) or 1)
+    local size = math.max(1, math.floor(tonumber(o.glowSize) or 2))
+    if kind == "pulse" then
+        if not b.pulse then
+            b.pulse = CreateFrame("Frame", nil, b, "BackdropTemplate")
+            b.pulse:SetFrameLevel(b:GetFrameLevel() + 6)
+            b.pulse.anim = b.pulse:CreateAnimationGroup()
+            ns.Loop(b.pulse.anim, "BOUNCE", "Reminders.lua: glow")
+            b.pulse.fade = b.pulse.anim:CreateAnimation("Alpha")
+            b.pulse.fade:SetFromAlpha(1); b.pulse.fade:SetToAlpha(0.2)
+        end
+        if b.pulse.size ~= size then
+            b.pulse.size = size
+            b.pulse:ClearAllPoints()
+            b.pulse:SetPoint("TOPLEFT", -size, size); b.pulse:SetPoint("BOTTOMRIGHT", size, -size)
+            b.pulse:SetBackdrop({ edgeFile = Theme.WHITE, edgeSize = size })
+        end
+        b.pulse.fade:SetDuration(0.5 / speed)
+        b.pulse:SetBackdropBorderColor(c[1], c[2], c[3], 1)
+        b.pulse:Show()
+        if not b.pulse.anim:IsPlaying() then b.pulse.anim:Play() end
+    elseif b.pulse then
+        b.pulse.anim:Stop(); b.pulse:Hide()
+    end
+    if kind == "light" then
+        if not b.light then
+            -- the game's soft button glow, laid around the icon and breathing
+            b.light = b:CreateTexture(nil, "OVERLAY", nil, 7)
+            b.light:SetTexture("Interface\\Buttons\\UI-ActionButton-Border")
+            b.light:SetBlendMode("ADD")
+            b.light.anim = b.light:CreateAnimationGroup()
+            ns.Loop(b.light.anim, "BOUNCE", "Reminders.lua: light")
+            b.light.fade = b.light.anim:CreateAnimation("Alpha")
+            b.light.fade:SetFromAlpha(1); b.light.fade:SetToAlpha(0.35)
+        end
+        local w = b:GetWidth() or 36
+        b.light:ClearAllPoints()
+        b.light:SetPoint("CENTER")
+        b.light:SetSize(w * 1.85, w * 1.85)
+        b.light:SetVertexColor(c[1], c[2], c[3], 1)
+        b.light.fade:SetDuration(0.7 / speed)
+        b.light:Show()
+        if not b.light.anim:IsPlaying() then b.light.anim:Play() end
+    elseif b.light then
+        b.light.anim:Stop(); b.light:Hide()
+    end
+    if kind == "dashes" then
+        local edge = ns.Movers.DashedEdge(b)
+        edge:SetColor(c[1], c[2], c[3])
+        edge:Show()
+    elseif b.lgEdge then
+        b.lgEdge:Hide()
+    end
 end
 
 -- x, y of icon i (0-based) and the block size
@@ -489,7 +714,7 @@ end
 
 local function iconTip(self)
     local e = self.entry
-    if not e then return end
+    if not e or Rem.Settings().tooltips == false then return end
     local lines = {}
     if e.plain then
         local k = e.r.kind
@@ -592,12 +817,25 @@ local function planNext()
     if nextCheck then nextCheck:Cancel(); nextCheck = nil end
     local s = Rem.Settings()
     local warnS = (tonumber(s.warn) or 0) * 60
-    if warnS <= 0 or not s.enabled or not moduleOn() then return end
+    local weaponS = (tonumber(s.weaponWarn) or 0) * 60
+    if (warnS <= 0 and weaponS <= 0) or not s.enabled or not moduleOn() then return end
     local soonest
-    for _, a in ipairs(ns.RaidCheck and ns.RaidCheck.Auras("player") or {}) do
-        if ns.Num(a.exp) and a.exp > 0 then
-            local t = a.exp - GetTime() - warnS
-            if t > 0 and (not soonest or t < soonest) then soonest = t end
+    if warnS > 0 then
+        for _, a in ipairs(ns.RaidCheck and ns.RaidCheck.Auras("player") or {}) do
+            if ns.Num(a.exp) and a.exp > 0 then
+                local t = a.exp - GetTime() - warnS
+                if t > 0 and (not soonest or t < soonest) then soonest = t end
+            end
+        end
+    end
+    -- weapon oil / poison: its own warning time
+    if weaponS > 0 then
+        local hasMH, mhExp, _, _, hasOH, ohExp = ns.Call(GetWeaponEnchantInfo)
+        for _, x in ipairs({ hasMH and mhExp, hasOH and ohExp }) do
+            if ns.Num(x) then
+                local t = x / 1000 - weaponS
+                if t > 0 and (not soonest or t < soonest) then soonest = t end
+            end
         end
     end
     if soonest and C_Timer and C_Timer.NewTimer then
@@ -608,8 +846,44 @@ end
 function Rem.Refresh()
     ns.Debounce("reminders", 0.3, function()
         Rem.Update()
+        Rem.UpdateTexts()
         planNext()
     end)
+end
+
+---------------------------------------------------------------------------
+-- Text reminders (also in combat: plain text)
+---------------------------------------------------------------------------
+local texts
+function Rem.UpdateTexts()
+    local s = Rem.Settings()
+    local list = Rem.ActiveTexts(Q.Sample("reminders"))
+    if #list == 0 then if texts then texts:Hide() end return end
+    if not texts then
+        texts = CreateFrame("Frame", "LiebeGruesseReminderTexts", UIParent)
+        texts:SetFrameStrata("HIGH")
+        texts:SetSize(300, 30)
+        texts.lines = {}
+        ns.Movers.Attach("remindTexts", texts)
+    end
+    local c = s.textColor or DEFAULTS.textColor
+    local size = s.textSize or 18
+    local w, y = 120, 0
+    for i, t in ipairs(list) do
+        local fs = texts.lines[i]
+        if not fs then fs = texts:CreateFontString(nil, "OVERLAY"); texts.lines[i] = fs end
+        Theme.SetFont(fs, Theme.Font(true), size, "OUTLINE")
+        fs:SetTextColor(c[1], c[2], c[3])
+        fs:SetText(t)
+        fs:ClearAllPoints()
+        fs:SetPoint("TOP", texts, "TOP", 0, -y)
+        fs:Show()
+        y = y + size + 4
+        w = math.max(w, (fs:GetStringWidth() or 100) + 20)
+    end
+    for i = #list + 1, #texts.lines do texts.lines[i]:Hide() end
+    texts:SetSize(w, math.max(20, y))
+    texts:Show()
 end
 
 ---------------------------------------------------------------------------
@@ -691,8 +965,8 @@ ns.On("UNIT_INVENTORY_CHANGED", function(_, unit) if unit == "player" and Rem.Se
 ns.On("PLAYER_REGEN_DISABLED", function()
     if frame and frame:IsShown() and Rem.Settings().noCombat and not Q.Sample("reminders") then frame:Hide() end
 end)
-ns.On("LG_MOVERS", function() Rem.Update() end)
-ns.On("LG_QOL", function(_, key) if key == "reminders" then Rem.Update(); Rem.UpdateHealth() end end)
+ns.On("LG_MOVERS", function() Rem.Update(); Rem.UpdateTexts() end)
+ns.On("LG_QOL", function(_, key) if key == "reminders" then Rem.Update(); Rem.UpdateHealth(); Rem.UpdateTexts() end end)
 ns.On("LG_MODULES", function() Rem.Refresh() end)
 
 ns.On("LG_READY", function()
@@ -702,6 +976,9 @@ ns.On("LG_READY", function()
           preview = function(kit)
               for i = 0, 2 do kit:Rect(i * (kit.h + 4), 0, kit.h, kit.h, i == 1 and "warn" or "bad", 0.6) end
           end })
+    ns.Movers.Anchor("remindTexts", L.REM_TEXTS_MOVER, { "CENTER", "CENTER", 0, 260 }, 300, 30, nil,
+        { icon = "info", settings = function() ns.Window.ShowSettings("reminders") end,
+          preview = function(kit) kit:Rect(kit.w * 0.1, kit.h / 2 - 5, kit.w * 0.8, 10, "warn", 0.8) end })
     ns.Movers.Anchor("remindHealth", L.REM_LOW_MOVER, { "CENTER", "CENTER", 0, 220 }, 240, 30, nil,
         { icon = "info", settings = function() ns.Window.ShowSettings("reminders") end,
           preview = function(kit) kit:Rect(kit.w * 0.15, kit.h / 2 - 5, kit.w * 0.7, 10, "bad", 0.8) end })

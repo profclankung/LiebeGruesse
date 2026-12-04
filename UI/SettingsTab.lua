@@ -13,13 +13,17 @@ local UI, L = ns.UI, ns.L
 -- a second, but only while it is on screen (OnUpdate stops with the tab).
 --   UI.LivePreview(paint)                       -- grows to the height it needs
 --   UI.LivePreview(paint, { fixed = true })     -- keeps its height (section:Custom), shrinks to fit
+--   UI.LivePreview(paint, { smooth = true })    -- something moves: drawn every frame (no stutter)
 --   UI.StickyPreview(form, live)                -- stays above the scrolling settings
 ---------------------------------------------------------------------------
 function UI.LivePreview(paint, o)
     o = o or {}
     local f = CreateFrame("Frame")
-    f.bg = UI.Fill(f, "input", "BACKGROUND")
-    f.bg:SetAllPoints()
+    -- no box: the element stands free above the settings, a thin line under it
+    f.line = UI.Fill(f, "borderDim", "ARTWORK")
+    f.line:SetPoint("BOTTOMLEFT", 0, 0)
+    f.line:SetPoint("BOTTOMRIGHT", 0, 0)
+    f.line:SetHeight(1)
     f.stage = CreateFrame("Frame", nil, f)
     f.stage:SetPoint("CENTER", 0, -6)
     f.stage:SetSize(10, 10)
@@ -49,7 +53,8 @@ function UI.LivePreview(paint, o)
     local acc = 0
     ns.OnUpdate(f, "SettingsTab.lua: live preview", function(_, elapsed)
         acc = acc + elapsed
-        if acc < 0.05 then return end
+        -- moving previews (o.smooth: a running bar) are drawn every frame, still ones 20× a second
+        if not o.smooth and acc < 0.05 then return end
         acc = 0
         f.Paint()
     end)
@@ -77,19 +82,26 @@ function UI.StickyPreview(form, live)
     form.scroll:SetPoint("BOTTOMRIGHT", pane, "BOTTOMRIGHT", -8, 0)
 end
 
-function UI.SettingsPane(parent, fill)
+-- an empty tab of settings (filled by the caller, then form:Layout()): what the
+-- tabbed pages (Quality of life, Notifications, …) put behind each tab
+function UI.FormPane(parent)
     local pane = CreateFrame("Frame", nil, parent)
     pane:SetAllPoints()
     local form = UI.Form(pane)
     form.scroll:SetPoint("TOPLEFT")
     form.scroll:SetPoint("BOTTOMRIGHT", -8, 0)
-    ns.Safe(fill, form)
-    form:Layout()
     pane.form = form
     pane.Refresh = function() form:Refresh() end
     pane.SearchHits = function(q) return form:Filter(q) end
     pane.SearchApply = function(q) form:Filter(q) end
     pane:Hide()
+    return pane
+end
+
+function UI.SettingsPane(parent, fill)
+    local pane = UI.FormPane(parent)
+    ns.Safe(fill, pane.form)
+    pane.form:Layout()
     return pane
 end
 
@@ -143,4 +155,22 @@ function UI.PageWithSettings(root, page, mainTitle, fill)
         pane.form.reveal = page.ShowSettings
     end
     return main, ctl
+end
+
+-- buttons that belong to the element shown (preview, place it, …): in the
+-- live preview's top right corner instead of a line of their own
+--   UI.PreviewActions(live, { { text, fn, icon = , tip = , width = }, ... })
+function UI.PreviewActions(live, list)
+    live.actions = live.actions or {}
+    local prev
+    for i = #list, 1, -1 do
+        local d = list[i]
+        local b = UI.Button(live, d[1], d.width or 110, 24, d[2], d.icon)
+        if d.tip then b.tip = { d.tip } end
+        b:SetFrameLevel(live:GetFrameLevel() + 5)
+        if prev then b:SetPoint("RIGHT", prev, "LEFT", -6, 0) else b:SetPoint("TOPRIGHT", live, "TOPRIGHT", -6, -6) end
+        prev = b
+        live.actions[#live.actions + 1] = b
+    end
+    return live.actions
 end

@@ -255,8 +255,8 @@ local function buildDisplayForm(parent, page)
     local function isIcons() return sel().mode == "icons" end
     local function isRows() return isIcons() and sel().byPlayer == true end
     local function notRows() return not isRows() end
-    local function color(field) return UI.WithDefault(function() local c = sel()[field]; return c[1], c[2], c[3], c[4] end, def(field)) end
-    local function setColor(field) return function(r, g, b, a) sel()[field] = { r, g, b, a or 1 }; relayout() end end
+    local function color(field) return UI.WithDefault(function() local c = sel()[field]; return c[1], c[2], c[3], c[4], c.m end, def(field)) end
+    local function setColor(field) return function(r, g, b, a, m) sel()[field] = UI.ColorTable(r, g, b, a or 1, m); relayout() end end
     local pct = function(v) return ("%d%%"):format(v * 100 + 0.5) end
 
     -- 1. the display: name, bars or icons
@@ -798,8 +798,8 @@ local function buildSpellPane(parent, page)
     look:Toggle(L.CD_SPELL_OWN_COLOR, function() return get("color")() ~= nil end, function(v)
         set("color")(v and { 1, 0.56, 0.2, 1 } or nil)
     end, { col = 0 })
-    look:Color(L.CD_SPELL_COLOR, function() local c = get("color")() or { 1, 1, 1, 1 }; return c[1], c[2], c[3], c[4] end,
-        function(r, g, b, a) set("color")({ r, g, b, a or 1 }) end, { col = 0, alpha = true, show = function() return get("color")() ~= nil end })
+    look:Color(L.CD_SPELL_COLOR, function() local c = get("color")() or { 1, 1, 1, 1 }; return c[1], c[2], c[3], c[4], c.m end,
+        function(r, g, b, a, m) set("color")(UI.ColorTable(r, g, b, a or 1, m)) end, { col = 0, alpha = true, show = function() return get("color")() ~= nil end })
     local who = form:Section(L.CD_WHO, { collapsed = true })
     who:Toggle(L.ROLE_TANK, get("tank"), set("tank"), { col = 0 })
     who:Toggle(L.ROLE_HEALER, get("healer"), set("healer"), { col = 0 })
@@ -1326,15 +1326,86 @@ end
 -- The page
 ---------------------------------------------------------------------------
 UI.AddPage("cooldowns", L.PAGE_COOLDOWNS, 50, function(content, page)
-    -- top: display picker, its switch, new / delete; page buttons on the right
-    local top = CreateFrame("Frame", nil, content)
-    top:SetPoint("TOPLEFT")
-    top:SetPoint("TOPRIGHT", -ns.Window.SearchReserve(), 0)
-    top:SetHeight(28)
-    local pick = UI.Dropdown(top, 220, function() return displayItems() end, function() return state.display end,
-        function(v) state.display = v; state.spell = nil; page.board.Deselect(); page.ShowPanel(v == BUFFS_KEY and "buffs" or "display") end)
-    pick:SetPoint("LEFT")
-    local onOff = UI.Toggle(top, function()
+    -- as on the Quality of life page: one tab per display (plus the active buffs
+    -- and the tracker settings), the display as a live preview below the tabs,
+    -- then its board and its settings
+    local GENERAL_KEY, NEW_KEY = "_general", "_new"
+    local PREVIEW_H = 150
+    local tabBar, tabSig, lastTab
+    local function tabList()
+        local t = {}
+        for _, key in ipairs(Bars().Keys()) do t[#t + 1] = { key = key, title = Bars().Display(key).name or key } end
+        t[#t + 1] = { key = BUFFS_KEY, title = L.CD_BUFFS }
+        t[#t + 1] = { key = GENERAL_KEY, title = L.CD_TRACKER_SETTINGS }
+        t[#t + 1] = { key = NEW_KEY, title = "+ " .. L.CD_ADD_DISPLAY }
+        return t
+    end
+    local function signature()
+        local parts = {}
+        for _, t in ipairs(tabList()) do parts[#parts + 1] = t.key .. "=" .. t.title end
+        return table.concat(parts, "|")
+    end
+    local function onTab(key)
+        if key == NEW_KEY then
+            -- a new display from a template; the tab row comes back to the one shown
+            if tabBar and lastTab then tabBar:Select(lastTab) end
+            showTemplates(function(t) state.display = Bars().AddDisplay(t); page.ShowPanel("display") end)
+            return
+        end
+        lastTab = key
+        if key == GENERAL_KEY then page.ShowPanel("general"); return end
+        if state.display ~= key then state.display = key; state.spell = nil; page.board.Deselect() end
+        page.ShowPanel(key == BUFFS_KEY and "buffs" or "display")
+    end
+    function page.BuildTabs()
+        local sig = signature()
+        if tabBar and sig == tabSig then return end
+        tabSig = sig
+        if tabBar then tabBar:Hide() end
+        tabBar = UI.SubTabs(content, tabList(), function(key) if page.panes then onTab(key) end end)
+        tabBar:SetPoint("TOPLEFT")
+        tabBar:SetPoint("TOPRIGHT", content, "TOPRIGHT", -ns.Window.SearchReserve(), 0)
+        if tabBar.Fit then tabBar:Fit(math.max(200, (content:GetWidth() or 900) - ns.Window.SearchReserve())) end
+        -- the line under the tabs runs on under the page search (as the window does for a page's own tabs)
+        if tabBar.divider then
+            tabBar.divider:ClearAllPoints()
+            tabBar.divider:SetPoint("BOTTOMLEFT", tabBar, "BOTTOMLEFT")
+            tabBar.divider:SetPoint("RIGHT", content, "RIGHT")
+        end
+        page.tabBar = tabBar
+    end
+    local function selectCurrentTab()
+        local key = page.panelMode == "general" and GENERAL_KEY or state.display
+        if tabBar and tabBar.current ~= key then
+            lastTab = key
+            local keep = page.panes
+            page.panes = nil   -- (no onTab while only the row follows)
+            tabBar:Select(key)
+            page.panes = keep
+        end
+    end
+    content:HookScript("OnSizeChanged", function()
+        if tabBar and tabBar.Fit then tabBar:Fit(math.max(200, (content:GetWidth() or 900) - ns.Window.SearchReserve())) end
+    end)
+
+    -- the live preview: the shown display (or the active buffs) with its real look
+    local live = UI.LivePreview(function(stage, now)
+        if isBuffs() then
+            if stage.cdPreview then for _, f in pairs(stage.cdPreview) do f:Hide() end end
+            for _, b in ipairs(stage.buffIcons or {}) do b:SetShown(true) end
+            return ns.CooldownBuffs.PaintPreview(stage, now)
+        end
+        for _, b in ipairs(stage.buffIcons or {}) do b:Hide() end
+        return Bars().PaintPreview(stage, state.display, now)
+    end, { fixed = true })
+    live:SetParent(content)
+    live:SetPoint("TOPLEFT", 0, -38)
+    live:SetPoint("TOPRIGHT", -8, -38)
+    live:SetHeight(PREVIEW_H)
+    live.title = UI.Text(live, 10, "muted", nil, nil, true)
+    live.title:SetPoint("TOPLEFT", 10, -7)
+    -- on / off of the shown display, next to the preview's title
+    local onOff = UI.Toggle(live, function()
         if isBuffs() then return ns.CooldownBuffs.Settings().enabled end
         local d = Bars().Display(state.display); return d and d.enabled
     end, function(v)
@@ -1348,35 +1419,31 @@ UI.AddPage("cooldowns", L.PAGE_COOLDOWNS, 50, function(content, page)
         Bars().Layout()
         page.RefreshTop()
     end)
-    onOff:SetPoint("LEFT", pick, "RIGHT", 10, 0)
+    onOff:SetPoint("LEFT", live.title, "RIGHT", 10, 0)
+    onOff:SetFrameLevel(live:GetFrameLevel() + 5)
     onOff:SetScript("OnEnter", function(self) UI.Tooltip(self, L.CD_DISPLAY_ENABLED, { L.CD_DISPLAY_ENABLED_TIP }) end)
     onOff:SetScript("OnLeave", function() GameTooltip:Hide() end)
-    local onText = UI.Text(top, 11, "muted")
+    local onText = UI.Text(live, 11, "muted")
     onText:SetPoint("LEFT", onOff, "RIGHT", 6, 0)
-    local newBtn = UI.Button(top, L.CD_ADD_DISPLAY, 130, 26, function()
-        showTemplates(function(t) state.display = Bars().AddDisplay(t); page.ShowPanel("display") end)
-    end, "layout-grid")
-    newBtn.tip = { L.CD_ADD_DISPLAY_TIP }
-    newBtn:SetPoint("LEFT", onText, "RIGHT", 16, 0)
-    local delBtn = UI.IconButton(top, "trash-2", 26, function()
+    local actions = UI.PreviewActions(live, {
+        { L.CD_PREVIEW_SHORT, function() Cooldowns.SetPreview(not Cooldowns.IsPreview()); page.OnShow() end,
+          icon = "eye", width = 130, tip = L.CD_PREVIEW_TIP },
+        { L.QOL_PLACE, function() ns.Window.ToggleMovers() end, icon = "move", width = 150, tip = L.MOVE_ELEMENTS_TIP },
+    })
+    -- (PreviewActions builds them right to left: the last one is the leftmost, "Preview")
+    local previewBtn = actions[#actions]
+    local delBtn = UI.IconButton(live, "trash-2", 24, function()
         if Bars().RemoveDisplay(state.display) then state.display = "raid"; page.ShowPanel("display") else ns.Print(L.CD_CANNOT_REMOVE) end
     end, true)
     delBtn.tip = L.CD_REMOVE_DISPLAY
-    delBtn:SetPoint("LEFT", newBtn, "RIGHT", 6, 0)
-
-    local tools = UI.Toolbar(top, {
-        { text = L.CD_PREVIEW_SHORT, width = 120, icon = "sparkles", tip = L.CD_PREVIEW_TIP,
-          onClick = function() Cooldowns.SetPreview(not Cooldowns.IsPreview()); page.OnShow() end },
-        { text = L.MOVE_ELEMENTS, width = 150, icon = "move", tip = L.MOVE_ELEMENTS_TIP, onClick = function() ns.Window.ToggleMovers() end },
-        { text = L.CD_TRACKER_SETTINGS, width = 140, icon = "settings", tip = L.CD_TRACKER_SETTINGS_TIP,
-          onClick = function() page.ShowPanel(page.panelMode == "general" and "display" or "general") end },
-    })
-    tools:SetPoint("LEFT", delBtn, "RIGHT", 16, 0)
-    tools:SetPoint("RIGHT")
+    delBtn:SetFrameLevel(live:GetFrameLevel() + 5)
+    delBtn:SetPoint("RIGHT", previewBtn, "LEFT", -6, 0)
+    page.live = live
 
     -- right panel: header (title + back) and one of four panes
+    local BODY_Y = -(38 + PREVIEW_H + 10)
     local panel = CreateFrame("Frame", nil, content)
-    panel:SetPoint("TOPRIGHT", 0, -40)
+    panel:SetPoint("TOPRIGHT", 0, BODY_Y)
     panel:SetPoint("BOTTOMRIGHT")
     panel:SetWidth(PANEL_W)
     local panelHead = CreateFrame("Frame", nil, panel)
@@ -1395,7 +1462,7 @@ UI.AddPage("cooldowns", L.PAGE_COOLDOWNS, 50, function(content, page)
 
     -- left: the board
     local left = CreateFrame("Frame", nil, content)
-    left:SetPoint("TOPLEFT", 0, -40)
+    left:SetPoint("TOPLEFT", 0, BODY_Y)
     left:SetPoint("BOTTOMRIGHT", panel, "BOTTOMLEFT", -16, 0)
     local divider = UI.Fill(content, "borderDim")
     divider:SetWidth(1)
@@ -1415,13 +1482,30 @@ UI.AddPage("cooldowns", L.PAGE_COOLDOWNS, 50, function(content, page)
     page.panes = panes
 
     function page.RefreshTop()
-        pick:Refresh()
+        page.BuildTabs()
+        selectCurrentTab()
         onOff:Refresh()
         local d = Bars().Display(state.display)
         local on = d and d.enabled
         if isBuffs() then on = ns.CooldownBuffs.Settings().enabled end
         onText:SetText(on and L.CD_ON or Theme.HexColor("muted", L.CD_GROUP_OFF))
         delBtn:SetShown(not isBuffs() and not Bars().IsBuiltin(state.display))
+        live.title:SetText(ns.Upper(L.QOL_LIVE .. "  ·  " .. (isBuffs() and L.CD_BUFFS or (d and d.name or ""))))
+        previewBtn:SetText(Cooldowns.IsPreview() and L.CD_PREVIEW_OFF or L.CD_PREVIEW_SHORT)
+        -- the tracker settings: the whole width, no preview, no board
+        local general = page.panelMode == "general"
+        live:SetShown(not general)
+        left:SetShown(not general)
+        divider:SetShown(not general)
+        panel:ClearAllPoints()
+        if general then
+            panel:SetPoint("TOPLEFT", 0, -38)
+            panel:SetPoint("BOTTOMRIGHT")
+        else
+            panel:SetPoint("TOPRIGHT", 0, BODY_Y)
+            panel:SetPoint("BOTTOMRIGHT")
+            panel:SetWidth(PANEL_W)
+        end
     end
     function page.RefreshBoard() page.board.Refresh() end
 
@@ -1437,7 +1521,7 @@ UI.AddPage("cooldowns", L.PAGE_COOLDOWNS, 50, function(content, page)
         if mode ~= "spell" then page.board.Deselect() end
         page.panelMode = mode
         for k, p in pairs(panes) do p:SetShown(k == mode) end
-        local home = mode == "display" or mode == "buffs"
+        local home = mode == "display" or mode == "buffs" or mode == "general"
         back:SetShown(not home)
         panelTitle:ClearAllPoints()
         panelTitle:SetPoint("LEFT", not home and back or panelHead, not home and "RIGHT" or "LEFT", not home and 10 or 2, 0)
@@ -1491,9 +1575,6 @@ UI.AddPage("cooldowns", L.PAGE_COOLDOWNS, 50, function(content, page)
     end
     page.OnShow = function()
         if not isBuffs() and not Bars().Display(state.display) then state.display = "raid" end
-        tools.buttons[1]:SetText(Cooldowns.IsPreview() and L.CD_PREVIEW_OFF or L.CD_PREVIEW_SHORT)
-        tools.buttons[1].fullText = tools.buttons[1].label:GetText()
-        tools:Fit()
         page.ShowPanel(page.panelMode or "display")
     end
     page.ShowPanel("display")

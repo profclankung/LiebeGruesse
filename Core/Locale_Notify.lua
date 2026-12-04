@@ -71,6 +71,7 @@ local strings = {
     NTF_CHAT_PREVIEW = "Chat lines", NTF_CHAT_NONE = "No type writes a chat line.",
 
     -- preview
+    NTF_TAB_TOASTS = "Notifications", NTF_TAB_MESSAGES = "Messages", NTF_TAB_HISTORY = "History", NTF_TAB_MORE = "Bugs & ideas",
     NTF_PREVIEW = "Live preview", NTF_PREVIEW_SUB = "Editing: %s", NTF_PREVIEW_TOGGLE = "Show or hide the preview",
     NTF_PREVIEW_OFF = "Notifications are switched off.",
     NTF_SHOW_SAMPLES = "Show samples on screen", NTF_SHOW_SAMPLES_TIP = "Real notifications with sample names at their real spot (and a quick actions line when they share it). Nothing is sent.",

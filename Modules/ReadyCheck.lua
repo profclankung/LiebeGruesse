@@ -944,7 +944,9 @@ function RC.PaintControls()
     if not win then return end
     local o = RC.Settings()
     Theme.SetIcon(win.lockBtn.icon, o.locked and "lock" or "lock-open")
-    win.lockBtn.icon:SetVertexColor(Theme.Color(o.locked and "accent" or "textDim"))
+    -- locked red, open green (like every padlock of the addon)
+    win.lockBtn.iconColor = o.locked and "bad" or "good"
+    UI.PaintButton(win.lockBtn, win.lockBtn:IsMouseOver())
     win.lockBtn.tip = o.locked and L.RK_UNLOCK or L.RK_LOCK
     win.minBtn.tip = o.minimized and L.RK_EXPAND or L.RK_MINIMIZE
     local min = o.minimized == true
@@ -1067,11 +1069,11 @@ UI.AddPage("readycheck", L.PAGE_READYCHECK, 47, function(root, p)
         local function colorGet(key, role)
             return function()
                 local c = RC.Settings()[key]
-                if type(c) == "table" then return c[1], c[2], c[3] end
+                if type(c) == "table" then return c[1], c[2], c[3], nil, c.m end
                 return Theme.Color(role)
             end
         end
-        local function colorSet(key) return function(r, g, b) RC.Settings()[key] = { r, g, b }; redraw() end end
+        local function colorSet(key) return function(r, g, b, _, m) RC.Settings()[key] = UI.ColorTable(r, g, b, nil, m); redraw() end end
         local Q = ns.QoLKit
         s:Toggle(L.RK_OPT_NAME_CLASS, function() return RC.Settings().nameClass ~= false end,
             function(v) RC.Settings().nameClass = v; redraw() end,

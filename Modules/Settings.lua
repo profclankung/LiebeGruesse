@@ -102,7 +102,7 @@ UI.AddPage("appearance", L.PAGE_APPEARANCE, 1.5, function(content, page)
             tget("weight", "strong"), function(v) theme.weight = v; Theme.Apply() end,   -- weights exist for Barlow only
             { tip = L.SET_WEIGHT_TIP, show = function() return theme.font == "Barlow" or (theme.font == "Expressway" and not Theme.HasExpressway()) end })
         w:Slider(L.SET_FONT_SCALE, 0.8, 1.4, 0.05, tget("fontScale"),
-            function(v) theme.fontScale = v; ns.Debounce("theme-apply", 0.25, Theme.Apply) end,
+            function(v) theme.fontScale = v; ns.Debounce("theme-font", 0.25, function() Theme.Apply(true) end) end,
             { defer = true, fmt = pct })
     end)
 

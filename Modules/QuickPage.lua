@@ -230,10 +230,15 @@ end
 
 UI.AddPage("quick", L.QB_TITLE, 91.5, function(content, page)
     local q = QB.Settings
-    local form = UI.Form(content)
-    page.Search = function(text) return form:Filter(text) end
-    page.SearchEnter = function() form:JumpFirst() end
     page.head = L.HEAD_QUICK
+    -- tabs as on the Quality of life page; the live preview stays above all of
+    -- them (every tab changes what it shows)
+    local holder = CreateFrame("Frame", nil, content)
+    holder:SetPoint("TOPLEFT", 0, -38)
+    holder:SetPoint("BOTTOMRIGHT")
+    local panes = CreateFrame("Frame", nil, holder)
+    local tabs = { lines = UI.FormPane(panes), look = UI.FormPane(panes), test = UI.FormPane(panes) }
+    local form, fLook, fTest = tabs.lines.form, tabs.look.form, tabs.test.form
 
     local pv
     local function layoutPreview()
@@ -246,14 +251,13 @@ UI.AddPage("quick", L.QB_TITLE, 91.5, function(content, page)
         pv.sub:SetShown(w >= 680)
         if not open then QB.StopPreview(pv.stack.qbRows) end
     end
-    pv = buildPreview(content, function()
+    pv = buildPreview(holder, function()
         q().previewOpen = not (q().previewOpen ~= false)
         layoutPreview()
         pv.Update()
     end)
-    form.scroll:ClearAllPoints()
-    form.scroll:SetPoint("TOPLEFT", pv, "BOTTOMLEFT", 0, -8)
-    form.scroll:SetPoint("BOTTOMRIGHT", -8, 0)
+    panes:SetPoint("TOPLEFT", pv, "BOTTOMLEFT", 0, -8)
+    panes:SetPoint("BOTTOMRIGHT", holder, "BOTTOMRIGHT")
 
     -- rebuilt only on a change (debounced) and only while the page is open
     function pv.Update()
@@ -342,7 +346,7 @@ UI.AddPage("quick", L.QB_TITLE, 91.5, function(content, page)
 
     -- Spot (where the lines appear) comes before the look: shared with the
     -- notifications (the same values as Notifications › Notifications & quick actions)
-    local spot = form:Section(L.NTF_STACK, { show = on })
+    local spot = fLook:Section(L.NTF_STACK, { show = on })
     local function st() return ns.Notify.Settings().stack end
     local function docked() return st().docked == true end
     spot:Note(L.NTF_STACK_NOTE, { col = 0, height = 30 })
@@ -372,19 +376,25 @@ UI.AddPage("quick", L.QB_TITLE, 91.5, function(content, page)
     end
     -- own colours: unset follows the theme; picking the theme's colour (or the reset dot) unsets it
     local function themeColor(role) return function() return { Theme.Color(role) } end end
-    local function colorGet(k, fn) return function() return fn(q()) end end
+    local function colorGet(k, fn)
+        return function()
+            local r, g, b, a = fn(q())
+            local c = q()[k]
+            return r, g, b, a, type(c) == "table" and c.m or nil
+        end
+    end
     local function colorSet(k, role)
-        return function(r, g, b, a)
+        return function(r, g, b, a, m)
             local tr, tg, tb, ta = Theme.Color(role)
-            local same = math.abs(r - tr) < 0.002 and math.abs(g - tg) < 0.002 and math.abs(b - tb) < 0.002
+            local same = not m and math.abs(r - tr) < 0.002 and math.abs(g - tg) < 0.002 and math.abs(b - tb) < 0.002
                 and math.abs((a or 1) - (ta or 1)) < 0.002
-            q()[k] = (not same) and { r, g, b, a } or nil
+            q()[k] = (not same) and UI.ColorTable(r, g, b, a, m) or nil
             changed()
         end
     end
 
     -- Look: style, size and how many first; then direction, order, spacing and extras
-    local look = form:Section(L.QB_LOOK, { grid = true, show = on })
+    local look = fLook:Section(L.QB_LOOK, { grid = true, show = on })
     look:Segment(L.QB_STYLE, { { value = "full", text = L.QB_STYLE_full }, { value = "text", text = L.QB_STYLE_text },
         { value = "icons", text = L.QB_STYLE_icons } }, get("style"), set("style"), { width = 240, tip = L.QB_STYLE_TIP })
     look:Segment(L.QK_SIZE, { { value = "normal", text = L.QK_SIZE_normal }, { value = "compact", text = L.QK_SIZE_compact } },
@@ -413,7 +423,7 @@ UI.AddPage("quick", L.QB_TITLE, 91.5, function(content, page)
         { alpha = true, tip = L.QK_BG_COLOR_TIP, default = themeColor("bg") })
 
     -- Test
-    local test = form:Section(L.NOTIFY_TEST)
+    local test = fTest:Section(L.NOTIFY_TEST)
     test:Note(L.QK_TEST_NOTE, { col = 0, height = 16 })
     test:Buttons({ { L.QK_TEST_QUICK, function() QB.Test() end, width = 170, icon = "sparkles" },
         { L.QK_TEST_LAYOUT, function() QB.TestLayout() end, width = 170, icon = "layout-grid" },
@@ -421,9 +431,27 @@ UI.AddPage("quick", L.QB_TITLE, 91.5, function(content, page)
         { L.QK_TEST_COMBAT, function() QB.TestCombat() end, width = 170, icon = "swords" } }, { col = 0 })
 
     -- every change (also sliders, which do not refresh the form) updates the preview
-    local baseRefresh = form.Refresh
-    function form:Refresh() baseRefresh(self); pv.Update() end
-    page.OnShow = function() form:Refresh(); layoutPreview() end
+    for _, f in ipairs({ form, fLook, fTest }) do
+        local baseRefresh = f.Refresh
+        function f:Refresh() baseRefresh(self); pv.Update() end
+    end
+    for _, t in pairs(tabs) do t.form:Layout() end
+
+    local bar = UI.SubTabs(content, {
+        { key = "lines", title = L.QK_TAB_LINES, icon = "zap" },
+        { key = "look", title = L.QK_TAB_LOOK, icon = "palette" },
+        { key = "test", title = L.QK_TAB_TEST, icon = "sparkles" },
+    }, function(key)
+        for k, t in pairs(tabs) do t:SetShown(k == key) end
+        tabs[key].Refresh()
+    end)
+    bar:SetPoint("TOPLEFT")
+    bar:SetPoint("TOPRIGHT", content, "TOPRIGHT", -ns.Window.SearchReserve(), 0)
+    bar:Select("lines")
+    for key, t in pairs(tabs) do t.form.reveal = function() bar:Select(key) end end
+    page.Search = function(text) return UI.TabSearch(bar, tabs, text) end
+    page.SearchEnter = function() tabs[bar.current].form:JumpFirst() end
+    page.OnShow = function() tabs[bar.current].Refresh(); layoutPreview() end
     page.preview = pv
     layoutPreview()
 end, { section = "settings", icon = "zap" })

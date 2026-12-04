@@ -4,6 +4,8 @@
 -- Sources, best first:
 --   * the buffs on the group members (UNIT_AURA, while the game lets addons
 --     read them): target, caster and exact time left
+--   * while the game hides the list of a member's buffs: each watched buff
+--     asked for by its id (readBySpellId) – whatever the game still answers
 --   * while the game hides buffs (secret values): its own aura lists draw the
 --     buffs on each member (BuffsNative.lua) – target and time, no caster
 --   * the casts of the group members (caster and start; the target for buffs
@@ -165,6 +167,7 @@ end
 -- own buffs join the list (after a change or once the settings exist)
 function Buffs.Rebuild()
     for id, b in pairs(byId) do if b.custom then byId[id] = nil end end
+    if Buffs.ProbeIdsChanged then Buffs.ProbeIdsChanged() end
     wipe(customNames)
     if not ns.db then return end
     for id, c in pairs(settings().custom) do
@@ -240,6 +243,7 @@ function Buffs.SetWanted(id, on)
     local b = byId[id]
     if not b then return end
     if on == b.on then settings().spells[id] = nil else settings().spells[id] = on end
+    if Buffs.ProbeIdsChanged then Buffs.ProbeIdsChanged() end
     Buffs.Refresh()
 end
 
@@ -415,6 +419,9 @@ end
 -- the group as it was read last (out of combat): name -> unit, class
 -- (read anew: whoever left goes, unit tokens that moved are right again –
 -- only while the game hands out the names)
+-- namesFresh: the names were read after the last group change (then a unit
+-- token still names the member read last, even while the game hides names)
+local namesFresh = false
 local function remember()
     local old = {}
     for k, v in pairs(seenName) do old[k] = v end
@@ -422,6 +429,14 @@ local function remember()
     local any = false
     for u in ns.GroupUnits() do if who(u) then any = true end end
     if not any then for k, v in pairs(old) do seenName[k] = v end end
+    namesFresh = any
+end
+-- the member on a unit token as read last (only while namesFresh)
+local function rememberedOn(unit)
+    if not namesFresh then return nil end
+    for _, v in pairs(seenName) do
+        if v.unit == unit then return v.name, v.class end
+    end
 end
 local function plain(v) return v ~= nil and not ns.IsSecret(v) end
 
@@ -453,19 +468,139 @@ local function running()
     return true
 end
 
+-- The buff ids to ask for one by one while the game hides the list of a
+-- member's buffs: { raw buff id, watched id } for every watched buff (not the
+-- AoE taunts on the enemies), its other ranks and the ids learned for it.
+-- Made anew after a change of the chosen buffs or a learned id.
+-- Each entry also carries the class that casts it (nil: own buffs, any class)
+-- and whether it only sits on the caster: asked for only where it can be
+-- (probeWanted).
+local probeIds
+local function probeList()
+    if probeIds then return probeIds end
+    probeIds = {}
+    local seenRaw = {}
+    local function add(raw, id)
+        if seenRaw[raw] then return end
+        seenRaw[raw] = true
+        local spell = Spells.byId[id]
+        local class = spell and not byId[id].custom and spell.class ~= "ALL" and spell.class or nil
+        probeIds[#probeIds + 1] = { raw, id, class, byId[id].onSelf }
+    end
+    for id, b in pairs(byId) do
+        if Buffs.Wanted(id) and not b.enemy then add(id, id) end
+    end
+    for raw, id in pairs(builtinAlias) do
+        if byId[id] and Buffs.Wanted(id) and not byId[id].enemy then add(raw, id) end
+    end
+    for raw, id in pairs(ns.db and settings().aliases or {}) do
+        if byId[id] and Buffs.Wanted(id) and not byId[id].enemy then add(raw, id) end
+    end
+    return probeIds
+end
+function Buffs.ProbeIdsChanged() probeIds = nil end
+
+-- the class of a group member: from the game, else as read last (the game
+-- may hide classes in combat); nil when unknown
+local function classOn(unit)
+    local _, class = ns.Call(UnitClass, unit)
+    if type(class) == "string" and not ns.IsSecret(class) then return class end
+    return Buffs.ClassOf(nil, unit)
+end
+-- the classes in the group (nil: one member's class is unknown – then
+-- nothing is left out)
+local function groupClasses()
+    local set = {}
+    for u in ns.GroupUnits() do
+        local c = classOn(u)
+        if not c then return nil end
+        set[c] = true
+    end
+    return set
+end
+-- can this buff be on this member at all? A buff only on its caster: only
+-- on a member of its class; one given to others: only while someone of its
+-- class is in the group. Unknown classes leave nothing out.
+local function probeWanted(p, unitClass, classes)
+    local class, onSelf = p[3], p[4]
+    if not class then return true end
+    if onSelf then return unitClass == nil or unitClass == class end
+    return classes == nil or classes[class] == true
+end
+
+-- While the game hides the list of a member's buffs, each watched buff id is
+-- asked for by itself (C_UnitAuras.GetUnitAuraBySpellID; as ForeverAuras
+-- does). Returns the buffs found and the watched ids the game kept secret
+-- ([id] = true: nothing known, what was read before stays), or nil when the
+-- game has no such call. One buff per id: two of the same spell on one
+-- member show as one.
+local function readBySpellId(unit, tName, tClass)
+    local get = C_UnitAuras and C_UnitAuras.GetUnitAuraBySpellID
+    if not get then count("probeNoApi"); return nil end
+    local found, unknown, readable, seenInst = {}, {}, {}, {}
+    local unitClass = tClass or classOn(unit)
+    local classes = groupClasses()
+    for _, p in ipairs(probeList()) do
+        local raw, id = p[1], p[2]
+        local ok, a
+        if probeWanted(p, unitClass, classes) then
+            ok, a = pcall(get, unit, raw)
+            count("probeAsked")
+        else
+            ok = true; count("probeSkipped")
+        end
+        if not ok then
+            count("probeErrors"); unknown[id] = true
+        elseif ns.IsSecret(a) then
+            count("probeSecret"); unknown[id] = true
+        elseif type(a) == "table" then
+            count("probeReadable")
+            readable[id] = true
+            local inst = plain(a.auraInstanceID) and a.auraInstanceID or nil
+            if not (inst and seenInst[inst]) then
+                if inst then seenInst[inst] = true end
+                local expires, duration, source = a.expirationTime, a.duration, a.sourceUnit
+                local cName, cClass = who(source)
+                if not cName and byId[id].onSelf then cName, cClass = tName, tClass end
+                local exp = ns.Num(expires) and expires > 0 and expires or nil
+                local dur = ns.Num(duration) and duration > 0 and duration or nil
+                if dur and ns.db then settings().dur[id] = dur end
+                found[#found + 1] = { id = id, caster = cName, casterClass = cClass, expires = exp, duration = dur, instance = inst }
+                if diag and #diag.samples < 40 then
+                    diag.samples[#diag.samples + 1] = ("%s · by spell id: %s (buff id %d) on %s from %s · %s s left"):format(phase(),
+                        Buffs.Name(id), raw, tName, tostring(cName or (ns.IsSecret(source) and "<secret>" or "?")),
+                        exp and ("%.1f"):format(exp - GetTime()) or "?")
+                end
+            end
+        end
+    end
+    -- an id found under one of its buff ids is known, even if another one was secret
+    for id in pairs(readable) do unknown[id] = nil end
+    count("probeUsed")
+    return found, unknown
+end
+
 -- Reads the buffs of one unit. Returns false when the game hides them,
 -- otherwise true and whether its entries changed (only then a new layout).
 local function scanUnit(unit)
     local tName, tClass = who(unit)
+    if not tName then tName, tClass = rememberedOn(unit) end
     if not tName then return nil end
     count("scans")
     local get = C_UnitAuras and C_UnitAuras.GetAuraDataByIndex
     if not get then count("noApi"); return false end
-    local found = {}
+    local found, unknown = {}, nil
     for i = 1, 40 do
         local ok, a = pcall(get, unit, i, "HELPFUL")
         if not ok then count("errors"); return false end
-        if ns.IsSecret(a) then count("secretAura"); return false end
+        if ns.IsSecret(a) then
+            count("secretAura")
+            -- the list is hidden: each watched buff asked for by itself
+            local byId_, unknownIds = readBySpellId(unit, tName, tClass)
+            if not byId_ then return false end
+            found, unknown = byId_, unknownIds
+            break
+        end
         if type(a) ~= "table" then break end
         count("auras")
         local name, spellId, expires, duration, source = a.name, a.spellId, a.expirationTime, a.duration, a.sourceUnit
@@ -479,6 +614,7 @@ local function scanUnit(unit)
             -- another id of the same spell (rank or name): the game's lists look for it too
             if ns.Num(spellId) and spellId ~= id and ns.db and settings().aliases[spellId] ~= id then
                 settings().aliases[spellId] = id
+                Buffs.ProbeIdsChanged()
                 if Buffs.Native and Buffs.Native.FilterChanged then Buffs.Native.FilterChanged() end
             end
             local cName, cClass = who(source)
@@ -495,12 +631,13 @@ local function scanUnit(unit)
             end
         end
     end
-    count("readable")
+    if not unknown then count("readable") end
     -- what this unit has now replaces what was read before; a caster that
-    -- came from a cast or a report stays with the same buff (its instance id)
+    -- came from a cast or a report stays with the same buff (its instance id).
+    -- A buff the game kept secret when asked by its id stays as it was read.
     local before, kept = {}, {}
     for k, e in pairs(active) do
-        if e.from == "aura" and sameName(e.target, tName) then
+        if e.from == "aura" and sameName(e.target, tName) and not (unknown and unknown[e.id]) then
             before[k] = e.expires or 0
             if e.instance and e.caster then kept[e.instance] = e end
             active[k] = nil
@@ -531,7 +668,7 @@ local function scanUnit(unit)
     end
     local changed = false
     for k, e in pairs(active) do
-        if e.from == "aura" and sameName(e.target, tName) then
+        if e.from == "aura" and sameName(e.target, tName) and not (unknown and unknown[e.id] and before[k] == nil) then
             if before[k] ~= (e.expires or 0) then changed = true end
             before[k] = nil
         end
@@ -598,12 +735,14 @@ end)
 ---------------------------------------------------------------------------
 -- Casts
 ---------------------------------------------------------------------------
-local sentTarget = {}   -- own casts: [spell id] = { name, at }
-ns.On("UNIT_SPELLCAST_SENT", function(_, unit, target, _, spellId)
+local sentTarget = {}   -- own casts: [spell id] = { name, at, guid }
+ns.On("UNIT_SPELLCAST_SENT", function(_, unit, target, castGUID, spellId)
     if unit ~= "player" or ns.IsSecret(target) or ns.IsSecret(spellId) or type(target) ~= "string" or target == "" then return end
     local id = watchedId(spellId)
     local name = full(target)
-    if id and name and not name:find(";", 1, true) then sentTarget[id] = { name = name, at = GetTime() } end
+    if id and name and not name:find(";", 1, true) then
+        sentTarget[id] = { name = name, at = GetTime(), guid = plain(castGUID) and castGUID or nil }
+    end
 end)
 -- the target of your own cast of a watched buff on someone else (sent along with the cast message)
 function Buffs.SentTarget(id)
@@ -639,13 +778,14 @@ function Buffs.CheckAliases()
         end
         if not ok then al[raw] = nil; gone = gone + 1 end
     end
+    if gone > 0 then Buffs.ProbeIdsChanged() end
     if gone > 0 and Buffs.Native and Buffs.Native.FilterChanged then Buffs.Native.FilterChanged() end
     return gone
 end
 ns.On("PLAYER_ENTERING_WORLD", function() ns.After(6, Buffs.CheckAliases) end)
 
 local lastCast = {}
-local function onCast(_, unit, _, spellID)
+local function onCast(_, unit, castGUID, spellID)
     if not running() then return end
     if ns.IsSecret(unit) or ns.IsSecret(spellID) then count("castsSecret"); return end
     if not groupUnit(unit) then return end
@@ -665,7 +805,9 @@ local function onCast(_, unit, _, spellID)
         target, tClass = cName, cClass
     elseif unit == "player" then
         local s = sentTarget[id]
-        if s and now - s.at < 3 then
+        -- the same cast (its cast id), else one sent just before
+        local sameCast = s and s.guid and plain(castGUID) and s.guid == castGUID
+        if s and (sameCast or (not (s.guid and plain(castGUID)) and now - s.at < 3)) then
             target = complete(s.name)
             local _, c = ns.Call(UnitClass, target)
             tClass = c or (seen(target) and seen(target).class)
@@ -734,6 +876,8 @@ else
 end
 
 ns.On("GROUP_ROSTER_UPDATE", function()
+    -- unit tokens may name other members now, until the names are read again
+    namesFresh = false
     if not running() then return end
     -- raids fire it in bursts: once after the last one
     ns.Debounce("cdbuffs-roster", 0.3, function()
@@ -1017,8 +1161,8 @@ function Buffs.PlaceTime(fs, icon)
     else fs:ClearAllPoints(); fs:SetPoint("CENTER", icon, "CENTER") end
 end
 
-local function newIcon()
-    local b = CreateFrame("Frame", nil, frame)
+local function newIcon(parent)
+    local b = CreateFrame("Frame", nil, parent or frame)
     b.bg = b:CreateTexture(nil, "BACKGROUND")
     b.bg:SetTexture(Theme.WHITE)
     b.bg:SetVertexColor(0, 0, 0, 1)
@@ -1119,12 +1263,26 @@ function Buffs.Layout()
         local e = list[i]
         local b = icons[i] or newIcon()
         icons[i] = b
+        local x, y = Buffs.FillIcon(b, e, s, i, cw, ch, timeSize)
+        maxX, maxY = math.max(maxX, x + cw), math.max(maxY, y + ch)
+    end
+    for i = n + 1, #icons do icons[i]:Hide(); icons[i].entry = nil end
+    local nativeShown = false
+    if Buffs.Native then
+        if previewing() then Buffs.Native.Hide() else nativeShown = Buffs.Native.Layout(n > 0 and icons[n] or nil) end
+    end
+    if n == 0 and not nativeShown then frame:Hide(); return end
+    frame:SetSize(math.max(cw, maxX), math.max(ch, maxY))
+    frame:Show()
+end
+
+-- one buff icon with its look (on screen and in the page's live preview)
+function Buffs.FillIcon(b, e, s, i, cw, ch, timeSize)
         b.entry = e
         b:SetSize(cw, ch)
         local x, y = spot(i - 1, s, cw, ch)
         b:ClearAllPoints()
         b:SetPoint("TOPLEFT", x, -y)
-        maxX, maxY = math.max(maxX, x + cw), math.max(maxY, y + ch)
         Buffs.PlaceParts(b, b.bg, b.name, b.spell, s, cw)
         b.bg:SetShown(s.border)
         local inset = s.border and 1 or 0
@@ -1148,15 +1306,31 @@ function Buffs.Layout()
         b.spell:SetText(s.spellName and Buffs.Name(e.id) or "")
         b.spell:SetShown(s.spellName)
         b:Show()
+        return x, y
+end
+
+-- the page's live preview: the sample buffs with the real look, their times
+-- running in a loop; returns width and height (UI.LivePreview)
+function Buffs.PaintPreview(stage, now)
+    local s = settings()
+    stage.buffIcons = stage.buffIcons or {}
+    local cw, ch = cellSize(s)
+    local timeSize = s.timeSize > 0 and s.timeSize or math.max(10, math.floor(s.size * 0.36))
+    local n = math.min(#SAMPLES, s.max, 4)
+    local maxX, maxY = 0, 0
+    for i = 1, n do
+        local x = SAMPLES[i]
+        -- in real time: the end stays put until the loop starts over (the swipe runs smoothly)
+        local left = x[6] - ((now + i * 3) % x[6])
+        local e = { id = x[1], caster = x[2], casterClass = x[3], target = x[4] or x[2], targetClass = x[5] or x[3],
+            expires = now + left, duration = x[6] }
+        local b = stage.buffIcons[i] or newIcon(stage)
+        stage.buffIcons[i] = b
+        local bx, by = Buffs.FillIcon(b, e, s, i, cw, ch, timeSize)
+        maxX, maxY = math.max(maxX, bx + cw), math.max(maxY, by + ch)
     end
-    for i = n + 1, #icons do icons[i]:Hide(); icons[i].entry = nil end
-    local nativeShown = false
-    if Buffs.Native then
-        if previewing() then Buffs.Native.Hide() else nativeShown = Buffs.Native.Layout(n > 0 and icons[n] or nil) end
-    end
-    if n == 0 and not nativeShown then frame:Hide(); return end
-    frame:SetSize(math.max(cw, maxX), math.max(ch, maxY))
-    frame:Show()
+    for i = n + 1, #stage.buffIcons do stage.buffIcons[i]:Hide() end
+    return math.max(cw, maxX), math.max(ch, maxY)
 end
 
 local layoutPending = false
@@ -1202,6 +1376,13 @@ local FIELDS = {
     { "scans", "units read" },
     { "readable", "  of them readable" },
     { "secretAura", "  hidden as a whole (secret)" },
+    { "probeUsed", "    read by spell id instead" },
+    { "probeAsked", "    buff ids asked for" },
+    { "probeSkipped", "    left out (class not there)" },
+    { "probeReadable", "    asked by spell id: readable" },
+    { "probeSecret", "    asked by spell id: secret" },
+    { "probeErrors", "    asked by spell id: errors" },
+    { "probeNoApi", "    asked by spell id: no API" },
     { "errors", "  errors" },
     { "auras", "buffs read" },
     { "secretName", "  name hidden" },
@@ -1248,6 +1429,22 @@ function Buffs.DiagReport()
     local al = {}
     for raw, id in pairs(settings().aliases) do al[#al + 1] = ("%s = %s (%s)"):format(tostring(raw), tostring(id), Buffs.Name(id)) end
     add("other buff ids of watched spells: %s", #al > 0 and table.concat(al, ", ") or "none")
+    -- how secret the game keeps each watched buff (NeverSecret: readable in boss fights too)
+    if C_Secrets and C_Secrets.GetSpellAuraSecrecy then
+        local levelName = {}
+        for k, v in pairs(Enum and Enum.SecrecyLevel or {}) do levelName[v] = k end
+        local sec = {}
+        for _, b in ipairs(Buffs.List()) do
+            if Buffs.Wanted(b.id) then
+                local ok, level = pcall(C_Secrets.GetSpellAuraSecrecy, b.id)
+                local text = not ok and "error" or ns.IsSecret(level) and "<secret>" or tostring(levelName[level] or level)
+                sec[#sec + 1] = ("%s %s"):format(Buffs.Name(b.id), text)
+            end
+        end
+        add("aura secrecy: %s", table.concat(sec, ", "))
+    else
+        add("aura secrecy: C_Secrets.GetSpellAuraSecrecy missing")
+    end
     -- how long each watched buff lasts and where that comes from
     local durs = {}
     for _, b in ipairs(Buffs.List()) do

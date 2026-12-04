@@ -13,6 +13,7 @@ ns.Runs = Runs
 local L, Names, Data = ns.L, ns.Names, ns.RunsData
 
 local CONTINUE = 1800     -- back inside within 30 min: the same run
+local MAX_RUN = 6 * 3600  -- still going after 6 hours: nobody runs it any more
 local MAX_HISTORY = 100
 
 function Runs.Settings()
@@ -20,11 +21,13 @@ function Runs.Settings()
     s.runs = s.runs or {}
     local r = s.runs
     local defaults = { enabled = true, raids = true, startOn = "pull", penalty = 0, compare = "guild", timer = false,
-        splits = true, hideCombat = false, share = true, announce = true, accept = true, scale = 1, rows = 6 }
+        splits = true, hideCombat = false, share = true, announce = false, accept = true, scale = 1, rows = 6 }
     for k, v in pairs(defaults) do if r[k] == nil then r[k] = v end end
     r.learned = nil
     -- 1.0.90 (Ben): the timer is off by default (once for everyone)
     if not r.timerOff then r.timerOff = true; r.timer = false end
+    -- 1.1.7: record toasts off by default (once for everyone); on, they only come for a new best time
+    if not r.announceOff then r.announceOff = true; r.announce = false end
     return r
 end
 
@@ -112,13 +115,39 @@ function Runs.AddHistory(rec)
     ns.Fire("LG_RUNS")
 end
 
+-- a run stops counting (once; it still runs and lands in the history):
+-- "joined" someone joined the group, "left" we left the instance alive,
+-- "reset" creatures of another copy of the instance (it was reset)
+function Runs.Void(run, why, who)
+    if not run or run.fin or run.x then return end
+    run.x, run.xn = why, who
+    ns.Print(L.RUN_VOID:format(Runs.WhyText(why, who, run.w)))
+    ns.Fire("LG_RUNS")
+end
+function Runs.WhyText(why, who, wing)
+    if why == "joined" then return L.RUN_WHY_JOINED:format(who and Names.Display(who) or "?") end
+    if why == "level" then return L.RUN_WHY_LEVEL:format(Runs.LevelCap(wing) or 0, who or "?") end
+    if why == "left" then return L.RUN_WHY_LEFT end
+    if why == "reset" then return L.RUN_WHY_RESET end
+    return tostring(why)
+end
+
 function Runs.Check()
     local store = Runs.Store()
     local run = store.active
     local inst, kind, name = here()
+    -- six hours: closed (in the history, on no leaderboard)
+    if run and run.start and not run.fin and ns.Now() - run.start > MAX_RUN then
+        closeLeftover(run); store.active = nil; run = nil
+    end
     -- only instances with known bosses (Modules/Runs/Data.lua)
     if not on() or not inst or not Data.BY_INST[inst] or (kind == "raid" and not Runs.Settings().raids) then
         if run then
+            -- out of the instance while alive (hearthstone, portal, walked out): the run
+            -- no longer counts; dead (released, corpse run) is fine
+            if on() and run.start and not run.fin and not run.out and ns.Call(UnitIsDeadOrGhost, "player") ~= true then
+                Runs.Void(run, "left")
+            end
             run.out = run.out or ns.Now()
             if run.fin or ns.Now() - run.out > CONTINUE then closeLeftover(run); store.active = nil end
         end
@@ -134,9 +163,13 @@ function Runs.Check()
     run = { id = ("%s:%d:%d"):format(Names.Me() or "?", inst, ns.Now()), i = inst, k = kind, n = name or Data.InstanceName(inst),
         s = {}, d = 0, dk = {}, entered = ns.Now(), v = ns.version }
     store.active = run
+    -- walked in on a fight (mobs from outside still on someone): that is no pull,
+    -- the clock starts with the next one
+    run.calm = not Runs.Fighting()
     -- damage meter totals before the first pull (DPS/HPS of the run: Modules/Runs/Sync.lua)
     if ns.RunsMeter and not ns.InCombat() then ns.RunsMeter.Snapshot(run) end
     if ns.Stats and ns.Stats.NewRun then ns.Stats.NewRun() end
+    Runs.OnRoom()
     if Runs.Settings().startOn == "enter" then Runs.Start() end
     ns.Fire("LG_RUNS")
 end
@@ -147,8 +180,145 @@ function Runs.Start()
     run.start = ns.Now()
     run.startGT = GetTime()
     run.g = Runs.Group()
+    run.calm = nil
+    -- the levels at the start (a level-up during the run is fine)
+    run.lv = {}
+    for unit, key in ns.GroupUnits() do
+        local lv = ns.Call(UnitLevel, unit)
+        if ns.Num(lv) and lv ~= 0 then run.lv[key] = lv end
+    end
+    Runs.CheckLevels(run)
     ns.Fire("LG_RUNS")
 end
+
+---------------------------------------------------------------------------
+-- Level limit: a run counts while nobody of the group was more than 3 levels
+-- above the dungeon's level at the start (a 60 in Ragefire Chasm is no record)
+---------------------------------------------------------------------------
+local LEVEL_GRACE = 3
+function Runs.LevelCap(wing)
+    local d = wing and Data.BY_KEY[wing]
+    return d and d.level and d.level + LEVEL_GRACE or nil
+end
+-- the wing a run is in for sure (its first boss, a room only it has, or the
+-- only one of the instance)
+local function wingOf(run)
+    if run.w then return run.w end
+    local list = Data.BY_INST[run.i] or {}
+    return #list == 1 and list[1].key or nil
+end
+function Runs.CheckLevels(run)
+    if not run or run.fin or not run.lv then return end
+    -- the wing changed (a room guessed it, the first boss tells): judged again
+    if run.x == "level" then run.x, run.xn = nil, nil end
+    local cap = Runs.LevelCap(wingOf(run))
+    if not cap then return end
+    local over = {}
+    for key, lv in pairs(run.lv) do
+        -- -1: far above (shown as "??")
+        if lv == -1 or lv > cap then over[#over + 1] = ("%s (%s)"):format(Names.Display(key):match("^(%S+)") or key, lv == -1 and "??" or lv) end
+    end
+    if #over == 0 then return end
+    table.sort(over)
+    local who = table.concat(over, ", ")
+    if #who > 40 then who = who:sub(1, 37) .. "..." end
+    Runs.Void(run, "level", who)
+end
+
+---------------------------------------------------------------------------
+-- Wings of one instance (Scarlet Monastery, Dire Maul, Stratholme, Blackrock
+-- Spire) by the room the group is in: a room only one wing has tells the wing
+-- before the first boss (timer, reference, level limit). The first boss still
+-- decides. Rooms are the game's subzone texts: English ones known here, every
+-- client also learns its own (German too) from finished runs.
+---------------------------------------------------------------------------
+local ROOMS = {
+    smgy = { "Chamber of Atonement", "Forlorn Cloister", "Honor's Tomb" },
+    smlib = { "Huntsman's Cloister", "Gallery of Treasures", "Athenaeum" },
+    smarm = { "Training Grounds", "Footman's Armory", "Crusader's Armory", "Hall of Champions" },
+    smcath = { "Chapel Gardens", "Crusader's Chapel" },
+    dme = { "Warpwood Quarter" }, dmw = { "Capital Gardens" }, dmn = { "Gordok Commons" },
+}
+local function norm(s) return type(s) == "string" and s:lower():gsub("[^%w]", "") or "" end
+local roomWing
+local function learnedRooms()
+    ns.db.runRooms = type(ns.db.runRooms) == "table" and ns.db.runRooms or {}
+    return ns.db.runRooms
+end
+function Runs.WingByRoom(inst, room)
+    local n = norm(room)
+    if n == "" or #(Data.BY_INST[inst] or {}) < 2 then return nil end
+    if not roomWing then
+        roomWing = {}
+        for key, list in pairs(ROOMS) do for _, r in ipairs(list) do roomWing[norm(r)] = key end end
+    end
+    local key = roomWing[n]
+    if not key then
+        local own = learnedRooms()[inst]
+        key = own and own[n] or nil
+        if key == false then key = nil end
+    end
+    local d = key and Data.BY_KEY[key]
+    return d and d.inst == inst and key or nil
+end
+-- a finished run: its rooms belong to its wing (a room seen in two wings belongs to none)
+local function learnRooms(run)
+    if not run.rooms or not run.w or #(Data.BY_INST[run.i] or {}) < 2 then return end
+    local all = learnedRooms()
+    all[run.i] = all[run.i] or {}
+    local own = all[run.i]
+    for n in pairs(run.rooms) do
+        if own[n] == nil then own[n] = run.w
+        elseif own[n] ~= run.w then own[n] = false end
+    end
+end
+function Runs.OnRoom()
+    local run = Runs.Active()
+    if not run or run.fin or here() ~= run.i then return end
+    local room = ns.Call(GetSubZoneText)
+    if type(room) ~= "string" or room == "" or ns.IsSecret(room) then return end
+    run.rooms = run.rooms or {}
+    run.rooms[norm(room)] = true
+    -- a wing told by a boss stays
+    if run.w and not run.wRoom then return end
+    local key = Runs.WingByRoom(run.i, room)
+    if not key or key == run.w then return end
+    run.w, run.wRoom = key, true
+    Runs.CheckLevels(run)
+    ns.Fire("LG_RUNS")
+end
+ns.On("ZONE_CHANGED", function() ns.Safe(Runs.OnRoom) end)
+ns.On("ZONE_CHANGED_INDOORS", function() ns.Safe(Runs.OnRoom) end)
+
+-- anyone of the group fighting in here (members far away – still outside –
+-- do not count: their fight is no pull)
+function Runs.Fighting()
+    if ns.Call(UnitAffectingCombat, "player") == true then return true end
+    for unit in ns.GroupUnits() do
+        if unit ~= "player" and ns.Call(UnitIsVisible, unit) == true and ns.Call(UnitAffectingCombat, unit) == true then return true end
+    end
+    return false
+end
+
+-- waiting for the first pull: the clock starts the moment anyone of the group
+-- (not only we) gets into a fight here – checked 5× a second, only then
+local armed = CreateFrame("Frame")
+local armedAcc = 0
+armed:Hide()
+armed:SetScript("OnUpdate", function(self, elapsed)
+    armedAcc = armedAcc + elapsed
+    if armedAcc < 0.2 then return end
+    armedAcc = 0
+    local run = Runs.Active()
+    if not run or run.start or run.fin or here() ~= run.i then self:Hide(); return end
+    local fighting = Runs.Fighting()
+    if not run.calm then
+        if not fighting then run.calm = true end
+    elseif fighting then
+        Runs.Start()
+        self:Hide()
+    end
+end)
 
 -- seconds since the start (GetTime precision within the session)
 function Runs.Elapsed(run)
@@ -167,7 +337,7 @@ ns.On("PLAYER_ENTERING_WORLD", function() ns.After(2, Runs.Check) end)
 ns.On("ZONE_CHANGED_NEW_AREA", function() ns.After(2, Runs.Check) end)
 ns.On("PLAYER_REGEN_DISABLED", function()
     local run = Runs.Active()
-    if run and not run.start and here() == run.i then Runs.Start() end
+    if run and not run.start and run.calm and here() == run.i then Runs.Start() end
 end)
 
 ---------------------------------------------------------------------------
@@ -176,6 +346,7 @@ end)
 ns.On("ENCOUNTER_START", function(_, encounterID)
     local run = Runs.Active()
     if not run or run.fin or ns.IsSecret(encounterID) then return end
+    -- a boss pull always starts the clock
     if not run.start then Runs.Start() end
     run.p = run.p or {}
     local key = tostring(encounterID)
@@ -193,8 +364,13 @@ function Runs.Kill(encounterID, name, npcID)
     local t = math.floor(Runs.Elapsed(run) + 0.5)
     run.s[#run.s + 1] = { e = ns.Num(encounterID) and encounterID or 0, b = boss.n, s = t }
     run.last = ns.Now()
-    -- the wing: the one of the first boss (wings of one instance share no boss)
-    run.w = run.w or boss.wing.key
+    -- the wing: the one of the first boss (wings of one instance share no boss);
+    -- it wins over a wing guessed from a room
+    if not run.w or run.wRoom then
+        local changed = run.w ~= boss.wing.key
+        run.w, run.wRoom = boss.wing.key, nil
+        if changed or run.x == nil then Runs.CheckLevels(run) end
+    end
     -- the run ends with the last required boss (full clear, rares not needed): The
     -- Deadmines end with Cookie when he dies after VanCleef
     if Data.Complete(run.w, run.s) then Runs.Finish(Data.BY_KEY[run.w]); return end
@@ -215,7 +391,7 @@ end
 -- verified, checked again on every read: old records with only the end boss
 -- still carry ok = true in the history
 function Runs.Valid(rec)
-    return rec.ok ~= false and rec.w ~= nil and Data.Complete(rec.w, rec.s)
+    return rec.ok ~= false and rec.x == nil and rec.w ~= nil and Data.Complete(rec.w, rec.s)
 end
 
 -- why a run does not count (nil = verified): left early, bosses missing or a failed check
@@ -223,6 +399,7 @@ function Runs.Invalid(rec)
     if Runs.Valid(rec) then return nil end
     local missing = rec.w and Runs.MissingNames(rec) or {}
     local head = rec.entered and L.RUN_TAG_UNFINISHED or L.RUN_TAG_INVALID
+    if rec.x then return L.RUN_TAG_INVALID, Runs.WhyText(rec.x, rec.xn, rec.w) end
     if #missing > 0 then return head, L.RUN_WHY_MISSING:format(table.concat(missing, ", ")) end
     local _, why = ns.RunsSync.Valid(rec)
     if why == "time" then return head, L.RUN_WHY_TIME end
@@ -240,15 +417,30 @@ local UNITS = { { "target", "focus" }, { "boss1", "boss2" }, { "boss3", "boss4" 
 local unitFrames = {}
 for i = 1, #UNITS do unitFrames[i] = CreateFrame("Frame") end
 
+-- the copy of the instance: creature GUIDs carry it ("Creature-0-server-
+-- instance-copy-npc-spawn"). Creatures of another copy during the run: the
+-- instance was reset (or the group swapped copies) – the run does not count.
+function Runs.SeeGuid(guid)
+    local run = Runs.Active()
+    if not run or run.fin or not run.start then return end
+    local inst, copy = Data.CopyFromGuid(guid)
+    if not inst or inst ~= run.i then return end
+    if not run.zu then run.zu = copy
+    elseif run.zu ~= copy then Runs.Void(run, "reset") end
+end
+
 local function checkUnit(unit)
+    local guid = ns.Call(UnitGUID, unit)
+    Runs.SeeGuid(guid)
     if ns.Call(UnitIsDead, unit) ~= true then return end
-    local npc = Data.NpcFromGuid(ns.Call(UnitGUID, unit))
+    local npc = Data.NpcFromGuid(guid)
     if npc then Runs.Kill(nil, nil, npc) end
 end
 for _, f in ipairs(unitFrames) do f:SetScript("OnEvent", function(_, _, unit) ns.Safe(checkUnit, unit) end) end
 watch:SetScript("OnEvent", function(_, event, ...)
     if event == "PARTY_KILL" then
         local _, guid = ...
+        ns.Safe(Runs.SeeGuid, guid)
         local npc = Data.NpcFromGuid(guid)
         if npc then ns.Safe(Runs.Kill, nil, nil, npc) end
     elseif event == "PLAYER_TARGET_CHANGED" then
@@ -285,7 +477,22 @@ end)
 
 ns.On("LG_RUNS", function()
     local run = Runs.Active()
-    Runs.Watch(run ~= nil and run.start ~= nil and not run.fin and Runs.Here() == run.i)
+    local inside = run ~= nil and not run.fin and Runs.Here() == run.i
+    Runs.Watch(inside and run.start ~= nil)
+    armed:SetShown(inside and not run.start and Runs.Settings().startOn ~= "enter")
+end)
+
+-- nobody may join during a run (leaving is fine): a new player voids it
+ns.On("GROUP_ROSTER_UPDATE", function()
+    local run = Runs.Active()
+    if not run or run.fin or not run.start or run.x or not run.g then return end
+    local start = {}
+    for _, m in ipairs(run.g) do start[m.k] = true end
+    for _, key in ns.GroupUnits() do
+        local known = start[key]
+        if not known then for k in pairs(start) do if Names.Same(k, key) then known = true; break end end end
+        if not known then Runs.Void(run, "joined", key); return end
+    end
 end)
 
 ns.On("ENCOUNTER_END", function(_, encounterID, name, _, _, success)
@@ -311,7 +518,7 @@ ns.On("PLAYER_DEAD", function() if not IsInGroup() then Runs.Died(Names.Me()) en
 -- the record that is shared and stored (no session fields)
 function Runs.Record(run)
     return { id = run.id, w = run.w, i = run.i, k = run.k, t = run.t, raw = run.raw, d = run.d or 0, s = run.s, g = run.g,
-        by = Names.Me(), v = run.v or ns.version, ok = run.ok }
+        by = Names.Me(), v = run.v or ns.version, ok = run.ok, x = run.x, xn = run.xn }
 end
 
 function Runs.Finish(wing)
@@ -323,9 +530,10 @@ function Runs.Finish(wing)
     run.fin = true
     run.w = wing.key
     run.t = ns.Now()
-    -- the group at the end (who joined late counts too)
-    local g = Runs.Group()
-    if #g >= #(run.g or {}) then run.g = g end
+    -- the group of the start (nobody joined: else the run does not count); roles
+    -- picked during the run are kept
+    if not run.g or #run.g == 0 then run.g = Runs.Group() end
+    learnRooms(run)
     local rec = Runs.Record(run)
     rec.ok = ns.RunsSync.Valid(rec) == true
     run.ok = rec.ok
@@ -346,15 +554,14 @@ function Runs.Finish(wing)
     return rec
 end
 
--- toast for a new personal best / guild record
+-- toast for a new best time (the guild's record; a personal best alone stays quiet)
 function Runs.Celebrate(rec, pb, guild)
     if not Runs.Settings().announce then return end
     local final = Runs.Final(rec)
     local isGuild = not guild or final < Runs.Final(guild)
-    local isPb = not pb or final < Runs.Final(pb)
-    if not isGuild and not isPb then return end
-    local ref = isGuild and guild or pb
-    local kicker = isGuild and L.RUN_NEW_GUILD or L.RUN_NEW_PB
+    if not isGuild then return end
+    local ref = guild
+    local kicker = L.RUN_NEW_GUILD
     local lines = { L.RUN_TOAST_DEATHS:format(rec.d or 0) }
     if ref then lines[#lines + 1] = L.RUN_TOAST_BEAT:format(Runs.Format(Runs.Final(ref) - final)) end
     ns.UI.Toast(kicker, L.RUN_TOAST_TEXT:format(Data.Name(rec.w), Runs.Format(final)), nil,
@@ -416,7 +623,8 @@ function Runs.Reference(run)
     if not run then return nil end
     local best
     local which = Runs.Settings().compare
-    for _, w in ipairs(Data.BY_INST[run.i] or {}) do
+    -- the wing when known (a room or the first boss), else every wing of the instance
+    for _, w in ipairs(run.w and Data.BY_KEY[run.w] and { Data.BY_KEY[run.w] } or Data.BY_INST[run.i] or {}) do
         for _, r in ipairs(Runs.Records(w.key, which)) do
             local has = {}
             for _, sp in ipairs(r.s or {}) do has[sp.b] = sp.s end

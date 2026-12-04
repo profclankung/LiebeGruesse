@@ -1456,6 +1456,129 @@ local function layoutRows(f, style, columns, maxPlayers, maxIcons)
 end
 Bars.LayoutRows = layoutRows
 
+-- bars or icons in columns (the usual look): returns count, width, height
+local function layoutPlain(f, style, columns)
+    local itemW = style.mode == "icons" and (style.iconWidth or style.iconSize) or (style.width + (style.showIcon and style.height or 0))
+    local itemH = style.mode == "icons" and ((style.iconHeight or style.iconSize) + (style.showNames and style.fontSize + 2 or 0)) or style.height
+    local perRow = style.mode == "icons" and math.max(1, style.iconsPerRow) or 1
+    local vertical = style.mode == "icons" and style.orient == "V"
+    local colWidth = style.mode == "icons" and (perRow * (itemW + style.spacing) - style.spacing) or itemW
+    local maxCol = 0
+    for c in pairs(columns) do maxCol = math.max(maxCol, c) end
+    local x, n, maxHeight = 0, 0, 0
+    for c = 1, maxCol do
+        local list = columns[c]
+        if list and #list > 0 or not style.collapse then
+            -- vertical: as wide as the columns of icons it needs
+            if vertical then
+                local cols = gridSize(math.max(1, #(list or {})), perRow, true)
+                colWidth = cols * (itemW + style.spacing) - style.spacing
+            end
+            for i, e in ipairs(list or {}) do
+                n = n + 1
+                local item = f.items[n]
+                if item and item.mode ~= style.mode then item:Hide(); item = nil end
+                if not item then
+                    item = style.mode == "icons" and createIcon(f) or createBar(f)
+                    item.mode = style.mode
+                    if f.preview then item:EnableMouse(false) end
+                    f.items[n] = item
+                end
+                if style.mode == "icons" then styleIcon(item, style) else styleBar(item, style) end
+                local gc, gr = gridSpot(i - 1, perRow, vertical)
+                local cx = x + gc * (itemW + style.spacing)
+                local cy = gr * (itemH + style.spacing)
+                item:ClearAllPoints()
+                if style.grow == "UP" then item:SetPoint("BOTTOMLEFT", f, "TOPLEFT", cx, cy)
+                else item:SetPoint("TOPLEFT", f, "TOPLEFT", cx, -cy) end
+                maxHeight = math.max(maxHeight, cy + itemH)
+                item.entry = e
+                item.icon:SetTexture(Spells.Icon(e.spell))
+                item.left:SetText(style.mode == "icons" and (Names.Display(e.member.name):match("^(%S+)") or "") or labelText(style, e))
+                update(item, style)
+                item:Show()
+            end
+            x = x + colWidth + style.colSpacing
+        end
+    end
+    for i = n + 1, #f.items do f.items[i]:Hide(); f.items[i].entry = nil end
+    f.rowsUsed = 0
+    return n, math.max(colWidth, x - style.colSpacing), maxHeight
+end
+
+---------------------------------------------------------------------------
+-- Live preview in the Cooldowns page: the display drawn with its real look
+-- (the same code as on screen) and made-up players whose cooldowns run in a
+-- loop. Nothing is sent, the bars cannot be clicked.
+---------------------------------------------------------------------------
+local PREVIEW_CAST = {}   -- [spell id] = sample member
+local function previewMember(class, n)
+    local fake = ns.Cooldowns and ns.Cooldowns.FAKE or {}
+    local pick
+    for _, f in ipairs(fake) do if f[2] == class then pick = f; break end end
+    pick = pick or fake[(n % math.max(1, #fake)) + 1] or { "Salty", "WARRIOR" }
+    return { key = "~preview~" .. pick[1], name = pick[1], class = class ~= "ALL" and class or pick[2], known = {}, cds = {}, fake = true }
+end
+local function previewColumns(key, style, now)
+    local columns, i = {}, 0
+    for _, spell in ipairs(Spells.list) do
+        local col, row, hidden = Spells.Place(spell, key)
+        if col and not hidden then
+            i = i + 1
+            local m = PREVIEW_CAST[spell.id]
+            if not m then m = previewMember(spell.class, i); PREVIEW_CAST[spell.id] = m end
+            -- a loop of 24 s: ready for 6 s, then the last 18 s of its cooldown run
+            -- down in real time (the end stays put: timers and swipes run smoothly)
+            local dur = math.max(20, Spells.Cooldown(spell) or 60)
+            local t = (now + i * 5.3) % 24
+            if t < 6 then m.cds[spell.id] = nil
+            else m.cds[spell.id] = { expires = now - t + 24, dur = dur } end
+            local cfg = Spells.Config(spell)
+            local list = columns[col] or {}
+            columns[col] = list
+            list[#list + 1] = { member = m, spell = spell, left = 0, cfg = cfg, row = row }
+        end
+    end
+    for c, list in pairs(columns) do
+        table.sort(list, function(a, b) if a.row ~= b.row then return (a.row or 0) < (b.row or 0) end; return a.spell.order < b.spell.order end)
+        for _, e in ipairs(list) do
+            local cd = e.member.cds[e.spell.id]
+            e.left = cd and math.max(0, cd.expires - now) or 0
+        end
+        columns[c] = list
+    end
+    return sampleColumns(columns, 8)
+end
+
+-- draws display key into stage; returns its width and height (for UI.LivePreview)
+function Bars.PaintPreview(stage, key, now)
+    local style = Bars.Display(key)
+    stage.cdPreview = stage.cdPreview or {}
+    local f = stage.cdPreview[key]
+    if not f then
+        f = CreateFrame("Frame", nil, stage)
+        f.items, f.rowNames, f.preview = {}, {}, true
+        f:SetPoint("TOPLEFT")
+        stage.cdPreview[key] = f
+    end
+    for k, other in pairs(stage.cdPreview) do other:SetShown(k == key) end
+    if not style then return 10, 10 end
+    -- always drawn downwards in the preview (growing up would leave the box)
+    local look = setmetatable({ grow = "DOWN" }, { __index = style })
+    local columns = previewColumns(key, look, now or GetTime())
+    local n, w, h
+    if look.mode == "icons" and look.byPlayer then
+        n, w, h = layoutRows(f, look, columns, ROWS_PREVIEW, ROWS_PREVIEW)
+        for _, item in ipairs(f.items) do item:EnableMouse(false) end
+    else
+        n, w, h = layoutPlain(f, look, columns)
+    end
+    for i = (f.rowsUsed or 0) + 1, #f.rowNames do f.rowNames[i]:Hide() end
+    if n == 0 then return 10, 10 end
+    f:SetSize(math.max(1, w), math.max(1, h))
+    return w, h
+end
+
 -- size, title, visibility and mover of a display after its entries are placed
 local function finishDisplay(f, style, s, active, n, width, height)
     for i = (f.rowsUsed or 0) + 1, #(f.rowNames or {}) do f.rowNames[i]:Hide() end
@@ -1534,52 +1657,8 @@ function Bars.Layout()
             local n, w, h = layoutRows(f, style, columns, few and ROWS_PREVIEW or nil, few and ROWS_PREVIEW or nil)
             finishDisplay(f, style, s, active, n, w, h)
         else
-            local itemW = style.mode == "icons" and (style.iconWidth or style.iconSize) or (style.width + (style.showIcon and style.height or 0))
-            local itemH = style.mode == "icons" and ((style.iconHeight or style.iconSize) + (style.showNames and style.fontSize + 2 or 0)) or style.height
-            local perRow = style.mode == "icons" and math.max(1, style.iconsPerRow) or 1
-            local vertical = style.mode == "icons" and style.orient == "V"
-            local colWidth = style.mode == "icons" and (perRow * (itemW + style.spacing) - style.spacing) or itemW
-            local maxCol = 0
-            for c in pairs(columns) do maxCol = math.max(maxCol, c) end
-            local used, x, n, maxHeight = 0, 0, 0, 0
-            for c = 1, maxCol do
-                local list = columns[c]
-                if list and #list > 0 or not style.collapse then
-                    -- vertical: as wide as the columns of icons it needs
-                    if vertical then
-                        local cols = gridSize(math.max(1, #(list or {})), perRow, true)
-                        colWidth = cols * (itemW + style.spacing) - style.spacing
-                    end
-                    for i, e in ipairs(list or {}) do
-                        n = n + 1
-                        local item = f.items[n]
-                        if item and item.mode ~= style.mode then item:Hide(); item = nil end
-                        if not item then
-                            item = style.mode == "icons" and createIcon(f) or createBar(f)
-                            item.mode = style.mode
-                            f.items[n] = item
-                        end
-                        if style.mode == "icons" then styleIcon(item, style) else styleBar(item, style) end
-                        local gc, gr = gridSpot(i - 1, perRow, vertical)
-                        local cx = x + gc * (itemW + style.spacing)
-                        local cy = gr * (itemH + style.spacing)
-                        item:ClearAllPoints()
-                        if style.grow == "UP" then item:SetPoint("BOTTOMLEFT", f, "TOPLEFT", cx, cy)
-                        else item:SetPoint("TOPLEFT", f, "TOPLEFT", cx, -cy) end
-                        maxHeight = math.max(maxHeight, cy + itemH)
-                        item.entry = e
-                        item.icon:SetTexture(Spells.Icon(e.spell))
-                        item.left:SetText(style.mode == "icons" and (Names.Display(e.member.name):match("^(%S+)") or "") or labelText(style, e))
-                        update(item, style)
-                        item:Show()
-                    end
-                    used = used + 1
-                    x = x + colWidth + style.colSpacing
-                end
-            end
-            for i = n + 1, #f.items do f.items[i]:Hide(); f.items[i].entry = nil end
-            f.rowsUsed = 0
-            finishDisplay(f, style, s, active, n, math.max(colWidth, x - style.colSpacing), maxHeight)
+            local n, w, h = layoutPlain(f, style, columns)
+            finishDisplay(f, style, s, active, n, w, h)
         end
     end
     for key, f in pairs(frames) do if not seen[key] then f:Hide() end end
