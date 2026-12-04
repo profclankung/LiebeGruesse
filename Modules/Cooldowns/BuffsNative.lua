@@ -216,6 +216,40 @@ function Native.Covers(unit)
     return false
 end
 
+-- does the game's list of this member show an icon right now? Its lists do
+-- not always find a buff that was read out of combat (Blessing of Freedom
+-- vanished when the fight began): then the own icon stays. Unknown (the game
+-- hides it) counts as shown.
+-- Native.Shown(unit): how many icons the member's list shows (0 = none or no
+-- list; nil = the game hides it, taken as "all of them")
+function Native.Shown(unit)
+    if not Native.Covers(unit) then return 0 end
+    for i, u in ipairs(units()) do
+        if u == unit or (unit == "player" and ns.Call(UnitIsUnit, u, "player") == true) then
+            local n = 0
+            for _, e in ipairs(lists[i] and lists[i].buttons or {}) do
+                local ok, shown = pcall(e.button.IsVisible, e.button)
+                if not ok or ns.IsSecret(shown) then return nil end
+                if shown == true then n = n + 1 end
+            end
+            return n
+        end
+    end
+    return 0
+end
+function Native.Draws(unit)
+    local n = Native.Shown(unit)
+    return n == nil or n > 0
+end
+Native.Units = units
+-- how many icons each member's list shows (the own icons follow when it changes)
+function Native.DrawSignature()
+    if not Native.On() then return "" end
+    local out = {}
+    for _, u in ipairs(units()) do out[#out + 1] = tostring(Native.Shown(u) or "?") end
+    return table.concat(out, ",")
+end
+
 local function off(l)
     if l.on then l.on = false; pcall(l.container.SetEnabled, l.container, false) end
     pcall(l.container.Hide, l.container)
@@ -234,12 +268,29 @@ function Native.Layout(after, count)
     local us = units()
     local prev = after
     local shown = 0
+    local aliases = Buffs.Settings().aliases or {}
     for i, unit in ipairs(us) do
         local l = list(i)
         if not l then break end
-        if l.filterKey ~= key then
-            l.filterKey = key
-            pcall(l.container.SetAuraGroupCandidateFilters, l.container, "B", { includeSpellIDs = map })
+        -- the buffs the addon knows on this member keep its own icons: his
+        -- list leaves them out (no icon twice)
+        local known = Buffs.KnownOn and Buffs.KnownOn(unit) or {}
+        local own, ownKey = map, key
+        if next(known) then
+            own = {}
+            local ids = {}
+            for raw in pairs(map) do
+                local id = (Buffs.builtinAlias and Buffs.builtinAlias[raw]) or aliases[raw] or raw
+                if not known[id] then own[raw] = true; ids[#ids + 1] = raw end
+            end
+            table.sort(ids)
+            ownKey = table.concat(ids, ",")
+            -- (an empty filter could mean "everything": one id no buff has)
+            if not next(own) then own = { [1] = true } end
+        end
+        if l.filterKey ~= ownKey then
+            l.filterKey = ownKey
+            pcall(l.container.SetAuraGroupCandidateFilters, l.container, "B", { includeSpellIDs = own })
         end
         local c = l.container
         -- a locked list is left as it is (each change would be refused and

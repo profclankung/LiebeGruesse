@@ -286,6 +286,8 @@ local GROUPS = {
         { cmd = "test auras", desc = "Records for 20 minutes what the game hands out about buffs and casts of the group – in boss fights, other combat and out of combat; run it again for the report (nothing is sent)",
           run = function() ns.CooldownBuffs.ToggleDiag() end,
           toggle = true, active = function() return ns.CooldownBuffs.DiagActive() end, stop = function() ns.CooldownBuffs.StopDiag() end },
+        { cmd = "test aurareport", desc = "Opens the last report of /lg test auras again (kept over a reload)",
+          run = function() ns.CooldownBuffs.ShowReport() end, suite = false },
         { cmd = "test cdtemplates", desc = "The template picker for new cooldown displays (picking one creates it)",
           run = function() ns.CooldownsPage.ShowTemplates() end, suite = false },
         { cmd = "test craft", args = "[recipe]", desc = "The answer to a guild chat craft question, only for you",

@@ -996,12 +996,31 @@ local function merge(list)
 end
 
 -- does the game's own list draw this entry right now? (then the own icon steps aside)
+-- the member's unit of an entry (nil: unknown)
+local function unitOf(e)
+    return e.from == "aura" and e.unit or (e.target and seen(e.target) and seen(e.target).unit) or nil
+end
+-- does the game's list draw this entry? Only a buff on someone unknown: every
+-- buff the addon knows on a member (read before the fight, an own cast, a
+-- report) keeps its own icon, and the member's list leaves it out
+-- (Buffs.KnownOn). The lists missed such buffs (Blessing of Freedom read
+-- before the fight, Evasion) and whether they show anything cannot be read.
 local function drawnByGame(e, drawn)
     if not drawn or not drawn[e.id] then return false end
-    -- a buff on someone unknown: the game draws it on whoever has it
-    if not e.target then return true end
-    local unit = e.from == "aura" and e.unit or (seen(e.target) and seen(e.target).unit)
-    return Buffs.Native.Covers(unit)
+    return not e.target or not unitOf(e)
+end
+
+-- the watched buffs the addon knows on a member now (its list leaves them out)
+function Buffs.KnownOn(unit)
+    local out, now = {}, GetTime()
+    if type(unit) ~= "string" then return out end
+    for _, e in pairs(active) do
+        if e.target and (not e.expires or e.expires > now) then
+            local u = unitOf(e)
+            if u == unit or (u and ns.Call(UnitIsUnit, u, unit) == true) then out[e.id] = true end
+        end
+    end
+    return out
 end
 
 local function entries()
@@ -1196,12 +1215,21 @@ local function timeText(left)
     return ("%d"):format(math.floor(left))
 end
 
-local tickAcc = 0
+local tickAcc, drawAcc, drawSig = 0, 0, ""
 local function tick(_, elapsed)
     tickAcc = tickAcc + elapsed
+    drawAcc = drawAcc + elapsed
     if tickAcc < 0.1 then return end
     tickAcc = 0
     local now, gone = GetTime(), false
+    -- the game's lists started or stopped showing a member's buffs: the own
+    -- icons step in or out (checked twice a second)
+    if drawAcc >= 0.5 and Buffs.Native then
+        drawAcc = 0
+        local sig = Buffs.Native.DrawSignature()
+        if sig ~= drawSig then drawSig = sig; gone = true end
+        if Buffs.DiagLists then Buffs.DiagLists() end
+    end
     local showTime = settings().showTime
     for _, b in ipairs(icons) do
         if b:IsShown() and b.entry then
@@ -1406,6 +1434,36 @@ local FIELDS = {
 
 function Buffs.DiagActive() return diag ~= nil end
 
+-- the report: per member, what the game's lists show in a fight against what
+-- the addon knows of him (each change once, up to 60 lines)
+function Buffs.DiagLists()
+    local N = Buffs.Native
+    if not diag or not N or not N.On() or not N.Units then return end
+    diag.lists = diag.lists or {}
+    diag.listSig = diag.listSig or {}
+    if #diag.lists >= 60 then return end
+    local drawn, now = N.WantedMap(), GetTime()
+    for _, unit in ipairs(N.Units()) do
+        local name = who(unit) or unit
+        local known = {}
+        for _, e in pairs(active) do
+            if drawn[e.id] and unitOf(e) == unit and (not e.expires or e.expires > now) then
+                known[#known + 1] = ("%s (%s, %s)"):format(Buffs.Name(e.id), e.from or "?",
+                    e.expires and ("%.0f s left"):format(e.expires - now) or "no end")
+            end
+        end
+        table.sort(known)
+        local shown = N.Shown(unit)
+        local line = ("%s: list shows %s · addon knows %s"):format(name, shown == nil and "? (hidden)" or tostring(shown),
+            #known > 0 and table.concat(known, ", ") or "nothing")
+        local sig = tostring(shown) .. "|" .. #known .. "|" .. table.concat(known, ","):gsub("%d+ s left", "")
+        if diag.listSig[unit] ~= sig then
+            diag.listSig[unit] = sig
+            diag.lists[#diag.lists + 1] = ("%s · %ds · %s"):format(phase(), math.floor(now - diag.started), line)
+        end
+    end
+end
+
 function Buffs.StartDiag()
     diag = { started = GetTime(), phases = { boss = {}, combat = {}, out = {} }, samples = {}, encounters = {} }
     ns.Print(L.CD_BUFFS_DIAG_STARTED:format(DIAG_MINUTES))
@@ -1462,6 +1520,10 @@ function Buffs.DiagReport()
         add("%-34s %8d %8d %8d", f[2], diag.phases.boss[f[1]] or 0, diag.phases.combat[f[1]] or 0, diag.phases.out[f[1]] or 0)
     end
     add("")
+    add("game lists in fights (per member: icons the game's list shows · buffs the addon knows):")
+    for _, s in ipairs(diag.lists or {}) do add("  " .. s) end
+    if not diag.lists or #diag.lists == 0 then add("  none (no fight with hidden auras)") end
+    add("")
     add("watched buffs seen:")
     for _, s in ipairs(diag.samples) do add("  " .. s) end
     if #diag.samples == 0 then add("  none") end
@@ -1474,6 +1536,15 @@ function Buffs.StopDiag()
     local b = diag.phases.boss
     ns.Print(L.CD_BUFFS_DIAG_SUMMARY:format(b.scans or 0, b.readable or 0, b.secretAura or 0, b.castsOther or 0, b.castsSecret or 0))
     diag = nil
+    -- kept (also over a /reload): /lg test aurareport opens it again
+    if ns.db then ns.db.lastAuraReport = text end
+    Buffs.ShowReport(text)
+    ns.Print(L.CD_BUFFS_DIAG_AGAIN)
+end
+
+function Buffs.ShowReport(text)
+    text = text or (ns.db and ns.db.lastAuraReport)
+    if not text then ns.Print(L.CD_BUFFS_DIAG_NONE); return end
     if ns.Share and ns.Share.ShowText then
         ns.Share.ShowText(L.CD_BUFFS_DIAG_TITLE, L.CD_BUFFS_DIAG_HINT, text)
     else

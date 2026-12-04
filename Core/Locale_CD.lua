@@ -168,6 +168,7 @@ local strings = {
     CD_BUFFS_DIAG_SUMMARY = "Boss fights: %d units read, %d readable, %d hidden · casts of others %d, hidden %d",
     CD_BUFFS_DIAG_TITLE = "Active buffs report",
     CD_BUFFS_DIAG_HINT = "Select all, copy and send it – nothing was changed or sent.",
+    CD_BUFFS_DIAG_AGAIN = "Report closed by mistake? /lg test aurareport opens it again.", CD_BUFFS_DIAG_NONE = "No report yet – /lg test auras records one.",
     CD_BUFFS_DIAG_BOSS_DONE = "Active buffs test: boss fight recorded – /lg test auras shows the report.",
     CD_TRACKER_SETTINGS_TIP = "Settings for the whole tracker: on/off, lock, click actions, where the data comes from.",
     CD_BACK = "Back",

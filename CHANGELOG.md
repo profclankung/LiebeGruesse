@@ -2,6 +2,11 @@
 
 All notable changes to Liebe Grüße – Guild Tools. Newest first.
 
+## [1.1.8] – 2026-12-04
+
+- fix(cooldowns): Active buffs – buffs known before or during a fight (read, own casts, reports) keep their icon when the game hides auras
+- fix(ui): Copy windows can no longer be typed over by mistake; /lg test aurareport opens the last aura report again
+
 ## [1.1.7] – 2026-12-04
 
 - feat(reminders): Buffs & consumables rebuilt – three tabs with live preview, reminders as tiles, add from your buffs or bags, right-click to edit

@@ -160,6 +160,14 @@ local function create()
     edit:SetTextColor(ns.Theme.Color("text"))
     edit:SetWidth(500)
     edit:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+    -- texts to copy (exports, reports) cannot be typed over: a key pressed by
+    -- mistake while the window opens puts the text back
+    edit:SetScript("OnTextChanged", function(self, userInput)
+        if userInput and dialog.readOnly and self:GetText() ~= dialog.readOnly then
+            self:SetText(dialog.readOnly)
+            self:HighlightText()
+        end
+    end)
     scroll:SetScrollChild(edit)
     scroll:EnableMouseWheel(true)
     scroll:SetScript("OnMouseWheel", function(self, delta)
@@ -182,7 +190,8 @@ function Share.ShowExport(parts)
     local L = ns.L
     dialog.title:SetText(L.SHARE_EXPORT_TITLE)
     dialog.hint:SetText(L.SHARE_EXPORT_HINT)
-    dialog.edit:SetText(Share.Export(parts))
+    dialog.readOnly = Share.Export(parts)
+    dialog.edit:SetText(dialog.readOnly)
     dialog.action:SetText(L.CLOSE)
     dialog.onAction = function() dialog:Hide() end
     dialog:Show()
@@ -195,6 +204,7 @@ function Share.ShowText(title, hint, text)
     if not dialog then create() end
     dialog.title:SetText(title)
     dialog.hint:SetText(hint or ns.L.SHARE_EXPORT_HINT)
+    dialog.readOnly = text or ""
     dialog.edit:SetText(text or "")
     dialog.action:SetText(ns.L.CLOSE)
     dialog.onAction = function() dialog:Hide() end
@@ -208,6 +218,7 @@ function Share.ShowImport()
     local L = ns.L
     dialog.title:SetText(L.SHARE_IMPORT_TITLE)
     dialog.hint:SetText(L.SHARE_IMPORT_HINT)
+    dialog.readOnly = nil
     dialog.edit:SetText("")
     dialog.action:SetText(L.SHARE_IMPORT)
     dialog.onAction = function(text)
