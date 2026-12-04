@@ -38,7 +38,7 @@ end
 -- Storage and sync
 ---------------------------------------------------------------------------
 -- running counters: one entry per player and day/night that only grows
-local RUNNING = { jump = true, daily = true, rnight = true, chug = true, wdeath = true }
+local RUNNING = { jump = true, daily = true, rnight = true, chug = true, wdeath = true, idle = true }
 
 -- raid night entries count only when recorded inside a real raid instance
 -- (marked ri = 1 since 1.0.90; older entries came from ten-player dungeons too)
@@ -176,7 +176,8 @@ Comm.Register("CR", function(data, sender)
 end)
 
 -- kinds every player records about themselves: only from that player, only in guild chat
-local SELF_KINDS = { fall = true, repair = true, session = true, afk = true, jump = true, daily = true, chug = true, wdeath = true }
+local SELF_KINDS = { fall = true, repair = true, session = true, afk = true, jump = true, daily = true, chug = true, wdeath = true,
+    idle = true }
 local function selfEventOk(e, sender)
     if not Names.Same(e.who, sender) or type(e.d) ~= "table" then return false end
     if e.t > ns.Now() + 120 then return false end
@@ -187,6 +188,10 @@ local function selfEventOk(e, sender)
     if e.k == "daily" then return ns.CommunityDaily ~= nil and ns.CommunityDaily.Valid(e.d) end
     if e.k == "jump" then return type(e.d.n) == "number" and e.d.n > 0 and e.d.n < 5000 end
     if e.k == "chug" then return type(e.d.n) == "number" and e.d.n > 0 and e.d.n < 500 end
+    if e.k == "idle" then
+        return type(e.d.s) == "number" and e.d.s > 0 and e.d.s <= 86400
+            and type(e.d.day) == "string" and e.d.day:match("^%d%d%d%d%d%d%d%d$") ~= nil
+    end
     if e.k == "wdeath" then
         return type(e.d.n) == "number" and e.d.n > 0 and e.d.n <= 500 and (e.d.e == nil or (type(e.d.e) == "number" and e.d.e >= 0 and e.d.e <= e.d.n))
             and type(e.d.day) == "string" and e.d.day:match("^%d%d%d%d%d%d%d%d$") ~= nil
@@ -641,6 +646,7 @@ function Community.EventText(e)
     elseif e.k == "afk" then return L.EV_AFK:format(display(e.who))
     elseif e.k == "daily" then return L.EV_DAILY:format(display(e.who), tostring(d.day or "?"))
     elseif e.k == "jump" then return L.EV_JUMP:format(display(e.who), tonumber(d.n) or 0)
+    elseif e.k == "idle" then return L.EV_IDLE:format(display(e.who), math.floor((tonumber(d.s) or 0) / 60))
     elseif e.k == "consum" then
         local n, f = 0, 0
         for _, code in pairs(d.list or {}) do n = n + 1; if tostring(code):find("F", 1, true) then f = f + 1 end end

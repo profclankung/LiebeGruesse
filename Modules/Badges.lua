@@ -30,6 +30,7 @@ Badges.LIST = {
     { id = "firsttryd", short = "fd", cat = "dungeon", src = "own", icon = "zap", stat = "firstTryDungeon", tiers = { 25, 100, 200, 400, 700, 1000, 1500, 2500 } },
     { id = "allguild", short = "ag", cat = "dungeon", src = "own", icon = "users", stat = "allGuild", tiers = { 10, 25, 50, 100, 175, 250, 400, 600 } },
     { id = "interrupter", cat = "dungeon", src = "guild", icon = "swords", stat = "kick", tiers = { 25, 100, 250, 500, 1000, 2000, 3500, 5000 } },
+    { id = "afkking", cat = "dungeon", src = "guild", fun = true, icon = "timer", stat = "idleMin", tiers = { 30, 60, 120, 240, 480, 720, 1000, 1500 }, unit = " min" },
     -- open world
     { id = "adventurer", short = "ad", cat = "world", src = "own", icon = "scroll-text", stat = "quests", tiers = { 100, 300, 600, 1000, 1500, 2000, 3000, 4000 } },
     { id = "explorer", short = "ex", cat = "world", src = "own", icon = "compass", stat = "zones", tiers = { 10, 15, 20, 25, 30, 35, 40, 45 } },
@@ -116,6 +117,7 @@ function Badges.Stats()
         elseif k == "session" then max(t, e.who, "session", tonumber(d.s) or 0)
         elseif k == "jump" then max(t, e.who, "jumpNight", tonumber(d.n) or 0)
         elseif k == "chug" then inc(t, e.who, "chug", tonumber(d.n) or 0)
+        elseif k == "idle" then inc(t, e.who, "idle", tonumber(d.s) or 0)
         elseif k == "wdeath" then inc(t, e.who, "wdeath", tonumber(d.n) or 0); inc(t, e.who, "wfall", tonumber(d.e) or 0)
         elseif k == "rnight" then
             for _, f in ipairs({ "chat", "nr", "r1", "r100" }) do inc(t, e.who, f, tonumber(d[f]) or 0) end
@@ -169,6 +171,7 @@ function Badges.Stats()
     end
     for _, s in pairs(t) do
         s.ghostMin = math.floor((s.ghost or 0) / 60)
+        s.idleMin = math.floor((s.idle or 0) / 60)
         s.junkGold = math.floor((s.junk or 0) / 10000)
         s.shopGold = math.floor((s.shop or 0) / 10000)
         s.repairGold = math.floor((s.repair or 0) / 10000)

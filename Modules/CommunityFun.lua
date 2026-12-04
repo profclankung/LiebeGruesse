@@ -213,6 +213,64 @@ if hooksecurefunc and JumpOrAscendStart then hooksecurefunc("JumpOrAscendStart",
 ns.On("LG_READY", function() ns.After(45, Fun.ShareJumps) end)
 
 ---------------------------------------------------------------------------
+-- AFK King (idle time): time in a dungeon or raid without doing anything –
+-- no moving, jumping, casting, targeting, looting, chatting and no fight.
+-- Counts after a minute without any of that, alive only (dead time is the
+-- ghost runner). One running entry per player and day ("id:<player>:<day>").
+---------------------------------------------------------------------------
+local IDLE_AFTER, IDLE_TICK = 60, 10
+local lastActive, lastIdleTick, lastIdleShare = GetTime(), GetTime(), 0
+
+function Fun.Active() lastActive = GetTime() end
+
+local function idleStore()
+    local char = ns.Database.Char()
+    local day = date("%Y%m%d")
+    if not char.idle or char.idle.day ~= day then char.idle = { day = day, s = 0 } end
+    return char.idle
+end
+
+function Fun.ShareIdle()
+    lastIdleShare = GetTime()
+    local r = ns.Database.Char().idle
+    if not on() or not r or (r.s or 0) < 1 then return end
+    Community.AddEvent({ id = ("id:%s:%s"):format(me(), r.day), t = ns.Now(), k = "idle", who = me(),
+        d = { day = r.day, s = math.floor(r.s) } }, true)
+end
+
+local function idleTick()
+    local now = GetTime()
+    local dt = now - lastIdleTick
+    lastIdleTick = now
+    if not on() then return end
+    local inside, kind = ns.Call(IsInInstance)
+    if inside ~= true or (kind ~= "party" and kind ~= "raid") then Fun.Active(); return end
+    if ns.Call(UnitAffectingCombat, "player") == true or ns.Call(UnitIsDeadOrGhost, "player") == true then Fun.Active(); return end
+    local speed = ns.Call(GetUnitSpeed, "player")
+    if ns.Num(speed) and speed > 0 then Fun.Active(); return end
+    local idleFor = now - lastActive
+    if idleFor <= IDLE_AFTER then return end
+    local r = idleStore()
+    -- a long gap between two ticks (loading screen) counts only one tick
+    r.s = math.min(86400, r.s + math.min(dt, IDLE_TICK * 2, idleFor - IDLE_AFTER))
+    -- a minute after the last change, and at least every 10 minutes
+    if now - lastIdleShare > 600 then Fun.ShareIdle() end
+    ns.Debounce("lg-idle", 60, Fun.ShareIdle)
+end
+ns.NewTicker("CommunityFun.lua: idle", IDLE_TICK, idleTick)
+
+for _, ev in ipairs({ "PLAYER_STARTED_MOVING", "PLAYER_STOPPED_MOVING", "PLAYER_TARGET_CHANGED", "PLAYER_REGEN_DISABLED",
+    "PLAYER_REGEN_ENABLED", "LOOT_OPENED", "PLAYER_ENTERING_WORLD" }) do
+    ns.On(ev, Fun.Active)
+end
+ns.On("UNIT_SPELLCAST_SENT", function(_, unit) if not ns.IsSecret(unit) and unit == "player" then Fun.Active() end end)
+if hooksecurefunc then
+    if JumpOrAscendStart then hooksecurefunc("JumpOrAscendStart", Fun.Active) end
+    if SendChatMessage then hooksecurefunc("SendChatMessage", Fun.Active) end
+end
+ns.On("LG_READY", function() ns.After(50, Fun.ShareIdle) end)
+
+---------------------------------------------------------------------------
 -- /lg test boards: sample entries on every leaderboard (2 minutes, only here)
 ---------------------------------------------------------------------------
 function Fun.Test()

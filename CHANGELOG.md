@@ -2,6 +2,14 @@
 
 All notable changes to Liebe Grüße – Guild Tools. Newest first.
 
+## [1.2.7] – 2026-12-04
+
+- feat(achievements): AFK King – minutes in dungeons and raids doing nothing (no moving, casting or fighting; counts after the first minute)
+
+## [1.2.6] – 2026-12-04
+
+- fix(ui): Dropdowns in an option popover (e.g. right-click on a reminder) open on top of it, no longer behind it
+
 ## [1.2.5] – 2026-12-04
 
 - fix(blessings): Bar – a player out of range or out of sight is skipped at the click: the blessing, the greater one too, goes to one of the class in range

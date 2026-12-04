@@ -1,6 +1,8 @@
 -- Generated from CHANGELOG.md – do not edit by hand.
 local _, ns = ...
 ns.CHANGELOG = {
+    { v = "1.2.7", d = "2026-12-04", "feat(achievements): AFK King – minutes in dungeons and raids doing nothing (no moving, casting or fighting; counts after the first minute)" },
+    { v = "1.2.6", d = "2026-12-04", "fix(ui): Dropdowns in an option popover (e.g. right-click on a reminder) open on top of it, no longer behind it" },
     { v = "1.2.5", d = "2026-12-04", "fix(blessings): Bar – a player out of range or out of sight is skipped at the click: the blessing, the greater one too, goes to one of the class in range" },
     { v = "1.2.3", d = "2026-12-04", "change(reminders): Every reminder switched off once for everyone – switch on again the ones you want", "change(perf): Performance bar and fight test off for everyone; the fight test now ends with /reload" },
     { v = "1.2.2", d = "2026-12-04", "feat(perf): Performance bar – /lg perf bar shows the addon's share of the frame time, the fps and the fps without the addon, always on screen", "feat(perf): Fight test – /lg perf fight records every fight: summary after it, /lg perf last for the full report" },
