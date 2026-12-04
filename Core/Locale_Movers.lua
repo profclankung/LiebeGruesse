@@ -12,7 +12,7 @@ for k, v in pairs({
     PERF_REC_TITLE = "Performance recording", PERF_REC_COPY = "Ctrl+A, Ctrl+C – then paste it where you report the problem.",
     PERF_REC_START = "Recording %d s – use the game as usual (open the window, switch pages, …). The report opens by itself.",
     PERF_REC_BUSY = "A recording is already running.",
-    PERF_FIGHT_ON = "Fight test on: every fight is recorded, a summary follows each fight (the bar, if on, marks the fight). /lg perf last = full report, /lg perf fight = off.",
+    PERF_FIGHT_ON = "Fight test on: every fight is recorded, a summary follows each fight (the bar, if on, marks the fight). /lg perf last = full report, /lg perf fight = off (also off after /reload).",
     PERF_BAR_ON = "Performance bar on – drag to move, right-click: last fight report, Shift+right-click or /lg perf bar: hide.",
     PERF_BAR_OFF = "Performance bar off.",
     PERF_BAR_FIGHT = "|cffff8a4aFight|r · ",

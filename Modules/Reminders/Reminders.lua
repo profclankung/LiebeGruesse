@@ -126,6 +126,14 @@ function Rem.Settings()
             end
         end
     end
+    -- 1.2.3: every reminder off once for everyone (built-in, own ones and gear
+    -- texts) – switch on again what you want
+    if not s.v6 then
+        s.v6 = true
+        s.on = {}
+        for _, c in ipairs(s.custom or {}) do c.on = false end
+        for _, c in ipairs(s.conditions or {}) do c.on = false end
+    end
     s.per = s.per or {}
     return s
 end

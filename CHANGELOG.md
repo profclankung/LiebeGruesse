@@ -2,6 +2,11 @@
 
 All notable changes to Liebe Grüße – Guild Tools. Newest first.
 
+## [1.2.3] – 2026-12-04
+
+- change(reminders): Every reminder switched off once for everyone – switch on again the ones you want
+- change(perf): Performance bar and fight test off for everyone; the fight test now ends with /reload
+
 ## [1.2.2] – 2026-12-04
 
 - feat(perf): Performance bar – /lg perf bar shows the addon's share of the frame time, the fps and the fps without the addon, always on screen

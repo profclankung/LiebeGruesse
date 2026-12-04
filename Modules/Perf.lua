@@ -454,9 +454,9 @@ function Perf.ToggleBar()
 end
 
 ---------------------------------------------------------------------------
--- /lg perf fight: records every fight by itself (start to end of combat).
--- The bar shows during the fight; afterwards one line in chat, the full
--- report with /lg perf last. Stays on (also after /reload) until switched off.
+-- /lg perf fight: records every fight by itself (start to end of combat);
+-- afterwards one line in chat, the full report with /lg perf last. Only for
+-- this session: after /reload or a new login it is off again.
 ---------------------------------------------------------------------------
 
 local fightEvents = CreateFrame("Frame")
@@ -468,7 +468,9 @@ fightEvents:SetScript("OnEvent", function(_, event)
     end
 end)
 
+local fightArmed = false
 local function armFight(on)
+    fightArmed = on
     if on then
         fightEvents:RegisterEvent("PLAYER_REGEN_DISABLED")
         fightEvents:RegisterEvent("PLAYER_REGEN_ENABLED")
@@ -480,13 +482,11 @@ local function armFight(on)
     end
 end
 
-function Perf.FightArmed() return ns.db and ns.db.perfFight == true end
+function Perf.FightArmed() return fightArmed end
 
 function Perf.ToggleFight()
-    local on = not Perf.FightArmed()
-    ns.db.perfFight = on
-    armFight(on)
-    ns.Print(on and L.PERF_FIGHT_ON or L.PERF_FIGHT_OFF)
+    armFight(not fightArmed)
+    ns.Print(fightArmed and L.PERF_FIGHT_ON or L.PERF_FIGHT_OFF)
 end
 
 function Perf.ShowLastFight()
@@ -494,6 +494,9 @@ function Perf.ShowLastFight()
 end
 
 ns.On("PLAYER_LOGIN", function()
-    if Perf.FightArmed() then armFight(true) end
+    -- 1.2.3: bar and fight test off once for everyone; the fight test is no
+    -- longer saved at all
+    if not ns.db.perfOff1 then ns.db.perfOff1 = true; ns.db.perfBar = nil end
+    ns.db.perfFight = nil
     if Perf.BarOn() then Perf.Refresh() end
 end)
