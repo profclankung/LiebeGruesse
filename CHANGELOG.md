@@ -2,6 +2,11 @@
 
 All notable changes to Liebe Grüße – Guild Tools. Newest first.
 
+## [1.2.2] – 2026-12-04
+
+- feat(perf): Performance bar – /lg perf bar shows the addon's share of the frame time, the fps and the fps without the addon, always on screen
+- feat(perf): Fight test – /lg perf fight records every fight: summary after it, /lg perf last for the full report
+
 ## [1.2.1] – 2026-12-04
 
 - feat(reminders): Each reminder its own – right-click: glow and colour, warning time, places and "only before a pull" (ready check, countdown, pull timer)

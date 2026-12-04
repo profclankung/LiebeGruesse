@@ -305,7 +305,7 @@ end
 local armed = CreateFrame("Frame")
 local armedAcc = 0
 armed:Hide()
-armed:SetScript("OnUpdate", function(self, elapsed)
+armed:SetScript("OnUpdate", ns.Timed("update", "pull watch > Runs", function(self, elapsed)
     armedAcc = armedAcc + elapsed
     if armedAcc < 0.2 then return end
     armedAcc = 0
@@ -318,7 +318,7 @@ armed:SetScript("OnUpdate", function(self, elapsed)
         Runs.Start()
         self:Hide()
     end
-end)
+end))
 
 -- seconds since the start (GetTime precision within the session)
 function Runs.Elapsed(run)
@@ -436,8 +436,9 @@ local function checkUnit(unit)
     local npc = Data.NpcFromGuid(guid)
     if npc then Runs.Kill(nil, nil, npc) end
 end
-for _, f in ipairs(unitFrames) do f:SetScript("OnEvent", function(_, _, unit) ns.Safe(checkUnit, unit) end) end
-watch:SetScript("OnEvent", function(_, event, ...)
+local timedCheck = ns.Timed("event", "boss units > Runs", function(_, _, unit) ns.Safe(checkUnit, unit) end)
+for _, f in ipairs(unitFrames) do f:SetScript("OnEvent", timedCheck) end
+watch:SetScript("OnEvent", ns.Timed("event", "kills/target > Runs", function(_, event, ...)
     if event == "PARTY_KILL" then
         local _, guid = ...
         ns.Safe(Runs.SeeGuid, guid)
@@ -446,7 +447,7 @@ watch:SetScript("OnEvent", function(_, event, ...)
     elseif event == "PLAYER_TARGET_CHANGED" then
         ns.Safe(checkUnit, "target")
     end
-end)
+end))
 
 function Runs.Watch(on)
     if on == watching then return end

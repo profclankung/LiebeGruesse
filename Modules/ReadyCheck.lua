@@ -270,7 +270,7 @@ local function flushAuras()
     wipe(dirty)
     RC.Redraw()
 end
-events:SetScript("OnEvent", function(_, event, unit)
+events:SetScript("OnEvent", ns.Timed("event", "auras/roster > ReadyCheck", function(_, event, unit)
     if event == "UNIT_AURA" then
         if type(unit) ~= "string" or not (unit == "player" or unit:find("^raid%d") or unit:find("^party%d")) then return end
         dirty[unit] = true
@@ -286,7 +286,7 @@ events:SetScript("OnEvent", function(_, event, unit)
     elseif event == "GROUP_ROSTER_UPDATE" then
         ns.Debounce("readycheck-roster", 0.5, function() refreshRoster(); RC.Redraw() end)
     end
-end)
+end))
 local listening = false
 local function updateListening()
     local st = RC.state

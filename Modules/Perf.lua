@@ -204,8 +204,10 @@ end
 
 function Perf.Recording() return rec ~= nil end
 
-function Perf.Record(seconds)
-    if rec then ns.Print(L.PERF_REC_BUSY); return end
+-- fight = true: runs until Perf.Finish (end of combat), no fixed length,
+-- a live line on screen and a short summary in chat instead of the report window
+function Perf.Record(seconds, fight)
+    if rec then if not fight then ns.Print(L.PERF_REC_BUSY) end; return end
     seconds = math.max(3, math.min(120, tonumber(seconds) or 15))
     if UpdateAddOnMemoryUsage then pcall(UpdateAddOnMemoryUsage) end
     local getMem = (C_AddOns and C_AddOns.GetAddOnMemoryUsage) or GetAddOnMemoryUsage
@@ -215,17 +217,12 @@ function Perf.Record(seconds)
     wipe(P.data)
     P.frameMs, P.frameTop, P.frameTopMs = 0, nil, 0
     rec.hitches = {}
-    -- every frame: a frame that took long is a hitch; the addon time of that frame tells whether it was us
-    Perf.watch = Perf.watch or CreateFrame("Frame")
-    Perf.watch:SetScript("OnUpdate", function(_, elapsed)
-        local addon, top = P.frameMs or 0, P.frameTop
-        P.frameMs, P.frameTop, P.frameTopMs = 0, nil, 0
-        if elapsed and elapsed > 0.05 and rec then
-            rec.hitches[#rec.hitches + 1] = { ms = elapsed * 1000, addon = addon, top = top, t = GetTime() - rec.t0 }
-        end
-    end)
-    P.on = true
-    ns.Print(L.PERF_REC_START:format(seconds))
+    rec.fight = fight
+    -- every frame: its real length and the addon code in it (fps with and without the addon)
+    rec.nFrames, rec.frameMs, rec.addonMs = 0, 0, 0
+    -- the per-frame meter (Perf.Refresh) feeds the recording, hitches included
+    Perf.Refresh()
+    if not fight then ns.Print(L.PERF_REC_START:format(seconds)) end
     -- twice a second: frame rate, running tweens, animation loops that play
     rec.ticker = C_Timer.NewTicker(0.5, function()
         if not rec then return end
@@ -237,16 +234,28 @@ function Perf.Record(seconds)
             if ok and playing then rec.loops[label] = (rec.loops[label] or 0) + 1 end
         end
     end)
-    C_Timer.After(seconds, function() Perf.Finish() end)
+    if not fight then
+        local mine = rec
+        C_Timer.After(seconds, function() if rec == mine then Perf.Finish() end end)
+    end
 end
+
+-- addon share of the frame time and the estimated frame rate without the addon
+local function fpsCost(n, frameMs, addonMs)
+    if n < 1 or frameMs <= 0 then return nil end
+    local fps = n / (frameMs / 1000)
+    local without = n / (math.max(1, frameMs - addonMs) / 1000)
+    return fps, without, addonMs / n, addonMs / frameMs * 100
+end
+Perf.FpsCost = fpsCost
 
 function Perf.Finish()
     if not rec then return end
-    P.on = false
     if rec.ticker then rec.ticker:Cancel() end
-    if Perf.watch then Perf.watch:SetScript("OnUpdate", nil) end
     local r = rec
     rec = nil
+    -- the profiler keeps running only while the bar is shown
+    Perf.Refresh()
     local dur = math.max(0.1, GetTime() - r.t0)
     if UpdateAddOnMemoryUsage then pcall(UpdateAddOnMemoryUsage) end
     local getMem = (C_AddOns and C_AddOns.GetAddOnMemoryUsage) or GetAddOnMemoryUsage
@@ -261,8 +270,13 @@ function Perf.Finish()
     for _, v in ipairs(r.fps) do fpsSum = fpsSum + v; fpsMin = math.min(fpsMin, v) end
     local out = {}
     local function add(s) out[#out + 1] = s end
-    add(("LG perf %s | %.0f s | window: %s | motion: %s"):format(ns.version or "?", dur, tostring(r.window),
-        ns.UI and ns.UI.Motion and ns.UI.Motion.Preset() or "?"))
+    add(("LG perf %s%s | %.0f s | window: %s | motion: %s"):format(ns.version or "?", r.fight and " | FIGHT" or "", dur,
+        tostring(r.window), ns.UI and ns.UI.Motion and ns.UI.Motion.Preset() or "?"))
+    local fps, without, perFrame, share = fpsCost(r.nFrames, r.frameMs, r.addonMs)
+    if fps then
+        add(("fps cost: %.0f fps measured, about %.0f without the addon (-%.1f fps) | addon %.2f ms per frame = %.1f%% of the frame time"):format(
+            fps, without, without - fps, perFrame, share))
+    end
     add(("addon time: %s ms total = %s ms per second (%.1f%% of a 60 fps frame budget)"):format(
         fmtMs(total), fmtMs(total / dur), total / dur / 1000 * 100))
     add(("fps: avg %.0f, min %.0f | memory: %+.0f KB (%.0f KB/s) | Lua garbage: %+.0f KB | tweens at once: max %d"):format(
@@ -320,8 +334,166 @@ function Perf.Finish()
     table.sort(loops)
     add("")
     add("animation loops playing: " .. (#loops > 0 and table.concat(loops, ", ") or "none"))
+    local text
+    if r.fight then
+        -- no frame count here: walking every frame of the game right after the pull ends would itself stutter
+        text = table.concat(out, "\n")
+        Perf.lastFight = text
+        local top = list[1] and (list[1].kind == "update" or list[1].kind == "event" or list[1].kind == "timer"
+            or list[1].kind == "debounce" or list[1].kind == "ticker") and list[1] or nil
+        ns.Print(L.PERF_FIGHT_DONE:format(dur, Perf.ShareColor(share or 0), perFrame or 0, share or 0, fps or 0, without or 0,
+            top and (top.label .. " " .. fmtMs(top.ms) .. " ms") or "–"))
+        return
+    end
     local s = Perf.Snapshot()
     add(("frames: %s (%s shown) | theme: %s texts, %s textures, %s repaint hooks"):format(tostring(s.frames), tostring(s.shownFrames),
         tostring(s.texts), tostring(s.fills), tostring(s.hooks)))
     copyWindow(table.concat(out, "\n"))
 end
+
+---------------------------------------------------------------------------
+-- Performance bar (/lg perf bar): a small bar, always on screen until switched
+-- off, with the addon's share of the frame time, the fps and the fps without
+-- the addon. Shown by itself during a fight while the fight test is on.
+-- While the bar is shown the profiler runs (a clock call per handler).
+---------------------------------------------------------------------------
+-- green under 1 %, yellow under 3 %, red above
+function Perf.ShareColor(share)
+    if share < 1 then return "|cff5fd35f" elseif share < 3 then return "|cffffd24a" end
+    return "|cffff5a4a"
+end
+
+function Perf.BarOn() return ns.db and ns.db.perfBar == true end
+
+local bar, barTicker
+local acc = { n = 0, ms = 0, addon = 0 }
+
+-- every frame: its real length and the addon code in it; a long frame is a hitch
+local function watchFrame(_, elapsed)
+    local addon, top = P.frameMs or 0, P.frameTop
+    P.frameMs, P.frameTop, P.frameTopMs = 0, nil, 0
+    local ms = (elapsed or 0) * 1000
+    acc.n, acc.ms, acc.addon = acc.n + 1, acc.ms + ms, acc.addon + addon
+    if rec then
+        rec.nFrames, rec.frameMs, rec.addonMs = rec.nFrames + 1, rec.frameMs + ms, rec.addonMs + addon
+        if ms > 50 then
+            rec.hitches[#rec.hitches + 1] = { ms = ms, addon = addon, top = top, t = GetTime() - rec.t0 }
+        end
+    end
+end
+
+local function makeBar()
+    bar = CreateFrame("Frame", "LiebeGruessePerfBar", UIParent, "BackdropTemplate")
+    ns.UI.Skin(bar, "bg", "border")
+    bar:SetSize(350, 20) -- fixed: the bar never changes its size
+    bar:SetFrameStrata("HIGH")
+    bar:SetClampedToScreen(true)
+    bar:EnableMouse(true)
+    bar:SetMovable(true)
+    bar:RegisterForDrag("LeftButton")
+    bar:SetScript("OnDragStart", bar.StartMoving)
+    bar:SetScript("OnDragStop", function(self)
+        self:StopMovingOrSizing()
+        local p, _, rp, x, y = self:GetPoint()
+        ns.db.perfBarPos = { p, rp, x, y }
+    end)
+    -- right-click: report of the last fight, Shift+right-click: hide the bar
+    bar:SetScript("OnMouseUp", function(_, button)
+        if button ~= "RightButton" then return end
+        if IsShiftKeyDown() then Perf.ToggleBar() else Perf.ShowLastFight() end
+    end)
+    bar:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
+        GameTooltip:AddLine(L.PERF_BAR_TIP_TITLE)
+        GameTooltip:AddLine(L.PERF_BAR_TIP, 1, 1, 1, true)
+        GameTooltip:Show()
+    end)
+    bar:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    local pos = ns.db and ns.db.perfBarPos
+    if pos then bar:SetPoint(pos[1], UIParent, pos[2], pos[3], pos[4]) else bar:SetPoint("TOP", UIParent, "TOP", 0, -120) end
+    bar.text = ns.UI.Text(bar, 11, "text")
+    bar.text:SetPoint("LEFT", 10, 0)
+end
+
+local function updateBar()
+    if not (bar and bar:IsShown()) then return end
+    local fps, without, perFrame, share = fpsCost(acc.n, acc.ms, acc.addon)
+    acc.n, acc.ms, acc.addon = 0, 0, 0
+    if not fps then return end
+    local fight = rec and rec.fight and L.PERF_BAR_FIGHT or ""
+    bar.text:SetText(fight .. L.PERF_LIVE:format(Perf.ShareColor(share), perFrame, share, fps, without))
+end
+
+-- starts or stops the meter, the profiler and the bar for what is on right now
+function Perf.Refresh()
+    -- the bar: only /lg perf bar switches it, nothing else shows or hides it
+    local showBar = Perf.BarOn()
+    local need = showBar or rec ~= nil
+    if need and not P.on then
+        P.frameMs, P.frameTop, P.frameTopMs = 0, nil, 0
+        acc.n, acc.ms, acc.addon = 0, 0, 0
+    end
+    P.on = need
+    Perf.watch = Perf.watch or CreateFrame("Frame")
+    Perf.watch:SetScript("OnUpdate", need and watchFrame or nil)
+    if showBar then
+        if not bar then makeBar() end
+        if not bar:IsShown() then bar.text:SetText(L.PERF_LIVE_WAIT) end
+        bar:Show()
+        barTicker = barTicker or C_Timer.NewTicker(0.5, updateBar)
+    else
+        if bar then bar:Hide() end
+        if barTicker then barTicker:Cancel(); barTicker = nil end
+    end
+end
+
+function Perf.ToggleBar()
+    ns.db.perfBar = not Perf.BarOn()
+    Perf.Refresh()
+    ns.Print(ns.db.perfBar and L.PERF_BAR_ON or L.PERF_BAR_OFF)
+end
+
+---------------------------------------------------------------------------
+-- /lg perf fight: records every fight by itself (start to end of combat).
+-- The bar shows during the fight; afterwards one line in chat, the full
+-- report with /lg perf last. Stays on (also after /reload) until switched off.
+---------------------------------------------------------------------------
+
+local fightEvents = CreateFrame("Frame")
+fightEvents:SetScript("OnEvent", function(_, event)
+    if event == "PLAYER_REGEN_DISABLED" then
+        if not rec then Perf.Record(nil, true) end
+    elseif rec and rec.fight then
+        Perf.Finish()
+    end
+end)
+
+local function armFight(on)
+    if on then
+        fightEvents:RegisterEvent("PLAYER_REGEN_DISABLED")
+        fightEvents:RegisterEvent("PLAYER_REGEN_ENABLED")
+        -- switched on in the middle of a fight: record the rest of it
+        if InCombatLockdown and InCombatLockdown() and not rec then Perf.Record(nil, true) end
+    else
+        fightEvents:UnregisterAllEvents()
+        if rec and rec.fight then Perf.Finish() end
+    end
+end
+
+function Perf.FightArmed() return ns.db and ns.db.perfFight == true end
+
+function Perf.ToggleFight()
+    local on = not Perf.FightArmed()
+    ns.db.perfFight = on
+    armFight(on)
+    ns.Print(on and L.PERF_FIGHT_ON or L.PERF_FIGHT_OFF)
+end
+
+function Perf.ShowLastFight()
+    if Perf.lastFight then copyWindow(Perf.lastFight) else ns.Print(L.PERF_FIGHT_NONE) end
+end
+
+ns.On("PLAYER_LOGIN", function()
+    if Perf.FightArmed() then armFight(true) end
+    if Perf.BarOn() then Perf.Refresh() end
+end)

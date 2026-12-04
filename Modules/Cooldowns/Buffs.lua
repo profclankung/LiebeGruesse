@@ -866,7 +866,7 @@ end
 
 local castFrame = CreateFrame("Frame")
 if castFrame.RegisterUnitEvent and pcall(castFrame.RegisterUnitEvent, castFrame, "UNIT_SPELLCAST_SUCCEEDED", "player") then
-    castFrame:SetScript("OnEvent", function(_, event, ...) ns.Safe(onCast, event, ...) end)
+    castFrame:SetScript("OnEvent", ns.Timed("event", "own cast > Cooldowns/Buffs", function(_, event, ...) ns.Safe(onCast, event, ...) end))
     ns.On("UNIT_SPELLCAST_SUCCEEDED", function(event, unit, ...)
         if not ns.IsSecret(unit) and unit == "player" then return end
         onCast(event, unit, ...)

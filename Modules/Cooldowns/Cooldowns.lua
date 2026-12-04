@@ -441,10 +441,10 @@ end
 -- unfiltered event to addons. Other group members still use the unfiltered one.
 local ownCastFrame = CreateFrame("Frame")
 if ownCastFrame.RegisterUnitEvent and pcall(ownCastFrame.RegisterUnitEvent, ownCastFrame, "UNIT_SPELLCAST_SUCCEEDED", "player") then
-    ownCastFrame:SetScript("OnEvent", function(_, event, ...)
+    ownCastFrame:SetScript("OnEvent", ns.Timed("event", "own cast > Cooldowns", function(_, event, ...)
         castDiag.unitEvents = (castDiag.unitEvents or 0) + 1
         ns.Safe(onCast, event, ...)
-    end)
+    end))
     ns.On("UNIT_SPELLCAST_SUCCEEDED", function(event, unit, ...)
         if not ns.IsSecret(unit) and unit == "player" then castDiag.globalOwn = (castDiag.globalOwn or 0) + 1; return end
         onCast(event, unit, ...)

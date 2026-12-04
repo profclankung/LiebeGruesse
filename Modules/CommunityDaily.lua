@@ -112,10 +112,10 @@ local castFrame = CreateFrame("Frame")
 for _, e in ipairs({ "UNIT_SPELLCAST_START", "UNIT_SPELLCAST_CHANNEL_START", "UNIT_SPELLCAST_STOP", "UNIT_SPELLCAST_SUCCEEDED" }) do
     if castFrame.RegisterUnitEvent then pcall(castFrame.RegisterUnitEvent, castFrame, e, "target") end
 end
-castFrame:SetScript("OnEvent", function(_, event)
+castFrame:SetScript("OnEvent", ns.Timed("event", "target cast > CommunityDaily", function(_, event)
     if event == "UNIT_SPELLCAST_START" or event == "UNIT_SPELLCAST_CHANNEL_START" then targetCasting = true
     else ns.After(0.7, function() targetCasting = false end) end
-end)
+end))
 Daily.castFrame = castFrame
 ns.On("PLAYER_TARGET_CHANGED", function()
     targetCasting = (ns.Call(UnitCastingInfo, "target") or ns.Call(UnitChannelInfo, "target")) ~= nil

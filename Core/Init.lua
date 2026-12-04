@@ -167,6 +167,15 @@ function Prof.Run(kind, label, fn, ...)
     Prof.Add(kind, label, clock() - t)
     return unpack(r)
 end
+-- a script handler timed while recording (frames with their own events)
+function ns.Timed(kind, label, fn)
+    return function(...)
+        if not Prof.on then return fn(...) end
+        local t = clock()
+        fn(...)
+        Prof.Add(kind, label, clock() - t)
+    end
+end
 
 ---------------------------------------------------------------------------
 -- Events and internal messages
