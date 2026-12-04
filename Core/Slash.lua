@@ -368,6 +368,8 @@ local GROUPS = {
           run = function() ns.Armory.ModelReport() end },
         { cmd = "test modelkeep", args = "[show]", desc = "Armory model check: loads your target into a hidden model; \"show\" later (player out of sight) shows whether the game keeps the look",
           run = function(rest) ns.Armory.ModelKeepTest(rest) end },
+        { cmd = "test modeldisplay", desc = "Armory model check: your target drawn by the game next to a copy made only from its display id (can a look be stored?)",
+          run = function() ns.Armory.DisplayTest() end, suite = false },
         { cmd = "test compare", desc = "Opens the armory compare: first guild member with gear vs. you",
           run = function() ns.Test.Compare() end },
         { cmd = "test attune", desc = "Prints which attunements and keys your addon reads for you and opens the page",

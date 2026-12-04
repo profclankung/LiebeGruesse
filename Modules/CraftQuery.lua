@@ -117,17 +117,14 @@ end
 -- several matches become the best one plus "+N more".
 local COMPACT = 180
 
--- One recipe: "[Arcanite Rod]: crafters · Recipe: [Arcanite Rod]" – the item
--- and the recipe as links (the recipe's tooltip lists the reagents).
+-- One recipe: "[Arcanite Rod]: crafters" – the recipe as link: its tooltip
+-- lists the materials (the crafted item only when the recipe has no link).
 -- Links must never be cut, so the crafter list and extras shrink instead.
 local function single(hit, suffix)
     suffix = suffix or ""
     local list = Crafts.Crafters(hit.id)
-    local item = Crafts.ItemLink(hit.id)
-    local recipe = Crafts.RecipeLink(hit.id)
     local tries = {
-        { item or recipe or hit.name, (item and recipe) and L.CRAFT_ANSWER_RECIPE:format(recipe) or "" },
-        { item or recipe or hit.name, "" },
+        { Crafts.RecipeLink(hit.id) or Crafts.ItemLink(hit.id) or hit.name, "" },
         { hit.name, "" },
     }
     -- the material cost, short, at the very end (" · mats ~64g")
@@ -177,9 +174,9 @@ function Craft.Answer(query, raw)
         if near and #near > 0 then
             local names = {}
             for i = 1, math.min(2, #near) do names[i] = near[i].name end
-            return trim(L.CRAFT_DID_YOU_MEAN:format(query, table.concat(names, ", ")))
+            return trim(L.CRAFT_DID_YOU_MEAN:format(query, table.concat(names, ", "))), nil, true
         end
-        return L.CRAFT_NONE:format(query)
+        return L.CRAFT_NONE:format(query), nil, true
     end
     if #hits == 1 then return single(hits[1]), hits[1].id end
     if #hits > 8 then
@@ -288,7 +285,7 @@ end
 -- "[Lionheart Helm]: mats ~120g 40s (2x Arcanite Bar, …) · AH ~300g · Ben Lienert (online)"
 local function priceLine(hit, suffix)
     suffix = suffix or ""
-    local item = Crafts.ItemLink(hit.id)
+    local item = Crafts.RecipeLink(hit.id) or Crafts.ItemLink(hit.id)
     local p = Craft.PriceInfo(hit.id)
     if not p then return trim(L.CRAFT_PRICE_NO_REAGENTS:format(item or hit.name)) end
     if not p.priced then return trim(L.CRAFT_PRICE_NONE:format(item or hit.name)) end
@@ -345,11 +342,11 @@ local function firstLink(text)
 end
 Craft.FirstLink = firstLink
 
--- the link a quick actions line shows for a recipe: the crafted item, else the
--- enchant / recipe (coloured, its tooltip on hover), else the coloured name
+-- the link a quick actions line shows for a recipe: the recipe (its tooltip
+-- lists the materials), else the crafted item, else the coloured name
 function Craft.DisplayLink(id)
     if type(id) ~= "number" then return nil end
-    return Crafts.ItemLink(id) or Crafts.RecipeLink(id) or Crafts.ColoredName(id)
+    return Crafts.RecipeLink(id) or Crafts.ItemLink(id) or Crafts.ColoredName(id)
 end
 
 -- small second line: "Ben Lienert (online), Mar Cha · mats ~64g"
@@ -358,9 +355,11 @@ local function pickInfo(id)
 end
 Craft.PickInfo = pickInfo
 
-local function say(text, channel, target, asked, asker, id)
+local function say(text, channel, target, asked, asker, id, none)
     -- ask first: the line waits in the quick actions bar (guild/whisper questions can be switched off there), a click sends it
     if ns.QuickBar.AskFirst(channel) then
+        -- no recipe found: no line in the bar
+        if none then return end
         local who = asker and Names.Display(asker) or (target and Names.Display(target)) or "?"
         local whisper = channel == "WHISPER"
         local link = Craft.DisplayLink(id) or firstLink(text)
@@ -480,11 +479,13 @@ end
 -- on top, who asked below, a click posts it for players without the addon).
 -- No chat line any more – only when the bar is off (or for whispers), so the
 -- answer is not lost.
-function Craft.ShowAnswer(text, whisper, asker, recipe)
+function Craft.ShowAnswer(text, whisper, asker, recipe, none)
     local id = remember(text)
     local q = ns.QuickBar.Settings()
     local toBar = q.enabled and q.craft and not whisper
     if toBar then
+        -- no recipe found: no line in the bar
+        if none then return end
         -- your own question: the suggestions are in the bar already
         if asker and Names.Same(asker, Names.Me()) and q.picks and Craft.picksShown then return end
         local who = asker and Names.Display(asker)
@@ -521,18 +522,18 @@ Comm.Register("QA", function(data, sender, channel)
     local asker = type(data.a) == "string" and Names.Key(data.a:gsub("|", ""):sub(1, 60)) or nil
     if asker and next(ns.Guild.members) and not ns.Guild.IsMember(asker) then asker = nil end
     local recipe = type(data.i) == "number" and Crafts.Index().recipes[data.i] and data.i or nil
-    Craft.ShowAnswer(Craft.SafeText(data.t), channel == "WHISPER", asker, recipe)
+    Craft.ShowAnswer(Craft.SafeText(data.t), channel == "WHISPER", asker, recipe, data.n == true)
 end)
 
 -- the winner answers: addon users through the addon channel, others in guild chat
-local function deliver(text, asked, asker, id)
+local function deliver(text, asked, asker, id, none)
     if Craft.HasAddonAnswers(asker) and IsInGuild() then
-        Comm.Send("QA", { t = text, a = asker, i = id }, "GUILD", { priority = "alert" })
+        Comm.Send("QA", { t = text, a = asker, i = id, n = none or nil }, "GUILD", { priority = "alert" })
         lastAnswer = GetTime()
-        Craft.ShowAnswer(text, nil, asker, id)
+        Craft.ShowAnswer(text, nil, asker, id, none)
         return
     end
-    say(text, "GUILD", nil, asked, asker, id)
+    say(text, "GUILD", nil, asked, asker, id, none)
 end
 Craft.Deliver = deliver
 
@@ -588,8 +589,8 @@ local function elect(key, query, raw, asked, asker)
             pending[key] = nil
             if not still or (claims[key] and claims[key] < still.token) then return end
             recent[key] = GetTime()
-            local text, id = Craft.Reply(query, raw)
-            deliver(text, asked, asker, id)
+            local text, id, none = Craft.Reply(query, raw)
+            deliver(text, asked, asker, id, none)
         end)
     end)
 end
@@ -614,13 +615,8 @@ function Craft.ShowPicks(query, raw)
     local guess = false
     if #hits == 0 and near and #near > 0 then hits, guess = near, true end
     local ttl = QB.KindTTL("picks")
-    if #hits == 0 then
-        QB.Add({ key = "craft-pick-none", group = "craft-pick", kind = "picks", pick = true, icon = "search", ttl = ttl,
-            text = L.QB_PICK_NONE:format(q), sub = L.QB_PICK_NONE_SUB, hint = L.QB_PICK_NONE_HINT,
-            onClick = function() return true end })
-        Craft.picksShown = true
-        return
-    end
+    -- nothing found: no line in the bar
+    if #hits == 0 then return end
     local list = {}
     for i = 1, math.min(#hits, QB.MaxPicks()) do list[i] = hits[i] end
     -- the best match next to the bar's spot (Add puts the newest first)
@@ -697,10 +693,10 @@ ns.On("CHAT_MSG_WHISPER", function(_, text, sender)
     if not query or #query < 3 then return end
     local key = Names.Key(sender)
     -- an addon user gets the answer as addon message (no chat line, no limit)
-    local text, id = Craft.Reply(query, raw)
+    local text, id, none = Craft.Reply(query, raw)
     if key and Craft.HasAddonAnswers(key) and not Names.Same(key, Names.Me()) then
-        Comm.Send("QA", { t = text, i = id }, "WHISPER", { target = sender, priority = "alert" })
+        Comm.Send("QA", { t = text, i = id, n = none or nil }, "WHISPER", { target = sender, priority = "alert" })
         return
     end
-    say(text, "WHISPER", sender, nil, key, id)
+    say(text, "WHISPER", sender, nil, key, id, none)
 end)

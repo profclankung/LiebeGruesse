@@ -136,6 +136,34 @@ function Armory.ModelSex(m)
     return nil
 end
 
+-- Race and gender of guild members, read whenever the game shows them
+-- (mouse over, target, group): the armory's model of someone out of sight
+-- uses them. WoW: Forever lets players change gender and race, so every
+-- sighting refreshes them. Face, hair and skin of others cannot be read by
+-- addons – only the game draws them while the player is in sight.
+function Armory.NoteLook(unit)
+    if ns.Call(UnitIsPlayer, unit) ~= true then return end
+    local key = Names.Unit(unit)
+    if not key or not (ns.Guild and ns.Guild.IsMember(key)) then return end
+    local _, raceFile, raceId = ns.Call(UnitRace, unit)
+    local sx = ns.Call(UnitSex, unit)
+    if type(raceFile) ~= "string" or ns.IsSecret(raceFile) or raceFile == "" then return end
+    if type(sx) ~= "number" or ns.IsSecret(sx) or (sx ~= 2 and sx ~= 3) then sx = nil end
+    raceId = (type(raceId) == "number" and not ns.IsSecret(raceId)) and raceId or nil
+    local m = ns.Database.Member(key, true)
+    if not m then return end
+    if m.rf == raceFile and (raceId == nil or m.ri == raceId) and (sx == nil or m.sx == sx) then return end
+    m.rf, m.ri = raceFile, raceId or (m.rf == raceFile and m.ri or nil)
+    if sx then m.sx = sx end
+    ns.Fire("LG_PROFILE", key)
+end
+local function noteLook(unit) ns.Safe(Armory.NoteLook, unit) end
+ns.On("UPDATE_MOUSEOVER_UNIT", function() noteLook("mouseover") end)
+ns.On("PLAYER_TARGET_CHANGED", function() noteLook("target") end)
+ns.On("GROUP_ROSTER_UPDATE", function()
+    ns.Debounce("armory-look", 2, function() for unit in ns.GroupUnits() do noteLook(unit) end end)
+end)
+
 -- a unit token for the member, only if the game can draw it right now
 local function visibleUnit(key)
     local unit = ns.UnitForKey(key)
@@ -882,6 +910,37 @@ function Armory.ModelReport()
         ns.Print(L.TEST_TAG .. (" loaded file id: %s, group unit: %s"):format(okId and tostring(id) or "error",
             tostring((Armory.GroupUnit(key)))))
         ns.Print(L.TEST_TAG .. (" picture shown: %s"):format(tostring(box.art and box.art:IsShown() or false)))
+        -- every method of the model that could carry a look (race, gender,
+        -- face, hair, skin, display): what this client offers
+        local found = {}
+        local mt = getmetatable(model)
+        local idx = mt and mt.__index
+        if type(idx) == "table" then
+            for name, fn in pairs(idx) do
+                if type(name) == "string" and type(fn) == "function" then
+                    local low = name:lower()
+                    for _, w in ipairs({ "custom", "appear", "race", "sex", "gender", "hair", "face", "skin", "display", "creature", "unit", "glue", "barber", "player", "transmog", "outfit" }) do
+                        if low:find(w, 1, true) then found[#found + 1] = name; break end
+                    end
+                end
+            end
+        end
+        table.sort(found)
+        ns.Print(L.TEST_TAG .. (" model methods for the look: %s"):format(#found > 0 and table.concat(found, ", ") or "none"))
+        -- the game's own look data
+        local apis = {}
+        for _, ns_ in ipairs({ "C_BarberShop", "C_PlayerInfo", "C_CharacterCustomization", "C_ModelInfo" }) do
+            local t = _G[ns_]
+            if type(t) == "table" then
+                local names = {}
+                for name, fn in pairs(t) do if type(fn) == "function" then names[#names + 1] = name end end
+                table.sort(names)
+                apis[#apis + 1] = ns_ .. ": " .. (#names > 0 and table.concat(names, ", ") or "-")
+            else
+                apis[#apis + 1] = ns_ .. ": missing"
+            end
+        end
+        for _, line in ipairs(apis) do ns.Print(L.TEST_TAG .. " " .. line) end
     end
 end
 
@@ -951,5 +1010,76 @@ function Armory.ModelKeepTest(arg)
     ns.Print(L.TEST_TAG .. (" %s loaded into a hidden model. Clear the target and move away until the player is out of sight, then type /lg test modelkeep show")
         :format(tostring(keep.unitName)))
 end
+-- /lg test modeldisplay: can a player's look be stored as a display id? Left:
+-- your target drawn by the game (SetUnit). Right: only its display id
+-- (GetDisplayInfo → SetDisplayInfo), then its gear tried on. Same face, hair
+-- and skin on the right = the look can be kept for later.
+local disp
+function Armory.DisplayTest()
+    if not (ns.Call(UnitIsPlayer, "target") and ns.Call(UnitIsVisible, "target")) then
+        ns.Print(L.TEST_TAG .. " target a player in sight first, then /lg test modeldisplay")
+        return
+    end
+    if not disp then
+        disp = UI.Panel(UIParent, "bg", "accent")
+        UI.Float(disp)
+        disp:SetSize(480, 340)
+        disp:SetPoint("CENTER", 0, 60)
+        disp:EnableMouse(true)
+        disp:SetMovable(true)
+        disp:RegisterForDrag("LeftButton")
+        disp:SetScript("OnDragStart", disp.StartMoving)
+        disp:SetScript("OnDragStop", disp.StopMovingOrSizing)
+        disp.title = UI.Text(disp, 12, "text")
+        disp.title:SetPoint("TOPLEFT", 8, -8)
+        UI.CloseX(disp)
+        disp.models = {}
+        for i = 1, 2 do
+            local ok, m = pcall(CreateFrame, "DressUpModel", nil, disp)
+            if ok and m then
+                m:SetSize(230, 290)
+                m:SetPoint("TOPLEFT", 6 + (i - 1) * 238, -40)
+                local label = UI.Text(disp, 10, "muted", "CENTER")
+                label:SetPoint("BOTTOM", m, "TOP", 0, 2)
+                label:SetText(i == 1 and "game (SetUnit)" or "display id only (SetDisplayInfo + gear)")
+                disp.models[i] = m
+            end
+        end
+    end
+    local a, b = disp.models[1], disp.models[2]
+    if not (a and b) then ns.Print(L.TEST_TAG .. " no DressUpModel on this client"); return end
+    local name = Names.Unit("target") or "?"
+    disp.title:SetText(Names.Display(name))
+    disp:Show()
+    pcall(function() a:ClearModel(); a:SetUnit("target"); if a.Dress then a:Dress() end end)
+    local gear = ns.Profile.ReadGear and ns.Profile.ReadGear("target") or {}
+    local function report()
+        local okA, idA = pcall(a.GetDisplayInfo, a)
+        local okF, file = pcall(function() return a:GetModelFileID() end)
+        local own = C_PlayerInfo and C_PlayerInfo.GetDisplayID and ns.Call(C_PlayerInfo.GetDisplayID)
+        local native = C_PlayerInfo and C_PlayerInfo.GetNativeDisplayID and ns.Call(C_PlayerInfo.GetNativeDisplayID)
+        idA = okA and idA or nil
+        ns.Print(L.TEST_TAG .. (" %s: display id %s, file id %s · yours: display %s, native %s"):format(Names.Display(name),
+            tostring(idA), okF and tostring(file) or "?", tostring(own), tostring(native)))
+        if not (type(idA) == "number" and idA > 0) then
+            ns.Print(L.TEST_TAG .. " the game gives no display id for this model – the look cannot be stored that way")
+            return
+        end
+        pcall(function()
+            b:ClearModel()
+            b:SetDisplayInfo(idA)
+            if b.Undress then b:Undress() end
+            for _, item in pairs(gear) do
+                local s = type(item) == "string" and item:match("item:[%-%d:]+")
+                if s and b.TryOn then pcall(b.TryOn, b, s) end
+            end
+        end)
+        ns.Print(L.TEST_TAG .. " compare both: is the right one the same race, gender, face, hair, skin – and does it wear the gear?")
+    end
+    -- the display id is there once the left model has loaded
+    a:SetScript("OnModelLoaded", function(self) self:SetScript("OnModelLoaded", nil); ns.After(0.2, report) end)
+    ns.After(2, function() if a:GetScript("OnModelLoaded") then a:SetScript("OnModelLoaded", nil); report() end end)
+end
+
 ns.On("LG_PROFILE", function() if Armory.IsOpen() then ns.Debounce("armory-fill", 0.5, Armory.Fill) end end)
 ns.On("LG_ITEMS", function() if Armory.IsOpen() then ns.Debounce("armory-fill", 0.5, Armory.Fill) end end)

@@ -2,6 +2,12 @@
 
 All notable changes to Liebe Grüße – Guild Tools. Newest first.
 
+## [1.1.9] – 2026-12-04
+
+- change(professions): !lg answers link the recipe – its tooltip shows the materials; no quick actions line when nothing is found
+- fix(cooldowns): Active buffs – first names only when "caster > target" does not fit under the icon
+- fix(armory): Race and gender refresh whenever you see a member – the model follows a change
+
 ## [1.1.8] – 2026-12-04
 
 - fix(cooldowns): Active buffs – buffs known before or during a fight (read, own casts, reports) keep their icon when the game hides auras

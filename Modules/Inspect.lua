@@ -53,11 +53,7 @@ local function finish(guid)
     m.c = m.c or class
     m.name = m.name or Names.Unit(unit)
     -- race and gender for the armory model (members without the addon)
-    if not m.rf then
-        local _, raceFile, raceId = ns.Call(UnitRace, unit)
-        m.rf, m.ri = raceFile, type(raceId) == "number" and raceId or nil
-        m.sx = m.sx or ns.Call(UnitSex, unit)
-    end
+    if ns.Armory and ns.Armory.NoteLook then ns.Armory.NoteLook(unit) end
     local spec
     if GetInspectSpecialization and GetSpecializationInfoByID then
         local id = ns.Call(GetInspectSpecialization, unit)

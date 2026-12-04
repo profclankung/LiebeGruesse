@@ -1072,11 +1072,11 @@ Buffs.SEPS = { gt = " > ", arrow = " -> ", dash = " - ", slash = " / ", line = "
 
 -- the names: "both" caster > target, "target" or "caster" only
 -- (separator, first names only and grey sign from the settings)
-function Buffs.Label(e, format, useColor)
+function Buffs.Label(e, format, useColor, short)
     format = format or "both"
     local s = ns.db and settings()
     local function nm(n)
-        if n and s and s.nameShort then return n:match("^(%S+)") or n end
+        if n and (short or (s and s.nameShort)) then return n:match("^(%S+)") or n end
         return n
     end
     local caster = colored(nm(e.caster), e.casterClass or Buffs.ClassOf(e.caster), useColor)
@@ -1090,6 +1090,23 @@ function Buffs.Label(e, format, useColor)
     local sep = Buffs.SEPS[s and s.nameSep or "gt"] or " > "
     if s and s.nameSepDim and sep ~= "\n" then sep = Theme.HexColor("muted", sep) end
     return caster .. sep .. target
+end
+
+-- the names under an icon: full names when they fit in their lines, else
+-- first names only ("Flauschige Sanftpfote > Arya Brightstar" was cut off)
+local function cut(fs)
+    if fs.IsTruncated then
+        local ok, t = pcall(fs.IsTruncated, fs)
+        if ok and not ns.IsSecret(t) then return t == true end
+    end
+    local w, lines = fs:GetWidth() or 0, fs.GetMaxLines and fs:GetMaxLines() or 1
+    local full = fs.GetUnboundedStringWidth and fs:GetUnboundedStringWidth() or fs:GetStringWidth() or 0
+    return w > 0 and full > w * math.max(1, lines) * 0.92
+end
+function Buffs.SetLabel(fs, e, s)
+    if not s.names then fs:SetText(""); return end
+    fs:SetText(Buffs.Label(e, s.nameFormat, s.classColors))
+    if not s.nameShort and cut(fs) then fs:SetText(Buffs.Label(e, s.nameFormat, s.classColors, true)) end
 end
 
 ---------------------------------------------------------------------------
@@ -1329,7 +1346,7 @@ function Buffs.FillIcon(b, e, s, i, cw, ch, timeSize)
             b.cd:Hide()
         end
         b.time:SetText(s.showTime and e.expires and timeText(math.max(0, e.expires - GetTime())) or "")
-        b.name:SetText(s.names and Buffs.Label(e, s.nameFormat, s.classColors) or "")
+        Buffs.SetLabel(b.name, e, s)
         b.name:SetShown(s.names)
         b.spell:SetText(s.spellName and Buffs.Name(e.id) or "")
         b.spell:SetShown(s.spellName)
