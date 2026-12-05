@@ -560,7 +560,7 @@ local enUS9 = {
     HEAD_GENERAL = "Interface, your characters, group role and import / export. Module settings are in each module's page (tab \"Settings\").",
     HEAD_NOTIFY = "What pops up, how it sounds and how long it stays.",
     HEAD_TOOLTIPS = "What the addon adds to player tooltips – with a live preview.",
-    HEAD_APPEARANCE = "Theme, font, size and colors of the window.",
+    HEAD_APPEARANCE = "How every part of the addon looks and moves.",
     ROSTER_TIP_COMPLETE = "complete", ROSTER_TIP_ZONE = "Currently in %s",
     PAGE_BLESSINGS = "Blessings", MOD_BLESSINGS_TEXT = "Paladin blessings: assignments, missing buffs, bar with one-click blessings. Works with PallyPower.",
     BLESS_KINGS = "Kings", BLESS_MIGHT = "Might", BLESS_WISDOM = "Wisdom", BLESS_NONE = "No blessing",
@@ -1454,6 +1454,7 @@ local enUS24 = {
     PAGE_GENERAL = "General settings", NAV_UNLOCK = "Unlock mode",
     NAV_UNLOCK_TIP = "Unlocks the movable elements (cooldown displays, blessing bar, quick actions …) – drag them, then click again to lock.",
     SET_LOOK_DEFAULT = "New look", HEADER_SCALE = "Window scale",
+    SCALE_SHIFT_TIP = "Mouse wheel: 5 % per notch. Shift + mouse wheel anywhere in the window zooms about the cursor.",
 }
 for k, v in pairs(enUS24) do enUS[k] = v end
 

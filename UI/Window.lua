@@ -134,51 +134,125 @@ function Window.PageVisible(page)
     return true
 end
 
--- size changes glide (the window grows and shrinks around its centre)
-local scaleGlide
-local function glideScale(to)
-    local from = frame:GetScale() or 1
-    if math.abs(to - from) < 0.001 then return end
-    -- (two values: "a and f()" would keep only the first)
+-- Window scale (like the UI addon's panel scale): every change glides for a
+-- moment about a pin – the slider that changed it (so it stays under the
+-- cursor), the cursor (Shift + mouse wheel) or the window's centre. Each step
+-- of the glide re-lays the whole window: when one step costs more than a
+-- frame, the glide jumps to its end instead of stuttering.
+local SCALE_DUR, STEP_BUDGET_MS = 0.12, 12
+local scaler, glide
+local function pinPoint(pin)
     local cx, cy
-    if frame.GetCenter then cx, cy = frame:GetCenter() end
-    local motion = UI.Motion and UI.Motion.On and UI.Motion.On()
-    if not frame:IsShown() or not motion or not cx or not cy then frame:SetScale(to); return end
-    -- the centre in UIParent units stays where it is
-    local px, py = cx * from, cy * from
-    local dur = (UI.Motion.Time and UI.Motion.Time("glide")) or 0.3
-    scaleGlide = scaleGlide or CreateFrame("Frame")
-    local t = 0
-    local function place(s)
-        frame:SetScale(s)
-        frame:ClearAllPoints()
-        frame:SetPoint("CENTER", UIParent, "BOTTOMLEFT", px / s, py / s)
+    if pin == "cursor" then
+        local s = frame:GetEffectiveScale()
+        local x, y = GetCursorPosition()
+        cx, cy = x / s, y / s
+    elseif pin and pin.GetCenter then
+        cx, cy = pin:GetCenter()
     end
-    ns.OnUpdate(scaleGlide, "Window.lua:111", function(self, elapsed)
-        t = t + elapsed
-        local p = math.min(1, t / dur)
-        local e = 1 - (1 - p) * (1 - p) * (1 - p)
-        place(from + (to - from) * e)
-        if p >= 1 then
-            ns.OnUpdate(self, "Window.lua:117", nil)
-            -- kept as "centre of the screen + offset" like a dragged window
-            local w, h = UIParent:GetWidth(), UIParent:GetHeight()
-            local x, y = (px - w / 2) / to, (py - h / 2) / to
-            frame:ClearAllPoints()
-            frame:SetPoint("CENTER", UIParent, "CENTER", x, y)
-            local win = settings().window
-            win.point, win.x, win.y = "CENTER", x, y
+    if not cx or not cy then cx, cy = frame:GetCenter() end
+    return cx, cy
+end
+-- the pin's screen spot back where it was at the window's current scale;
+-- final: kept as "centre of the screen + offset" like a dragged window
+local function holdPin(g, final)
+    local s = frame:GetEffectiveScale()
+    local x, y = g.px / s - g.ox, g.py / s - g.oy
+    frame:ClearAllPoints()
+    if final then
+        local k = UIParent:GetEffectiveScale() / s
+        x = x + (frame:GetWidth() - UIParent:GetWidth() * k) / 2
+        y = y + (frame:GetHeight() - UIParent:GetHeight() * k) / 2
+        frame:SetPoint("CENTER", UIParent, "CENTER", x, y)
+        local win = settings().window
+        win.point, win.x, win.y = "CENTER", x, y
+    else
+        frame:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", x, y)
+    end
+end
+local function setScale(to, pin)
+    local from = frame:GetScale() or 1
+    if math.abs(to - from) < 0.001 and not glide then return end
+    local g = { from = from, to = to, t = 0 }
+    local cx, cy = pinPoint(pin)
+    local l, b = frame:GetLeft(), frame:GetBottom()
+    if cx and cy and l and b then
+        local s = frame:GetEffectiveScale()
+        g.ox, g.oy, g.px, g.py = cx - l, cy - b, cx * s, cy * s
+    end
+    local function step(s, final)
+        frame:SetScale(s)
+        if g.px then holdPin(g, final) end
+    end
+    if not frame:IsShown() or not (UI.Motion and UI.Motion.On and UI.Motion.On()) then
+        glide = nil
+        if scaler then ns.OnUpdate(scaler, "Window.lua: scale", nil) end
+        step(to, true)
+        return
+    end
+    -- a new target mid-glide carries on from where the window is now
+    glide = g
+    scaler = scaler or CreateFrame("Frame")
+    ns.OnUpdate(scaler, "Window.lua: scale", function(self, elapsed)
+        g.t = g.t + elapsed
+        local p = math.min(1, g.t / SCALE_DUR)
+        local done = p >= 1
+        local t0 = debugprofilestop and debugprofilestop()
+        step(done and g.to or (g.from + (g.to - g.from) * p * (2 - p)), done)
+        -- too heavy for a glide: straight to the end
+        if not done and t0 and debugprofilestop() - t0 > STEP_BUDGET_MS then
+            step(g.to, true)
+            done = true
+        end
+        if done then
+            ns.OnUpdate(self, "Window.lua: scale", nil)
+            glide = nil
         end
     end)
 end
 
-local function applyLook()
+-- the header's scale control lights up (Shift + wheel elsewhere changed it)
+local function flashScale()
+    local f = frame and frame.scaleFlash
+    if not f then return end
+    local r, g, b = Theme.Color("accent")
+    f:SetBackdropBorderColor(r, g, b, 1)
+    f:Show()
+    f.anim:Stop(); f.anim:Play()
+end
+
+local function applyLook(pin)
     if not frame then return end
     local theme = settings().theme
-    glideScale(theme.windowScale or 1)
+    setScale(theme.windowScale or 1, pin)
     frame:SetAlpha(theme.windowAlpha or 1)
 end
-function Window.ApplyLook() applyLook() end
+-- pin: the slider that changed the scale, "cursor" or nil (the centre)
+function Window.ApplyLook(pin) applyLook(pin) end
+
+-- one 5 % step of the window scale (delta > 0 grows) about pin; true when it changed
+function Window.StepScale(delta, pin)
+    local theme = settings().theme
+    local cur = (theme.windowScale or 1) * 100
+    local v = delta > 0 and (math.floor(cur / 5 + 1e-6) * 5 + 5) or (math.ceil(cur / 5 - 1e-6) * 5 - 5)
+    v = math.max(75, math.min(Window.MaxScale() * 100, v))
+    if math.abs(v - cur) < 0.01 then return false end
+    theme.windowScale = v / 100
+    applyLook(pin)
+    if frame and frame.scaleSlider then frame.scaleSlider:Refresh() end
+    return true
+end
+
+-- Shift + mouse wheel anywhere in the window: one step about the cursor
+-- (the scroll areas ask this first; true = the wheel was used here)
+function Window.ShiftWheel(region, delta)
+    if not (frame and frame:IsShown() and IsShiftKeyDown and IsShiftKeyDown()) then return false end
+    local p, n = region, 0
+    while p and p ~= frame and n < 40 do p = p:GetParent(); n = n + 1 end
+    if p ~= frame then return false end
+    if Window.StepScale(delta, "cursor") then flashScale() end
+    return true
+end
 
 local function create()
     local win = settings().window
@@ -199,6 +273,9 @@ local function create()
     clampLoose()
     frame:HookScript("OnSizeChanged", clampLoose)
     frame:EnableMouse(true)
+    -- Shift + wheel over parts without a scroll area (header, sidebar, footer)
+    frame:EnableMouseWheel(true)
+    frame:SetScript("OnMouseWheel", function(self, delta) Window.ShiftWheel(self, delta) end)
     if frame.SetResizeBounds then frame:SetResizeBounds(760, 480, 1900, 1300) end
     frame:Hide()
     tinsert(UISpecialFrames, "LiebeGruesseMainWindow")
@@ -574,13 +651,28 @@ local function create()
         ns.Debounce("theme-font", 0.3, function() Theme.Apply(true) end)
     end)
     fontS.defer = true
-    -- window scale: 75 % up to the largest size at which the window still fits the screen (at most 200 %)
-    local scale, scaleLabel = headerSlider(L.HEADER_SCALE, 0.75, 2, function() return theme.windowScale or 1 end, function(v)
+    -- window scale (as the UI addon does it): a drag shows its value and
+    -- applies on release, every wheel notch is a 5 % step at once, each change
+    -- glides with the slider pinned so it stays under the cursor
+    local scale, scaleLabel
+    scale, scaleLabel = headerSlider(L.HEADER_SCALE, 0.75, 2, function() return theme.windowScale or 1 end, function(v)
         theme.windowScale = v
-        applyLook()
+        applyLook(scale)
     end)
-    scale.defer = true   -- applied on release: the window would move under the cursor
+    scale.defer = "drag"
     frame.scaleSlider = scale
+    -- an accent outline round it lights up and fades (Shift + wheel elsewhere)
+    local flash = CreateFrame("Frame", nil, scale, "BackdropTemplate")
+    flash:SetPoint("TOPLEFT", scaleLabel, "TOPLEFT", -8, 6)
+    flash:SetPoint("BOTTOMRIGHT", scale, "BOTTOMRIGHT", 6, -6)
+    flash:SetBackdrop({ edgeFile = Theme.WHITE, edgeSize = 1 })
+    flash:EnableMouse(false)
+    flash:Hide()
+    flash.anim = flash:CreateAnimationGroup()
+    local fa = flash.anim:CreateAnimation("Alpha")
+    fa:SetFromAlpha(1); fa:SetToAlpha(0); fa:SetDuration(0.9); fa:SetStartDelay(0.3)
+    flash.anim:SetScript("OnFinished", function() flash:Hide() end)
+    frame.scaleFlash = flash
     local alpha, alphaLabel = headerSlider(L.OPACITY, 0.3, 1, function() return theme.windowAlpha or 1 end, function(v)
         theme.windowAlpha = v
         applyLook()
@@ -988,6 +1080,12 @@ function Window.UpdateNav()
     end
     Window.UpdateMap()
     Window.LayoutPageSearch()
+end
+
+-- a page changed its line under the title (e.g. per tab): shown at once
+function Window.SetSubtitle(page, text)
+    page.head = text
+    if frame and current == page then frame.sub:SetText(text or "") end
 end
 
 -- the line under the page title: the page's own text, else what the module does

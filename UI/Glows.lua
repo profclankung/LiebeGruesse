@@ -1,25 +1,28 @@
 -- Glows for icons: one call puts a glow of a chosen style on a frame (or
--- takes it away). Styles:
+-- takes it away). The styles and their order follow the UI addon's glow
+-- list (own code, own drawing), then the addon's own extras:
 --   none     – no glow
+--   pixel    – Pixel Glow: thin lines running round the edge (lines,
+--              thickness, speed, a track of its own colour behind them)
+--   button   – Action Button Glow: the game's spell alert, halo and ants
+--   autocast – Auto-Cast Shine: small sparkles circling the edge
+--   assist   – GCD: the ants of the rotation helper
+--   proc     – Modern WoW Glow: the proc loop of the action bars
+--   ants     – Classic WoW Glow: the classic ants round a spell alert
 --   pulse    – the edge pulses (a coloured border fading in and out)
 --   dashes   – dashes run around the edge
 --   light    – a soft halo breathing around the icon
---   button   – the game's spell alert: a halo with ants running round
---   autocast – small sparkles circling the edge (like a pet's autocast)
---   proc     – the modern proc loop of the action bars
---   assist   – the ants of the rotation helper
---   ants     – the classic ants around a spell alert
 --   shine    – a soft light over the whole icon, breathing
 --   blackout – the icon covered in one colour
--- Animated with animation groups (the game runs them); only the sparkles
--- move by script, from one shared frame that runs only while some show.
+-- Animated with animation groups (the game runs them); the sparkles and the
+-- pixel lines move by script, from shared frames that run only while some show.
 local _, ns = ...
 local Theme = ns.Theme
 
 local G = {}
 ns.Glows = G
 
-G.STYLES = { "none", "pulse", "dashes", "light", "button", "autocast", "proc", "assist", "ants", "shine", "blackout" }
+G.STYLES = { "none", "pixel", "button", "autocast", "assist", "proc", "ants", "pulse", "dashes", "light", "shine", "blackout" }
 
 local ANTS = "Interface\\SpellActivationOverlay\\IconAlertAnts"
 local ALERT = "Interface\\SpellActivationOverlay\\IconAlert"
@@ -153,17 +156,17 @@ local function book(b, key, on, c, speed, halo)
     d.tex:SetSize(w * def.pad, h * def.pad)
     if def.atlas then d.tex:SetAtlas(def.atlas) else d.tex:SetTexture(def.tex); d.tex:SetTexCoord(0, 1, 0, 1) end
     d.tex:SetBlendMode("ADD")
-    -- coloured: the art in grey, tinted (the ants keep their own gold when no colour is wanted)
-    d.tex:SetDesaturated(true)
-    d.tex:SetVertexColor(c[1], c[2], c[3], 1)
+    -- coloured: the art in grey, tinted; c.untinted (colour "Default"): the art's own look
+    d.tex:SetDesaturated(not c.untinted)
+    if c.untinted then d.tex:SetVertexColor(1, 1, 1, 1) else d.tex:SetVertexColor(c[1], c[2], c[3], 1) end
     d.flip:SetFlipBookRows(def.rows); d.flip:SetFlipBookColumns(def.cols); d.flip:SetFlipBookFrames(def.frames)
     d.flip:SetFlipBookFrameWidth(def.fw or 0); d.flip:SetFlipBookFrameHeight(def.fh or 0)
     d.flip:SetDuration(def.dur / speed)
     d.tex:Show()
     if halo then
         d.halo:SetSize(w * 1.6, h * 1.6)
-        d.halo:SetDesaturated(true)
-        d.halo:SetVertexColor(c[1], c[2], c[3], 1)
+        d.halo:SetDesaturated(not c.untinted)
+        if c.untinted then d.halo:SetVertexColor(1, 1, 1, 1) else d.halo:SetVertexColor(c[1], c[2], c[3], 1) end
         d.halo:Show()
     elseif d.halo then
         d.halo:Hide()
@@ -247,17 +250,132 @@ local function autocast(b, on, c, speed)
     driver:Show()
 end
 
+-- pixel glow: n thin lines running round the edge; one shared driver moves
+-- them (only while some show), each line is two textures so it bends round
+-- a corner
+local pixelFrames = {}
+local pixelDriver
+-- a piece of the way round (a..z on edge e: 1 top, 2 right, 3 bottom, 4 left)
+local function edgeRect(tex, host, e, a, z, w, h, t)
+    local len = z - a
+    if len <= 0.01 then tex:Hide(); return end
+    tex:ClearAllPoints()
+    if e == 1 then tex:SetPoint("TOPLEFT", host, "TOPLEFT", a, 0); tex:SetSize(len, t)
+    elseif e == 2 then tex:SetPoint("TOPLEFT", host, "TOPLEFT", w - t, -a); tex:SetSize(t, len)
+    elseif e == 3 then tex:SetPoint("TOPLEFT", host, "TOPLEFT", w - z, -(h - t)); tex:SetSize(len, t)
+    else tex:SetPoint("TOPLEFT", host, "TOPLEFT", 0, -(h - z)); tex:SetSize(t, len) end
+    tex:Show()
+end
+local function pixelStep(b, elapsed)
+    local d = b.glowPixel
+    d.t = (d.t + elapsed / d.period) % 1
+    local w, h = d:GetWidth() or 0, d:GetHeight() or 0
+    if w <= 0 or h <= 0 then return end
+    local t = d.thick
+    local edges = d.edges
+    edges[1], edges[2], edges[3], edges[4] = w, h, w, h
+    local around = 2 * (w + h)
+    local len = math.max(2, around / d.n * 0.5)
+    for i = 1, d.n do
+        local pair = d.lines[i]
+        local start = ((d.t + (i - 1) / d.n) % 1) * around
+        local e = 1
+        while e < 4 and start >= edges[e] do start = start - edges[e]; e = e + 1 end
+        local first = math.min(edges[e], start + len)
+        edgeRect(pair[1], d, e, start, first, w, h, t)
+        local rest = len - (first - start)
+        if rest > 0.01 then edgeRect(pair[2], d, e % 4 + 1, 0, rest, w, h, t) else pair[2]:Hide() end
+    end
+end
+local function ensurePixelDriver()
+    if pixelDriver then return end
+    pixelDriver = CreateFrame("Frame")
+    pixelDriver:Hide()
+    local acc = 0
+    ns.OnUpdate(pixelDriver, "Glows.lua: pixel lines", function(self, elapsed)
+        acc = acc + elapsed
+        if acc < 0.016 then return end
+        local step = acc
+        acc = 0
+        local any = false
+        for f in pairs(pixelFrames) do
+            if f:IsVisible() then pixelStep(f, step) end
+            any = true
+        end
+        if not any then self:Hide() end
+    end)
+end
+local function pixel(b, on, c, o)
+    local d = b.glowPixel
+    if not on then
+        if d then d:Hide() end
+        pixelFrames[b] = nil
+        return
+    end
+    if not d then
+        d = CreateFrame("Frame", nil, b)
+        d:SetAllPoints()
+        d:SetFrameLevel(b:GetFrameLevel() + 6)
+        d.lines, d.track, d.edges, d.t = {}, {}, {}, 0
+        for i = 1, 4 do
+            local tr = d:CreateTexture(nil, "ARTWORK")
+            tr:SetColorTexture(1, 1, 1, 1)
+            d.track[i] = tr
+        end
+        b.glowPixel = d
+    end
+    local n = math.max(2, math.min(16, math.floor(tonumber(o.glowLines) or 8)))
+    local thick = math.max(1, math.min(4, math.floor(tonumber(o.glowSize) or 2)))
+    for i = #d.lines + 1, n do
+        local a, z = d:CreateTexture(nil, "OVERLAY", nil, 7), d:CreateTexture(nil, "OVERLAY", nil, 7)
+        a:SetColorTexture(1, 1, 1, 1); z:SetColorTexture(1, 1, 1, 1)
+        d.lines[i] = { a, z }
+    end
+    for i, pair in ipairs(d.lines) do
+        for _, tex in ipairs(pair) do
+            tex:SetVertexColor(c[1], c[2], c[3], 1)
+            if i > n then tex:Hide() end
+        end
+    end
+    d.n, d.thick = n, thick
+    -- speed 1–8 (higher = faster): one lap takes 9 − speed seconds (5 = 4 s)
+    d.period = math.max(1, 9 - math.max(1, math.min(8, tonumber(o.glowPixelSpeed) or 5)))
+    -- the track behind the lines (background)
+    local bg = o.glowBg and (o.glowBgColor or { 0, 0, 0 })
+    for i, tr in ipairs(d.track) do
+        if bg then
+            tr:ClearAllPoints()
+            if i == 1 then tr:SetPoint("TOPLEFT"); tr:SetPoint("TOPRIGHT"); tr:SetHeight(thick)
+            elseif i == 2 then tr:SetPoint("BOTTOMLEFT"); tr:SetPoint("BOTTOMRIGHT"); tr:SetHeight(thick)
+            elseif i == 3 then tr:SetPoint("TOPLEFT", 0, -thick); tr:SetPoint("BOTTOMLEFT", 0, thick); tr:SetWidth(thick)
+            else tr:SetPoint("TOPRIGHT", 0, -thick); tr:SetPoint("BOTTOMRIGHT", 0, thick); tr:SetWidth(thick) end
+            tr:SetVertexColor(bg[1] or 0, bg[2] or 0, bg[3] or 0, 1)
+            tr:Show()
+        else
+            tr:Hide()
+        end
+    end
+    d:Show()
+    pixelStep(b, 0)
+    pixelFrames[b] = true
+    ensurePixelDriver()
+    pixelDriver:Show()
+end
+
 ---------------------------------------------------------------------------
 -- The one call
 ---------------------------------------------------------------------------
--- b: the frame (an icon); kind: one of G.STYLES; color { r, g, b };
--- o: { glowSize = edge thickness 1–4, glowSpeed = 0.5–2 (1 = normal) }
+-- b: the frame (an icon); kind: one of G.STYLES; color { r, g, b } (with
+-- .untinted: the flip books keep their own art); o: { glowSize = edge
+-- thickness 1–4, glowSpeed = 0.5–2 (1 = normal), pixel glow: glowLines 2–16,
+-- glowPixelSpeed 1–8, glowBg, glowBgColor }
 function G.Apply(b, kind, color, o)
     if not b then return end
-    local c = color or { 1, 0.8, 0.2 }
+    local c = color or G.DEFAULT_COLOR
     o = o or {}
     local speed = math.max(0.25, tonumber(o.glowSpeed) or 1)
     local size = math.max(1, math.floor(tonumber(o.glowSize) or 2))
+    pixel(b, kind == "pixel", c, o)
     pulse(b, kind == "pulse", c, size, speed)
     dashes(b, kind == "dashes", c)
     light(b, kind == "light", c, speed)
@@ -272,9 +390,149 @@ end
 -- every glow off
 function G.Stop(b) G.Apply(b, "none") end
 
--- the styles for a dropdown: { value, text }
-function G.Choices()
+---------------------------------------------------------------------------
+-- A glow setting as one table (a "spec"), the way every place that glows
+-- keeps it:
+--   style      one of G.STYLES ("none" = off)
+--   mode       "default" (gold; the flip books in their own art), "custom"
+--              (color), "class" (your class colour)
+--   color      { r, g, b } for "custom"
+--   lines, thickness, speed (1–8), bg, bgColor: the pixel glow
+--   breathe    how fast pulse, light and shine breathe (1 = normal)
+---------------------------------------------------------------------------
+G.DEFAULT_COLOR = { 1, 0.788, 0.137 }
+G.FLIPBOOKS = { button = true, proc = true, assist = true, ants = true }
+-- styles that take no colour
+G.NO_COLOR = { none = true }
+
+function G.SpecColor(spec)
+    local mode = spec.mode or "custom"
+    if mode == "class" then
+        local _, class = UnitClass("player")
+        local c = class and RAID_CLASS_COLORS and RAID_CLASS_COLORS[class]
+        if c then return { c.r, c.g, c.b } end
+    elseif mode == "default" then
+        if G.FLIPBOOKS[spec.style] then return { 1, 1, 1, untinted = true } end
+        return G.DEFAULT_COLOR
+    end
+    local c = spec.color
+    if type(c) == "table" and c[1] then
+        if ns.UI and ns.UI.ResolveColor then ns.UI.ResolveColor(c) end
+        return c
+    end
+    return G.DEFAULT_COLOR
+end
+
+-- puts the glow of a spec on a frame (style "none" or nil: off)
+function G.ApplySpec(b, spec)
+    if not b then return end
+    if not spec or not spec.style or spec.style == "none" then G.Stop(b); return end
+    G.Apply(b, spec.style, G.SpecColor(spec), {
+        glowSize = spec.thickness or 2, glowSpeed = spec.breathe or 1,
+        glowLines = spec.lines or 8, glowPixelSpeed = spec.speed or 5,
+        glowBg = spec.bg, glowBgColor = spec.bgColor,
+    })
+end
+
+---------------------------------------------------------------------------
+-- The template (Appearance › Glows): set once, then taken by the places that
+-- glow with "Apply". Only a pattern – nothing reads it to draw.
+---------------------------------------------------------------------------
+G.TEMPLATE_DEFAULTS = { style = "pixel", mode = "default", lines = 8, thickness = 2, speed = 5 }
+function G.Template()
+    local t = ns.Database and ns.Database.Settings().theme
+    local tpl = t and t.glowTemplate
+    if not tpl then return G.TEMPLATE_DEFAULTS end
+    return tpl
+end
+function G.TemplateW()
+    local t = ns.Database.Settings().theme
+    if not t.glowTemplate then
+        t.glowTemplate = {}
+        for k, v in pairs(G.TEMPLATE_DEFAULTS) do t.glowTemplate[k] = v end
+    end
+    return t.glowTemplate
+end
+
+local function sameColor(a, b)
+    if type(a) ~= "table" or type(b) ~= "table" then return a == b end
+    for i = 1, 3 do if math.abs((a[i] or 0) - (b[i] or 0)) > 0.004 then return false end end
+    return true
+end
+-- does a spec look like the template? (style, colour and – for the pixel
+-- glow – its lines, thickness, speed and track)
+function G.Matches(spec, t)
+    t = t or G.Template()
+    if (spec.style or "none") ~= t.style then return false end
+    if (spec.mode or "custom") ~= (t.mode or "default") then return false end
+    if t.mode == "custom" and not sameColor(spec.color, t.color) then return false end
+    if t.style == "pixel" then
+        if (spec.lines or 8) ~= (t.lines or 8) or (spec.thickness or 2) ~= (t.thickness or 2)
+            or (spec.speed or 5) ~= (t.speed or 5) then return false end
+        if (spec.bg and true or false) ~= (t.bg and true or false) then return false end
+        if t.bg and not sameColor(spec.bgColor or { 0, 0, 0 }, t.bgColor or { 0, 0, 0 }) then return false end
+    end
+    return true
+end
+
+---------------------------------------------------------------------------
+-- Glow sites: every place of the addon that glows registers here, so the
+-- Glows tab can show and change all of them in one place.
+--   G.RegisterSite({ id, card, cardTitle, order, label, sub, page, tab,
+--     get = fn() -> spec, set = fn(field, value), list = fn() -> sites })
+-- list: a site that stands for several (one row each), e.g. the reminders
+-- with a glow of their own.
+---------------------------------------------------------------------------
+G.sites = {}
+function G.RegisterSite(site)
+    for i, s in ipairs(G.sites) do
+        if s.id == site.id then G.sites[i] = site; return end
+    end
+    G.sites[#G.sites + 1] = site
+end
+function G.Sites()
     local out = {}
-    for _, k in ipairs(G.STYLES) do out[#out + 1] = { value = k, text = ns.L["GLOW_" .. k:upper()] or k } end
+    for _, s in ipairs(G.sites) do
+        if s.list then
+            for _, item in ipairs(ns.Try(s.list) or {}) do
+                item.card = item.card or s.card
+                item.cardTitle = item.cardTitle or s.cardTitle
+                item.order = item.order or s.order
+                item.page = item.page or s.page
+                item.tab = item.tab or s.tab
+                out[#out + 1] = item
+            end
+        elseif not (s.available and not s.available()) then
+            out[#out + 1] = s
+        end
+    end
+    return out
+end
+
+-- the template written into a site (one change per field, like an edit)
+function G.ApplyTemplate(site, t)
+    t = t or G.Template()
+    site.set("style", t.style)
+    site.set("mode", t.mode or "default")
+    if t.mode == "custom" and t.color then site.set("color", { t.color[1], t.color[2], t.color[3] }) end
+    site.set("lines", t.lines or 8)
+    site.set("thickness", t.thickness or 2)
+    site.set("speed", t.speed or 5)
+    site.set("bg", t.bg and true or nil)
+    if t.bgColor then site.set("bgColor", { t.bgColor[1], t.bgColor[2], t.bgColor[3] }) end
+end
+
+-- counts changes (glows kept running compare it)
+G.rev = 0
+function G.Changed() G.rev = G.rev + 1 end
+
+-- the styles for a dropdown: { value, text }; noNone: without "None"
+function G.Choices(noNone)
+    local out = {}
+    for _, k in ipairs(G.STYLES) do
+        if not (noNone and k == "none") then
+            out[#out + 1] = { value = k, text = ns.L["GLOW_" .. k:upper()] or k }
+        end
+    end
     return out
 end

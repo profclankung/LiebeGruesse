@@ -90,6 +90,8 @@ local DEFAULTS = {
     glow = "pulse", glowColor = { 1, 0.8, 0.2 },
     glowSize = 2,           -- thickness of the pulsing edge
     glowSpeed = 1,          -- how fast pulse and light breathe (1 = normal)
+    glowLines = 8,          -- pixel glow: number of lines
+    glowPixelSpeed = 5,     -- pixel glow: 1–8 (higher = faster)
     -- weapon oil / poison: also when it runs out within this many minutes (0: only missing)
     weaponWarn = 1,
     -- [key] = item id a click uses first (food, flask, elixir, oil per hand; unset: the best you carry)
@@ -158,27 +160,48 @@ function Rem.SetPer(r, k, v)
     if next(p) == nil and not r.custom then Rem.Settings().per[r.key] = nil end
     Rem.Refresh()
 end
--- glow style, colour
--- the glow of a reminder: its own > the Reminders look (when changed there) >
--- Appearance › On screen > the default
-local function sameValue(a, b)
-    if type(a) == "table" and type(b) == "table" then
-        for i = 1, 4 do if math.abs((a[i] or 1) - (b[i] or 1)) > 0.001 then return false end end
-        return a.m == b.m
-    end
-    return a == b
-end
-local function lookOwn(s, k)
-    local v = s[k]
-    if v == nil or sameValue(v, DEFAULTS[k]) then return nil end
+-- the glow of a reminder as a spec (UI/Glows.lua): its own values > the
+-- Reminders look. r nil: the module's look itself.
+local GLOW_KEYS = { style = "glow", mode = "glowMode", color = "glowColor", lines = "glowLines",
+    thickness = "glowSize", speed = "glowPixelSpeed", bg = "glowBg", bgColor = "glowBgColor", breathe = "glowSpeed" }
+Rem.GLOW_KEYS = GLOW_KEYS
+local function glowField(s, p, field)
+    local k = GLOW_KEYS[field]
+    local v = p and p[k]
+    if v == nil then v = s[k] end
     return v
 end
 function Rem.GlowOf(r)
     local s, p = Rem.Settings(), r and Rem.Per(r)
-    local G = ns.Theme.GlobalSet
-    local glow = (p and p.glow) or lookOwn(s, "glow") or (G and G("glow")) or s.glow
-    local color = (p and p.glowColor) or lookOwn(s, "glowColor") or (G and G("glowColor")) or s.glowColor
-    return glow, color
+    local spec = {}
+    for field in pairs(GLOW_KEYS) do spec[field] = glowField(s, p, field) end
+    -- older settings have no mode: a colour from your class is "class", else "custom"
+    if not spec.mode then spec.mode = (type(spec.color) == "table" and spec.color.m == "class") and "class" or "custom" end
+    return spec
+end
+-- does this reminder have a glow of its own (style set on it)?
+function Rem.HasOwnGlow(r)
+    local p = Rem.Per(r)
+    return p ~= nil and p.glow ~= nil
+end
+-- one field of a glow: r nil = the module's look, else the reminder's own
+function Rem.SetGlow(r, field, v)
+    local k = GLOW_KEYS[field]
+    if not k then return end
+    if r then
+        Rem.SetPer(r, k, v)
+    else
+        Rem.Settings()[k] = v
+        Rem.Refresh()
+    end
+end
+-- a reminder's own glow taken away (it follows the module's look again)
+function Rem.ClearOwnGlow(r)
+    local p = Rem.Per(r)
+    if not p then return end
+    for _, k in pairs(GLOW_KEYS) do p[k] = nil end
+    if next(p) == nil and not r.custom then Rem.Settings().per[r.key] = nil end
+    Rem.Refresh()
 end
 -- minutes before it runs out that count as "soon" (0: only when missing)
 function Rem.WarnOf(r)
@@ -772,13 +795,36 @@ function Rem.PaintIcon(b, e, s)
     b.name:SetWidth(Rem.CellWidth and Rem.CellWidth(s) or s.size)
     b.name:SetText(s.names and Rem.Title(r) or "")
     b.name:SetTextColor(Theme.Color(e.missing and "text" or "warn"))
-    local glow, color = Rem.GlowOf(r)
-    Rem.Glow(b, glow, color, s)
+    local spec = Rem.GlowOf(r)
+    ns.Glows.ApplySpec(b, spec)
 end
 
 -- the glow of an icon: one of the shared styles (UI/Glows.lua)
 Rem.GLOWS = ns.Glows.STYLES
-function Rem.Glow(b, kind, color, o) ns.Glows.Apply(b, kind, color, o) end
+function Rem.Glow(b, spec) ns.Glows.ApplySpec(b, spec) end
+
+-- Appearance › Glows: the module's glow and every reminder with a glow of its own
+ns.Glows.RegisterSite({
+    id = "reminders", card = "reminders", cardTitle = L.PAGE_REMINDERS, order = 10,
+    label = L.GLOW_SITE_REM, page = "reminders",
+    get = function() return Rem.GlowOf(nil) end,
+    set = function(field, v) Rem.SetGlow(nil, field, v) end,
+})
+ns.Glows.RegisterSite({
+    id = "reminders-own", card = "reminders", cardTitle = L.PAGE_REMINDERS, order = 10,
+    page = "reminders",
+    list = function()
+        local out = {}
+        for _, r in ipairs(Rem.List(true)) do
+            if Rem.HasOwnGlow(r) then
+                out[#out + 1] = { id = "rem:" .. r.key, label = Rem.Title(r), sub = L.GLOW_SUB_REM_OWN,
+                    get = function() return Rem.GlowOf(r) end,
+                    set = function(field, v) Rem.SetGlow(r, field, v) end }
+            end
+        end
+        return out
+    end,
+})
 
 -- x, y of icon i (0-based) and the block size
 -- width of one cell: the icon, or with names the room the name needs (names never run into each other)

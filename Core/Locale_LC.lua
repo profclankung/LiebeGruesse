@@ -83,5 +83,17 @@ local strings = {
     -- text looks ("⋮": outline, colour)
     LCX_POPUP_ITEM = "Popup: item name size", LCX_POPUP_TIME = "Popup: time left size",
     LCX_LIST_NAME = "List: item name size", LCX_LIST_STATUS = "List: state line size",
+    -- master loot picker (replaces the game's "Assign Loot")
+    LCA_TITLE = "Give to",
+    LCA_HINT = "Click a name to give the item.",
+    LCA_CONFIRM_HINT = "Click a name, then click it again to give.",
+    LCA_WINNER_HINT = "Ticked: won it in the loot council.",
+    LCA_CONFIRM = "Give to %s? Click the name again.",
+    LCA_NOBODY = "Nobody can take this item.",
+    LCA_OPTION = "Own loot master list",
+    LCA_OPTION_TIP = "A click on loot as master looter opens the addon's list instead of the game's \"Assign Loot\": full names in class colours, the council winner on top, good items need a second click.",
+    LCA_TEST_BUTTON = "Try the loot master list",
+    LCA_TEST_STARTED = "Loot master list with sample raiders – a click only says who would get the item.",
+    LCA_TEST_GIVE = "%s would go to %s.",
 }
 for k, v in pairs(strings) do L[k] = v end

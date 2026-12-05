@@ -293,11 +293,9 @@ local function paintDebuffs(stage, now)
                     c.tex:SetPoint("TOPLEFT", 1, -1)
                     c.tex:SetPoint("BOTTOMRIGHT", -1, 1)
                     ns.Theme.Crop(c.tex)
-                    c.glow = CreateFrame("Frame", nil, c, "BackdropTemplate")
+                    c.glow = CreateFrame("Frame", nil, c)
                     c.glow:SetAllPoints()
                     c.glow:SetFrameLevel(c:GetFrameLevel() + 3)
-                    c.glow:SetBackdrop({ edgeFile = Theme.WHITE, edgeSize = 2 })
-                    c.glow:SetBackdropBorderColor(1, 0.8, 0.2, 1)
                     c.time = c:CreateFontString(nil, "OVERLAY")
                     c.time:SetPoint("CENTER")
                     c.count = c:CreateFontString(nil, "OVERLAY")
@@ -320,8 +318,8 @@ local function paintDebuffs(stage, now)
                     c.time:SetText("")
                 end
                 c.count:SetText(st and st.count and st.count > 1 and st.count or "")
-                c.glow:SetShown(low and s.glow or false)
-                if low and s.glow then c.glow:SetAlpha(0.35 + 0.65 * math.abs(math.sin(now * 3.5))) end
+                local spec = DB.GlowSpec()
+                DB.ShowGlow(c.glow, (low and spec.style ~= "none") and spec or nil)
                 c:Show()
             end
         end
@@ -476,7 +474,10 @@ UI.AddPage("qol", L.PAGE_QOL, 55, function(content, page)
             { more = textMore(DB.Settings, "time", Q.POS_ICON, dbUpdate), moreTitle = L.QOL_DB_TIME })
         look:Toggle(L.QOL_DB_COUNT, function() return DB.Settings().showCount ~= false end, set(DB.Settings, "showCount", dbUpdate),
             { more = textMore(DB.Settings, "count", Q.POS_ICON, dbUpdate), moreTitle = L.QOL_DB_COUNT })
-        look:Toggle(L.QOL_DB_GLOW, get(DB.Settings, "glow"), set(DB.Settings, "glow", dbUpdate))
+        -- the glow while running out: style, colour, cog – as on Appearance › Glows
+        look:Control(L.QOL_DB_GLOW, function(row, changed)
+            return UI.GlowControl(row, { get = DB.GlowSpec, set = DB.SetGlow }, changed)
+        end, { width = UI.GLOW_CONTROL_W, tip = L.GLOW_ROW_TIP })
         look:Toggle(L.QOL_TOOLTIPS, get(DB.Settings, "tooltips"), set(DB.Settings, "tooltips", dbUpdate), { tip = L.QOL_TOOLTIPS_TIP })
 
         local dbl = form:Section(L.QOL_DB_LIST)

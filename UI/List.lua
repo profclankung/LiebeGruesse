@@ -66,7 +66,8 @@ function UI.List(parent, opts)
         if value ~= list.offset then list.offset = value; list:Draw() end
     end)
 
-    list.body:SetScript("OnMouseWheel", function(_, delta)
+    list.body:SetScript("OnMouseWheel", function(self, delta)
+        if ns.Window and ns.Window.ShiftWheel and ns.Window.ShiftWheel(self, delta) then return end
         local max = math.max(0, #list.rows - list:Visible())
         list.offset = math.min(max, math.max(0, list.offset - delta * 3))
         list.bar:SetValue(list.offset)

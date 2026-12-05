@@ -884,6 +884,8 @@ UI.AddPage("council", L.PAGE_COUNCIL, 40, function(content, page)
     local ml = form:Section(L.LC_ML_SECTION)
     local o = Council.MLOptions
     ml:Note(L.LC_ML_HINT, { col = 0, height = 30 })
+    ml:Toggle(L.LCA_OPTION, function() return ns.CouncilAssign.Enabled() end, function(v) o().ownPicker = v end, { tip = L.LCA_OPTION_TIP })
+    ml:Buttons({ { L.LCA_TEST_BUTTON, function() ns.CouncilAssign.Test() end, width = 190, icon = "sparkles" } }, { col = 2 })
     ml:Toggle(L.LC_IGNORE_LEGENDARY, function() return o().ignoreLegendary end, function(v) o().ignoreLegendary = v end)
     ml:Toggle(L.LC_IGNORE_BOP, function() return o().ignoreBoP end, function(v) o().ignoreBoP = v end, { col = 2, tip = L.LC_IGNORE_BOP_TIP })
     ml:Toggle(L.LC_IGNORE_BOE, function() return o().ignoreBoE end, function(v) o().ignoreBoE = v end)

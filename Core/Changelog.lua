@@ -1,6 +1,7 @@
 -- Generated from CHANGELOG.md – do not edit by hand.
 local _, ns = ...
 ns.CHANGELOG = {
+    { v = "1.2.8", d = "2026-12-04", "feat(council): Own loot master list – replaces the game's broken \"Assign Loot\": full names in class colours, council winner on top, second click for good items", "feat(appearance): New Appearance – tabs Motion, Theme, Icons, Glows, Bars, Windows, Text and Colors, each with a live preview of the modules it reaches and a line per module (follows the look or keeps its own, Open Settings); themes as click-to-use cards", "feat(appearance): Glows – one glow template (style, Default / Custom / Class colour, settings, preview) applied to all active glows, a module or a single place; new glow styles incl. pixel glow; Reminders and target debuffs pick their glow the same way", "change(ui): Window scale like the UI addon – drag applies on release, wheel 5 % per notch, short glide with the slider staying under the cursor, Shift + wheel in the window zooms about the cursor" },
     { v = "1.2.7", d = "2026-12-04", "feat(achievements): AFK King – minutes in dungeons and raids doing nothing (no moving, casting or fighting; counts after the first minute)" },
     { v = "1.2.6", d = "2026-12-04", "fix(ui): Dropdowns in an option popover (e.g. right-click on a reminder) open on top of it, no longer behind it" },
     { v = "1.2.5", d = "2026-12-04", "fix(blessings): Bar – a player out of range or out of sight is skipped at the click: the blessing, the greater one too, goes to one of the class in range" },

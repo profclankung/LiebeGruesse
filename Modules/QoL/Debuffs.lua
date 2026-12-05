@@ -79,6 +79,43 @@ function DB.Settings()
     return s
 end
 
+-- the glow while a debuff runs out, as a spec (UI/Glows.lua); "off" is the
+-- old switch (glow = false)
+local GLOW_KEYS = { mode = "glowMode", color = "glowColor", lines = "glowLines", thickness = "glowSize",
+    speed = "glowPixelSpeed", bg = "glowBg", bgColor = "glowBgColor", breathe = "glowSpeed" }
+function DB.GlowSpec()
+    local s = DB.Settings()
+    local spec = { style = s.glow and (s.glowStyle or "pulse") or "none" }
+    for field, k in pairs(GLOW_KEYS) do spec[field] = s[k] end
+    spec.mode = spec.mode or "custom"
+    spec.color = spec.color or { 1, 0.8, 0.2 }
+    return spec
+end
+function DB.SetGlow(field, v)
+    local s = DB.Settings()
+    if field == "style" then
+        s.glow = v ~= "none"
+        if v ~= "none" then s.glowStyle = v end
+    elseif GLOW_KEYS[field] then
+        s[GLOW_KEYS[field]] = v
+    end
+    ns.Glows.Changed()
+    if DB.Update then DB.Update() end
+end
+-- a cell's glow on or off (redrawn only when it changes)
+function DB.ShowGlow(holder, spec)
+    local key = spec and (spec.style .. ns.Glows.rev) or nil
+    if key == holder.glowKey then return end
+    holder.glowKey = key
+    if spec then ns.Glows.ApplySpec(holder, spec) else ns.Glows.Stop(holder) end
+end
+ns.Glows.RegisterSite({
+    id = "debuffs", card = "qol", cardTitle = L.PAGE_QOL, order = 20,
+    label = L.GLOW_SITE_DB, sub = L.QOL_TAB_DB, page = "qol", tab = "debuffs",
+    get = function() return DB.GlowSpec() end,
+    set = function(field, v) DB.SetGlow(field, v) end,
+})
+
 -- the time and stack texts of an icon: size and place from the settings
 function DB.TextSizes()
     local s = DB.Settings()
@@ -445,16 +482,11 @@ local function cell(i)
     c.border:SetAllPoints()
     c.border:SetTexture(Theme.WHITE)
     c.border:SetVertexColor(0, 0, 0, 1)
-    c.glow = CreateFrame("Frame", nil, c, "BackdropTemplate")
+    -- the glow while it runs out: a frame of its own above the icon (UI/Glows.lua)
+    c.glow = CreateFrame("Frame", nil, c)
     c.glow:SetAllPoints()
     c.glow:SetFrameLevel(c:GetFrameLevel() + 6)
-    c.glow:SetBackdrop({ edgeFile = Theme.WHITE, edgeSize = 2 })
-    c.glow:SetBackdropBorderColor(1, 0.8, 0.2, 1)
-    c.glow.anim = c.glow:CreateAnimationGroup()
-    ns.Loop(c.glow.anim, "BOUNCE", "Debuffs.lua:436")
-    local a = c.glow.anim:CreateAnimation("Alpha")
-    a:SetFromAlpha(1); a:SetToAlpha(0.2); a:SetDuration(0.45)
-    c.glow:Hide()
+    c.glow:EnableMouse(false)
     -- hidden times: the game's own cooldown widget counts them down (it may
     -- show what the addon may not read)
     c.cd = CreateFrame("Cooldown", nil, c, "CooldownFrameTemplate")
@@ -846,6 +878,7 @@ end
 
 -- the seconds and the glow (every 0.1 s while shown)
 function DB.Tick(now)
+    local spec = DB.GlowSpec()
     local s = DB.Settings()
     now = now or GetTime()
     for _, c in ipairs(cells) do
@@ -861,9 +894,9 @@ function DB.Tick(now)
                     c.time:SetText("")
                 end
             end
-            local glow = low and s.glow and true or false
-            if glow and not c.glow:IsShown() then c.glow:Show(); c.glow.anim:Play()
-            elseif not glow and c.glow:IsShown() then c.glow.anim:Stop(); c.glow:Hide() end
+            -- the glow of "runs out soon" (its style, colour … in DB.GlowSpec)
+            local want = low and spec.style ~= "none"
+            DB.ShowGlow(c.glow, want and spec or nil)
         end
     end
 end

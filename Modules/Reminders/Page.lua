@@ -147,9 +147,12 @@ UI.AddPage("reminders", L.PAGE_REMINDERS, 56, function(content, page)
                 for _, c in ipairs(ns.Glows.Choices()) do out[#out + 1] = c end
                 return out
             end, function() return per().glow or "" end, function(v) Rem.SetPer(r, "glow", v ~= "" and v or nil) end)
-            pop:Color(L.REM_PER_COLOR, function() local _, c = Rem.GlowOf(r); c = c or {}; return c[1], c[2], c[3], nil, c.m end,
-                function(cr, cg, cb, _, m) Rem.SetPer(r, "glowColor", UI.ColorTable(cr, cg, cb, nil, m)) end, nil,
-                function() Rem.SetPer(r, "glowColor", nil) end)
+            pop:Color(L.REM_PER_COLOR, function() local c = Rem.GlowOf(r).color or {}; return c[1], c[2], c[3], nil, c.m end,
+                function(cr, cg, cb, _, m)
+                    Rem.SetPer(r, "glowColor", UI.ColorTable(cr, cg, cb, nil, m))
+                    Rem.SetPer(r, "glowMode", m == "class" and "class" or "custom")
+                end, nil,
+                function() Rem.SetPer(r, "glowColor", nil); Rem.SetPer(r, "glowMode", nil) end)
             if TIMED[r.kind] then
                 pop:Slider(L.REM_PER_WARN, -1, 15, 1, function() local w = per().warn; return w == nil and -1 or w end,
                     function(v) Rem.SetPer(r, "warn", v >= 0 and v or nil) end,
@@ -324,25 +327,11 @@ UI.AddPage("reminders", L.PAGE_REMINDERS, 56, function(content, page)
             { value = "DOWN", text = L.REM_GROW_DOWN } }, get("grow"), set("grow"), { width = 240 })
         look:Toggle(L.REM_NAMES, get("names"), set("names"))
         look:Toggle(L.REM_TIMES, get("times"), set("times"))
-        -- glow: a small icon shows the chosen glow live, its colour and "⋮" (thickness, speed) beside it
-        look:Dropdown(L.REM_GLOW, function()
-            return ns.Glows.Choices()
-        end, get("glow"), set("glow"), { tip = L.REM_GLOW_TIP, swatch = { cget("glowColor"), cset("glowColor") },
-            thumb = function(holder)
-                if not holder.icon then
-                    holder.icon = Rem.NewIcon(holder, false)
-                    holder.icon:SetAllPoints()
-                    holder.icon.icon:SetTexture(134821)
-                end
-                local st = s()
-                local g, c = Rem.GlowOf(nil)
-                Rem.Glow(holder.icon, g, c, st)
-            end,
-            more = function(pop)
-                pop:Slider(L.REM_GLOW_SIZE, 1, 4, 1, get("glowSize"), set("glowSize"))
-                pop:Slider(L.REM_GLOW_SPEED, 0.5, 2, 0.25, get("glowSpeed"), set("glowSpeed"),
-                    function(v) return ("%.2f×"):format(v) end)
-            end, moreTitle = L.REM_GLOW })
+        -- glow: style, colour (Default / Custom / Class), cog and a live icon – as on Appearance › Glows
+        look:Control(L.REM_GLOW, function(row, changed)
+            return UI.GlowControl(row, { get = function() return Rem.GlowOf(nil) end,
+                set = function(field, v) Rem.SetGlow(nil, field, v) end }, changed, { icon = 134821 })
+        end, { width = UI.GLOW_CONTROL_W, tip = L.REM_GLOW_TIP })
         local texts = form:Section(L.REM_COND)
         texts:Slider(L.QOL_TEXT_SIZE, 10, 40, 1, get("textSize"), set("textSize"),
             { swatch = { cget("textColor"), cset("textColor") } })

@@ -492,7 +492,7 @@ STEPS = {
               return list
           end, function() return Theme.ActiveKey() end, function(v) Theme.SetPreset(v); refreshCurrent() end, { width = 220 })
           s:Slider(L.SCALE, 0.6, 1.4, 0.05, function() return theme.windowScale or 1 end,
-              function(v) theme.windowScale = v; ns.Debounce("theme-apply", 0.25, Theme.Apply); refreshCurrent() end,
+              function(v) theme.windowScale = v; ns.Window.ApplyLook(); refreshCurrent() end,
               { defer = true, fmt = function(v) return ("%d%%"):format(v * 100 + 0.5) end, tip = L.SETUP_SCALE_TIP })
           local snd = p.form:Section(L.SETUP_SEC_SOUND)
           snd:Slider(L.SOUND_VOLUME, 0, 100, 5, function() return ns.SoundVolume() end,

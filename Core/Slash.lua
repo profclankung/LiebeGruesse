@@ -437,6 +437,8 @@ local GROUPS = {
         { cmd = "test lchistory", args = "[off]", desc = "Sample loot history of two raid evenings (only for you, not stored) – try the evening filter and deleting",
           run = function(rest) ns.Council.TestHistory((rest or ""):lower():find("off") ~= nil) end,
           toggle = true, active = function() return #ns.Council.testHistory > 0 end, stop = function() ns.Council.TestHistory(true) end },
+        { cmd = "test assign", desc = "Loot master list with sample raiders – a click only says who would get the item, nothing is given",
+          run = function() ns.CouncilAssign.Test() end, area = "council" },
         { cmd = "test handover", args = "[off]", desc = "Trade hand-over list with sample awards (2 min) – \"Add to trade\" only names the bag slot, nothing is traded",
           run = function(rest) ns.CouncilTrade.Test((rest or ""):lower():find("off") ~= nil) end, area = "council",
           toggle = true, active = function() return ns.CouncilTrade.TestActive() end, stop = function() ns.CouncilTrade.Test(true) end, duration = 120 },

@@ -1772,6 +1772,8 @@ function UI.ScrollBar(scroll, child, x)
     end)
     scroll:EnableMouseWheel(true)
     scroll:SetScript("OnMouseWheel", function(self, delta)
+        -- Shift + wheel in the main window: its scale (Window.ShiftWheel)
+        if ns.Window and ns.Window.ShiftWheel and ns.Window.ShiftWheel(self, delta) then return end
         local _, _, max = range()
         local base = (glider:IsShown() and target) or self:GetVerticalScroll() or 0
         local to = math.min(max, math.max(0, base - delta * 60))
@@ -1906,7 +1908,8 @@ function UI.Slider(parent, label, minV, maxV, step, get, set, fmt)
     s:HookScript("OnMouseUp", function() if not (GetTime() - lastWheel < WHEEL_WAIT) then release() end end)
     s:HookScript("OnHide", release)
     s:SetScript("OnMouseWheel", function(self, delta)
-        lastWheel = GetTime()
+        -- f.defer = "drag": only drags wait, every wheel notch applies at once
+        if f.defer ~= "drag" then lastWheel = GetTime() end
         self:SetValue(math.min(maxV, math.max(minV, self:GetValue() + delta * (step or 1))))
     end)
     s:SetScript("OnSizeChanged", function() show(s:GetValue() or minV) end)
@@ -3043,6 +3046,16 @@ function UI.Form(parent)
             s:SetWidth(CONTROL_W)
             s:SetPoint("RIGHT", -20, 0)
             return add(row, s, o)
+        end
+        -- any control: make(row, changed) -> frame (it keeps its own width;
+        -- changed() refreshes the form); o.width: the room it takes
+        function section:Control(label, make, o)
+            o = o or {}
+            o.labelRight = o.labelRight or ((o.width or CONTROL_W) + 32)
+            local row = newRow(label, o)
+            local c = make(row, function() form:Refresh() end)
+            c:SetPoint("RIGHT", -20, 0)
+            return add(row, c, o)
         end
         function section:Dropdown(label, items, get, set, o)
             o = o or {}
