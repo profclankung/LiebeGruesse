@@ -935,6 +935,15 @@ local function isStale(style, m, cd)
 end
 Bars.IsStale = isStale
 
+-- the display's glow while a cooldown is ready (alive, fresh data); "none" by default
+local function readyGlow(b, style, left, st, stale)
+    local spec = type(style.readyGlow) == "table" and style.readyGlow or nil
+    local want = spec and spec.style ~= "none" and left <= 0 and st == nil and not stale
+    if not want and not b.lgGlowHost then return end
+    ns.Glows.Show(ns.Glows.Host(b), want and spec or nil)
+end
+Bars.ReadyGlow = readyGlow
+
 local function update(b, style)
     local e = b.entry
     local now = GetTime()
@@ -965,6 +974,7 @@ local function update(b, style)
         local alpha = st and 0.5 or 1
         if stale then alpha = math.min(alpha, style.staleAlpha or 0.45) end
         if style.smoothFade ~= false then ns.FadeAlpha(b, alpha) else ns.SetAlphaNow(b, alpha) end
+        readyGlow(b, style, left, st, stale)
         return left
     end
     local dur = cd and cd.dur or 1
@@ -1012,6 +1022,7 @@ local function update(b, style)
     else
         ns.SetAlphaNow(b, alpha)
     end
+    readyGlow(b, style, left, st, stale)
     return left
 end
 
@@ -1991,3 +2002,24 @@ function Bars.TestFade(seconds)
         if fadeTestUntil and GetTime() >= fadeTestUntil - 0.5 then Bars.StopFadeTest() end
     end)
 end
+
+-- Appearance › Glows: the ready glow of every display
+ns.Glows.RegisterSite({
+    id = "cooldowns", card = "cooldowns", cardTitle = L.PAGE_COOLDOWNS, order = 30, page = "cooldowns",
+    list = function()
+        local out = {}
+        if not (ns.db and settings() and settings().displays) then return out end
+        local keys = {}
+        for key in pairs(settings().displays) do keys[#keys + 1] = key end
+        table.sort(keys, function(a, b)
+            local da, db2 = settings().displays[a], settings().displays[b]
+            return (da.order or 99) < (db2.order or 99)
+        end)
+        for _, key in ipairs(keys) do
+            local get, set = ns.Glows.Store(function() return Bars.Display(key) end, "readyGlow")
+            out[#out + 1] = { id = "cd:" .. key, label = L.CD_READY_GLOW, sub = Bars.Display(key).name or key,
+                get = get, set = function(field, v) set(field, v); Bars.Layout() end }
+        end
+        return out
+    end,
+})

@@ -526,6 +526,45 @@ end
 G.rev = 0
 function G.Changed() G.rev = G.rev + 1 end
 
+-- A module's glow kept as one table in its settings: owner() -> settings table,
+-- key -> the spec there (made from defaults the first time). Returns get, set
+-- (as UI.GlowControl and G.RegisterSite take them).
+G.OFF = { style = "none", mode = "default" }
+function G.Store(owner, key, defaults)
+    defaults = defaults or G.OFF
+    local function get()
+        local s = owner()
+        local g = s[key]
+        if type(g) ~= "table" then
+            g = {}
+            for k, v in pairs(defaults) do g[k] = type(v) == "table" and { v[1], v[2], v[3] } or v end
+            s[key] = g
+        end
+        return g
+    end
+    local function set(field, v) get()[field] = v; G.Changed() end
+    return get, set
+end
+-- a glow on a host, redrawn only when it changes (on / off, or the settings);
+-- spec nil or style "none": off
+function G.Show(host, spec)
+    if not host then return end
+    local key = spec and spec.style and spec.style ~= "none" and (spec.style .. ":" .. G.rev) or nil
+    if key == host.lgGlowKey then return end
+    host.lgGlowKey = key
+    if key then G.ApplySpec(host, spec) else G.Stop(host) end
+end
+-- a frame over a button that carries its glow (the button itself may be a secure one)
+function G.Host(b, over)
+    if b.lgGlowHost then return b.lgGlowHost end
+    local h = CreateFrame("Frame", nil, b)
+    h:SetAllPoints(over or b)
+    h:SetFrameLevel((b:GetFrameLevel() or 1) + 3)
+    h:EnableMouse(false)
+    b.lgGlowHost = h
+    return h
+end
+
 -- the styles for a dropdown: { value, text }; noNone: without "None"
 function G.Choices(noNone)
     local out = {}

@@ -42,7 +42,7 @@ for k, v in pairs({
     HUD_NOTE_TITLE = "Good to know",
     HUD_NOTE = "What you set in a module wins: a text with its own outline, cooldown bars with their own font, texture or zoom keep them. Everything left at its default follows these settings. Changes show right away; a few parts made only once follow after /reload.",
     -- glow styles (UI/Glows.lua)
-    GLOW_NONE = "None", GLOW_PULSE = "Pulsing Edge", GLOW_DASHES = "Running Dashes", GLOW_LIGHT = "Soft Light",
+    GLOW_NONE = "None", GLOW_PIXEL = "Pixel Glow", GLOW_PULSE = "Pulsing Edge", GLOW_DASHES = "Running Dashes", GLOW_LIGHT = "Soft Light",
     GLOW_BUTTON = "Action Button Glow", GLOW_AUTOCAST = "Auto-Cast Shine", GLOW_PROC = "Modern WoW Glow", GLOW_ASSIST = "GCD",
     GLOW_ANTS = "Classic WoW Glow", GLOW_SHINE = "Shine", GLOW_BLACKOUT = "Blackout",
     SET_TONE = "Surfaces", SET_TONE_WARM = "Warm", SET_TONE_NEUTRAL = "Neutral", SET_TONE_THEME = "Theme",

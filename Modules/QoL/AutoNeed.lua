@@ -9,7 +9,55 @@ ns.QoLNeed = Need
 
 local NEED = 1
 local DEFAULTS = { enabled = false, confirm = true, announce = true, items = {} }
-function Need.Settings() return Q.Settings("need", DEFAULTS) end
+
+-- the items everybody rolls Need on (checked with Wowhead's classic data, 2026-12-05):
+-- Zul'Gurub coins and bijous, Ahn'Qiraj scarabs and idols
+Need.PRESETS = {
+    { key = "zgCoins", ids = {
+        { 19698, "Zulian Coin" }, { 19699, "Razzashi Coin" }, { 19700, "Hakkari Coin" }, { 19701, "Gurubashi Coin" },
+        { 19702, "Vilebranch Coin" }, { 19703, "Witherbark Coin" }, { 19704, "Sandfury Coin" }, { 19705, "Skullsplitter Coin" },
+        { 19706, "Bloodscalp Coin" } } },
+    { key = "zgBijous", ids = {
+        { 19707, "Red Hakkari Bijou" }, { 19708, "Blue Hakkari Bijou" }, { 19709, "Yellow Hakkari Bijou" },
+        { 19710, "Orange Hakkari Bijou" }, { 19711, "Green Hakkari Bijou" }, { 19712, "Purple Hakkari Bijou" },
+        { 19713, "Bronze Hakkari Bijou" }, { 19714, "Silver Hakkari Bijou" }, { 19715, "Gold Hakkari Bijou" } } },
+    { key = "aqScarabs", ids = {
+        { 20858, "Stone Scarab" }, { 20859, "Gold Scarab" }, { 20860, "Silver Scarab" }, { 20861, "Bronze Scarab" },
+        { 20862, "Crystal Scarab" }, { 20863, "Clay Scarab" }, { 20864, "Bone Scarab" }, { 20865, "Ivory Scarab" } } },
+    { key = "aqIdols", ids = {
+        { 20866, "Azure Idol" }, { 20867, "Onyx Idol" }, { 20868, "Lambent Idol" }, { 20869, "Amber Idol" },
+        { 20870, "Jasper Idol" }, { 20871, "Obsidian Idol" }, { 20872, "Vermillion Idol" }, { 20873, "Alabaster Idol" },
+        { 20874, "Idol of the Sun" }, { 20875, "Idol of Night" }, { 20876, "Idol of Death" }, { 20877, "Idol of the Sage" },
+        { 20878, "Idol of Rebirth" }, { 20879, "Idol of Life" }, { 20881, "Idol of Strife" }, { 20882, "Idol of War" } } },
+}
+
+-- puts the preset items on the list that are not there yet; returns how many were added
+function Need.AddPresets(s)
+    s = s or Need.Settings()
+    local have, n = {}, 0
+    for _, it in ipairs(s.items) do if it.id then have[it.id] = true end end
+    for _, p in ipairs(Need.PRESETS) do
+        for _, e in ipairs(p.ids) do
+            if not have[e[1]] then
+                s.items[#s.items + 1] = { id = e[1], name = e[2] }
+                have[e[1]] = true
+                n = n + 1
+            end
+        end
+    end
+    return n
+end
+
+function Need.Settings()
+    local s = Q.Settings("need", DEFAULTS)
+    -- once for everyone (new and existing lists): the ZG and AQ items join the list
+    -- (auto need itself stays as it is – off until switched on)
+    if not s.presetsAdded then
+        s.presetsAdded = true
+        Need.AddPresets(s)
+    end
+    return s
+end
 
 local plain = Q.Plain
 local ours = {}   -- rollID -> true for the rolls we made

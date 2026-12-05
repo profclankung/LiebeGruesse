@@ -2553,11 +2553,24 @@ function UI.SubTabs(parent, tabs, onSelect)
     -- (title in the tooltip). Returns the width the tabs take.
     function bar:Fit(maxW)
         self.lastMax = maxW
-        local function apply(mode)
+        -- iconsFrom: in the compact mode, tabs (with an icon, not the current one)
+        -- from this many counted from the end on show only their icon
+        local function apply(mode, iconsFrom)
             local x = 0
-            for _, b in ipairs(self.buttons) do
+            local fromEnd = 0
+            local n = #self.buttons
+            for i, b in ipairs(self.buttons) do
                 local def = b.def
-                local iconOnly = def.iconOnly or (mode == "icons" and def.icon ~= nil)
+                local partly = false
+                if iconsFrom and def.icon and b.key ~= self.current then
+                    fromEnd = 0
+                    for j = i, n do
+                        local o = self.buttons[j]
+                        if o.def.icon and o.key ~= self.current then fromEnd = fromEnd + 1 end
+                    end
+                    partly = fromEnd <= iconsFrom
+                end
+                local iconOnly = def.iconOnly or (mode == "icons" and def.icon ~= nil) or partly
                 local w
                 if iconOnly then
                     if not b.icon then b.icon = UI.Icon(b, def.icon, 14, "muted"); b.icon:SetPoint("CENTER", 0, 1) end
@@ -2579,10 +2592,20 @@ function UI.SubTabs(parent, tabs, onSelect)
             return x - 6
         end
         local used
-        for _, mode in ipairs({ "natural", "compact", "icons" }) do
+        for _, mode in ipairs({ "natural", "compact" }) do
             used = apply(mode)
             self.mode = mode
             if used <= maxW then break end
+        end
+        -- still too wide: tabs at the end show only their icon, one more at a
+        -- time (the current tab keeps its title), all of them at the last
+        if used > maxW then
+            for k = 1, #self.buttons - 1 do
+                used = apply("compact", k)
+                self.mode = "mixed"
+                if used <= maxW then break end
+            end
+            if used > maxW then used = apply("icons"); self.mode = "icons" end
         end
         for _, b in ipairs(self.buttons) do b.tint(b, b.key == self.current and "text" or "textDim") end
         return used
@@ -2598,6 +2621,8 @@ function UI.SubTabs(parent, tabs, onSelect)
             b.glow:SetShown(on)
             b.tint(b, on and "text" or "textDim")
         end
+        -- partly icons only: the new current tab shows its title
+        if self.mode == "mixed" and self.lastMax then self:Fit(self.lastMax) end
         -- tab switch: whatever the new tab shows fades in (frames that were hidden before)
         local before
         if switching then
@@ -4069,6 +4094,26 @@ function UI.Popover(anchor, title, build, onChange)
         controls[#controls + 1] = e
         return e
     end
+    -- a button (e.g. "Remove"): runs fn, then the popover closes
+    function api:Button(label, text, fn, icon)
+        local r = row(label)
+        local b = UI.Button(r, text, 120, 24, function() p:Hide(); ns.Safe(fn); if onChange then ns.Safe(onChange) end end, icon)
+        b:SetPoint("RIGHT", -12, 0)
+        return b
+    end
+    -- a small heading between groups of rows (muted, upper case)
+    function api:Heading(text)
+        local r = row("")
+        r:SetHeight(22)
+        y = y - POP_ROW + 22
+        r.label:SetText(ns.Upper(text or ""))
+        r.label:ClearAllPoints()
+        r.label:SetPoint("BOTTOMLEFT", 12, 3)
+        Theme.SetFont(r.label, Theme.Font(), 10)
+        r.label:SetTextColor(Theme.Color("muted"))
+        r.heading = true
+        return r
+    end
     function api:Toggle(label, get, set)
         local r = row(label)
         local t = UI.Toggle(r, get, function(v) ns.Safe(set, v); changed() end)
@@ -4115,10 +4160,12 @@ function UI.Popover(anchor, title, build, onChange)
     need = math.min(math.floor(need + 0.5), 560)
     p:SetWidth(need)
     for _, r in ipairs(p.rows) do
-        r.label:ClearAllPoints()
-        r.label:SetPoint("LEFT", 12, 0)
-        r.label:SetPoint("RIGHT", r, "RIGHT", -((r.ctrlW or 0) + 10), 0)
-        r.label:SetWordWrap(false)
+        if not r.heading then
+            r.label:ClearAllPoints()
+            r.label:SetPoint("LEFT", 12, 0)
+            r.label:SetPoint("RIGHT", r, "RIGHT", -((r.ctrlW or 0) + 10), 0)
+            r.label:SetWordWrap(false)
+        end
     end
     p:SetHeight(y + 8)
     p:ClearAllPoints()

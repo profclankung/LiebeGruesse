@@ -41,6 +41,9 @@ UI.AddPage("blessings", L.PAGE_BLESSINGS, 33, function(root, page)
         local Q, store = ns.QoLKit, ns.BlessingsBar.LookStore(o)
         local function textMore(prefix, opts, after) return Q and Q.TextOptions(store, prefix, nil, after or barUpdate, nil, opts) or nil end
         look:Toggle(L.BLESS_COMPACT, function() return o().compact == true end, function(v) o().compact = v; barUpdate() end, { tip = L.BLESS_COMPACT_TIP })
+        look:Control(L.BLESS_NEXT_GLOW, function(row, changed)
+            return UI.GlowControl(row, { get = ns.BlessingsBar.GlowGet, set = ns.BlessingsBar.GlowSet }, function() barUpdate(); changed() end)
+        end, { width = UI.GLOW_CONTROL_W, tip = L.BLESS_NEXT_GLOW_TIP })
         look:Toggle(L.BLESS_OPT_PLAYERS, function() return o().players ~= false end, function(v) o().players = v; barUpdate() end, { tip = L.BLESS_OPT_PLAYERS_TIP,
             more = textMore("barName", { class = true, color = { Theme.Color("text") } }), moreTitle = L.BLESS_LOOK_NAMES })
         look:Segment(L.BLESS_OPT_SIDE, { { value = "auto", text = L.BLESS_SIDE_AUTO }, { value = "left", text = L.BLESS_SIDE_LEFT }, { value = "right", text = L.BLESS_SIDE_RIGHT } },

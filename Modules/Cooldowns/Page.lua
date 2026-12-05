@@ -350,6 +350,11 @@ local function buildDisplayForm(parent, page)
         more = function(pop) pop:Slider(L.CD_FADE_ALPHA, 0, 1, 0.05, get("fadeAlpha"), set("fadeAlpha"), pct) end, moreTitle = L.CD_FADE_READY })
     look:Toggle(L.CD_SMOOTH_FADE, function() return sel().smoothFade ~= false end, set("smoothFade"), { tip = L.CD_SMOOTH_FADE_TIP })
     look:Toggle(L.CD_DIM_CD, get("iconDimCd"), set("iconDimCd"), { show = isIcons, tip = L.CD_DIM_CD_TIP })
+    -- glow while a cooldown is ready (this display's own)
+    local glowGet, glowSet = ns.Glows.Store(sel, "readyGlow")
+    look:Control(L.CD_READY_GLOW, function(row, changed)
+        return UI.GlowControl(row, { get = glowGet, set = glowSet }, function() relayout(); changed() end)
+    end, { width = UI.GLOW_CONTROL_W, tip = L.CD_READY_GLOW_TIP })
     look:Toggle(L.CD_FADE_STALE, function() return sel().fadeStale ~= false end, set("fadeStale"), { tip = L.CD_FADE_STALE_TIP,
         more = function(pop) pop:Slider(L.CD_STALE_ALPHA, 0.1, 1, 0.05, get("staleAlpha"), set("staleAlpha"), pct) end, moreTitle = L.CD_FADE_STALE })
     look:Dropdown(L.CD_COLOR_MODE, function() return opts({ { "wa", L.CD_COLOR_WA }, { "class", L.CD_COLOR_CLASS }, { "custom", L.CD_COLOR_CUSTOM } }) end,

@@ -220,7 +220,7 @@ Guide.LIST = {
 
     { key = "qol", section = "raid", icon = "zap", name = "Quality of life", page = "qol",
       who = { "Everyone" }, test = "test qol",
-      sum = "Small helpers: a warning when a tanking paladin has no Righteous Fury, the debuffs on your target, a lava jump bar and auto need for chosen items.",
+      sum = "Small helpers: a warning when a tanking paladin has no Righteous Fury, the debuffs on your target, a lava jump bar, time to kill for your target (with alerts and phase timers) and auto need for chosen items.",
       steps = {
           { "Righteous Fury", "Shows \"Name: no Righteous Fury!\" when a tanking paladin of your group has none." },
           { "Debuffs", "One icon per kind of debuff on a hostile target – grey while it is missing. Add any debuff by spell ID or name." },

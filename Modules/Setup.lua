@@ -754,6 +754,7 @@ STEPS = {
           qol[#qol + 1] = row(L.QOL_TAB_DB, L.QOL_DB_NOTE, DB.Settings, "enabled", DB.Update)
           qol[#qol + 1] = row(L.QOL_TAB_LAVA, L.QOL_LAVA_NOTE, Lava.Settings, "enabled", Lava.Refresh)
           qol[#qol + 1] = row(L.QOL_TAB_MANA, L.QOL_MANA_NOTE, Mana.Settings, "enabled", Mana.Refresh)
+          if ns.QoLTTK then qol[#qol + 1] = row(L.QOL_TAB_TTK, L.QOL_TTK_NOTE, ns.QoLTTK.Settings, "enabled", ns.QoLTTK.Update) end
           qol[#qol + 1] = row(L.QOL_TAB_NEED, L.QOL_NEED_NOTE, Need.Settings, "enabled")
           qol[#qol + 1] = row(L.QOL_TAB_IT, L.QOL_IT_NOTE, IM.Settings, "enabled", IM.Update)
           local groups = { { title = L.PAGE_QOL, rows = qol } }

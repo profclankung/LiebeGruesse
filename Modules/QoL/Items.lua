@@ -99,7 +99,9 @@ local DEFAULTS = { enabled = false,
     timePos = "CENTER", timeSize = 0, timeX = 0, timeY = 0,
     alertPos = "ABOVE", alertSize = 14, alertX = 0, alertY = 6,
     -- riding gear: an element of its own (top centre), its text can be changed
-    rideText = nil, ridePos = "CENTER", rideSize = 20, rideX = 0, rideY = 0 }
+    rideText = nil, ridePos = "CENTER", rideSize = 20, rideX = 0, rideY = 0,
+    -- the glow of the icons ("glow" is the spec, made by IM.GlowGet): while the effect runs, when ready, or both
+    glowWhen = "effect" }
 for _, o in ipairs(IM.OPTIONS) do DEFAULTS[o.key] = o.default end
 function IM.Settings()
     local s = Q.Settings("items", DEFAULTS)
@@ -619,12 +621,40 @@ function IM.OverlayActive(b)
     return false
 end
 
-function IM.AddPriority(text)
-    local id = ns.Items.ID(ns.Items.String(text)) or tonumber(text)
+-- text: link, "item:…" or an ID (or the ID itself); at: position (default: the end).
+-- An item already in the list moves to `at` when one is given.
+function IM.AddPriority(text, at)
+    local id = type(text) == "number" and text or ns.Items.ID(ns.Items.String(text)) or tonumber(text)
     if not id then return nil, "unknown" end
-    if rank(id) then return nil, "exists" end
-    table.insert(IM.Settings().priority, id)
+    local list = IM.Settings().priority
+    local had = rank(id)
+    if had and not at then return nil, "exists" end
+    if had then table.remove(list, had); if at > had then at = at - 1 end end
+    table.insert(list, math.max(1, math.min(#list + 1, at or #list + 1)), id)
+    ns.Fire("LG_QOL", "itemsPriority")
     return id
+end
+
+function IM.IsTrinket(item) return equipLoc(item) == "INVTYPE_TRINKET" end
+
+-- your trinkets: worn ones first, then the ones in the bags (one entry per item ID)
+function IM.OwnTrinkets()
+    local out, seen = {}, {}
+    for _, slot in ipairs({ 13, 14 }) do
+        local link = equippedLink(slot)
+        local id = link and ns.Items.ID(ns.Items.String(link))
+        if id and not seen[id] then
+            seen[id] = true
+            out[#out + 1] = { id = id, link = link, icon = ns.Items.Icon(link), worn = slot }
+        end
+    end
+    for _, it in ipairs(IM.BagItems(13)) do
+        if it.id and it.trinket and not seen[it.id] then
+            seen[it.id] = true
+            out[#out + 1] = { id = it.id, link = it.link, icon = it.icon }
+        end
+    end
+    return out
 end
 
 function IM.AutoCheck()
@@ -722,6 +752,7 @@ function IM.NewIcon(parent, name, secure)
     b.hl = b:CreateTexture(nil, "HIGHLIGHT")
     b.hl:SetAllPoints(b.icon)
     b.hl:SetColorTexture(1, 1, 1, 0.15)
+    ns.Glows.Host(b)
     return b
 end
 
@@ -876,7 +907,7 @@ local function dim(b, on)
     b.icon:SetVertexColor(on and 0.75 or 1, on and 0.75 or 1, on and 0.75 or 1)
 end
 IM.Dim = dim
-function IM.TickIcon(b, now)
+local function tickIcon(b, now)
     local s = IM.Settings()
     -- the item's effect runs: its time left in green, the icon bright
     local eff, durObj, inst
@@ -934,17 +965,53 @@ function IM.TickIcon(b, now)
     dim(b, true)
     b.time:SetText(s.showTime and fmtLeft(left) or "")
 end
+
+-- the glow of an icon: while the item's effect runs, or while a usable item is ready
+local useSpell = {}   -- item id -> true / false (has a "Use:")
+local function usable(id)
+    if not id then return false end
+    if useSpell[id] == nil then
+        local getSpell = GetItemSpell or (C_Item and C_Item.GetItemSpell)
+        local ok, name, sid = false, nil, nil
+        if getSpell then ok, name, sid = pcall(getSpell, id) end
+        if not ok then return false end
+        if name == nil and sid == nil then return false end   -- (maybe not loaded yet: asked again)
+        useSpell[id] = true
+    end
+    return useSpell[id]
+end
+IM.GlowGet, IM.GlowSet = ns.Glows.Store(function() return IM.Settings() end, "glow")
+function IM.PaintGlow(b)
+    if b.isMenu then return end
+    local s = IM.Settings()
+    local spec = IM.GlowGet()
+    local want = false
+    if spec.style ~= "none" then
+        local when = s.glowWhen or "effect"
+        if b.effect and when ~= "ready" then want = true
+        elseif not b.effect and when ~= "effect" and not b.cdEnd and not b.cdSecret and not b.dimmed
+            and (b.sampleReady or usable(b.slot and IM.EquippedID(b.slot))) then want = true end
+    end
+    if not want and not b.lgGlowHost then return end
+    ns.Glows.Show(ns.Glows.Host(b), want and spec or nil)
+end
+function IM.TickIcon(b, now)
+    tickIcon(b, now)
+    IM.PaintGlow(b)
+end
 -- start / duration as the game gives them (hidden values go to the swipe as they are)
 function IM.SetCooldown(b, start, dur, enable)
     local s = IM.Settings()
     if ns.IsSecret(start) or ns.IsSecret(dur) then
         pcall(b.cd.SetCooldown, b.cd, start, dur)
+        b.cdSecret = true
         if b.cd.SetHideCountdownNumbers then pcall(b.cd.SetHideCountdownNumbers, b.cd, not s.showTime) end
         b.cdEnd = nil
         b.time:SetText("")
         return
     end
     if b.cd.SetHideCountdownNumbers then b.cd:SetHideCountdownNumbers(true) end
+    b.cdSecret = nil
     if ns.Num(start) and ns.Num(dur) and start > 0 and dur > 1.5 and enable ~= 0 then
         local stop = start + dur
         if b.cdEnd ~= stop then
@@ -1015,6 +1082,7 @@ local function paintButton(b, i)
     local slot = b.slot
     local tex = equippedIcon(slot)
     local sample = sampleOn()
+    b.sampleReady = sample or nil
     if tex then
         b.icon:SetTexture(tex)
         b.icon:SetDesaturated(false)
@@ -1585,3 +1653,11 @@ function IM.Report()
         end
     end
 end
+
+-- Appearance › Glows
+ns.Glows.RegisterSite({
+    id = "items", card = "qol", cardTitle = L.PAGE_QOL, order = 20,
+    label = L.QOL_IT_GLOW, sub = L.QOL_TAB_IT, page = "qol", tab = "items",
+    get = function() return IM.GlowGet() end,
+    set = function(field, v) IM.GlowSet(field, v) end,
+})

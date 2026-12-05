@@ -1,10 +1,11 @@
 -- Page "Quality of life" (raid tools), one tab each: Righteous Fury warning, debuffs on the
--- target, lava jump bar, healer mana, auto need and the item manager – each with "Preview" (sample content on
+-- target, lava jump bar, healer mana, time to kill, reactive abilities, auto need and the item manager – each with "Preview" (sample content on
 -- screen for 20 s) and "Place" (unlock mode, where they show samples as well).
 local _, ns = ...
 local UI, Theme, L, Items = ns.UI, ns.Theme, ns.L, ns.Items
 local Q = ns.QoLKit
 local RF, DB, Lava, Need, Mana, IM = ns.RF, ns.QoLDebuffs, ns.QoLLava, ns.QoLNeed, ns.QoLMana, ns.QoLItems
+local TTK = ns.QoLTTK
 
 -- A list as a grid of tiles (icon, name, a short line below) inside a form –
 -- several per line instead of one long line each.
@@ -50,6 +51,24 @@ local function listFrame(form, fill, onMove)
         if not (f.onMove and from and slot) then return end
         local to = slot > from and slot - 1 or slot
         if to ~= from then f.onMove(from, to); f.Rebuild() end
+    end
+    f.Track = track
+    -- items picked up in the bags (or on the character) can be dropped on the list:
+    -- take(id, link, slot) -> true when taken. The list and its tiles accept them.
+    function f.AcceptItems(take)
+        f.TakeCursor = function(slot)
+            local id, link = Q.CursorItem()
+            if not id then return false end
+            if take(id, link, slot) then
+                if ClearCursor then ClearCursor() end
+                f.Rebuild()
+                return true
+            end
+            return false
+        end
+        f:EnableMouse(true)
+        f:SetScript("OnReceiveDrag", function() f.TakeCursor(nil) end)
+        f:SetScript("OnMouseUp", function() f.TakeCursor(nil) end)
     end
     f.empty = UI.Text(f, 11, "muted")
     f.empty:SetPoint("TOPLEFT", 16, -6)
@@ -104,11 +123,21 @@ local function listFrame(form, fill, onMove)
         r.remove:HookScript("OnEnter", function() r.hot = true; paint(r) end)
         r.remove:HookScript("OnLeave", function() r.hot = r:IsMouseOver(); paint(r) end)
         r:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+        -- an item from the bags dropped on a tile: lands at its place
+        r:SetScript("OnReceiveDrag", function(self) if f.TakeCursor then f.TakeCursor(self.index) end end)
         r:SetScript("OnClick", function(self, button)
             local d = self.data
+            if f.TakeCursor and f.TakeCursor(self.index) then return end
             -- right-click: edit the entry (entries with edit = fn(tile))
             if button == "RightButton" then
                 if d and d.edit then GameTooltip:Hide(); d.edit(self) end
+                return
+            end
+            -- a click action of its own (entries with click = fn)
+            if d and d.click then
+                d.click()
+                f.Rebuild()
+                if UI.Sound then UI.Sound("toggle") end
                 return
             end
             if d and d.get and d.set then
@@ -122,6 +151,14 @@ local function listFrame(form, fill, onMove)
             paint(self)
             local d = self.data
             if not d then return end
+            -- items: the game's own tooltip, the hints under it
+            if d.link and GameTooltip.SetHyperlink then
+                GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+                pcall(GameTooltip.SetHyperlink, GameTooltip, d.link)
+                if d.hint then GameTooltip:AddLine(d.hint, 0.6, 0.6, 0.6, true) end
+                GameTooltip:Show()
+                return
+            end
             local lines = {}
             if d.sub and d.sub ~= "" then lines[#lines + 1] = d.sub end
             if d.right and d.right ~= "" then lines[#lines + 1] = Theme.HexColor("muted", d.right) end
@@ -138,7 +175,36 @@ local function listFrame(form, fill, onMove)
             paint(self)
             GameTooltip:Hide()
         end)
-        if f.onMove then
+        if f.dragTo then
+            -- drag into another list (f.dragTo): an icon follows the cursor, the
+            -- other list shows where it lands
+            local to = f.dragTo
+            r:RegisterForDrag("LeftButton")
+            r:SetScript("OnDragStart", function(self)
+                GameTooltip:Hide()
+                local g = Q.DragGhost()
+                g.icon:SetTexture(self.data and self.data.icon or 134400)
+                g:Show()
+                self:SetAlpha(0.5)
+                ns.OnUpdate(g, "Page.lua: tile drag out", function()
+                    local x, y = GetCursorPosition()
+                    local sc = UIParent:GetEffectiveScale()
+                    g:ClearAllPoints()
+                    g:SetPoint("CENTER", UIParent, "BOTTOMLEFT", x / sc, y / sc)
+                    if to:IsMouseOver() then to.Track() else to.drop:Hide(); to.dropAt = nil end
+                end)
+            end)
+            r:SetScript("OnDragStop", function(self)
+                self:SetAlpha(1)
+                local g = Q.DragGhost()
+                ns.OnUpdate(g, "Page.lua: tile drag out", nil)
+                g:Hide()
+                to.drop:Hide()
+                local slot = to:IsMouseOver() and (to.dropAt or 1e9) or nil
+                to.dropAt = nil
+                if slot and self.data and to.onDropIn then to.onDropIn(self.data, slot) end
+            end)
+        elseif f.onMove then
             r:RegisterForDrag("LeftButton")
             r:SetScript("OnDragStart", function(self)
                 GameTooltip:Hide()
@@ -305,7 +371,7 @@ local function paintDebuffs(stage, now)
                 c:ClearAllPoints()
                 c:SetPoint("TOPLEFT", stage, "TOPLEFT", col * (s.size + s.gap), -row * (lineH + s.gap))
                 c:SetSize(s.size, s.size)
-                c.tex:SetTexture(g.icon)
+                c.tex:SetTexture(DB.IconOf(g))
                 c.tex:SetDesaturated(st == nil)
                 c:SetAlpha(st and 1 or s.missingAlpha)
                 DB.PlaceTexts(c.time, c.count, c)
@@ -399,6 +465,78 @@ local function paintMana(stage)
     return s.width, Mana.Height(#Mana.SAMPLES)
 end
 
+-- time to kill: a sample fight that counts down from the test length again and
+-- again, with the alerts (colour, text, pulse) and the phase timer line
+local function rgbOf(c) c = type(c) == "table" and c or {}; return c[1] or 1, c[2] or 1, c[3] or 1 end
+local function mss(v) v = math.floor(v + 0.5); return ("%d:%02d"):format(math.floor(v / 60), v % 60) end
+local function paintTTK(stage, now)
+    local s = TTK.Settings()
+    if not stage.num then
+        stage.bg = stage:CreateTexture(nil, "BACKGROUND")
+        stage.box = CreateFrame("Frame", nil, stage)
+        stage.num = stage.box:CreateFontString(nil, "OVERLAY")
+        stage.num:SetPoint("CENTER")
+        stage.glow = stage.box:CreateFontString(nil, "OVERLAY")
+        stage.glow:SetDrawLayer("OVERLAY", 2)
+        stage.glow:SetPoint("CENTER")
+        stage.label = stage.box:CreateFontString(nil, "OVERLAY")
+        stage.label:SetPoint("BOTTOM", stage.box, "TOP", 0, 2)
+        stage.mark = stage.box:CreateFontString(nil, "OVERLAY")
+        stage.mark:SetPoint("TOPRIGHT", stage.box, "BOTTOM", -3, -2)
+        stage.markTime = stage.box:CreateFontString(nil, "OVERLAY")
+        stage.markTime:SetPoint("TOPLEFT", stage.box, "BOTTOM", 3, -2)
+        stage.measure = stage.box:CreateFontString(nil, "OVERLAY")
+        stage.measure:Hide()
+    end
+    local length = math.max(5, s.testSeconds)
+    local v = length - (now % length)
+    local st = TTK.SampleState(v, length)
+    TTK.StyleText(stage.measure)
+    stage.measure:SetText(s.format == "sec" and "888" or "88:88")
+    local w = (stage.measure:GetStringWidth() or s.size * 3) + s.size * 0.6
+    local h = (stage.measure:GetStringHeight() or s.size) + s.size * 0.35
+    local labelH, markH = TTK.LabelSize() + 4, TTK.MarkSize() + 4
+    stage.box:ClearAllPoints()
+    stage.box:SetPoint("TOP", stage, "TOP", 0, -labelH)
+    stage.box:SetSize(w, h)
+    stage.bg:ClearAllPoints()
+    stage.bg:SetAllPoints(stage.box)
+    stage.bg:SetColorTexture(0, 0, 0, s.bgAlpha)
+    stage.bg:SetShown(s.background)
+    TTK.StyleText(stage.num, nil, st.r, st.g, st.b)
+    stage.num:SetText(st.text)
+    -- the pulse: a lighter copy fades in and out
+    if st.pulse then
+        TTK.StyleText(stage.glow, nil, TTK.GlowColor(st.r, st.g, st.b))
+        stage.glow:SetShadowOffset(0, 0)
+        stage.glow:SetText(st.text)
+        stage.glow:SetAlpha(0.85 * (0.5 - 0.5 * math.cos(now * math.pi / 0.8)))
+        stage.glow:Show()
+    else
+        stage.glow:Hide()
+    end
+    if st.label then
+        TTK.StyleText(stage.label, TTK.LabelSize(), st.lr, st.lg, st.lb)
+        stage.label:SetText(st.label)
+        stage.label:Show()
+    else
+        stage.label:Hide()
+    end
+    if st.mark then
+        TTK.StyleText(stage.mark, TTK.MarkSize(), st.mr, st.mg, st.mb)
+        stage.mark:SetText(st.mark)
+        TTK.StyleText(stage.markTime, TTK.MarkSize(), 0.9, 0.9, 0.9)
+        stage.markTime:SetText(st.markTime)
+        stage.mark:Show(); stage.markTime:Show()
+    else
+        stage.mark:Hide(); stage.markTime:Hide()
+    end
+    -- as wide as the widest of number, alert text and phase timer line
+    local lw = st.label and (stage.label:GetStringWidth() or 0) or 0
+    local mw = st.mark and 2 * math.max(stage.mark:GetStringWidth() or 0, stage.markTime:GetStringWidth() or 0) + 6 or 0
+    return math.max(w, lw, mw, 120), labelH + h + markH
+end
+
 UI.AddPage("qol", L.PAGE_QOL, 55, function(content, page)
     page.head = L.HEAD_QOL
     local holder = CreateFrame("Frame", nil, content)
@@ -486,7 +624,7 @@ UI.AddPage("qol", L.PAGE_QOL, 55, function(content, page)
             local out = {}
             for _, g in ipairs(DB.List()) do
                 local n = #(g.ids or {}) + #(g.names or {})
-                local d = { icon = g.icon, title = DB.Name(g), sub = L.QOL_DB_SPELLS:format(n),
+                local d = { icon = DB.IconOf(g), title = DB.Name(g), sub = L.QOL_DB_SPELLS:format(n),
                     get = function() return DB.IsOn(g) end, set = function(v) DB.SetOn(g, v) end,
                     tip = function()
                         local lines = {}
@@ -611,6 +749,114 @@ UI.AddPage("qol", L.PAGE_QOL, 55, function(content, page)
         ns.Messages.Rows(msgs, Mana.MESSAGES)
     end)
 
+    -- time to kill
+    tabs.ttk = UI.SettingsPane(holder, function(form)
+        local up = function() TTK.ApplyStyle() end
+        local onOff = function() TTK.Update() end
+        sticky(form, livePreview(form, paintTTK), "ttk")
+        local basics = form:Section(L.QOL_TTK)
+        basics:Toggle(L.QOL_ON, get(TTK.Settings, "enabled"), set(TTK.Settings, "enabled", onOff), { tip = L.QOL_TTK_NOTE })
+        basics:Info(L.QOL_TTK_CLIENT, function() return Theme.HexColor("warn", L.QOL_TTK_UNSUPPORTED) end,
+            { show = function() return TTK.Unsupported() end })
+        local places = { { value = "openWorld", text = L.QOL_TTK_WORLD }, { value = "dungeons", text = L.QOL_TTK_DUNGEONS },
+            { value = "raids", text = L.QOL_TTK_RAIDS }, { value = "pvp", text = L.QOL_TTK_PVP } }
+        basics:Multi(L.QOL_TTK_WHERE, places, function(v) return TTK.Settings()[v] end,
+            function(v, on) TTK.Settings()[v] = on and true or false; up() end, { none = L.QOL_TTK_NOWHERE })
+        basics:Toggle(L.QOL_TTK_GROUP, get(TTK.Settings, "groupOnly"), set(TTK.Settings, "groupOnly", up))
+        basics:Toggle(L.QOL_TTK_ELITE, get(TTK.Settings, "eliteOnly"), set(TTK.Settings, "eliteOnly", up), { tip = L.QOL_TTK_ELITE_TIP })
+        basics:Slider(L.QOL_TTK_MAXSHOW, 10, 900, 10, get(TTK.Settings, "maxShow"), set(TTK.Settings, "maxShow", up),
+            { fmt = mss, tip = L.QOL_TTK_MAXSHOW_TIP })
+
+        local look = form:Section(L.QOL_LOOK)
+        look:Dropdown(L.QOL_TTK_FONT, function()
+            local items = { { value = "", text = L.QOL_TTK_FONT_ADDON } }
+            for _, f in ipairs(Theme.Fonts()) do items[#items + 1] = { value = f.value, text = f.text } end
+            return items
+        end, get(TTK.Settings, "font"), set(TTK.Settings, "font", up))
+        look:Slider(L.QOL_TEXT_SIZE, 8, 80, 1, get(TTK.Settings, "size"), set(TTK.Settings, "size", up),
+            { swatch = { cget(TTK.Settings, "color"), cset(TTK.Settings, "color", up), plain = true },
+              more = function(pop)
+                  pop:Dropdown(L.TEXT_OUTLINE, Q.OutlineItems, function() return TTK.Settings().outline or "OUTLINE" end,
+                      set(TTK.Settings, "outline", up))
+                  pop:Slider(L.QOL_TTK_LABEL_SIZE, 0.3, 1.2, 0.05, get(TTK.Settings, "labelScale"), set(TTK.Settings, "labelScale", up), pct)
+                  pop:Slider(L.QOL_TTK_MARK_SIZE, 0.3, 1.2, 0.05, get(TTK.Settings, "markScale"), set(TTK.Settings, "markScale", up), pct)
+              end, moreTitle = L.QOL_TTK_TEXT })
+        look:Segment(L.QOL_TTK_FORMAT, { { value = "mss", text = "1:23" }, { value = "sec", text = "83" } },
+            get(TTK.Settings, "format"), set(TTK.Settings, "format", up), { width = 160 })
+        look:Toggle(L.QOL_TTK_BG, get(TTK.Settings, "background"), set(TTK.Settings, "background", up), {
+            more = function(pop)
+                pop:Slider(L.QOL_TTK_BG_ALPHA, 0.1, 1, 0.05, get(TTK.Settings, "bgAlpha"), set(TTK.Settings, "bgAlpha", up), pct)
+            end, moreTitle = L.QOL_TTK_BG })
+
+        -- alerts: one line each (on / off, colour, "⋮" with the rest), up to six
+        local alerts = form:Section(L.QOL_TTK_ALERTS)
+        alerts:Note(L.QOL_TTK_ALERTS_NOTE, { height = 44 })
+        local function alert(i) return TTK.Settings().alerts[i] end
+        local function alertLine(i)
+            local a = alert(i)
+            if not a then return "" end
+            local parts = { mss(a.at) }
+            if a.recolor then parts[#parts + 1] = L.QOL_TTK_A_RECOLOR_SHORT end
+            if a.pulse then parts[#parts + 1] = L.QOL_TTK_A_PULSE_SHORT end
+            if a.text ~= "" then parts[#parts + 1] = "\"" .. a.text .. "\"" end
+            return L.QOL_TTK_ALERT_LINE:format(i, table.concat(parts, " · "))
+        end
+        for i = 1, TTK.MAX_ALERTS do
+            local function aget(k) return function() local a = alert(i); return a and a[k] end end
+            local function aset(k) return function(v) local a = alert(i); if a then a[k] = v; up() end end end
+            local t, row = alerts:Toggle(L.QOL_TTK_ALERT:format(i), aget("on"), aset("on"), {
+                show = function() return alert(i) ~= nil end,
+                swatch = { function() local a = alert(i); return rgbOf(a and a.color) end,
+                    function(r, g, b) local a = alert(i); if a then a.color = { r, g, b }; up() end end, plain = true },
+                more = function(pop)
+                    pop:Slider(L.QOL_TTK_A_AT, 1, 300, 1, aget("at"), aset("at"), mss)
+                    pop:Toggle(L.QOL_TTK_A_RECOLOR, aget("recolor"), aset("recolor"))
+                    pop:Toggle(L.QOL_TTK_A_PULSE, aget("pulse"), aset("pulse"))
+                    pop:Edit(L.QOL_TTK_A_TEXT, aget("text"), function(v) local a = alert(i); if a then a.text = (v or ""):sub(1, 40); up() end end,
+                        L.QOL_TTK_A_TEXT_PH)
+                    pop:Button("", L.QOL_TTK_A_REMOVE, function() TTK.RemoveAlert(i) end, "trash-2")
+                end, moreTitle = L.QOL_TTK_ALERT:format(i) })
+            -- the line says what the alert does
+            local inner = t.Refresh
+            t.Refresh = function(self, ...)
+                if inner then inner(self, ...) end
+                if row.label then row.label:SetText(alertLine(i)) end
+            end
+            t:Refresh()
+        end
+        alerts:Buttons({ { L.QOL_TTK_ADD_ALERT, function() TTK.AddAlert(); form:Refresh() end, width = 170, icon = "bell" } },
+            { show = function() return #TTK.Settings().alerts < TTK.MAX_ALERTS end })
+
+        -- phase timers: three health marks
+        local marks = form:Section(L.QOL_TTK_MARKS)
+        marks:Note(L.QOL_TTK_MARKS_NOTE, { height = 30 })
+        local function mark(i) return TTK.Settings().marks[i] end
+        for i = 1, TTK.MARKS do
+            local function mget(k) return function() return mark(i)[k] end end
+            local function mset(k) return function(v) mark(i)[k] = v; up() end end
+            local t, row = marks:Toggle(L.QOL_TTK_MARK:format(i), mget("on"), mset("on"), {
+                swatch = { function() return rgbOf(mark(i).color) end, function(r, g, b) mark(i).color = { r, g, b }; up() end, plain = true },
+                more = function(pop)
+                    pop:Slider(L.QOL_TTK_M_PCT, 1, 99, 1, mget("pct"), mset("pct"), function(v) return ("%d%%"):format(v) end)
+                    pop:Edit(L.QOL_TTK_M_NAME, mget("name"), function(v) if v ~= "" then mark(i).name = v:sub(1, 20); up() end end)
+                end, moreTitle = L.QOL_TTK_MARK:format(i) })
+            local inner = t.Refresh
+            t.Refresh = function(self, ...)
+                if inner then inner(self, ...) end
+                local m = mark(i)
+                if row.label then row.label:SetText(L.QOL_TTK_MARK_LINE:format(m.name, m.pct)) end
+            end
+            t:Refresh()
+        end
+
+        local more = form:Section(L.QOL_TTK_MORE)
+        more:Slider(L.QOL_TTK_TEST, 5, 300, 5, get(TTK.Settings, "testSeconds"), set(TTK.Settings, "testSeconds", up),
+            { fmt = mss, tip = L.QOL_TTK_TEST_TIP })
+        more:Buttons({ { L.QOL_TTK_PRESET, function() TTK.WarriorPreset(); form:Refresh() end, width = 230, icon = "swords",
+            tip = L.QOL_TTK_PRESET_TIP } })
+        more:Note(L.QOL_TTK_HOW, { height = 88 })
+    end)
+
     -- auto need
     tabs.need = UI.SettingsPane(holder, function(form)
         local basics = form:Section(L.QOL_NEED)
@@ -638,6 +884,12 @@ UI.AddPage("qol", L.PAGE_QOL, 55, function(content, page)
             needList.Rebuild()
             form:Refresh()
         end, { placeholder = L.QOL_NEED_ADD_PH, tip = L.QOL_NEED_ADD_TIP })
+        items:Buttons({ { L.QOL_NEED_PRESETS, function()
+            local n = Need.AddPresets()
+            ns.Print(n > 0 and L.QOL_NEED_PRESETS_ADDED:format(n) or L.QOL_NEED_PRESETS_HAVE)
+            ns.Fire("LG_QOL", "need")
+            form:Refresh()
+        end, width = 220, icon = "gem", tip = L.QOL_NEED_PRESETS_TIP } })
         needList.Rebuild()
         form.built = true
     end)
@@ -704,6 +956,12 @@ UI.AddPage("qol", L.PAGE_QOL, 55, function(content, page)
 
         local look = form:Section(L.QOL_LOOK)
         optionRows(look, "look", IM.Settings, up)
+        look:Control(L.QOL_IT_GLOW, function(row, changed)
+            return UI.GlowControl(row, { get = IM.GlowGet, set = IM.GlowSet }, function() up(); changed() end)
+        end, { width = UI.GLOW_CONTROL_W, tip = L.QOL_IT_GLOW_TIP })
+        look:Segment(L.QOL_IT_GLOW_WHEN, { { value = "effect", text = L.QOL_IT_GLOW_EFFECT }, { value = "ready", text = L.QOL_IT_GLOW_READY },
+            { value = "both", text = L.QOL_IT_GLOW_BOTH } }, get(IM.Settings, "glowWhen"), set(IM.Settings, "glowWhen", up),
+            { width = 260, show = function() return IM.GlowGet().style ~= "none" end })
         local menu = form:Section(L.QOL_IT_MENU)
         optionRows(menu, "menu", IM.Settings, up)
 
@@ -812,19 +1070,50 @@ UI.AddPage("qol", L.PAGE_QOL, 55, function(content, page)
 
         local auto = form:Section(L.QOL_IT_AUTO_HEAD)
         optionRows(auto, "auto", IM.Settings, up)
+        auto:Note(L.QOL_IT_PRIO_HOW, { height = 30 })
+        local function addTrinket(id, slot)
+            if not IM.IsTrinket(id) then ns.Print(L.QOL_IT_NOT_TRINKET); return false end
+            IM.AddPriority(id, slot)
+            return true
+        end
+        -- the priority: top first, drag to sort, x removes, items from the bags can be dropped on it
         local prio = listFrame(form, function()
             local out = {}
             for i, id in ipairs(IM.Settings().priority) do
                 local info = Items.Info(id)
-                out[#out + 1] = { icon = Items.Icon(id), title = info and info.name or ("#" .. id), sub = "#" .. id,
-                    remove = function() table.remove(IM.Settings().priority, i) end }
+                out[#out + 1] = { icon = Items.Icon(id), title = info and info.name or ("#" .. id),
+                    sub = L.QOL_IT_IN_PRIO:format(i), link = info and info.link or ("item:" .. id), id = id,
+                    hint = L.QOL_IT_PRIO_HINT,
+                    remove = function() table.remove(IM.Settings().priority, i); ns.Fire("LG_QOL", "itemsPriority") end }
             end
             return out
         end, function(from, to) IM.MovePriority(from, to) end)
         prio.emptyText = L.QOL_IT_PRIORITY_EMPTY
         prio.itemsList = true
+        prio.AcceptItems(function(id, _, slot) return addTrinket(id, slot) end)
+        prio.onDropIn = function(d, slot) addTrinket(d.id, slot) end
         lists.itPrio = prio
         auto:Custom(prio, 40)
+        -- your trinkets (worn and in the bags) that are not in the priority yet: click adds, drag puts it at a place
+        local own = listFrame(form, function()
+            local out = {}
+            for _, it in ipairs(IM.OwnTrinkets()) do
+                if not IM.InPriority(it.id) then
+                    local info = Items.Info(it.id)
+                    out[#out + 1] = { icon = it.icon or Items.Icon(it.id), title = info and info.name or ("#" .. it.id),
+                        sub = it.worn and L.QOL_IT_WORN or L.QOL_IT_IN_BAGS, link = it.link, id = it.id,
+                        hint = L.QOL_IT_OWN_HINT,
+                        click = function() addTrinket(it.id) end }
+                end
+            end
+            return out
+        end)
+        own.emptyText = L.QOL_IT_OWN_EMPTY
+        own.itemsList = true
+        own.dragTo = prio
+        lists.itOwn = own
+        auto:Note(Theme.HexColor("text", L.QOL_IT_OWN), { height = 14 })
+        auto:Custom(own, 40)
         lists.itAdd = auto:Edit(L.QOL_IT_PRIO_ADD, function() return "" end, function(text)
             if text == "" then return end
             local r, err = IM.AddPriority(text)
@@ -835,26 +1124,41 @@ UI.AddPage("qol", L.PAGE_QOL, 55, function(content, page)
         end, { placeholder = L.QOL_IT_PRIO_ADD_PH, tip = L.QOL_IT_PRIO_ADD_TIP })
         slotList.Rebuild()
         prio.Rebuild()
+        own.Rebuild()
         form.built = true
     end)
 
+    -- reactive abilities (Modules/QoL/ReactivePage.lua)
+    tabs.reactive = ns.QoLReactive.BuildTab(holder)
+
     local bar = UI.SubTabs(content, {
-        { key = "rf", title = L.QOL_TAB_RF, icon = "shield" }, { key = "debuffs", title = L.QOL_TAB_DB, icon = "skull" },
-        { key = "lava", title = L.QOL_TAB_LAVA, icon = "mountain" }, { key = "mana", title = L.QOL_TAB_MANA, icon = "sparkles" },
-        { key = "need", title = L.QOL_TAB_NEED, icon = "gem" }, { key = "items", title = L.QOL_TAB_IT, icon = "arrow-left-right" },
+        { key = "items", title = L.QOL_TAB_IT, icon = "arrow-left-right" },
+        { key = "need", title = L.QOL_TAB_NEED, icon = "gem" },
+        { key = "ttk", title = L.QOL_TAB_TTK, icon = "timer" },
+        { key = "mana", title = L.QOL_TAB_MANA, icon = "sparkles" },
+        { key = "debuffs", title = L.QOL_TAB_DB, icon = "skull" },
+        { key = "reactive", title = L.QOL_TAB_RX, icon = "swords" },
+        { key = "rf", title = L.QOL_TAB_RF, icon = "shield" },
+        { key = "lava", title = L.QOL_TAB_LAVA, icon = "mountain" },
     }, function(key)
         for k, t in pairs(tabs) do t:SetShown(k == key) end
         if key == "debuffs" and lists.debuffs then lists.debuffs.Rebuild() end
         if key == "need" and lists.need then lists.need.Rebuild() end
+        if key == "reactive" then tabs.reactive.Rebuild() end
         if key == "items" then
             if lists.itSlots then lists.itSlots.Rebuild() end
             if lists.itPrio then lists.itPrio.Rebuild() end
+            if lists.itOwn then lists.itOwn.Rebuild() end
         end
         tabs[key].Refresh()
     end)
     bar:SetPoint("TOPLEFT")
     bar:SetPoint("TOPRIGHT", content, "TOPRIGHT", -ns.Window.SearchReserve(), 0)
-    bar:Select("rf")
+    -- little room (seven tabs and the page search): narrower tabs, then icons only
+    local function fitTabs() if bar.Fit then bar:Fit(math.max(200, (content:GetWidth() or 900) - ns.Window.SearchReserve())) end end
+    fitTabs()
+    content:HookScript("OnSizeChanged", fitTabs)
+    bar:Select("items")
     for key, t in pairs(tabs) do t.form.reveal = function() bar:Select(key) end end
     page.ShowTab = function(key) if tabs[key] then bar:Select(key) end end
     ns.QoLPageTab = page.ShowTab
@@ -865,6 +1169,7 @@ UI.AddPage("qol", L.PAGE_QOL, 55, function(content, page)
     ns.On("LG_QOL", function(_, key)
         if key == "need" and lists.need then lists.need.Rebuild() end
         if key == "itemsPriority" and lists.itPrio then lists.itPrio.Rebuild() end
+        if key == "itemsPriority" and lists.itOwn then lists.itOwn.Rebuild() end
         if key == "itemsView" and lists.itSlots and bar.current == "items" then lists.itSlots.Rebuild() end
         local t = tabs[bar.current]
         if t and t:IsVisible() then t.Refresh() end
@@ -872,10 +1177,19 @@ UI.AddPage("qol", L.PAGE_QOL, 55, function(content, page)
     ns.On("GET_ITEM_INFO_RECEIVED", function()
         if lists.need then ns.Debounce("qol-need-list", 0.5, lists.need.Rebuild) end
         if lists.itCat then ns.Debounce("qol-itcat-list", 0.5, lists.itCat.Rebuild) end
+        if lists.itPrio then ns.Debounce("qol-itprio-list", 0.5, lists.itPrio.Rebuild) end
     end)
+    -- your trinkets follow the bags and what you wear (only while the tab is open)
+    local function ownChanged()
+        if lists.itOwn and bar.current == "items" and lists.itOwn:IsVisible() then
+            ns.Debounce("qol-itown-list", 0.3, lists.itOwn.Rebuild)
+        end
+    end
+    ns.On("BAG_UPDATE_DELAYED", ownChanged)
+    ns.On("PLAYER_EQUIPMENT_CHANGED", ownChanged)
     page.Search = function(text)
         page.query = text
         return UI.TabSearch(bar, tabs, text)
     end
-    page.OnShow = function() tabs[bar.current].Refresh() end
+    page.OnShow = function() fitTabs(); tabs[bar.current].Refresh() end
 end, { section = "raid", icon = "zap", new = "1.1.3" })

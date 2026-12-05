@@ -174,6 +174,29 @@ function Q.SoundItems()
 end
 function Q.Play(sound) if sound and sound ~= "none" then ns.Sound(sound) end end
 
+-- the item on the cursor (picked up in the bags or on the character): id, link
+function Q.CursorItem()
+    local kind, id, link = ns.Call(GetCursorInfo)
+    if Q.Plain(kind) ~= "item" then return nil end
+    return tonumber(Q.Plain(id)), Q.Plain(link)
+end
+
+-- the icon that follows the cursor while a tile is dragged into another list
+local ghost
+function Q.DragGhost()
+    if ghost then return ghost end
+    ghost = CreateFrame("Frame", nil, UIParent)
+    ghost:SetFrameStrata("TOOLTIP")
+    ghost:SetSize(30, 30)
+    ghost:EnableMouse(false)
+    ghost.icon = ghost:CreateTexture(nil, "ARTWORK")
+    ghost.icon:SetAllPoints()
+    Theme.Crop(ghost.icon)
+    ghost:SetAlpha(0.85)
+    ghost:Hide()
+    return ghost
+end
+
 function Q.InCombat()
     if InCombatLockdown() then return true end
     return Q.Plain(ns.Call(UnitAffectingCombat, "player")) == true

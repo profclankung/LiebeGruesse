@@ -2,6 +2,17 @@
 
 All notable changes to Liebe Grüße – Guild Tools. Newest first.
 
+## [1.2.9] – 2026-12-05
+
+- feat(qol): Time to kill – how long until your target dies as one number on screen, with alerts (colour, pulse, text such as "No DW"), phase timers like "Execute 12s", live preview and sample
+- change(qol): Trinket auto-queue – "Your trinkets" (worn and in the bags) next to the priority: click or drag a trinket to its place, or drop it straight from your bags
+- change(qol): Auto need – Zul'Gurub coins and bijous, Ahn'Qiraj scarabs and idols on the list from the start; "Add ZG and AQ items" puts deleted ones back
+- feat(qol): Reactive abilities – Overpower on the nameplate of the mob that dodged, Riposte, Revenge, Counterattack, Execute and any spell you add: an icon on the nameplate and a proc texture, each switched and set on its own (a screen icon too), with glow, countdown and sound
+- fix(qol): Lava jump only for lava – in a fight the bar starts only with the lava's rhythm (a second fire hit one tick after the first); a mob's fire spell no longer starts it
+- fix(qol): Debuffs – a shared icon shows the spell of the class in your group: only a warlock = Curse of Recklessness instead of Faerie Fire (also Sunder / Expose Armor, Demoralizing Shout / Roar)
+- change(qol): Tabs in a new order – Item manager, Auto need, Time to kill, Healer mana, Debuffs, Reactive, Righteous Fury, Lava jump
+- feat(glows): Module glows – cooldown displays (ready), item manager (effect up or ready) and "Cast next" can glow; set in each module or all together in Appearance › Glows
+
 ## [1.2.8] – 2026-12-04
 
 - feat(council): Own loot master list – replaces the game's broken "Assign Loot": full names in class colours, council winner on top, second click for good items

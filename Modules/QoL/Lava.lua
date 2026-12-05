@@ -1,9 +1,13 @@
--- Lava jump: a bar "Next lava tick" that starts with a lava (fire) hit while
--- you swim or are out of combat. Jump when the bar reaches the mark – the
+-- Lava jump: a bar "Next lava tick" that starts with a lava (fire) hit. Jump
+-- when the bar reaches the mark – the
 -- tick then misses you. When the bar ends while you are still in the lava
 -- (swimming) or mid-jump, the next tick is predicted and the bar starts
 -- again. Fire damage from debuffs that look like lava (Magma Splash …) is
--- ignored. When the bar reaches the mark, a bouncing "JUMP!" with an arrow
+-- ignored.
+-- Only lava counts (the client forbids the combat log, where lava has its own
+-- type): in a fight a fire hit starts the bar only in the lava's rhythm – a
+-- second fire hit one or two ticks after the last one (a single fire spell of
+-- a mob never starts it). When the bar reaches the mark, a bouncing "JUMP!" with an arrow
 -- pops up over it (and a sound if chosen). Movable ("Move elements").
 local _, ns = ...
 local UI, Theme, L = ns.UI, ns.Theme, ns.L
@@ -45,6 +49,17 @@ local function fireDot()
 end
 
 local function swimming() return plain(ns.Call(IsSwimming)) == true end
+
+-- the lava's rhythm: d seconds after the last fire hit is one or two ticks
+local RHYTHM = 0.3
+function Lava.InRhythm(d)
+    local iv = math.max(0.5, Lava.Settings().interval or 2)
+    for k = 1, 2 do
+        if math.abs(d - k * iv) <= RHYTHM then return true end
+    end
+    return false
+end
+local lastFire = -math.huge
 local function falling() return plain(ns.Call(IsFalling)) == true end
 
 local function paint()
@@ -179,10 +194,22 @@ end
 ns.On("UNIT_COMBAT", function(_, unit, action, _, _, school)
     if ns.IsSecret(unit) or ns.IsSecret(action) or ns.IsSecret(school) then return end
     if unit ~= "player" or action ~= "WOUND" or school ~= FIRE then return end
-    if not Lava.Settings().enabled or not frame then return end
-    if not (swimming() or not Q.InCombat()) then return end
+    local s = Lava.Settings()
+    if not s.enabled or not frame then return end
     if fireDot() then return end
-    Lava.Start(false)
+    local now = GetTime()
+    local since = now - lastFire
+    lastFire = now
+    local fight = Q.InCombat()
+    if running and not running.sample then
+        -- the bar runs: a hit at the predicted tick sets it right; in a fight
+        -- a hit in between is a mob's fire spell, not the lava
+        local left = running.dur - (now - running.start)
+        if not fight or left <= RHYTHM or now - running.start <= RHYTHM then Lava.Start(false) end
+        return
+    end
+    -- out of combat any fire hit there is lava; in a fight only the rhythm
+    if not fight or Lava.InRhythm(since) then Lava.Start(false) end
 end)
 
 local function samples()

@@ -28,6 +28,8 @@ local function inCombat() return InCombatLockdown and InCombatLockdown() end
 local function opt() return B.Settings() end
 local function compact() return opt().compact == true end
 function Bar.Width() return compact() and COMPACT_W or WIDTH end
+-- the glow of "Cast next" while a blessing is missing (none by default)
+Bar.GlowGet, Bar.GlowSet = ns.Glows.Store(function() return opt() end, "nextGlow")
 -- side the pop-outs open to: "auto" = toward the middle of the screen
 function Bar.Side()
     local side = opt().side
@@ -1193,6 +1195,8 @@ function Bar.Update()
     auto.left:SetText(showTimes() and shortest and fmtLeft(shortest) or "")
     auto.left:SetTextColor(Theme.Color(shortest and shortest < 300 and "warn" or "good"))
     textLooks()
+    -- glow on "Cast next" while a blessing is missing
+    ns.Glows.Show(ns.Glows.Host(auto), nextCast and Bar.GlowGet() or nil)
     local empty = n == 0 and not mini
     frame.empty:SetShown(empty)
     if empty then
@@ -1412,3 +1416,11 @@ ns.On("LG_READY", function()
         onFollow = function() if frame and frame:IsShown() then ns.AfterCombat("bless-bar", Bar.Update) end end })
     if B.IsPaladin() then ns.After(5, Bar.Update) end
 end)
+
+-- Appearance › Glows
+ns.Glows.RegisterSite({
+    id = "blessings", card = "blessings", cardTitle = L.PAGE_BLESSINGS, order = 40,
+    label = L.BLESS_NEXT_GLOW, page = "blessings",
+    get = function() return Bar.GlowGet() end,
+    set = function(field, v) Bar.GlowSet(field, v); if Bar.Update then Bar.Update() end end,
+})

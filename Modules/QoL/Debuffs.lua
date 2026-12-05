@@ -15,12 +15,15 @@ ns.QoLDebuffs = DB
 -- spell ids: every rank (names are matched as well, in the client's language)
 -- classes: who can put it on (missing icons show only when one of them is in the group)
 -- off: not tracked until switched on in the list
+-- faces: a shared icon looks like the spell of the class that is in the group
+-- (only a warlock: Curse of Recklessness, not Faerie Fire); the order of
+-- "classes" decides when several are there
 DB.GROUPS = {
     -- raid
-    { key = "armor", classes = { "WARRIOR", "ROGUE" }, ids = { 7386, 7405, 8380, 11596, 11597, 8647, 8649, 8650, 11197, 11198,
+    { key = "armor", classes = { "WARRIOR", "ROGUE" }, faces = { WARRIOR = 7386, ROGUE = 8647 }, ids = { 7386, 7405, 8380, 11596, 11597, 8647, 8649, 8650, 11197, 11198,
         11971, 13444, 15502, 15572, 16145, 21081, 24317, 25051, 27991, 365663 } },
     -- Faerie Fire and Curse of Recklessness lower armor the same way: one icon
-    { key = "ff", classes = { "DRUID", "WARLOCK" }, ids = { 770, 778, 9749, 9907, 16857, 17390, 17391, 17392,
+    { key = "ff", classes = { "DRUID", "WARLOCK" }, faces = { DRUID = 770, WARLOCK = 704 }, ids = { 770, 778, 9749, 9907, 16857, 17390, 17391, 17392,
         6950, 13424, 13752, 16498, 20656, 21670, 1288561, 1289452, 704, 7658, 7659, 11717, 16231, 1225841 } },
     { key = "dust", off = true, classes = { "HUNTER" }, ids = { 7272, 26072, 1265899, 1265901, 1265902, 1265903, 1265904, 1265907,
         1265908, 1265909, 1265911, 1265913 } },
@@ -30,7 +33,7 @@ DB.GROUPS = {
     { key = "jol", off = true, classes = { "PALADIN" }, ids = { 20185, 20267, 20341, 20342, 20343, 20344, 20345, 20346, 25752, 25753, 28775 } },
     { key = "jotc", off = true, classes = { "PALADIN" }, ids = { 20188, 20300, 20301, 20302, 20303, 21183, 25942, 25943, 456496 } },
     -- tanks
-    { key = "ap", classes = { "DRUID", "WARRIOR" }, ids = { 99, 1735, 9490, 9747, 9898,
+    { key = "ap", classes = { "DRUID", "WARRIOR" }, faces = { DRUID = 99, WARRIOR = 1160 }, ids = { 99, 1735, 9490, 9747, 9898,
         1160, 6190, 11554, 11555, 11556, 13730, 16244, 19778, 23511, 27579, 10968, 15727, 15971, 20753, 27551 } },
     { key = "as", classes = { "WARRIOR" }, ids = { 6343, 8198, 8204, 8205, 11580, 11581, 21992, 27648,
         13532, 413589, 461810, 461826, 461827, 461828, 461829, 461830 } },
@@ -145,8 +148,28 @@ local plain, hidden = Q.Plain, Q.Hidden
 ---------------------------------------------------------------------------
 local list, byId, byName
 
+-- the spell a shared icon shows: of the first class in "classes" that is in
+-- the group – only when not every one of them is there (then the shared name)
+function DB.Face(g)
+    if not g.faces or not g.classes then return nil end
+    local have = DB.GroupClasses()
+    local pick, all = nil, true
+    for _, c in ipairs(g.classes) do
+        if have[c] then pick = pick or g.faces[c] else all = false end
+    end
+    if all then return nil end
+    return pick
+end
+-- the icon of a group (missing): its face, else its first spell
+function DB.IconOf(g)
+    local face = DB.Face(g)
+    return face and Q.SpellIcon(face) or g.icon
+end
+
 function DB.Name(g)
     if g.name then return g.name end
+    local face = DB.Face(g)
+    if face and Q.SpellName(face) then return Q.SpellName(face) end
     local own = rawget(L, "QOL_DB_" .. g.key:upper())
     if own then return own end
     for _, id in ipairs(g.ids or {}) do
@@ -171,7 +194,7 @@ function DB.Rebuild()
         end
     end
     for _, base in ipairs(DB.GROUPS) do
-        local g = { key = base.key, ids = {}, names = {}, builtin = true, classes = base.classes, defaultOff = base.off }
+        local g = { key = base.key, ids = {}, names = {}, builtin = true, classes = base.classes, defaultOff = base.off, faces = base.faces }
         for _, id in ipairs(base.ids) do g.ids[#g.ids + 1] = id end
         local extra = s.extra[base.key]
         if type(extra) == "table" then
@@ -820,7 +843,7 @@ function DB.Layout()
                 local sz, gp = px(s.size), px(s.gap)
                 c:SetPoint("TOPLEFT", frame, "TOPLEFT", col * (sz + gp), -row * (px(lineH) + gp))
                 c:SetSize(sz, sz)
-                c.tex:SetTexture((st and st.icon) or g.icon)
+                c.tex:SetTexture((st and st.icon) or DB.IconOf(g))
                 DB.PlaceTexts(c.time, c.count, c)
                 c.st = st
                 c:EnableMouse(st ~= nil and (st.index or st.inst or st.spell) ~= nil and not sample and DB.Settings().tooltips ~= false)
@@ -840,7 +863,7 @@ function DB.Layout()
                     placeNative(n, c, true)
                     -- the grey icon underneath shows through when it is missing
                     c.cd:Hide()
-                    c.tex:SetTexture(g.icon)
+                    c.tex:SetTexture(DB.IconOf(g))
                     c.tex:SetDesaturated(true)
                     c.tex:SetAlpha(s.showMissing and s.missingAlpha or 0)
                     c.border:SetAlpha(s.showMissing and 1 or 0)

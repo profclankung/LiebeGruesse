@@ -1133,6 +1133,7 @@ local enUS17 = {
     BLESS_COMPACT = "Compact view",
     BLESS_TAKEN = "%s already gives %s to the %s class, and you may not change him.",
     BLESS_TAKEN_NOTE = "from %s · swap",
+    BLESS_NEXT_GLOW = "Glow on \"Cast next\"", BLESS_NEXT_GLOW_TIP = "The \"Cast next\" button glows while one of your blessings is missing. None = off.",
     BLESS_COMPACT_TIP = "Half as wide: class and blessing icons with counts. Times in the tooltip. Click again for the full bar.",
     BLESS_WHISPER_GUESTS = "Whisper paladins without the addon",
     BLESS_WHISPER_GUESTS_TIP = "Smart assign plans paladins without this addon too and whispers each one his blessings (after combat). Their blessings on players are read, so the page shows what they really give.",

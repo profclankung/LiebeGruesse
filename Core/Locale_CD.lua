@@ -38,6 +38,7 @@ local strings = {
     -- look
     CD_DIM_CD = "Darken icons on cooldown",
     CD_DIM_CD_TIP = "Ready icons stay bright, icons on cooldown turn dark with the seconds left on top.",
+    CD_READY_GLOW = "Glow when ready", CD_READY_GLOW_TIP = "The icon or bar glows while the cooldown is ready (not for dead players or old data). None = off.",
     CD_FADE_STALE = "Fade without fresh data",
     CD_FADE_STALE_TIP = "While the game blocks addon messages nobody can send their cooldowns. Other players' entries fade until fresh information arrives (a cast the game shows counts too).",
     CD_STALE_ALPHA = "Opacity without fresh data",
