@@ -22,7 +22,7 @@ Greet.DEFAULTS = {
     { id = "rogslay", names = { "Rogslay Rog" }, text = "ich liebe die oma" },
 }
 
-local function enabled() return ns.Database.Settings().modules.greet ~= false end
+local function enabled() return ns.Database.ModuleOn("greet") end
 Greet.Enabled = enabled
 
 local function trim(s) return (tostring(s or ""):gsub("^%s+", ""):gsub("%s+$", "")) end

@@ -26,7 +26,10 @@ UI.AddPage("blessings", L.PAGE_BLESSINGS, 33, function(root, page)
     -- tabs: assignments and the settings of bar and sync
     local content, tabs = UI.PageWithSettings(root, page, L.BLESS_ASSIGNMENTS, function(form)
         local function o() return B.Settings() end
-        local function barUpdate() ns.AfterCombat("bless-bar", ns.BlessingsBar.Update) end
+        local function barUpdate()
+            ns.AfterCombat("bless-bar", ns.BlessingsBar.Update)
+            if ns.BlessOverview then ns.BlessOverview.Update() end   -- a paladin without the bar may use the overview icon
+        end
         local bar = form:Section(L.BLESS_BAR)
         -- the bar with sample classes, as it looks with these settings (drawn only while visible)
         bar:Custom(UI.LivePreview(ns.BlessingsBar.PaintPreview, { fixed = true, title = L.QOL_LIVE }), 250)
@@ -121,7 +124,7 @@ UI.AddPage("blessings", L.PAGE_BLESSINGS, 33, function(root, page)
             { L.BLESS_PRIO_SHARE, function(self) Prios.ShareMenu(self) end, width = 150, icon = "share-2", tip = L.BLESS_PRIO_SHARE_TIP },
             { L.BLESS_PRIO_RESET, function() Prios.Reset(); form:Refresh() end, width = 160, icon = "rotate-ccw", tip = L.BLESS_PRIO_RESET_TIP },
         })
-        -- overview for players who are no paladin (raid lead): read-only, can be minimised to a badge
+        -- overview for players who are no paladin (raid lead) or paladins without the bar: read-only, an icon like the bell by default
         local ovUpdate = function() if ns.BlessOverview then ns.BlessOverview.Update(); if ns.BlessOverview.ShouldShow() then B.RosterChanged() end end end
         local function ovLook() if ns.BlessOverview then ns.BlessOverview.Update() end end   -- text looks: no roster scan
         local ov = form:Section(L.BLESS_OV_SECTION)
@@ -130,7 +133,7 @@ UI.AddPage("blessings", L.PAGE_BLESSINGS, 33, function(root, page)
             { value = "always", text = L.BLESS_OV_MODE_ALWAYS } },
             function() return o().overview or "off" end, function(v) o().overview = v; ovUpdate() end, { width = 240, tip = L.BLESS_OV_MODE_TIP,
             more = textMore("ovName", { class = true, color = { Theme.Color("text") } }, ovLook), moreTitle = L.BLESS_OV_LOOK_NAMES })
-        ov:Toggle(L.BLESS_OV_MIN, function() return o().overviewMin == true end, function(v) o().overviewMin = v or nil; ovUpdate() end,
+        ov:Toggle(L.BLESS_OV_MIN, function() return o().overviewMin ~= false end, function(v) o().overviewMin = v and true or false; ovUpdate() end,
             { tip = L.BLESS_OV_MIN_TIP, more = textMore("ovBadge", { color = { 1, 1, 1 } }, ovLook), moreTitle = L.BLESS_OV_LOOK_BADGE })
         ov:Slider(L.BLESS_OPT_SCALE, 0.6, 1.6, 0.05, function() return ns.Movers.Scale("blessOverview") end,
             function(v) ns.Movers.SetScale("blessOverview", v) end, { fmt = function(v) return ("%d%%"):format(math.floor(v * 100 + 0.5)) end,

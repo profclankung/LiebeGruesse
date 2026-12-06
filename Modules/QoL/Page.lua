@@ -1,5 +1,5 @@
 -- Page "Quality of life" (raid tools), one tab each: Righteous Fury warning, debuffs on the
--- target, lava jump bar, healer mana, time to kill, reactive abilities, auto need and the item manager – each with "Preview" (sample content on
+-- target, lava jump bar, healer mana, time to kill, auto need and the item manager – each with "Preview" (sample content on
 -- screen for 20 s) and "Place" (unlock mode, where they show samples as well).
 local _, ns = ...
 local UI, Theme, L, Items = ns.UI, ns.Theme, ns.L, ns.Items
@@ -672,7 +672,7 @@ UI.AddPage("qol", L.PAGE_QOL, 55, function(content, page)
         local live = livePreview(form, paintLava, { smooth = true })
         sticky(form, live, "lava")
         local basics = form:Section(L.QOL_LAVA)
-        basics:Toggle(L.QOL_ON, get(Lava.Settings, "enabled"), set(Lava.Settings, "enabled"), { tip = L.QOL_LAVA_NOTE })
+        basics:Toggle(L.QOL_ON, get(Lava.Settings, "enabled"), set(Lava.Settings, "enabled", lavaUpdate), { tip = L.QOL_LAVA_NOTE })
         basics:Slider(L.QOL_LAVA_INTERVAL, 1, 4, 0.1, get(Lava.Settings, "interval"), set(Lava.Settings, "interval", lavaUpdate), { fmt = secs1, tip = L.QOL_LAVA_INTERVAL_TIP })
         basics:Slider(L.QOL_LAVA_MARK, 0.1, 2, 0.05, get(Lava.Settings, "mark"), set(Lava.Settings, "mark", lavaUpdate),
             { fmt = function(v) return ("%.2f s"):format(v) end, tip = L.QOL_LAVA_MARK_TIP,
@@ -1128,8 +1128,6 @@ UI.AddPage("qol", L.PAGE_QOL, 55, function(content, page)
         form.built = true
     end)
 
-    -- reactive abilities (Modules/QoL/ReactivePage.lua)
-    tabs.reactive = ns.QoLReactive.BuildTab(holder)
 
     local bar = UI.SubTabs(content, {
         { key = "items", title = L.QOL_TAB_IT, icon = "arrow-left-right" },
@@ -1137,14 +1135,12 @@ UI.AddPage("qol", L.PAGE_QOL, 55, function(content, page)
         { key = "ttk", title = L.QOL_TAB_TTK, icon = "timer" },
         { key = "mana", title = L.QOL_TAB_MANA, icon = "sparkles" },
         { key = "debuffs", title = L.QOL_TAB_DB, icon = "skull" },
-        { key = "reactive", title = L.QOL_TAB_RX, icon = "swords" },
         { key = "rf", title = L.QOL_TAB_RF, icon = "shield" },
         { key = "lava", title = L.QOL_TAB_LAVA, icon = "mountain" },
     }, function(key)
         for k, t in pairs(tabs) do t:SetShown(k == key) end
         if key == "debuffs" and lists.debuffs then lists.debuffs.Rebuild() end
         if key == "need" and lists.need then lists.need.Rebuild() end
-        if key == "reactive" then tabs.reactive.Rebuild() end
         if key == "items" then
             if lists.itSlots then lists.itSlots.Rebuild() end
             if lists.itPrio then lists.itPrio.Rebuild() end

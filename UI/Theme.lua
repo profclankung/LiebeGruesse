@@ -207,7 +207,10 @@ do
         end
     end
 end
+-- "Game": the client's own font (default of a fresh install – nothing changes until a font is picked)
+local GAME_FONT = STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF"
 local FONTS = {
+    { key = "Game", path = GAME_FONT },
     { key = "Expressway", path = EXPRESSWAY[1] },
     { key = "Barlow", path = BARLOW },
     { key = "Arial Narrow", path = "Fonts\\ARIALN.TTF" },
@@ -233,6 +236,7 @@ local function mediaList(builtIn, kind)
         local text = m.key
         if kind == "font" then
             path = Theme.FontPath(m.key)
+            if m.key == "Game" then text = ns.L.FONT_GAME end
             if m.key == "Expressway" and not Theme.HasExpressway() then text = m.key .. " (" .. (ns.L.FONT_EXPRESSWAY_MISSING or "?") .. ")" end
         end
         list[#list + 1] = { value = m.key, text = text, path = path }
@@ -295,6 +299,7 @@ end
 function Theme.HasExpressway() return expressway() ~= nil end
 
 function Theme.FontPath(key)
+    if key == "Game" then return GAME_FONT end
     if key == "Expressway" then return expressway() or FALLBACK_FONT end
     local path = resolve(FONTS, "font", key, FALLBACK_FONT)
     if path ~= FALLBACK_FONT and not path:find("^Fonts") and path:sub(1, #FONT_DIR) ~= FONT_DIR and not fontWorks(path) then return FALLBACK_FONT end
@@ -354,11 +359,18 @@ local function settings()
     return ns.db and ns.db.settings.theme
 end
 
+-- the client's own font is in use (the addon changes no fonts, tooltips included)
+function Theme.GameFont()
+    local s = settings()
+    return (s and s.font or FONTS[1].key) == "Game"
+end
+
 -- head = true for titles, numbers and small upper-case labels
 function Theme.Font(head)
     local s = settings()
     local key = s and s.font or FONTS[1].key
-    -- Expressway is the default; without a copy on this client: Barlow
+    if key == "Game" then return GAME_FONT end
+    -- Expressway (when picked); without a copy on this client: Barlow
     if key == "Expressway" and not Theme.HasExpressway() then key = "Barlow" end
     if key == "Barlow" then
         -- shipped with the addon: used directly; Theme.SetFont falls back per font string

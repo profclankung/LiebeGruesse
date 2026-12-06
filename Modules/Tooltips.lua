@@ -120,7 +120,7 @@ end
 ---------------------------------------------------------------------------
 local function addLines(tooltip, unit)
     local o = Tips.Settings()
-    if not o.unit then return end
+    if not o.unit or not ns.Database.ModuleOn("tooltips") then return end
     if o.shift and not IsShiftKeyDown() then return end
     if not unit or not UnitIsPlayer(unit) then return end
     local name = Names.Unit(unit)
@@ -292,4 +292,4 @@ UI.AddPage("tooltips", L.PAGE_TOOLTIPS, 92, function(content, page)
         live.Paint()
     end
     page.OnShow = function() page.Preview() end
-end, { section = "settings", icon = "message-circle" })
+end, { section = "settings", icon = "message-circle", module = "tooltips" })

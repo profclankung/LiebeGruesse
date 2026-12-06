@@ -178,6 +178,8 @@ local GROUPS = {
     { key = "raid", title = "Raid tools", commands = {
         { cmd = "bless", desc = "Blessings: paladin assignments and the blessing bar",
           run = function() ns.Window.Show("blessings") end, aliases = { "blessings" } },
+        { cmd = "pp", desc = "Blessings on screen on / off: paladins the blessing bar, everyone else the overview",
+          run = function() ns.BlessingsBar.ToggleShown() end },
         { cmd = "assign", desc = "Blessings: quick assign window (every paladin and class)",
           run = function() ns.BlessAssign.Toggle() end },
         { cmd = "attune", desc = "Attunements and dungeon keys of the guild",
@@ -260,11 +262,6 @@ local GROUPS = {
         { cmd = "test mispull", desc = "How a mispull report looks", run = function() ns.Test.Mispull() end },
         { cmd = "test debuffs", desc = "Lists what the game tells about your target's debuffs (hidden values, which icon they light)",
           run = function() ns.QoLDebuffs.Diag() end },
-        { cmd = "test reactive", desc = "Reactive abilities: what the game answers right now (usable, combo point, nameplate) – also in a fight",
-          run = function() if ns.QoLReactive then ns.QoLReactive.Report() end end },
-        { cmd = "test reactivesample", desc = "Reactive abilities: every one with sample content on your target's nameplate (20 s)",
-          toggle = true, duration = 20, active = function() return ns.QoLKit.PreviewOn("reactive") end,
-          stop = function() ns.QoLKit.SetPreview("reactive", false) end, run = function() ns.QoLKit.SetPreview("reactive", true) end },
         { cmd = "test items", desc = "Item manager: equipped trinkets, their spell, the learned effect and your buffs (when the effect time does not show)",
           run = function() if ns.QoLItems then ns.QoLItems.Report() end end },
         { cmd = "test qol", desc = "Righteous Fury warning, debuffs on the target, the lava bar, healer mana and time to kill with sample content (20 s)",
@@ -647,7 +644,7 @@ function ns.CommandText(c, group)
 end
 
 local function moduleOff(g)
-    return g.module and ns.Database.Settings().modules[g.module] == false
+    return g.module and not ns.Database.ModuleOn(g.module)
 end
 
 local printGroup

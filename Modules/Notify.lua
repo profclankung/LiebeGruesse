@@ -1163,7 +1163,10 @@ UI.AddPage("notifications", L.PAGE_NOTIFY, 91, function(content, page)
     local bugs = fMore:Section(L.BUG_SECTION)
     local function bg() return ns.Bugs.Settings() end
     bugs:Toggle(L.BUG_SET_ENABLED, function() return bg().enabled end, function(v) bg().enabled = v end, { tip = L.BUG_SET_ENABLED_TIP })
-    bugs:Toggle(L.BUG_SET_BUTTON, function() return bg().button end, function(v) bg().button = v end, { col = 2, tip = L.BUG_SET_BUTTON_TIP,
+    bugs:Toggle(L.BUG_SET_BUTTON, function() return bg().button end, function(v)
+        bg().button = v
+        if not v and ns.Bugs.button then ns.Bugs.button:Hide() end   -- an offered button goes at once
+    end, { col = 2, tip = L.BUG_SET_BUTTON_TIP,
         more = function(pop)
             local up = function() if ns.Bugs.StyleButton then ns.Bugs.StyleButton() end end
             ns.QoLKit.TextOptions(bg, "btnText", nil, up, nil, { color = { 1, 1, 1 } })(pop)

@@ -2,6 +2,29 @@
 
 All notable changes to Liebe Grüße – Guild Tools. Newest first.
 
+## [1.3.0] – 2026-12-06
+
+- change(modules): One switch per module everywhere – Modules page, setup step 1, menu power button and guide read and write the same value; new switches for Quick actions, Tooltips, Attunements and Partner guild; greetings need quick actions (on together, off together)
+- change(setup): A module switched off in step 1 is gone from the later steps (quick actions, cooldowns, blessings, helpers rebuild their list); the step on screen stays while its own switch is changed
+- change(defaults): Fresh installs start with the game's font (tooltips untouched) – the setup's look step offers the font and its size; blessing bar, active buffs, quick actions bar and the automatic group role start switched off
+- feat(blessings): Overview as an icon like the bell (green sparkles, red badge with the missing count, click opens the list) – for raid leaders and paladins whose bar is off; off by default; new setup step "Blessings"
+- feat(cooldowns): Every column of a display can be removed – its spells leave the display, the columns right of it move left
+- fix(modules): Professions off stops the !lg answers; Feed off records and shares nothing; blessing bar, overview and run timer hide at once when their module goes off
+- change(cooldowns): Raid cooldowns start in four columns – Shield Wall, Last Stand, Templar's Bulwark, Divine Shield, Frenzied Regeneration, Barkskin | Blessing of Protection, Challenging Shout, Challenging Roar | Innervate, Mana Tide Totem, Fear Ward, Power Infusion | Rebirth, Tranquility, Lay on Hands (Soulstone, Divine Intervention, Ice Block, Blessing of Freedom and Sacrifice can be added from the list)
+- feat(unlock mode): "Anchor to…" in an element's menu – click another element (ours, a cooldown display or one of the UI addon), pick the side: it hangs there and moves along; dragging it keeps the anchor with a new offset; "Remove anchor" lets it stand alone again
+- feat(unlock mode): Escape saves and leaves (a picked element is let go first); "Discard" (was Exit) puts back positions, sizes, scales, anchors and cooldown displays as they were when unlock mode opened
+- feat(unlock mode): "UI addon" switch in the bar (only with EllesmereUI, off by default) – its elements show in their own colour as anchor and magnet targets
+- feat(cooldowns): "Apply this look to…" – one display's look (sizes, texture, font, texts, colours, fades) onto another or all; spells, players, conditions and position stay
+- fix(cooldowns): The unlock mode box of a display is exactly as wide as its bars (it was at least 150 px)
+- feat(cooldowns): "+ New bar" – templates combine: click several (the number shows the order), "Create display" makes one display with a column per template, named after it; a spell in two templates sits in the first one's column
+- feat(cooldowns): Show "All / Running / Ready" per display – "Ready" lists only cooldowns that can be used now, a running one comes back when it is ready
+- feat(cooldowns): "Hide my own cooldowns" in Tracker settings – left out of every display, still sent to the group
+- feat(cooldowns): Columns on the board can be renamed (click the title; only on the board, for the overview)
+- feat(blessings): /lg pp – blessings on screen for anyone: a paladin's bar, for everyone else the overview as a list; again: off
+- fix(partner guild): The addon channel waits for the game's channels and moves behind them – General keeps its number
+- fix(unlock mode): Changing a width in "Size…" no longer makes the element and the slider jump (the size window stays put); the quick actions placeholder shows without previews
+- fix(settings): Lava jump off stops a running bar at once; the bug button hides when switched off; the setup's window scale uses the same range and limit as Appearance
+
 ## [1.2.9] – 2026-12-05
 
 - feat(qol): Time to kill – how long until your target dies as one number on screen, with alerts (colour, pulse, text such as "No DW"), phase timers like "Execute 12s", live preview and sample

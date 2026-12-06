@@ -9,7 +9,8 @@ local DEFAULTS = {
         toasts = true,
         tooltips = { unit = true, crafters = true },
         window = {},
-        theme = { preset = "tide", colors = {}, font = "Expressway", weight = "strong", fontScale = 0.95, windowScale = 1, windowAlpha = 1, tone = "warm" },
+        -- font "Game": the client's own font – a fresh install changes no fonts (the setup offers the others)
+        theme = { preset = "tide", colors = {}, font = "Game", weight = "strong", fontScale = 0.95, windowScale = 1, windowAlpha = 1, tone = "warm" },
         modules = { feed = true, community = true, council = true, cooldowns = true, professions = true,
             stats = true, features = true, councilOnlyMembers = false },
         craft = { answer = true, prefix = "!lg" },
@@ -84,6 +85,32 @@ function Database.Init()
 end
 
 function Database.Settings() return ns.db.settings end
+
+-- Module switches (Modules page, setup step 1): settings.modules[key], on
+-- unless switched off. A module that keeps its switch in its own settings
+-- registers get/set here (Database.MODULE_SWITCH[key]), so every place reads
+-- and writes the same value.
+-- A module that only works through another one (MODULE_NEEDS) counts as off
+-- while that one is off; switching it on switches that one on too.
+Database.MODULE_SWITCH = {}
+Database.MODULE_NEEDS = { greet = "quickbar" }   -- greetings wait as quick action lines
+function Database.ModuleOn(key)
+    local need = Database.MODULE_NEEDS[key]
+    if need and not Database.ModuleOn(need) then return false end
+    local sw = Database.MODULE_SWITCH[key]
+    if sw then return sw.get() and true or false end
+    return not (ns.db and ns.db.settings.modules[key] == false)
+end
+function Database.SetModule(key, on)
+    on = on and true or false
+    local need = Database.MODULE_NEEDS[key]
+    if on and need and not Database.ModuleOn(need) then Database.SetModule(need, true) end
+    local sw = Database.MODULE_SWITCH[key]
+    if sw then sw.set(on) else ns.db.settings.modules[key] = on end
+    if ns.Window and ns.Window.BuildNav then ns.Window.BuildNav() end
+    ns.Fire("LG_COOLDOWNS")
+    ns.Fire("LG_MODULES")
+end
 
 function Database.Char()
     local key = ns.Names.Me() or "_"

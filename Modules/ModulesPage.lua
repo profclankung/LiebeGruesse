@@ -1,35 +1,37 @@
 -- "Modules" page: switch whole modules on/off. Their settings are in each
 -- module's own page (tab "Settings"); the gear button opens it.
--- Everything is on by default; each player decides for themselves.
+-- Modules are on by default (their windows start switched off); each player
+-- decides for themselves.
 local _, ns = ...
 local UI, Theme, L = ns.UI, ns.Theme, ns.L
 
+-- group: where setup step 1 lists it (raid, guild, extras); every module of
+-- the addon is here, so each one can be switched off
 local MODULES = {
-    { key = "cooldowns", settings = true, icon = "timer", page = "cooldowns" },
-    { key = "council", settings = true, icon = "gem", page = "council" },
-    { key = "blessings", settings = true, icon = "sparkles", page = "blessings" },
-    { key = "readycheck", settings = true, icon = "check", page = "readycheck" },
-    { key = "reminders", settings = true, icon = "bell", page = "reminders" },
-    { key = "macros", settings = true, icon = "scroll-text", page = "macros" },
-    { key = "community", icon = "crown", page = "community" },
-    { key = "professions", settings = true, icon = "scroll-text", page = "professions" },
-    { key = "feed", settings = true, icon = "newspaper", page = "feed" },
-    { key = "stats", icon = "badge-check", page = "stats" },
-    { key = "runs", settings = true, icon = "flag", page = "runs" },
-    { key = "achievements", settings = true, icon = "trophy", page = "achievements" },
-    { key = "bugs", icon = "bug" },
-    { key = "features", settings = true, icon = "sparkles", page = "notifications", section = "FEAT_SECTION" },
-    { key = "notifylog", settings = true, icon = "bell", page = "notifications", section = "NLOG_SECTION" },
-    { key = "greet", settings = true, icon = "message-circle", page = "quick", section = "QK_K_GREET" },
+    { key = "cooldowns", settings = true, icon = "timer", page = "cooldowns", group = "raid" },
+    { key = "council", settings = true, icon = "gem", page = "council", group = "raid" },
+    { key = "blessings", settings = true, icon = "sparkles", page = "blessings", group = "raid" },
+    { key = "readycheck", settings = true, icon = "check", page = "readycheck", group = "raid" },
+    { key = "macros", settings = true, icon = "scroll-text", page = "macros", group = "raid" },
+    { key = "attune", icon = "shield", page = "attune", group = "raid" },
+    { key = "community", icon = "crown", page = "community", group = "guild" },
+    { key = "professions", settings = true, icon = "scroll-text", page = "professions", group = "guild" },
+    { key = "feed", settings = true, icon = "newspaper", page = "feed", group = "guild" },
+    { key = "stats", icon = "badge-check", page = "stats", group = "guild" },
+    { key = "runs", settings = true, icon = "flag", page = "runs", group = "guild" },
+    { key = "achievements", settings = true, icon = "trophy", page = "achievements", group = "guild" },
+    { key = "coguild", icon = "users", page = "coguild", group = "guild" },
+    { key = "quickbar", settings = true, icon = "zap", page = "quick", group = "extras" },
+    { key = "tooltips", settings = true, icon = "message-circle", page = "tooltips", group = "extras" },
+    { key = "notifylog", settings = true, icon = "bell", page = "notifications", section = "NLOG_SECTION", group = "extras" },
+    { key = "greet", settings = true, icon = "message-circle", page = "quick", section = "QK_K_GREET", group = "extras" },
+    { key = "bugs", icon = "bug", group = "extras" },
+    { key = "features", settings = true, icon = "sparkles", page = "notifications", section = "FEAT_SECTION", group = "extras" },
 }
+ns.MODULE_LIST = MODULES
 
 local function settings() return ns.Database.Settings() end
 
-local function apply()
-    ns.Window.BuildNav()
-    ns.Fire("LG_COOLDOWNS")
-    ns.Fire("LG_MODULES")
-end
 
 UI.AddPage("modules", L.PAGE_MODULES, 89, function(content, page)
     local form = UI.Form(content)
@@ -39,12 +41,12 @@ UI.AddPage("modules", L.PAGE_MODULES, 89, function(content, page)
     form.scroll:SetPoint("TOPLEFT")
     form.scroll:SetPoint("BOTTOMRIGHT", -8, 0)
     local st = settings()
-    local function isOn(key) return function() return st.modules[key] ~= false end end
+    local function isOn(key) return function() return ns.Database.ModuleOn(key) end end
     local gears = {}
     local function updateGears()
         for _, g in ipairs(gears) do
             local p = ns.Window.Page(g.page)
-            g:SetShown(st.modules[g.key] ~= false and p ~= nil and ns.Window.PageVisible(p))
+            g:SetShown(ns.Database.ModuleOn(g.key) and p ~= nil and ns.Window.PageVisible(p))
         end
     end
 
@@ -53,7 +55,7 @@ UI.AddPage("modules", L.PAGE_MODULES, 89, function(content, page)
     local mods = form:Section(L.SET_MODULES, { wide = true, grid = true })
     for _, m in ipairs(MODULES) do
         local name = L["PAGE_" .. m.key:upper()] or m.key
-        local toggle, row = mods:Toggle(name, isOn(m.key), function(v) st.modules[m.key] = v; apply(); updateGears() end,
+        local toggle, row = mods:Toggle(name, isOn(m.key), function(v) ns.Database.SetModule(m.key, v); updateGears(); form:Refresh() end,
             { tip = L["MOD_" .. m.key:upper() .. "_TEXT"] })
         -- the same icon as the page in the menu
         row.icon = UI.Icon(row, Theme.PageIcon(m.key) or m.icon, 19, "textDim")
@@ -74,7 +76,8 @@ UI.AddPage("modules", L.PAGE_MODULES, 89, function(content, page)
     local council = form:Section(L.PAGE_COUNCIL, { show = isOn("council") })
     council:Toggle(L.SET_COUNCIL_ONLY, function() return st.modules.councilOnlyMembers end, function(v)
         st.modules.councilOnlyMembers = v
-        apply()
+        ns.Window.BuildNav()
+        ns.Fire("LG_MODULES")
         updateGears()
     end, { tip = L.SET_COUNCIL_ONLY_TIP })
     -- the page is hidden for you: your popup option lives here

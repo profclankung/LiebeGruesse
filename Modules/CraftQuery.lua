@@ -660,7 +660,7 @@ ns.On("CHAT_MSG_GUILD", function(_, text, sender)
     if not query or #query < 3 then return end
     -- your own question: the matching recipes wait in the bar, one click posts the one you mean
     if Names.Same(Names.Key(sender), Names.Me()) then ns.Try(Craft.ShowPicks, query, raw) end
-    if not settings().answer or not englishClient() then return end
+    if not settings().answer or not englishClient() or not ns.Database.ModuleOn("professions") then return end
     local key = Crafts.Normalize(query)
     if recent[key] and GetTime() - recent[key] < REPEAT then return end
     if pending[key] then return end
@@ -689,6 +689,7 @@ end)
 -- Whispered queries are answered directly
 ns.On("CHAT_MSG_WHISPER", function(_, text, sender)
     if ns.IsSecret(text) or type(text) ~= "string" or not settings().answer or not englishClient() then return end
+    if not ns.Database.ModuleOn("professions") then return end
     local query, raw = parseQuery(text)
     if not query or #query < 3 then return end
     local key = Names.Key(sender)

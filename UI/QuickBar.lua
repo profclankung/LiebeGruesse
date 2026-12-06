@@ -62,7 +62,8 @@ function QB.Settings()
     -- picks: your own "!lg" question shows the matching recipes to post (1.0.95)
     -- size: line height normal/compact, combat: shown in combat, kinds: options per kind of line (1.0.97)
     -- greet: login greetings wait in the bar (1.0.98)
-    local defaults = { enabled = true, auto = "ask", craft = true, picks = true, ttl = 15, max = 4, scale = 1,
+    -- off by default (a window): Modules › Quick actions or the setup switch it on
+    local defaults = { enabled = false, auto = "ask", craft = true, picks = true, ttl = 15, max = 4, scale = 1,
         guild = true, whisper = true, grow = "auto", style = "full", order = "newest", width = QB.WIDTH, gap = 4,
         timer = true, close = true, more = true, size = "normal", combat = true, greet = true }
     for k, v in pairs(defaults) do if q[k] == nil then q[k] = v end end
@@ -423,6 +424,12 @@ function QB.StopPreview(list)
     end
 end
 
+-- the module switch (Modules page, setup) is the bar's own switch
+ns.Database.MODULE_SWITCH.quickbar = {
+    get = function() return QB.Settings().enabled end,
+    set = function(v) QB.Settings().enabled = v; QB.Layout() end,
+}
+
 function QB.Layout()
     if not holder then return end
     local q = QB.Settings()
@@ -457,7 +464,8 @@ function QB.Layout()
     for i = shown + 1, #rows do rows[i]:Hide(); rows[i].shownFor = nil end
     -- more than fit: the last line says so (icons only: a small "+n")
     if q.more and #list > shown and shown > 0 then moreNote(rows[shown], #list - shown, icons, compact) end
-    holder:SetShown(shown > 0)
+    -- the holder carries the unlock mode placeholder: it stays while placing (also without lines)
+    holder:SetShown(shown > 0 or (q.enabled and ns.Movers.active == true and not QB.Docked()))
     QB.shown = shown
     -- sharing the anchor: the toasts make room (and place the bar)
     if QB.Docked() and UI.ToastLayout then UI.ToastLayout() end

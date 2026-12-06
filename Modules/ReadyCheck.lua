@@ -831,6 +831,8 @@ Theme.OnApply(styleHeader)
 local function draw()
     local rows = RC.Rows()
     local sum = RC.Summary()
+    -- the window fits the group first (so its list shows everyone)
+    if win and win:IsShown() then RC.Fit() end
     for _, list in ipairs(lists) do
         if list:IsVisible() then list:Fill(rows, sum) end
     end
@@ -861,7 +863,7 @@ RC.DrawNow = draw
 -- Window
 ---------------------------------------------------------------------------
 local function applyScale()
-    if win then ns.UI.Motion.GlideScale(win, math.max(0.5, math.min(2, RC.Settings().scale))) end
+    if win then ns.UI.Motion.GlideScale(win, math.max(0.5, math.min(2, RC.Settings().scale))); if win.list then RC.Fit() end end
 end
 
 local function createWindow()
@@ -877,7 +879,7 @@ local function createWindow()
     win:SetScript("OnDragStart", function(self) if not RC.Settings().locked then self:StartMoving() end end)
     win:SetScript("OnDragStop", win.StopMovingOrSizing)
     UI.RememberPosition(win, "readyCheck", { "CENTER", "CENTER", 0, 120 })
-    UI.Resizable(win, "readyCheck", 560, 220, 1600, 1200)
+    -- (no resize grip: the window fits itself to the group, see RC.Fit)
     _G.LiebeGruesseReadyCheck = win
     tinsert(UISpecialFrames, "LiebeGruesseReadyCheck")
 
@@ -926,6 +928,60 @@ local function createWindow()
     win:Hide()
 end
 
+---------------------------------------------------------------------------
+-- Size: as big as the group needs, no bigger. Every player in view (rows
+-- get lower down to 18 px before the list scrolls, only when even that
+-- does not fit the screen); the name column as wide as the longest name.
+---------------------------------------------------------------------------
+local FIT_TOP, FIT_FOOT, FIT_SIDE = 50, 40, 8      -- list inset in the window
+local ROW_H, ROW_MIN, MIN_W, MIN_ROWS = 24, 18, 560, 3
+local measure
+local function nameWidth(rows)
+    if not measure then
+        measure = win:CreateFontString(nil, "BACKGROUND")
+        measure:Hide()
+    end
+    Theme.SetFont(measure, Theme.Font(false), Theme.FontSize(13), "")
+    local w = 0
+    for _, r in ipairs(rows) do
+        if not r.summary then
+            measure:SetText(nameText(r))
+            w = math.max(w, measure:GetStringWidth() or 0)
+        end
+    end
+    measure:SetText(ns.Upper(L.RK_EVERYONE))
+    w = math.max(w, measure:GetStringWidth() or 0)
+    return math.max(110, math.min(260, math.ceil(w) + 14))
+end
+function RC.FitSize(rows)
+    local n = math.max(MIN_ROWS, #rows)
+    local scale = math.max(0.5, math.min(2, tonumber(RC.Settings().scale) or 1))
+    local screenH = (UIParent and UIParent:GetHeight()) or 768
+    local maxH = math.max(220, (screenH - 60) / math.max(0.1, scale))
+    local chrome = FIT_TOP + FIT_FOOT + win.list:HeaderHeight() + 2
+    local rowH = ROW_H
+    if chrome + n * rowH > maxH then rowH = math.max(ROW_MIN, math.floor((maxH - chrome) / n)) end
+    local h = math.min(maxH, chrome + n * rowH)
+    -- the columns as they are set (fixed ones and the name), the scrollbar gutter and the insets
+    local fixed = 0
+    for _, col in ipairs(win.list.opts.columns) do
+        if not col.flex then fixed = fixed + (col.width or 80) end
+    end
+    local w = math.max(MIN_W, 2 * FIT_SIDE + 4 + 2 + 10 + fixed + nameWidth(rows))
+    return math.floor(w + 0.5), math.floor(h + 0.5), rowH
+end
+function RC.Fit()
+    if not win then return end
+    local w, h, rowH = RC.FitSize(RC.Rows())
+    win.list:SetRowHeight(rowH)
+    if RC.Settings().minimized then
+        win.fullH = h
+        if math.abs((win:GetWidth() or 0) - w) > 0.5 then win:SetWidth(w) end
+    elseif math.abs((win:GetWidth() or 0) - w) > 0.5 or math.abs((win:GetHeight() or 0) - h) > 0.5 then
+        win:SetSize(w, h)
+    end
+end
+
 function RC.Show()
     if not RC.On() then return end
     if not win then createWindow() end
@@ -959,6 +1015,7 @@ function RC.PaintControls()
     elseif win.fullH then
         win:SetHeight(win.fullH)
         win.fullH = nil
+        RC.Fit()
     end
 end
 function RC.SetLocked(v) RC.Settings().locked = v and true or nil; RC.PaintControls() end

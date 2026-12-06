@@ -202,6 +202,7 @@ end
 
 ns.On("LG_RUNS", function() ns.Debounce("runs-timer", 0.05, Timer.Update) end)
 ns.On("LG_MOVERS", Timer.Update)
+ns.On("LG_MODULES", Timer.Update)
 ns.On("PLAYER_REGEN_DISABLED", function() if Runs.Settings().hideCombat then Timer.Update() end end)
 ns.On("PLAYER_REGEN_ENABLED", function() if Runs.Settings().hideCombat then Timer.Update() end end)
 ns.On("LG_READY", function()

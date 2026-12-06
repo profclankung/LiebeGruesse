@@ -1,22 +1,35 @@
 -- Blessing overview for players who are no paladin (raid leader, assists):
 -- one line per class in the group with the blessings the paladins planned
 -- for it and how many players have them. Read-only, no secure buttons.
--- Minimised it is a small square: a tick when everything is up, otherwise
--- red with the number of missing blessings.
+-- Minimised it is an icon like the notification bell: sparkles (green when
+-- everything is up) with a red badge counting the missing blessings. Paladins
+-- who switched their blessing bar off can use it too.
 local _, ns = ...
 local UI, Theme, L, Names = ns.UI, ns.Theme, ns.L, ns.Names
 local B = ns.Blessings
 local Ov = {}
 ns.BlessOverview = Ov
 
-local WIDTH, HEAD_H, ROW_H, ICON, BADGE = 214, 26, 24, 18, 34
+local WIDTH, HEAD_H, ROW_H, ICON, BADGE = 214, 26, 24, 18, 32
 
 local frame, badge
 local rows = {}
 
-local function opt() return B.Settings() end
+local function opt()
+    local o = B.Settings()
+    -- 1.2.10: the icon became the default look – who used the full list keeps it
+    if not o.ovIcon then
+        o.ovIcon = true
+        if o.overviewMin == nil and (o.overview or "off") ~= "off" then o.overviewMin = false end
+    end
+    return o
+end
 function Ov.Mode() return opt().overview or "off" end
-function Ov.Minimized() return opt().overviewMin == true end
+-- the icon is the default look (overviewMin false = the full list)
+function Ov.Minimized() return opt().overviewMin ~= false end
+
+-- paladins have their own bar; with the bar switched off they may use this
+local function palBar() return B.IsPaladin() and opt().bar ~= false end
 
 local function isLead()
     if not IsInGroup() then return false end
@@ -30,7 +43,7 @@ function Ov.ShouldShow()
     -- closed with the cross: back with the next group or zone (tests still show it)
     if Ov.closed and not (B.test and Ov.testing) then return false end
     if B.test and Ov.testing then return true end
-    if B.IsPaladin() or not IsInGroup() then return false end
+    if palBar() or not IsInGroup() then return false end
     local mode = Ov.Mode()
     if mode == "always" then return true end
     if mode == "lead" then return isLead() end
@@ -119,7 +132,7 @@ local function summaryTip(owner)
 end
 
 local function setMin(v)
-    opt().overviewMin = v and true or nil
+    opt().overviewMin = v and true or false
     Ov.Update()
 end
 
@@ -195,28 +208,35 @@ local function create()
     frame.empty:SetText(L.BLESS_OV_NOTHING)
     ns.Movers.Attach("blessOverview", frame)
 
-    -- minimised: a square with a tick or the number of missing blessings
+    -- minimised: an icon like the notification bell – sparkles, a red badge with
+    -- the number of missing blessings (green sparkles when everything is up)
     badge = CreateFrame("Button", "LiebeGruesseBlessOverviewBadge", UIParent, "BackdropTemplate")
     badge:SetSize(BADGE, BADGE)
     badge:SetFrameStrata("MEDIUM")
     badge:SetClampedToScreen(true)
-    UI.Skin(badge, "bg", "border")
-    badge.tick = UI.Icon(badge, "check", 18, "good")
-    badge.tick:SetPoint("CENTER")
-    badge.num = UI.Text(badge, 16, "text", "CENTER", nil, true)
+    UI.Skin(badge, "bg", "bronzeDim")
+    badge.icon = UI.Icon(badge, "sparkles", 16, "bronze")
+    badge.icon:SetPoint("CENTER")
+    badge.count = UI.Panel(badge, "bad", "bg")
+    badge.count:SetSize(16, 16)
+    badge.count:SetPoint("TOPRIGHT", 7, 7)
+    badge.count:SetFrameLevel(badge:GetFrameLevel() + 5)
+    badge.num = UI.Text(badge.count, 10, "text", "CENTER", nil, true)
     badge.num:SetPoint("CENTER", 0, 0)
-    badge.fill = badge:CreateTexture(nil, "BACKGROUND", nil, 1)
-    badge.fill:SetTexture(Theme.WHITE)
-    badge.fill:SetPoint("TOPLEFT", 1, -1)
-    badge.fill:SetPoint("BOTTOMRIGHT", -1, 1)
     badge:RegisterForClicks("LeftButtonUp")
     badge:SetScript("OnClick", function() setMin(false) end)
-    badge:SetScript("OnEnter", summaryTip)
-    badge:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    badge:SetScript("OnEnter", function(self)
+        self:SetBackdropBorderColor(Theme.Color("accent"))
+        summaryTip(self)
+    end)
+    badge:SetScript("OnLeave", function(self)
+        self:SetBackdropBorderColor(Theme.Color("bronzeDim")); GameTooltip:Hide()
+    end)
     badge:Hide()
     ns.Movers.Attach("blessOverview", badge)
-    -- the badge: just a cross above it (a click on the badge expands it, the lock is on the full view)
+    -- the icon: just a cross above it (a click on it expands it, the lock is on the full view)
     badge.ctl = ns.Movers.Controls("blessOverview", badge, { lock = false, size = 14,
+        point = { "BOTTOMLEFT", badge, "TOPLEFT", -4, 9 },
         close = function() Ov.Close() end, closeTip = { L.BLESS_OV_CLOSE_TIP } })
 end
 
@@ -229,28 +249,23 @@ end
 
 local function paintBadge(missing, planned)
     if not planned then
-        badge.tick:Hide(); badge.num:Show(); badge.num:SetText("–")
-        badge.num:SetTextColor(Theme.Color("muted"))
-        badge.fill:SetVertexColor(0, 0, 0, 0)
-        badge:SetBackdropBorderColor(Theme.Color("border"))
+        badge.count:Hide()
+        badge.icon:SetVertexColor(Theme.Color("muted"))
     elseif missing == 0 then
-        badge.num:Hide(); badge.tick:Show()
-        local r, g, b = Theme.Color("good")
-        badge.fill:SetVertexColor(r, g, b, 0.14)
-        badge:SetBackdropBorderColor(r, g, b, 1)
+        badge.count:Hide()
+        badge.icon:SetVertexColor(Theme.Color("good"))
     else
-        badge.tick:Hide(); badge.num:Show()
+        badge.icon:SetVertexColor(Theme.Color("bronze"))
         badge.num:SetText(missing > 99 and "99+" or tostring(missing))
-        if not look(badge.num, "ovBadge", 16) then badge.num:SetTextColor(1, 1, 1) end
-        local r, g, b = Theme.Color("bad")
-        badge.fill:SetVertexColor(r, g, b, 0.75)
-        badge:SetBackdropBorderColor(r, g, b, 1)
+        if not look(badge.num, "ovBadge", 10) then badge.num:SetTextColor(Theme.Color("text")) end
+        badge.count:SetWidth(missing > 9 and 22 or 16)
+        badge.count:Show()
     end
 end
 
 function Ov.Update()
     -- unlock mode: a placeholder only where the overview can show at all
-    ns.Movers.SetDisabled("blessOverview", not Ov.preview and (Ov.Mode() == "off" or B.IsPaladin()) and not Ov.testing)
+    ns.Movers.SetDisabled("blessOverview", not Ov.preview and (Ov.Mode() == "off" or palBar()) and not Ov.testing)
     if not Ov.ShouldShow() then
         if frame then frame:Hide(); badge:Hide() end
         return
@@ -345,10 +360,11 @@ if Theme.OnApply then Theme.OnApply(function()
         look(r.name, "ovName", 12, true)
         for _, holder in ipairs(r.icons) do look(holder.count, "ovCount", 10, true) end
     end
-    look(badge.num, "ovBadge", 16, true)
+    look(badge.num, "ovBadge", 10, true)
     refresh()
 end) end
 ns.On("LG_BLESSINGS", refresh)
+ns.On("LG_MODULES", refresh)
 ns.On("PARTY_LEADER_CHANGED", function()
     refresh()
     if Ov.ShouldShow() and B.RosterChanged then ns.Debounce("bless-ov-roster", 1, B.RosterChanged) end

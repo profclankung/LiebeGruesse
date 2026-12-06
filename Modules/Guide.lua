@@ -436,7 +436,7 @@ local function settings() return ns.Database.Settings() end
 function Guide.State(e)
     if e.key == "start" then return "info" end
     if not e.module then return "always" end
-    return settings().modules[e.module] == false and "off" or "on"
+    return ns.Database.ModuleOn(e.module) and "on" or "off"
 end
 
 local function pageOf(e) return e.page and ns.Window.Page and ns.Window.Page(e.page) end
@@ -698,14 +698,11 @@ UI.AddPage("guide", L.PAGE_GUIDE, 96, function(content, page)
     end, "sparkles")
     hero.module = UI.Check(hero, L.GUIDE_MODULE, function()
         local e = byKey[state.key]
-        return e and e.module and settings().modules[e.module] ~= false
+        return e and e.module and ns.Database.ModuleOn(e.module)
     end, function(v)
         local e = byKey[state.key]
         if not e or not e.module then return end
-        settings().modules[e.module] = v
-        ns.Window.BuildNav()
-        ns.Fire("LG_COOLDOWNS")
-        ns.Fire("LG_MODULES")
+        ns.Database.SetModule(e.module, v)
         Guide.Fill()
     end, L.GUIDE_MODULE_TIP)
 

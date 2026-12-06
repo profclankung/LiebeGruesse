@@ -520,7 +520,7 @@ end
 
 local function addItemLines(tooltip, link)
     local s = ns.Database.Settings().tooltips
-    if s.crafters == false or type(link) ~= "string" then return end
+    if s.crafters == false or type(link) ~= "string" or not ns.Database.ModuleOn("tooltips") then return end
     local itemID = Items.ID(Items.String(link))
     if not itemID then return end
     local ids = Crafts.ForItem(itemID)

@@ -665,6 +665,8 @@ local function restoreTipFonts()
 end
 local function applyTipFonts()
     local Theme = ns.Theme
+    -- the client's own font: tooltip lines keep the game's fonts
+    if Theme.GameFont and Theme.GameFont() then return end
     local text, head = Theme.Font(), Theme.Font(true)
     tipLines(function(fs, i)
         if tipFonts[fs] == nil then

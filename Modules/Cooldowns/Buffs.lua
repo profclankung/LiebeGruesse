@@ -95,7 +95,7 @@ local function settings()
     cd.buffs = cd.buffs or {}
     local s = cd.buffs
     if s == filled then return s end
-    if s.enabled == nil then s.enabled = true end
+    if s.enabled == nil then s.enabled = false end   -- a window: off until switched on
     s.spells = s.spells or {}
     s.dur = s.dur or {}
     s.size = s.size or 44

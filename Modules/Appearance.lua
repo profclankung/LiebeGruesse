@@ -25,7 +25,7 @@ local TABS = {
 }
 
 local function settings() return ns.Database.Settings() end
-local function moduleOn(key) return settings().modules[key] ~= false end
+local function moduleOn(key) return ns.Database.ModuleOn(key) end
 local pct = function(v) return ("%d%%"):format(v * 100 + 0.5) end
 
 -- opens a module's settings (its page, and the tab when it has tabs)
@@ -493,9 +493,6 @@ UI.AddPage("appearance", L.PAGE_APPEARANCE, 1.5, function(content, page)
     tabs.icons = UI.SettingsPane(holder, function(form)
         local set = hud(form)
         UI.PreviewStrip(form, 100, function(add)
-            local rem = add(L.PAGE_REMINDERS)
-            iconRow(rem, 34, { { tex = 134821 }, { tex = 133971, edge = { 1, 0.25, 0.2 } }, { tex = 136075, time = timeText(272, "5m"), timeColor = { 1, 0.85, 0.3 } } })
-            rem.mod = "reminders"
             local db = add(L.QOL_DB)
             iconRow(db, 30, { { tex = 132363, time = timeText(12, "12"), count = "5" }, { tex = 136033, time = timeText(28, "28") },
                 { tex = 136130, dim = true }, { tex = 136105, time = timeText(3, "3"), timeColor = { 1, 0.3, 0.2 } } })
@@ -523,7 +520,6 @@ UI.AddPage("appearance", L.PAGE_APPEARANCE, 1.5, function(content, page)
             tget("iconBorderColor", "auto"), set("iconBorderColor"), { tip = L.HUD_ICON_COLOR_TIP, width = 320 })
         look:Note(L.APP_ICON_NOTE)
         perModule(form, {
-            { label = L.PAGE_REMINDERS, page = "reminders", on = function() return moduleOn("reminders") end },
             { label = L.QOL_DB, page = "qol", tab = "debuffs", on = function() return moduleOn("qol") end },
             { label = L.QOL_IT, page = "qol", tab = "items", on = function() return moduleOn("qol") end },
             { label = L.APP_PV_BUFFS, page = "cooldowns", on = function() return moduleOn("cooldowns") end },

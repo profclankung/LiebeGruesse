@@ -271,7 +271,7 @@ UI.AddPage("help", L.PAGE_HELP, 97, function(content, page)
                     h:ClearAllPoints(); h:SetPoint("TOPLEFT", 0, -ty); h:SetWidth(mainW)
                     h.text:SetText(ns.Upper(g.title))
                     h.count:SetText(tostring(#list))
-                    local off = g.module and ns.Database.Settings().modules[g.module] == false
+                    local off = g.module and not ns.Database.ModuleOn(g.module)
                     h.note:SetText(off and L.HELP_MODULE_OFF or "")
                     h.rule:SetShown(not off)
                     h:Show()

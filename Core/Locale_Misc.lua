@@ -6,16 +6,16 @@ local strings = {
     -- blessing overview (no paladin needed)
     BLESS_OV_TITLE = "Blessings", BLESS_OV_MOVER = "Blessing overview (raid lead)",
     BLESS_OV_SECTION = "Overview for raid leaders",
-    BLESS_OV_NOTE = "For players who are no paladin: one line per class with the blessings the paladins planned and how many have them. Paladins use the blessing bar.",
+    BLESS_OV_NOTE = "For raid leaders and players who are no paladin: one line per class with the blessings the paladins planned and how many have them. Paladins use the blessing bar – or this overview while their bar is switched off. Off by default.",
     BLESS_OV_MODE = "Show the overview", BLESS_OV_MODE_OFF = "Off", BLESS_OV_MODE_LEAD = "As lead/assist", BLESS_OV_MODE_ALWAYS = "In a group",
     BLESS_OV_MODE_TIP = "As lead/assist: only while you lead the group or are an assistant. In a group: in every group.",
-    BLESS_OV_MIN = "Minimised (badge only)", BLESS_OV_MIN_TIP = "A small square: a tick when every planned blessing is up, otherwise red with the number of missing blessings. Click it to open the overview.",
-    BLESS_OV_TRY = "Try it", BLESS_OV_MINIMIZE = "Minimise to a badge",
+    BLESS_OV_MIN = "Show as an icon (like the bell)", BLESS_OV_MIN_TIP = "A small icon like the notification bell: green sparkles when every planned blessing is up, otherwise a red badge with the number of missing blessings. Click it to open the overview; it moves in unlock mode.",
+    BLESS_OV_TRY = "Try it", BLESS_OV_MINIMIZE = "Minimise to the icon",
     BLESS_OV_ALL_UP = "Every planned blessing is up", BLESS_OV_ALL_UP_SHORT = "All up",
     BLESS_OV_MISSING_N = "%d blessings missing", BLESS_OV_MISSING_SHORT = "%d missing", BLESS_OV_MISSING_HEAD = "Missing",
     BLESS_OV_NOTHING = "No blessings planned yet", BLESS_OV_NONE_CLASS = "No paladin gives this class a blessing.",
     BLESS_OV_NONE_SHORT = "nothing planned", BLESS_OV_SINGLES = "single blessings",
-    BLESS_OV_CLICK_OPEN = "Click: open the overview", BLESS_OV_CLICK_MIN = "– (top right): minimise to a badge",
+    BLESS_OV_CLICK_OPEN = "Click: open the overview", BLESS_OV_CLICK_MIN = "– (top right): minimise to the icon",
 }
 for k, v in pairs(strings) do L[k] = v end
 
@@ -84,4 +84,55 @@ for k, v in pairs({
     RUN_WEEK_THIS = "This week", RUN_WEEK_LAST = "Last week", RUN_WEEK_OF = "Week of %s",
     RUN_MINE_CLICK = "Click: open in the leaderboard",
     RUN_BOSS_HEAD = "%d runs · %d wipes", RUN_BOSS_OTHER = "Other",
+}) do L[k] = v end
+
+-- module switches, fresh-install defaults, setup (font, blessings)
+for k, v in pairs({
+    PAGE_QUICKBAR = "Quick actions",
+    MOD_QUICKBAR_TEXT = "The quick actions bar: craft requests, greetings and other lines that wait for a click. Off by default.",
+    MOD_TOOLTIPS_TEXT = "Extra lines in tooltips: item level, enchants, spec, professions, main/alts of guild members and who can craft an item.",
+    MOD_ATTUNE_TEXT = "Attunements of the guild: who has which raid attunement.",
+    MOD_COGUILD_TEXT = "Partner guild: who of the partner guild is online, and the shared channel.",
+    FONT_GAME = "Game font (unchanged)",
+    SETUP_SEC_FONT = "Font",
+    SETUP_FONT_TIP = "The font of the addon's windows and tooltips. \"Game font\" leaves every font as the game draws it.",
+    SETUP_STEP_BLESS = "Blessings", SETUP_HEAD_BLESS = "The blessing bar for paladins and an overview icon for raid leaders – both start switched off.",
+    SETUP_BLESS_ICON_SAMPLE = "Green when every planned blessing is up, otherwise the number missing. Click: the full overview.",
+    SETUP_BLESS_NONE = "Nothing on screen – switch the overview on to get an icon like the bell.",
+    SETUP_BLESS_PAL_NOTE = "Your blessing bar is on: the overview stays hidden for you while the bar shows.",
+}) do L[k] = v end
+
+-- cooldowns (only ready, own cooldowns, column names), /lg pp
+for k, v in pairs({
+    CD_SHOW_WHICH = "Show", CD_SHOW_ALL = "All", CD_SHOW_RUNNING = "Running", CD_SHOW_READY = "Ready",
+    CD_SHOW_WHICH_TIP = "All: every cooldown. Running: only cooldowns that are counting down. Ready: only cooldowns that can be used now – one comes back as soon as it is ready.",
+    CD_HIDE_OWN = "Hide my own cooldowns", CD_HIDE_OWN_TIP = "Your own cooldowns are left out of every display. The group still sees them.",
+    CD_RENAME_COLUMN = "Rename column", CD_RENAME_COLUMN_TIP = "Click: give the column a name of its own – only here on the board, for the overview. Empty: back to the default.",
+    CD_COLUMN_NAME_PH = "Column name",
+    BLESS_PP_BAR_ON = "Blessing bar on (/lg pp again: off).", BLESS_PP_BAR_OFF = "Blessing bar off.",
+    BLESS_PP_OV_ON = "Blessing overview on (/lg pp again: off).", BLESS_PP_OV_SOLO = "Blessing overview on – it shows while you are in a group (/lg pp again: off).",
+    BLESS_PP_OV_OFF = "Blessing overview off.",
+}) do L[k] = v end
+
+-- cooldowns: combined templates
+for k, v in pairs({
+    CD_TPL_CREATE = "Create display", CD_TPL_CREATE_N = "Create display (%d combined)",
+    CD_TPL_NONE = "Nothing picked yet – click the templates to combine.",
+    CD_TPL_CLICK_PICK = "Click: pick it (again: take it back) – several picked templates make one display",
+}) do L[k] = v end
+
+-- unlock mode: anchoring, the UI addon's elements, discard / done; cooldowns: copy look
+for k, v in pairs({
+    MOVE_ANCHOR_TO = "Anchor to…", MOVE_ANCHOR_REMOVE = "Remove anchor (%s)",
+    MOVE_ANCHOR_SIDE = "Side of %s", MOVE_SIDE_RIGHT = "Right of it", MOVE_SIDE_LEFT = "Left of it",
+    MOVE_SIDE_TOP = "Above it", MOVE_SIDE_BOTTOM = "Below it",
+    MOVE_PICK_HINT = "click the element to anchor to (Escape: cancel)",
+    MOVE_ANCHOR_LOOP = "Can't anchor there – that element already hangs on this one.",
+    MOVE_DISCARD = "Discard", MOVE_DISCARD_TIP = "Leaves unlock mode and puts back everything as it was when it opened: positions, sizes, scales and anchors.",
+    MOVE_DONE_TIP = "Leaves unlock mode and keeps the changes (Escape does the same).",
+    MOVE_EUI = "UI addon", MOVE_EUI_TIP = "Shows the elements of your UI addon (EllesmereUI) in their own colour – targets for \"Anchor to…\" and the magnet. Move them in its own unlock mode.",
+    MOVE_EUI_ELEMENT_TIP = "Element of your UI addon – a target for \"Anchor to…\". It is moved in the UI addon's own unlock mode.",
+    CD_COPY_LOOK = "Apply this look to…", CD_COPY_LOOK_ALL = "All other displays",
+    CD_COPY_LOOK_TIP = "Copies sizes, texture, font, texts, colours and fades of this display onto another one. Spells, players, conditions and position stay their own.",
+    CD_COPY_LOOK_DONE = "Look applied to %d display(s).",
 }) do L[k] = v end

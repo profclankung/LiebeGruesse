@@ -77,7 +77,10 @@ function Attune.Parse(text)
 end
 
 -- re-read only when something relevant happened; the profile sends it on if it changed
-local function changed() ns.Debounce("attune-read", 5, function() if ns.Profile then ns.Profile.Update(false) end end) end
+local function changed()
+    if not ns.Database.ModuleOn("attune") then return end
+    ns.Debounce("attune-read", 5, function() if ns.Profile then ns.Profile.Update(false) end end)
+end
 ns.On("QUEST_TURNED_IN", changed)
 ns.On("BAG_UPDATE_DELAYED", function() ns.Debounce("attune-bags", 30, changed) end)
 
@@ -245,6 +248,6 @@ UI.AddPage("attune", L.PAGE_ATTUNE, 45, function(content, page)
         summary:SetText(L.ATT_SUMMARY:format(known, #rows) .. "   " .. table.concat(sum, "  ·  "))
     end
     page.Rebuild()
-end, { section = "raid", icon = "shield" })
+end, { section = "raid", icon = "shield", module = "attune" })
 
 ns.On("LG_PROFILE", function() ns.Debounce("attune-redraw", 1, function() ns.Window.Refresh("attune") end) end)

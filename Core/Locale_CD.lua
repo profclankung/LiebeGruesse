@@ -5,7 +5,7 @@ local L = ns.L
 local strings = {
     -- template picker
     CD_TPL_PICK_TITLE = "New cooldown display",
-    CD_TPL_PICK_HINT = "Start with a template – spells, size and position can be changed afterwards.",
+    CD_TPL_PICK_HINT = "Pick one or more templates – combined, each gets a column of its own. Spells, size and position can be changed afterwards.",
     CD_TPL_SPELLS = "Spells: %s",
     CD_TPL_CLICK = "Click: create this display",
     CD_ADD_DISPLAY_TIP = "Pick a template: interrupts at the party frames, raid defensives, battle res, tank or healer cooldowns …",

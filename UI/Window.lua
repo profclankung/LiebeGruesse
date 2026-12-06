@@ -107,29 +107,25 @@ function Window.InNav(page)
     return true
 end
 function Window.ModuleOn(page)
-    return not (page and page.module and ns.db and settings().modules[page.module] == false)
+    return not (page and page.module and ns.db and not ns.Database.ModuleOn(page.module))
 end
 -- power button: switches the page's module on or off
 function Window.ToggleModule(page)
     if not (page and page.module and ns.db) then return end
-    local mods = settings().modules
-    local on = mods[page.module] ~= false
-    mods[page.module] = not on
+    local on = ns.Database.ModuleOn(page.module)
     if on and current == page then
         if page.frame then page.frame:Hide() end
         current = nil
         for _, p in ipairs(pageList) do
-            if p.section ~= "top" and Window.PageVisible(p) then Window.Show(p.key); break end
+            if p ~= page and p.section ~= "top" and Window.PageVisible(p) then Window.Show(p.key); break end
         end
     end
-    Window.BuildNav()
-    ns.Fire("LG_COOLDOWNS")
-    ns.Fire("LG_MODULES")
+    ns.Database.SetModule(page.module, not on)
 end
 
 function Window.PageVisible(page)
     if page.hidden then return false end
-    if page.module and ns.db and settings().modules[page.module] == false then return false end
+    if page.module and ns.db and not ns.Database.ModuleOn(page.module) then return false end
     if page.visible and not page.visible() then return false end
     return true
 end

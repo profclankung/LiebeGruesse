@@ -25,7 +25,7 @@ local frame
 local textLink   -- (below: a quiet text link)
 
 local function settings() return ns.Database.Settings() end
-local function modOn(key) return settings().modules[key] ~= false end
+local function modOn(key) return ns.Database.ModuleOn(key) end
 local function isPaladin() local _, c = ns.Call(UnitClass, "player"); return c == "PALADIN" end
 
 -- sample names in every preview (never the player's own)
@@ -88,7 +88,7 @@ local CHECKS = {
           local text = (v == "auto") and L.ROLE_FROM_TALENTS or (L["ROLE_" .. (v == "DAMAGER" and "DAMAGE" or v)] or v)
           return "done", L.SETUP_ROLE_DONE:format(text), L.PAGE_GENERAL, open
       end },
-    { key = "bless", icon = "sparkles", title = "SETUP_BLESS", show = function() return modOn("blessings") and isPaladin() end,
+    { key = "bless", icon = "sparkles", title = "SETUP_BLESS", show = function() return modOn("blessings") and isPaladin() and ns.Blessings.Settings().bar end,
       check = function()
           local me = ns.Blessings and ns.Blessings.Me()
           local open = function() ns.Window.Show("blessings") end
@@ -385,12 +385,8 @@ local function checkCards(p, groups)
     paintAll()
 end
 
--- the modules, grouped as in the menu (the module page's switches)
-local MODULE_GROUPS = {
-    { "SECTION_RAID", { "cooldowns", "council", "blessings", "readycheck", "reminders", "macros" } },
-    { "SECTION_GUILD", { "community", "professions", "feed", "stats", "runs", "achievements" } },
-    { "SETUP_MOD_EXTRAS", { "notifylog", "greet", "bugs", "features" } },
-}
+-- the modules, grouped as in the menu: the same list (and switches) as the Modules page
+local MODULE_GROUPS = { { "SECTION_RAID", "raid" }, { "SECTION_GUILD", "guild" }, { "SETUP_MOD_EXTRAS", "extras" } }
 local function titleCase(t) return (tostring(t or ""):lower():gsub("(%a)([%w']*)", function(a, r) return a:upper() .. r end)) end
 
 -- the three paces of motion side by side, each playing its own preview
@@ -455,19 +451,16 @@ end
 STEPS = {
     { key = "modules", title = "SETUP_STEP_MODULES", head = "SETUP_HEAD_MODULES", more = { "modules" }, full = true,
       build = function(p)
-          local mods = settings().modules
-          local function apply()
-              ns.Window.BuildNav()
-              ns.Fire("LG_COOLDOWNS")
-              ns.Fire("LG_MODULES")
-          end
           local groups = {}
           for _, g in ipairs(MODULE_GROUPS) do
               local rows = {}
-              for _, key in ipairs(g[2]) do
-                  rows[#rows + 1] = { name = L["PAGE_" .. key:upper()] or key, tip = L["MOD_" .. key:upper() .. "_TEXT"],
-                      get = function() return mods[key] ~= false end,
-                      set = function(v) mods[key] = v and true or false; apply() end }
+              for _, m in ipairs(ns.MODULE_LIST or {}) do
+                  if m.group == g[2] then
+                      local key = m.key
+                      rows[#rows + 1] = { name = L["PAGE_" .. key:upper()] or key, tip = L["MOD_" .. key:upper() .. "_TEXT"],
+                          get = function() return modOn(key) end,
+                          set = function(v) ns.Database.SetModule(key, v) end }
+                  end
               end
               groups[#groups + 1] = { title = titleCase(L[g[1]]), rows = rows }
           end
@@ -491,9 +484,16 @@ STEPS = {
               for _, pr in ipairs(Theme.Presets()) do list[#list + 1] = { value = pr.key, text = Theme.PresetLabel(pr) } end
               return list
           end, function() return Theme.ActiveKey() end, function(v) Theme.SetPreset(v); refreshCurrent() end, { width = 220 })
-          s:Slider(L.SCALE, 0.6, 1.4, 0.05, function() return theme.windowScale or 1 end,
-              function(v) theme.windowScale = v; ns.Window.ApplyLook(); refreshCurrent() end,
+          s:Slider(L.SCALE, 0.75, 2, 0.05, function() return theme.windowScale or 1 end,
+              function(v) theme.windowScale = math.min(v, ns.Window.MaxScale()); ns.Window.ApplyLook(); refreshCurrent() end,
               { defer = true, fmt = function(v) return ("%d%%"):format(v * 100 + 0.5) end, tip = L.SETUP_SCALE_TIP })
+          -- font: the game's own until something else is picked here (tooltips included)
+          local f = p.form:Section(L.SETUP_SEC_FONT)
+          f:Dropdown(L.FONT, function() return Theme.Fonts() end, function() return theme.font or "Game" end,
+              function(v) theme.font = v; Theme.Apply(); refreshCurrent() end, { width = 220, tip = L.SETUP_FONT_TIP })
+          f:Slider(L.SET_FONT_SCALE, 0.8, 1.4, 0.05, function() return theme.fontScale or 1 end,
+              function(v) theme.fontScale = v; ns.Debounce("theme-font", 0.25, function() Theme.Apply(true) end) end,
+              { defer = true, fmt = function(v) return ("%d%%"):format(v * 100 + 0.5) end })
           local snd = p.form:Section(L.SETUP_SEC_SOUND)
           snd:Slider(L.SOUND_VOLUME, 0, 100, 5, function() return ns.SoundVolume() end,
               function(v) settings().soundVolume = v end,
@@ -663,8 +663,7 @@ STEPS = {
               function() return n().grow end, function(v) n().grow = v; UI.ToastAnchor() end, { width = 160, tip = L.NTF_GROW_TIP })
           local h = p.form:Section(L.NLOG_SECTION)
           h:Toggle(L.PAGE_NOTIFYLOG, function() return modOn("notifylog") end, function(v)
-              settings().modules.notifylog = v
-              ns.Fire("LG_MODULES")
+              ns.Database.SetModule("notifylog", v)
               refreshCurrent()
           end, { tip = L.MOD_NOTIFYLOG_TEXT })
           h:Buttons({ { L.SETUP_TOAST_TRY, function()
@@ -688,6 +687,7 @@ STEPS = {
       end },
 
     { key = "qb", title = "SETUP_STEP_QB", head = "SETUP_HEAD_QB", more = { "quick", L.NOTIFY_GENERAL },
+      show = function() return modOn("quickbar") end,
       build = function(p)
           p.holder = CreateFrame("Frame", nil, p.preview)
           p.holder:SetPoint("TOPLEFT", 16, -44)
@@ -701,7 +701,7 @@ STEPS = {
           p.note:SetText(L.SETUP_QB_NOTE)
           local q = ns.QuickBar.Settings
           local s = p.form:Section(L.QB_TITLE)
-          s:Toggle(L.QB_ENABLED, function() return q().enabled end, function(v) q().enabled = v; ns.QuickBar.Layout(); refreshCurrent() end)
+          s:Toggle(L.QB_ENABLED, function() return modOn("quickbar") end, function(v) ns.Database.SetModule("quickbar", v); refreshCurrent() end)
           s:Segment(L.QB_STYLE, { { value = "full", text = L.QB_STYLE_full }, { value = "text", text = L.QB_STYLE_text },
               { value = "icons", text = L.QB_STYLE_icons } }, function() return q().style end,
               function(v) q().style = v; ns.QuickBar.Layout(); refreshCurrent() end, { width = 220, tip = L.QB_STYLE_TIP })
@@ -739,6 +739,7 @@ STEPS = {
       end },
 
     { key = "helpers", title = "SETUP_STEP_HELPERS", head = "SETUP_HEAD_HELPERS", more = { "qol" }, full = true,
+      sig = function() return tostring(modOn("cooldowns")) .. tostring(modOn("reminders")) end,
       build = function(p)
           local function on(set, key, after)
               return function() return set()[key] end,
@@ -824,6 +825,59 @@ STEPS = {
           p.off:SetShown(not on("raid") and not on("kick"))
       end },
 
+    { key = "bless", title = "SETUP_STEP_BLESS", head = "SETUP_HEAD_BLESS", more = { "blessings", L.BLESS_OV_SECTION },
+      show = function() return modOn("blessings") end,
+      build = function(p)
+          local B = ns.Blessings
+          local o = B.Settings
+          local function update()
+              if ns.BlessingsBar then ns.AfterCombat("bless-bar", ns.BlessingsBar.Update) end
+              if ns.BlessOverview then
+                  ns.BlessOverview.Update()
+                  if ns.BlessOverview.ShouldShow() and B.RosterChanged then B.RosterChanged() end
+              end
+              refreshCurrent()
+          end
+          -- the overview as an icon, like the bell (sample count)
+          p.iconCap = caption(p.preview, L.BLESS_OV_TITLE)
+          p.iconCap:SetPoint("TOPLEFT", 16, -44)
+          p.icon = UI.Panel(p.preview, "bg", "bronzeDim")
+          p.icon:SetSize(32, 32)
+          p.icon:SetPoint("TOPLEFT", 20, -72)
+          local ic = UI.Icon(p.icon, "sparkles", 16, "bronze"); ic:SetPoint("CENTER")
+          local badge = UI.Panel(p.icon, "bad", "bg")
+          badge:SetSize(16, 16); badge:SetPoint("TOPRIGHT", 7, 7)
+          local bt = UI.Text(badge, 10, "text", "CENTER", nil, true); bt:SetPoint("CENTER", 0, 0); bt:SetText("3")
+          p.iconText = UI.Text(p.preview, 11, "textDim")
+          p.iconText:SetPoint("LEFT", p.icon, "RIGHT", 14, 0)
+          p.iconText:SetPoint("RIGHT", p.preview, "RIGHT", -16, 0)
+          p.iconText:SetWordWrap(true)
+          p.iconText:SetText(L.SETUP_BLESS_ICON_SAMPLE)
+          p.off = UI.Text(p.preview, 11, "muted")
+          p.off:SetPoint("TOPLEFT", 16, -44); p.off:SetPoint("RIGHT", p.preview, "RIGHT", -16, 0)
+          p.off:SetWordWrap(true)
+          p.off:SetText(L.SETUP_BLESS_NONE)
+
+          if isPaladin() then
+              local b = p.form:Section(L.BLESS_BAR)
+              b:Toggle(L.BLESS_SHOW_BAR, function() return o().bar end, function(v) o().bar = v; update() end, { tip = L.BLESS_SHOW_BAR_TIP })
+          end
+          local ov = p.form:Section(L.BLESS_OV_SECTION)
+          ov:Segment(L.BLESS_OV_MODE, { { value = "off", text = L.BLESS_OV_MODE_OFF }, { value = "lead", text = L.BLESS_OV_MODE_LEAD },
+              { value = "always", text = L.BLESS_OV_MODE_ALWAYS } },
+              function() return o().overview or "off" end, function(v) o().overview = v; update() end, { width = 240, tip = L.BLESS_OV_MODE_TIP })
+          ov:Toggle(L.BLESS_OV_MIN, function() return o().overviewMin ~= false end, function(v) o().overviewMin = v and true or false; update() end,
+              { tip = L.BLESS_OV_MIN_TIP, show = function() return (o().overview or "off") ~= "off" end })
+          ov:Note(L.SETUP_BLESS_PAL_NOTE, { height = 30, show = function() return isPaladin() and o().bar ~= false end })
+          ov:Buttons({ placeButton() })
+      end,
+      refresh = function(p)
+          local o = ns.Blessings.Settings()
+          local on = (o.overview or "off") ~= "off"
+          p.iconCap:SetShown(on); p.icon:SetShown(on); p.iconText:SetShown(on)
+          p.off:SetShown(not on)
+      end },
+
     { key = "lc", title = "SETUP_STEP_LC", head = "SETUP_HEAD_LC", more = { "council", L.LC_PERSONAL_SECTION },
       show = function() return modOn("council") end,
       build = function(p)
@@ -871,7 +925,8 @@ end
 
 local function visibleSteps()
     local list = {}
-    for _, s in ipairs(STEPS) do if not s.show or s.show() then list[#list + 1] = s end end
+    local cur = frame and frame:IsShown() and frame.step
+    for _, s in ipairs(STEPS) do if not s.show or s.show() or s.key == cur then list[#list + 1] = s end end
     return list
 end
 Setup.VisibleSteps = visibleSteps
@@ -1049,7 +1104,9 @@ end
 -- the pane of a step (built the first time it is shown)
 local function pane(step)
     local p = frame.panes[step.key]
-    if p then return p end
+    local sig = step.sig and step.sig()
+    if p and p.sig == sig then return p end
+    if p then p:Hide(); p:SetParent(nil) end
     p = CreateFrame("Frame", nil, frame.content)
     p:SetAllPoints()
     if step.summary then
@@ -1083,6 +1140,7 @@ local function pane(step)
         p.form:Layout()
     end
     p:Hide()
+    p.sig = sig
     frame.panes[step.key] = p
     return p
 end

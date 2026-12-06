@@ -18,7 +18,8 @@ local TREE_ROLES = {
 
 function QoL.Setting()
     local char = ns.Database.Char()
-    if char.role == nil then char.role = "auto" end
+    -- off by default: the group role is only set by the addon once you choose so
+    if char.role == nil then char.role = "off" end
     return char.role
 end
 

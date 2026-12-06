@@ -407,8 +407,8 @@ local enUS7 = {
     MOVE_SIZE = "Size…", MOVE_SCALE = "Scale", MOVE_OPTIONS = "Element options",
     MOVE_RESET = "Reset position", WIN_RESET_SIZE = "Reset size",
     -- cooldowns
-    CD_ADD_COLUMN_TIP = "Adds an empty column to this display. Drag spells into it; the X on an empty last column removes it again.",
-    CD_REMOVE_COLUMN = "Remove empty column",
+    CD_ADD_COLUMN_TIP = "Adds an empty column to this display. Drag spells into it; the X on a column removes it again.",
+    CD_REMOVE_COLUMN = "Remove column", CD_REMOVE_COLUMN_FULL = "Remove column – its spells leave this display (add them again from the list)",
     CD_CONDITIONS = "Conditions", CD_CONDITIONS_HINT = "When this display is shown. The preview always shows everything.",
     CD_WHEN_SOLO = "Solo", CD_WHEN_PARTY = "In a party", CD_WHEN_RAID = "In a raid", CD_ATTACH_PARTY_ONLY = "Attached to the group frames: shows only in a 5-man party – never in a raid or solo.",
     CD_WHERE = "Where", CD_WHERE_ANY = "Everywhere", CD_WHERE_INSTANCE = "Any instance", CD_WHERE_DUNGEON = "Dungeons only",

@@ -382,6 +382,40 @@ local function hideChannel(name)
     end
 end
 
+-- The channel takes the first free number when it is joined: joined before
+-- the game's own channels it would sit at 1 and push General away. So it
+-- waits for them, and is moved behind every other channel after joining (and
+-- whenever the channel list changes). The game swaps neighbours, so the
+-- others keep their order.
+local function otherChannels()
+    if not GetChannelList then return nil, 0 end   -- unknown: nothing to wait for
+    local list, n, last = { ns.Call(GetChannelList) }, 0, 0
+    for i = 1, #list, 3 do
+        local id = list[i]
+        if type(id) == "number" then n = n + 1; last = math.max(last, id) end
+    end
+    return n, last
+end
+local function swapChannels(a, b)
+    local swap = (C_ChatInfo and C_ChatInfo.SwapChatChannelsByChannelIndex) or SwapChatChannelByLocalID
+    if not swap then return false end
+    return pcall(swap, a, b)
+end
+local function moveToEnd()
+    if ns.InCombat() then return end
+    local id = Co.ChannelId()
+    if not id then return end
+    local _, last = otherChannels()
+    for _ = 1, 10 do
+        if id >= last then return end
+        if not swapChannels(id, id + 1) then return end
+        local now = Co.ChannelId()
+        if not now or now == id then return end
+        id = now
+    end
+end
+Co.MoveToEnd = moveToEnd
+
 local function myPresence(on)
     local me = Names.Unit("player")
     if not me then return nil end
@@ -396,6 +430,8 @@ local function myPresence(on)
 end
 
 function Co.Announce(on)
+    -- module off: no presence (a last "offline" still goes out)
+    if on ~= false and not ns.Database.ModuleOn("coguild") then return end
     local p = myPresence(on)
     if p then Comm.Send("BP", p, "BUND", { priority = on == false and "alert" or "bulk" }) end
 end
@@ -415,15 +451,19 @@ local function joinBund()
         o.legacy = nil
         if LeaveChannelByName then pcall(LeaveChannelByName, LEGACY_CHANNEL) end
     end
-    if not o.bund then return end
+    if not o.bund or not ns.Database.ModuleOn("coguild") then return end
     local name = Co.ChannelName()
     if not name then Co.RequestKey(); ns.Fire("LG_COGUILD"); return end
     if not Co.ChannelId() then
+        -- the game's channels (General …) first: wait up to a minute after login for them
+        Co.joinWait = (Co.joinWait or 0) + 1
+        if otherChannels() == 0 and Co.joinWait <= 12 then ns.After(5, joinBund); return end
         if JoinTemporaryChannel then pcall(JoinTemporaryChannel, name, o.key)
         elseif JoinChannelByName then pcall(JoinChannelByName, name, o.key) end
     end
     ns.After(2, function()
         hideChannel(name)
+        moveToEnd()
         if Co.ChannelId() then
             Co.Announce(true)
             Comm.Send("BH", {}, "BUND", { priority = "bulk" })
@@ -572,6 +612,8 @@ ns.On("LG_READY", function()
     ns.NewTicker("CoGuild.lua:572", HEARTBEAT, function() if Co.ChannelId() then Co.Announce(true) end end)
 end)
 ns.On("PLAYER_LOGOUT", function() pcall(Co.Announce, false) end)
+-- a game channel joined later (city, zone): ours goes behind it again
+ns.On("CHANNEL_UI_UPDATE", function() ns.Debounce("bund-order", 2, moveToEnd) end)
 ns.On("PLAYER_GUILD_UPDATE", function() ns.Debounce("bund-announce", 5, function() Co.Announce(true) end) end)
 ns.On("ZONE_CHANGED_NEW_AREA", function() ns.Debounce("bund-zone", 20, function() Co.Announce(true) end) end)
 
@@ -833,4 +875,4 @@ UI.AddPage("coguild", L.PAGE_COGUILD, 27, function(content, page)
         if Co.Settings().autoWho ~= false and not stress then Co.Query(false) end
     end
     ns.On("LG_COGUILD", function() if content:IsVisible() then render() end end)
-end, { section = "guild", icon = "users" })
+end, { section = "guild", icon = "users", module = "coguild" })

@@ -171,6 +171,19 @@ function UI.List(parent, opts)
     function list:Visible()
         return math.max(1, math.floor((self.body:GetHeight() or 0) / self.rowHeight))
     end
+    -- a new row height (lines made already move to it; draw again after)
+    function list:SetRowHeight(h)
+        if not h or h == self.rowHeight then return end
+        self.rowHeight = h
+        for i, line in ipairs(self.lines) do
+            line:SetHeight(h)
+            line:ClearAllPoints()
+            line:SetPoint("TOPLEFT", 0, -(i - 1) * h)
+            line:SetPoint("TOPRIGHT", 0, -(i - 1) * h)
+            for _, cell in ipairs(line.cells) do cell:SetHeight(h) end
+        end
+    end
+    function list:HeaderHeight() return headerHeight end
 
     function list:Line(i)
         local line = self.lines[i]

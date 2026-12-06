@@ -28,7 +28,7 @@ local function strip(text)
 end
 
 -- the module (Modules page): off = no history, no bell, no log window
-function Log.ModuleOn() return ns.Database.Settings().modules.notifylog ~= false end
+function Log.ModuleOn() return ns.Database.ModuleOn("notifylog") end
 local function active() return Log.ModuleOn() and Log.Settings().enabled end
 Log.Active = active
 

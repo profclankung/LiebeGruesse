@@ -72,6 +72,7 @@ function Feed.RemovedKey(e) return tostring(e.id) .. "@" .. tostring(e.a or "") 
 function Feed.Add(entry, opts)
     opts = opts or {}
     if type(entry) ~= "table" or type(entry.id) ~= "string" or type(entry.t) ~= "number" then return false end
+    if not ns.Database.ModuleOn("feed") then return false end   -- module off: nothing recorded or shared
     if removed()[Feed.RemovedKey(entry)] then return false end
     -- dungeon bosses: shared (older versions keep them) and toasted if wanted, never stored
     if Feed.IsDungeonBoss(entry) then

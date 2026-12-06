@@ -152,6 +152,16 @@ local DEFAULT_COLUMN = { util = 1, immune = 2, external = 3, tank = 4, raid = 5 
 local CLASS_COLUMN = { WARRIOR = 1, PALADIN = 2, DRUID = 3, PRIEST = 4, SHAMAN = 5, MAGE = 6, WARLOCK = 7, ROGUE = 8, HUNTER = 9 }
 Spells.CLASS_COLUMN = CLASS_COLUMN
 
+-- Raid cooldowns display: four columns, top to bottom – tank cooldowns,
+-- protection and taunts, mana and support, raid saves. Spells not listed here
+-- are not in it by default (add them from the list).
+local RAID = {
+    { 871, 12975, 1311015, 642, 22842, 22812 },   -- Shield Wall, Last Stand, Templar's Bulwark, Divine Shield, Frenzied Regeneration, Barkskin
+    { 1022, 1161, 5209 },                         -- Blessing of Protection, Challenging Shout, Challenging Roar
+    { 29166, 16190, 6346, 10060 },                -- Innervate, Mana Tide Totem, Fear Ward, Power Infusion
+    { 20484, 740, 633 },                          -- Rebirth, Tranquility, Lay on Hands
+}
+
 -- Group icons: every class's own cooldowns, in this order per class (one
 -- column per class). Raid cooldowns and interrupts are part of it, too.
 local PARTY = {
@@ -167,22 +177,25 @@ local PARTY = {
 }
 
 do
-    local partyAt = {}
+    local partyAt, raidAt = {}, {}
+    for col, ids in ipairs(RAID) do
+        for row, id in ipairs(ids) do raidAt[id] = { col = col, row = row } end
+    end
     for class, ids in pairs(PARTY) do
         for row, id in ipairs(ids) do partyAt[id] = { col = CLASS_COLUMN[class], row = row } end
     end
     local rowsByKey, oldRows = {}, {}
     for order, e in ipairs(LIST) do
         local spell = { id = e[1], class = e[2], cd = e[3], cat = e[4], group = e[5], fallback = e[6], order = order, builtin = true }
-        -- default placement: raid cooldowns in one column per category,
-        -- interrupts in one column, and the group icons per class (see PARTY).
+        -- default placement: raid cooldowns as in RAID, interrupts in one
+        -- column, and the group icons per class (see PARTY).
         -- A spell can be in several displays at once.
         local places = {}
         local function add(key, col)
             rowsByKey[key .. col] = (rowsByKey[key .. col] or 0) + 1
             places[key] = { col = col, row = rowsByKey[key .. col] }
         end
-        if spell.group == "raid" then add("raid", DEFAULT_COLUMN[spell.cat] or 1) end
+        if raidAt[spell.id] then places.raid = { col = raidAt[spell.id].col, row = raidAt[spell.id].row } end
         if spell.group == "kick" then add("kick", 1) end
         if partyAt[spell.id] then places.party = { col = partyAt[spell.id].col, row = partyAt[spell.id].row } end
         spell.defaults = { places = places }

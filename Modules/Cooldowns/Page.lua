@@ -148,15 +148,34 @@ local function drawSample(box, key)
     end
 end
 
+-- Templates combine: a click picks a card (or takes it back), "Create" makes
+-- one display of every picked template – each in a column of its own. The
+-- empty card creates an empty display at once.
 local picker
-local CARD_W, CARD_H, PER_ROW = 250, 92, 3
+local CARD_W, CARD_H, PER_ROW, FOOT_H = 250, 92, 3, 48
+local function paintCards()
+    for _, c in ipairs(picker.cards) do
+        local at
+        for i, k in ipairs(picker.sel) do if k == c.key then at = i end end
+        c:SetBackdropBorderColor(Theme.Color((at or c.hot) and "accent" or "borderDim"))
+        c:SetBackdropColor(Theme.Color(at and "selected" or "panel"))
+        c.num:SetText(at and tostring(at) or "")
+        c.num:SetShown(at ~= nil)
+    end
+    local n = #picker.sel
+    picker.create:SetText(n > 1 and L.CD_TPL_CREATE_N:format(n) or L.CD_TPL_CREATE)
+    picker.create:SetEnabled(n > 0)
+    local names = {}
+    for _, k in ipairs(picker.sel) do names[#names + 1] = L["CD_TPL_" .. k] end
+    picker.picked:SetText(n > 0 and table.concat(names, " + ") or L.CD_TPL_NONE)
+end
 local function showTemplates(onPick)
     if not picker then
         local order = Bars().TEMPLATE_ORDER
         local rows = math.ceil(#order / PER_ROW)
         picker = UI.Panel(UIParent, "bg", "border")
         UI.Float(picker, "DIALOG")
-        picker:SetSize(PER_ROW * (CARD_W + 8) + 24, rows * (CARD_H + 8) + 84)
+        picker:SetSize(PER_ROW * (CARD_W + 8) + 24, rows * (CARD_H + 8) + 84 + FOOT_H)
         picker:SetPoint("CENTER")
         picker:EnableMouse(true)
         picker:SetMovable(true)
@@ -171,6 +190,19 @@ local function showTemplates(onPick)
         picker.sub:SetText(L.CD_TPL_PICK_HINT)
         picker.close = UI.IconButton(picker, "x", 18, function() picker:Hide() end)
         picker.close:SetPoint("TOPRIGHT", -10, -10)
+        picker.sel = {}
+        picker.create = UI.Button(picker, L.CD_TPL_CREATE, 200, 30, function()
+            if #picker.sel == 0 then return end
+            local list = { unpack(picker.sel) }
+            picker:Hide()
+            if picker.onPick then picker.onPick(#list == 1 and list[1] or list) end
+        end, "plus")
+        picker.create:SetPoint("BOTTOMRIGHT", -14, 12)
+        UI.AccentButton(picker.create)
+        picker.picked = UI.Text(picker, 12, "textDim")
+        picker.picked:SetPoint("LEFT", picker, "BOTTOMLEFT", 16, 12 + 15)
+        picker.picked:SetPoint("RIGHT", picker.create, "LEFT", -12, 0)
+        picker.picked:SetWordWrap(false)
         picker.cards = {}
         for i, key in ipairs(order) do
             local c = CreateFrame("Button", nil, picker, "BackdropTemplate")
@@ -195,7 +227,11 @@ local function showTemplates(onPick)
             c.tip:SetWordWrap(true)
             c.tip:SetJustifyV("TOP")
             c.tip:SetText(L["CD_TPL_" .. key .. "_TIP"])
+            -- the pick order (= column) in the corner
+            c.num = UI.Text(c, 13, "accent", "RIGHT", nil, true)
+            c.num:SetPoint("TOPRIGHT", -10, -10)
             c:SetScript("OnEnter", function(self)
+                self.hot = true
                 self:SetBackdropBorderColor(Theme.Color("accent"))
                 local names = {}
                 for _, s in ipairs(Bars().TemplateSpells(self.key)) do
@@ -203,22 +239,32 @@ local function showTemplates(onPick)
                 end
                 local lines = { L["CD_TPL_" .. self.key .. "_TIP"] }
                 if #names > 0 then lines[2] = L.CD_TPL_SPELLS:format(table.concat(names, ", ")) end
-                lines[#lines + 1] = L.CD_TPL_CLICK
+                lines[#lines + 1] = self.key == "empty" and L.CD_TPL_CLICK or L.CD_TPL_CLICK_PICK
                 UI.Tooltip(self, L["CD_TPL_" .. self.key], lines)
             end)
             c:SetScript("OnLeave", function(self)
-                self:SetBackdropBorderColor(Theme.Color("borderDim"))
+                self.hot = nil
+                paintCards()
                 GameTooltip:Hide()
             end)
             c:SetScript("OnClick", function(self)
                 GameTooltip:Hide()
-                picker:Hide()
-                if picker.onPick then picker.onPick(self.key) end
+                if self.key == "empty" then
+                    picker:Hide()
+                    if picker.onPick then picker.onPick("empty") end
+                    return
+                end
+                local at
+                for i, k in ipairs(picker.sel) do if k == self.key then at = i end end
+                if at then table.remove(picker.sel, at) else picker.sel[#picker.sel + 1] = self.key end
+                paintCards()
             end)
             picker.cards[i] = c
         end
     end
     picker.onPick = onPick
+    wipe(picker.sel)
+    paintCards()
     picker:Show()
     return picker
 end
@@ -306,7 +352,12 @@ local function buildDisplayForm(parent, page)
     local who = form:Section(L.CD_PLAYERS_SECTION)
     who:Dropdown(L.CD_SORT, function() return opts({ { "name", L.CD_SORT_NAME }, { "class", L.CD_SORT_CLASS },
         { "ready", L.CD_SORT_READY }, { "remaining", L.CD_SORT_REMAINING } }) end, get("sort"), set("sort"))
-    who:Toggle(L.CD_HIDE_READY, get("hideReady"), set("hideReady"), { tip = L.CD_HIDE_READY_TIP })
+    -- which cooldowns: all, only running ones, only ready ones (one choice, two stored flags)
+    who:Segment(L.CD_SHOW_WHICH, { { value = "all", text = L.CD_SHOW_ALL }, { value = "running", text = L.CD_SHOW_RUNNING },
+            { value = "ready", text = L.CD_SHOW_READY } },
+        function() return sel().hideRunning and "ready" or (sel().hideReady and "running" or "all") end,
+        function(v) sel().hideReady = v == "running"; sel().hideRunning = v == "ready"; relayout() end,
+        { width = 260, tip = L.CD_SHOW_WHICH_TIP })
     who:Toggle(L.CD_EXCLUDE_SELF, get("excludeSelf"), function(v) sel().excludeSelf = v; if v then sel().onlyMe = false end; relayout(); form:Refresh() end)
     who:Toggle(L.CD_ONLY_ME, get("onlyMe"), function(v) sel().onlyMe = v; if v then sel().excludeSelf = false end; relayout(); form:Refresh() end,
         { tip = L.CD_ONLY_ME_TIP })
@@ -394,6 +445,24 @@ local function buildDisplayForm(parent, page)
         { L.CD_RESET_STYLE, function() Bars().ResetDisplay(state.display); pane.Refresh() end, width = 160, icon = "rotate-ccw" },
         { L.CD_WA_LOOK, function() Bars().ApplyWALook(state.display); relayout(); pane.Refresh() end, width = 160, icon = "palette" },
     })
+    -- this display's look onto another one (or all of them)
+    fine:Buttons({ { L.CD_COPY_LOOK, function(self)
+        local items = { { value = "*", text = L.CD_COPY_LOOK_ALL } }
+        for _, k in ipairs(Bars().Keys()) do
+            if k ~= state.display then
+                local d = Bars().Display(k)
+                items[#items + 1] = { value = k, text = d and (L[d.name] or d.name) or k }
+            end
+        end
+        UI.OpenMenu(self, items, function(v)
+            local n = 0
+            for _, k in ipairs(Bars().Keys()) do
+                if (v == "*" or v == k) and Bars().CopyLook(state.display, k) then n = n + 1 end
+            end
+            relayout()
+            ns.Print(L.CD_COPY_LOOK_DONE:format(n))
+        end, 240)
+    end, width = 230, icon = "copy", tip = L.CD_COPY_LOOK_TIP } })
 
     function pane.Refresh() form:Refresh() end
     pane.form = form
@@ -413,6 +482,7 @@ local function buildGeneralForm(parent)
     local tracker = form:Section(L.CD_TRACKER)
     tracker:Toggle(L.CD_ENABLED, function() return cd().enabled end, function(v) cd().enabled = v; relayout() end)
     tracker:Toggle(L.CD_OBSERVE, function() return cd().observe ~= false end, function(v) cd().observe = v end, { tip = L.CD_OBSERVE_TIP })
+    tracker:Toggle(L.CD_HIDE_OWN, function() return cd().hideOwn end, function(v) cd().hideOwn = v; relayout() end, { tip = L.CD_HIDE_OWN_TIP })
     tracker:Toggle(L.CD_LOCKED, function() return cd().locked end, function(v) cd().locked = v; relayout() end, { tip = L.CD_LOCKED_TIP })
     tracker:Buttons({ { L.CD_RESET_ALL_POSITIONS, function()
         for _, key in ipairs(Bars().Keys()) do Bars().ResetPosition(key) end
@@ -881,8 +951,11 @@ local function insert(spell, col, index)
     relayout()
 end
 
--- the header of a column: the class when all its spells are of one class
-local function columnTitle(list, col, narrow)
+-- the header of a column: its own name (board only, for the overview), else
+-- the class when all its spells are of one class
+local function columnTitle(list, col, narrow, names)
+    local own = names and names[col]
+    if type(own) == "string" and own ~= "" then return own end
     local class
     for _, e in ipairs(list or {}) do
         if class == nil then class = e.spell.class elseif class ~= e.spell.class then class = false end
@@ -990,6 +1063,33 @@ local function buildBoard(parent, page)
     local function removeSpell(spell)
         Spells.SetPlace(spell, state.display, nil)
         if selected == spell.id then selected = nil; page.ShowPanel("display") end
+        relayout()
+        board.Refresh()
+    end
+
+    -- takes a whole column out: its spells leave the display, later columns move one to the left
+    local function removeColumn(col)
+        local d = Bars().Display(state.display)
+        if not d then return end
+        local cols = spellsIn(state.display)
+        for _, e in ipairs(cols[col] or {}) do
+            Spells.SetPlace(e.spell, state.display, nil)
+            if selected == e.spell.id then selected = nil; page.ShowPanel("display") end
+        end
+        local maxCol = 0
+        for c in pairs(cols) do maxCol = math.max(maxCol, c) end
+        for c = col + 1, maxCol do
+            if cols[c] then renumber(cols[c], c - 1) end
+        end
+        -- own column names move with their columns
+        if d.colNames then
+            local names = {}
+            for c, n in pairs(d.colNames) do
+                if c < col then names[c] = n elseif c > col then names[c - 1] = n end
+            end
+            d.colNames = next(names) and names or nil
+        end
+        d.boardCols = math.max(1, (d.boardCols or 1) - 1)
         relayout()
         board.Refresh()
     end
@@ -1275,14 +1375,49 @@ local function buildBoard(parent, page)
                     layout.slots[#layout.slots + 1] = { col = col, x = x, y = y, h = bandH }
                     local h = header(heads, colBody, col, 22)
                     h:ClearAllPoints(); h:SetPoint("TOPLEFT", colBody, "TOPLEFT", x, -y); h:SetWidth(colW)
-                    h.text:SetText(columnTitle(cols[col], col, false) .. Theme.HexColor("muted", "  " .. #(cols[col] or {})))
+                    h.text:SetText(columnTitle(cols[col], col, false, d.colNames) .. Theme.HexColor("muted", "  " .. #(cols[col] or {})))
+                    -- a click on the title renames the column (only here on the board)
+                    if not h.edit then
+                        h.hit = CreateFrame("Button", nil, h)
+                        h.hit:SetPoint("TOPLEFT"); h.hit:SetPoint("BOTTOMRIGHT", -24, 0)
+                        h.hit:SetScript("OnEnter", function(self) UI.Tooltip(self, L.CD_RENAME_COLUMN, { L.CD_RENAME_COLUMN_TIP }) end)
+                        h.hit:SetScript("OnLeave", function() GameTooltip:Hide() end)
+                        h.edit = UI.EditBox(h, 120, 20, L.CD_COLUMN_NAME_PH)
+                        h.edit:SetPoint("LEFT", 0, 1); h.edit:SetPoint("RIGHT", -24, 1)
+                        h.edit:SetMaxLetters(32)
+                        h.edit:Hide()
+                        h.edit:SetScript("OnEscapePressed", function(self) self.cancel = true; self:ClearFocus() end)
+                        h.edit.onCommit = function(self)
+                            if not self.cancel then
+                                local dd = Bars().Display(state.display)
+                                local text = (self:GetText() or ""):gsub("^%s+", ""):gsub("%s+$", "")
+                                if dd then
+                                    dd.colNames = dd.colNames or {}
+                                    dd.colNames[self.col] = text ~= "" and text or nil
+                                    if not next(dd.colNames) then dd.colNames = nil end
+                                end
+                            end
+                            self.cancel = nil
+                            self:Hide(); h.text:Show()
+                            board.Refresh()
+                        end
+                    end
+                    h.edit.col = col
+                    h.hit:SetScript("OnClick", function()
+                        GameTooltip:Hide()
+                        h.text:Hide()
+                        h.edit:SetText(d.colNames and d.colNames[col] or "")
+                        h.edit:Show(); h.edit:SetFocus(); h.edit:HighlightText()
+                    end)
                     if not h.close then
                         h.close = UI.IconButton(h, "x", 18, nil, true)
                         h.close.tip = L.CD_REMOVE_COLUMN
                         h.close:SetPoint("RIGHT", -2, 2)
                     end
-                    h.close:SetShown(col == nCols and nCols > 1 and not (cols[col] and #cols[col] > 0))
-                    h.close:SetScript("OnClick", function() d.boardCols = nCols - 1; GameTooltip:Hide(); board.Refresh() end)
+                    -- every column can go (its spells leave the display, the columns right of it move left)
+                    h.close:SetShown(nCols > 1 or (cols[col] and #cols[col] > 0))
+                    h.close.tip = (cols[col] and #cols[col] > 0) and L.CD_REMOVE_COLUMN_FULL or L.CD_REMOVE_COLUMN
+                    h.close:SetScript("OnClick", function() GameTooltip:Hide(); removeColumn(col) end)
                     h:Show()
                     local cy = y + HEAD_H
                     for _, entry in ipairs(cols[col] or {}) do

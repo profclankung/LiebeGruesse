@@ -204,6 +204,11 @@ local function buildBar()
         if not s().magnet then Movers.HideGuides() end
     end, true)
     magnet.tip = L.MOVE_MAGNET_TIP
+    local euiT = barToggle(band, "layout-grid", L.MOVE_EUI, function() return on(s().euiShow) end, function()
+        s().euiShow = not s().euiShow
+        Movers.UpdateEUI()
+    end, true)
+    euiT.tip = L.MOVE_EUI_TIP
     local sizeT = barToggle(band, "ruler", L.MOVE_GRID_SIZE, function() return (s().size or 16) .. " px", true end, function()
         local nextSize = { [8] = 16, [16] = 32, [32] = 8 }
         s().size = nextSize[s().size or 16] or 16
@@ -225,12 +230,16 @@ local function buildBar()
     end)
     info:SetScript("OnLeave", function(self) self.icon:SetAlpha(0.6); GameTooltip:Hide() end)
 
-    local exit = UI.Button(band, L.MOVE_EXIT, 60, 26, function() ns.Window.ToggleMovers() end)
+    local exit = UI.Button(band, L.MOVE_DISCARD, 60, 26, function() Movers.Discard(); ns.Window.ToggleMovers() end)
+    exit.tip, exit.tipLines = L.MOVE_DISCARD, { L.MOVE_DISCARD_TIP }
     local done = UI.AccentButton(UI.Button(band, L.MOVE_DONE, 90, 26, function() ns.Window.ToggleMovers() end))
+    done.tip, done.tipLines = L.MOVE_DONE, { L.MOVE_DONE_TIP }
     exit:SetPoint("LEFT", band, "TOPLEFT", 85, -BAR_H / 2 + 1)
     done:SetPoint("RIGHT", band, "TOPRIGHT", -85, -BAR_H / 2 + 1)
     -- left chain ends next to the crest, right chain starts next to it
     local left, right = { magnet, snap, gridT, previews }, { sizeT, reset, info }
+    -- the UI addon's elements: a switch only when it is installed
+    if Movers.HasEUI() then table.insert(right, 1, euiT) else euiT:Hide() end
     local y = -BAR_H / 2 + 1
     local function place(t, i, list, side)
         t:ClearAllPoints()
@@ -243,7 +252,7 @@ local function buildBar()
     end
     for i, t in ipairs(left) do place(t, i, left, "left") end
     for i, t in ipairs(right) do place(t, i, right, "right") end
-    bar.checks = { previews, gridT, snap, magnet, sizeT, reset }
+    bar.checks = { previews, gridT, snap, magnet, sizeT, reset, euiT }
     -- the band is as wide as its contents need (both halves from the crest
     -- outwards: switches, gap, Exit / Done, inset), at least 1144, at most the screen
     function bar.Fit()
@@ -273,7 +282,7 @@ local function buildBar()
             end
         end
         spread({ previews, gridT, snap, magnet }, inset + 60, W / 2 - 56)
-        spread({ sizeT, reset, info }, W / 2 + 56, W - inset - 90)
+        spread(right, W / 2 + 56, W - inset - 90)
     end
 
     -- the picked element and its keys: a line under the crest
@@ -301,19 +310,30 @@ local function buildBar()
         local dx = (key == "LEFT" and -1) or (key == "RIGHT" and 1) or 0
         local dy = (key == "DOWN" and -1) or (key == "UP" and 1) or 0
         local handled = o and o:IsShown() and (dx ~= 0 or dy ~= 0)
-        if key == "ESCAPE" and o then Movers.Select(nil); handled = true end
+        -- Escape: cancel the pick, else let go of the picked one, else save and leave
+        local leave = false
+        if key == "ESCAPE" then
+            handled = true
+            if Movers.picking then Movers.CancelPick()
+            elseif o then Movers.Select(nil); o = nil
+            else leave = true end
+        end
         if not InCombatLockdown() and self.SetPropagateKeyboardInput then pcall(self.SetPropagateKeyboardInput, self, not handled) end
-        if handled and o.nudge then
+        if handled and o and o.nudge and (dx ~= 0 or dy ~= 0) then
             local step = IsShiftKeyDown() and settings().size or 1
             o.nudge(dx * step, dy * step)
         end
+        if leave then ns.After(0, function() if Movers.active then ns.Window.ToggleMovers() end end) end
     end)
 end
 
 function Movers.UpdateHint()
     if not bar then return end
     local o = Movers.selected
-    if o and o:IsShown() then
+    if Movers.picking then
+        local a = Movers.anchors[Movers.picking]
+        bar.hint:SetText(Theme.HexColor("accent", a and a.label or "") .. "  " .. L.MOVE_PICK_HINT)
+    elseif o and o:IsShown() then
         bar.hint:SetText(Theme.HexColor("accent", o.labelText or "") .. "  " .. L.MOVE_HINT_PICKED)
     else
         bar.hint:SetText("")
@@ -348,6 +368,8 @@ function Movers.ShowSamples()
 end
 
 function Movers.SetActive(on)
+    if on and not Movers.active then Movers.Snapshot() end
+    if not on then Movers.picking = nil end
     Movers.active = on and true or false
     if Movers.active then Movers.guideWatch:Show() else Movers.HideGuides() end
     Movers.Refresh()
@@ -600,10 +622,92 @@ local function positions()
     return m.pos
 end
 
+---------------------------------------------------------------------------
+-- Anchoring (like the UI addon's "Anchor"): an element hangs on a side of
+-- another one – ours, a cooldown display or an element of the UI addon – and
+-- moves with it. links[key] = { to = "a:<key>" | "cd:<key>" | "eui:<key>",
+-- side = "LEFT" | "RIGHT" | "TOP" | "BOTTOM", x, y } (offset from that side).
+---------------------------------------------------------------------------
+local function links()
+    local m = settings()
+    m.links = m.links or {}
+    return m.links
+end
+Movers.Links = links
+
+-- the UI addon's unlock registry (nil without it)
+local function euiRegistry()
+    local eui = _G.EllesmereUI
+    return eui and type(eui._unlockRegisteredElements) == "table" and eui._unlockRegisteredElements or nil
+end
+local function euiFrame(key)
+    local reg = euiRegistry()
+    local elem = reg and reg[key]
+    if type(elem) ~= "table" or type(elem.getFrame) ~= "function" then return nil end
+    local ok, f = pcall(elem.getFrame, key)
+    return ok and type(f) == "table" and f.GetLeft and f or nil
+end
+Movers.EUIRegistry, Movers.EUIFrame = euiRegistry, euiFrame
+
+-- side → child point, target point (the child sits outside that side, top / left edges aligned)
+local SIDE_POINTS = { RIGHT = { "TOPLEFT", "TOPRIGHT" }, LEFT = { "TOPRIGHT", "TOPLEFT" },
+    TOP = { "BOTTOMLEFT", "TOPLEFT" }, BOTTOM = { "TOPLEFT", "BOTTOMLEFT" } }
+Movers.SIDE_POINTS = SIDE_POINTS
+
+local function targetFrame(to)
+    if type(to) ~= "string" then return nil end
+    local kind, key = to:match("^(%a+):(.+)$")
+    if kind == "a" then return anchors[key] and anchors[key].holder end
+    if kind == "cd" then return _G["LiebeGruesseCD_" .. key] end
+    if kind == "eui" then return euiFrame(key) end
+end
+Movers.TargetFrame = targetFrame
+
+-- would hanging key on `to` close a circle?
+local function circular(key, to)
+    local seen = {}
+    while type(to) == "string" and to:sub(1, 2) == "a:" do
+        local k = to:sub(3)
+        if k == key or seen[k] then return true end
+        seen[k] = true
+        to = links()[k] and links()[k].to
+    end
+    return false
+end
+Movers.Circular = circular
+
 local function placeHolder(a)
     a.holder:ClearAllPoints()
+    local l = links()[a.key]
+    local target = l and not circular(a.key, l.to) and targetFrame(l.to)
+    local sp = l and SIDE_POINTS[l.side]
+    if target and sp then
+        a.holder:SetPoint(sp[1], target, sp[2], l.x or 0, l.y or 0)
+        return
+    end
     local p = positions()[a.key] or a.default
     a.holder:SetPoint(p[1], UIParent, p[2], p[3], p[4])
+end
+
+-- after a drag of a hung element: the new spot as offset from the target's side
+local function relink(a)
+    local l = links()[a.key]
+    local target = l and targetFrame(l.to)
+    local sp = l and SIDE_POINTS[l.side]
+    if not (target and sp) then return false end
+    local function at(f, point)
+        local k = (f:GetEffectiveScale() or 1) / (UIParent:GetEffectiveScale() or 1)
+        local x = point:find("LEFT") and f:GetLeft() or f:GetRight()
+        local y = point:find("TOP") and f:GetTop() or f:GetBottom()
+        if not x or not y then return nil end
+        return x * k, y * k
+    end
+    local cx, cy = at(a.holder, sp[1])
+    local tx, ty = at(target, sp[2])
+    if not (cx and tx) then return false end
+    l.x, l.y = math.floor(cx - tx + 0.5), math.floor(cy - ty + 0.5)
+    placeHolder(a)
+    return true
 end
 
 ---------------------------------------------------------------------------
@@ -867,6 +971,12 @@ function Movers.NewOverlay(parent)
     o:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     -- left click picks it (arrow keys), right click opens its menu
     o:SetScript("OnClick", function(self, button)
+        -- picking a target to anchor to: this one is it
+        if Movers.picking then
+            local to = (self.anchor and ("a:" .. self.anchor.key)) or self.targetId
+            if to then Movers.PickTarget(to, self.labelText) end
+            return
+        end
         if button == "RightButton" then
             if self.menu then self.menu(self) end
         else
@@ -920,7 +1030,7 @@ function Movers.Anchor(key, label, default, w, h, level, opts)
         ns.OnUpdate(self, "Movers.lua:878", nil)
         self.dragging = nil
         a.holder:StopMovingOrSizing()
-        positions()[key] = Movers.Snap(a.holder)
+        if not relink(a) then positions()[key] = Movers.Snap(a.holder) end
         Movers.Follow(key)
         paintCoords(self)
     end)
@@ -930,7 +1040,7 @@ function Movers.Anchor(key, label, default, w, h, level, opts)
         if not left or not top then return end
         a.holder:ClearAllPoints()
         a.holder:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", left + dx, top + dy)
-        positions()[key] = Movers.Snap(a.holder, true)
+        if not relink(a) then positions()[key] = Movers.Snap(a.holder, true) end
         Movers.Follow(key)
         paintCoords(o)
     end
@@ -996,7 +1106,16 @@ local function openEditor(title, sizes, anchor)
     end
     editor:SetSize(260, 44 + #sizes * 44)
     editor:ClearAllPoints()
-    editor:SetPoint("TOPLEFT", anchor, "TOPRIGHT", 8, 0)
+    -- a fixed spot on the screen: anchored to the element it would move along
+    -- while a width slider resizes it – the slider runs away under the mouse
+    local r, t
+    if anchor then r, t = anchor:GetRight(), anchor:GetTop() end
+    if r and t then
+        local k = (anchor:GetEffectiveScale() or 1) / (UIParent:GetEffectiveScale() or 1)
+        editor:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", r * k + 8, t * k)
+    else
+        editor:SetPoint("TOPLEFT", anchor, "TOPRIGHT", 8, 0)
+    end
     editor:Show()
 end
 Movers.OpenEditor = openEditor
@@ -1013,6 +1132,14 @@ function Movers.MenuEntries(title, opts, reset, anchor)
     end
     if #sizes > 0 then entries[#entries + 1] = { text = L.MOVE_SIZE, func = function() openEditor(title, sizes, anchor) end } end
     if opts.settings then entries[#entries + 1] = { text = L.MOVE_OPTIONS, func = opts.settings } end
+    -- anchoring: hang it on another element (and take it off again)
+    if opts.key and anchors[opts.key] then
+        entries[#entries + 1] = { text = L.MOVE_ANCHOR_TO, func = function() Movers.StartPick(opts.key) end }
+        local l = links()[opts.key]
+        if l then
+            entries[#entries + 1] = { text = L.MOVE_ANCHOR_REMOVE:format(Movers.TargetLabel(l.to)), func = function() Movers.Unlink(opts.key) end }
+        end
+    end
     if opts.extra then for _, e in ipairs(opts.extra) do entries[#entries + 1] = e end end
     if reset then
         entries[#entries + 1] = { divider = true }
@@ -1087,10 +1214,164 @@ function Movers.Attach(key, frame)
     end
 end
 
+-- the name of an anchor target (menus, hints)
+function Movers.TargetLabel(to)
+    local kind, key = tostring(to):match("^(%a+):(.+)$")
+    if kind == "a" then return anchors[key] and anchors[key].label or key end
+    if kind == "cd" then
+        local d = ns.CooldownBars and ns.CooldownBars.Display(key)
+        return d and d.name or key
+    end
+    if kind == "eui" then
+        local reg = euiRegistry()
+        local e = reg and reg[key]
+        return (type(e) == "table" and type(e.label) == "string" and e.label) or key
+    end
+    return tostring(to)
+end
+
+-- "Anchor to…": the next click on another element picks the target, then the side
+function Movers.StartPick(key)
+    Movers.picking = key
+    Movers.Select(nil)
+    Movers.UpdateHint()
+end
+function Movers.CancelPick()
+    Movers.picking = nil
+    Movers.UpdateHint()
+end
+function Movers.SetLink(key, to, side)
+    local a = anchors[key]
+    if not a or not SIDE_POINTS[side] then return end
+    local gap = 2
+    links()[key] = { to = to, side = side, x = (side == "RIGHT" and gap) or (side == "LEFT" and -gap) or 0,
+        y = (side == "TOP" and gap) or (side == "BOTTOM" and -gap) or 0 }
+    placeHolder(a)
+    Movers.Follow(key)
+end
+function Movers.Unlink(key)
+    local a = anchors[key]
+    if not a or not links()[key] then return end
+    -- it stays where it is now
+    links()[key] = nil
+    local left, top = a.holder:GetLeft(), a.holder:GetTop()
+    if left and top then
+        a.holder:ClearAllPoints()
+        a.holder:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", left, top)
+        positions()[key] = Movers.Snap(a.holder, true)
+    end
+    placeHolder(a)
+    Movers.Follow(key)
+end
+function Movers.PickTarget(to, label)
+    local key = Movers.picking
+    Movers.CancelPick()
+    if not key or to == "a:" .. key then return end
+    if circular(key, to) then ns.Print(L.MOVE_ANCHOR_LOOP); return end
+    local function side(s, text) return { text = text, func = function() Movers.SetLink(key, to, s) end } end
+    UI.ContextMenu({ { title = L.MOVE_ANCHOR_SIDE:format(label or Movers.TargetLabel(to)) },
+        side("RIGHT", L.MOVE_SIDE_RIGHT), side("LEFT", L.MOVE_SIDE_LEFT), side("TOP", L.MOVE_SIDE_TOP), side("BOTTOM", L.MOVE_SIDE_BOTTOM) })
+end
+
+-- The UI addon's elements in our unlock mode (switch in the bar, off by
+-- default): a box in its own colour over each one – a target for "Anchor
+-- to…" and the magnet; they are moved in the UI addon's own unlock mode.
+local euiOverlays = {}
+local function euiOverlay(key)
+    local o = CreateFrame("Button", nil, UIParent, "BackdropTemplate")
+    o:SetFrameStrata("DIALOG")
+    o:SetFrameLevel(150)
+    o:SetBackdrop({ bgFile = Theme.WHITE, edgeFile = Theme.WHITE, edgeSize = 1 })
+    o.label = o:CreateFontString(nil, "OVERLAY")
+    o.label:SetPoint("CENTER")
+    o:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    o.key = key
+    local function paintEui(self)
+        local r, g, b = Theme.Color("lapis")
+        self:SetBackdropColor(r, g, b, self.hovered and 0.6 or 0.35)
+        self:SetBackdropBorderColor(r, g, b, 1)
+    end
+    o.Paint = paintEui
+    o:SetScript("OnClick", function(self)
+        if Movers.picking then Movers.PickTarget("eui:" .. self.key, self.labelText) end
+    end)
+    o:SetScript("OnEnter", function(self)
+        self.hovered = true; paintEui(self)
+        UI.Tooltip(self, self.labelText or self.key, { L.MOVE_EUI_ELEMENT_TIP })
+    end)
+    o:SetScript("OnLeave", function(self) self.hovered = nil; paintEui(self); GameTooltip:Hide() end)
+    euiOverlays[key] = o
+    return o
+end
+function Movers.UpdateEUI()
+    for _, o in pairs(euiOverlays) do o:Hide() end
+    local reg = euiRegistry()
+    if not (Movers.active and settings().euiShow and reg) then return end
+    for key, elem in pairs(reg) do
+        local hidden = false
+        if type(elem) == "table" and type(elem.isHidden) == "function" then
+            local ok, v = pcall(elem.isHidden, key); hidden = ok and v
+        end
+        local f = not hidden and euiFrame(key)
+        if f and rectOf(f) and shown(f) then
+            local o = euiOverlays[key] or euiOverlay(key)
+            o:ClearAllPoints()
+            o:SetAllPoints(f)
+            o.labelText = (type(elem.label) == "string" and elem.label) or key
+            Theme.SetFont(o.label, Theme.Font(true), Theme.FontSize(11), "OUTLINE")
+            o.label:SetText(o.labelText)
+            o:Paint()
+            o:Show()
+        end
+    end
+end
+function Movers.HasEUI() return euiRegistry() ~= nil end
+
+-- Unlock mode as a session: what it started with is kept, "Discard" puts it
+-- back (positions, sizes, scales, anchoring, cooldown displays); Done and
+-- Escape keep the changes.
+local function deepCopy(v)
+    if type(v) ~= "table" then return v end
+    local c = {}
+    for k, x in pairs(v) do c[k] = deepCopy(x) end
+    return c
+end
+function Movers.Snapshot()
+    local m = settings()
+    local snap = { pos = deepCopy(m.pos or {}), scale = deepCopy(m.scale or {}), links = deepCopy(m.links or {}), sizes = {} }
+    local cd = ns.Database.Settings().cd
+    if cd then snap.cdPos, snap.cdDisplays = deepCopy(cd.pos or {}), deepCopy(cd.displays or {}) end
+    for _, key in ipairs(order) do
+        for i, def in ipairs(anchors[key].opts.sizes or {}) do
+            local ok, v = pcall(def.get)
+            if ok then snap.sizes[#snap.sizes + 1] = { def = def, v = v } end
+        end
+    end
+    Movers.snapshot = snap
+end
+function Movers.Discard()
+    local snap = Movers.snapshot
+    if not snap then return end
+    local m = settings()
+    m.pos, m.scale, m.links = deepCopy(snap.pos), deepCopy(snap.scale), deepCopy(snap.links)
+    for _, e in ipairs(snap.sizes) do
+        local ok, now = pcall(e.def.get)
+        if ok and now ~= e.v then pcall(e.def.set, e.v) end
+    end
+    local cd = ns.Database.Settings().cd
+    if cd and snap.cdPos then
+        cd.pos, cd.displays = deepCopy(snap.cdPos), deepCopy(snap.cdDisplays)
+        if ns.CooldownBars and ns.CooldownBars.Replace then ns.CooldownBars.Replace() end
+    end
+    for _, key in ipairs(order) do placeHolder(anchors[key]); Movers.Follow(key) end
+    Movers.snapshot = nil
+end
+
 function Movers.Reset(key)
     local a = anchors[key]
     if not a then return end
     positions()[key] = nil
+    links()[key] = nil
     placeHolder(a)
     Movers.Follow(key)
 end
@@ -1108,7 +1389,18 @@ function Movers.Refresh()
         a.overlay:SetShown(Movers.active == true and not a.disabled and a.opts.placeholder ~= false)
         updatePreview(a)
     end
+    Movers.UpdateEUI()
 end
+
+-- hung elements whose target appears later (another addon loads after us)
+ns.On("LG_READY", function()
+    ns.After(3, function()
+        for key in pairs(links()) do
+            local a = anchors[key]
+            if a and not InCombatLockdown() then placeHolder(a); Movers.Follow(key) end
+        end
+    end)
+end)
 
 -- an element that follows another one (docked) has no placeholder of its own
 function Movers.SetDisabled(key, on)

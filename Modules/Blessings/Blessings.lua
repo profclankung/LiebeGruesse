@@ -204,7 +204,8 @@ function B.Settings()
     local s = ns.Database.Settings()
     s.blessings = s.blessings or {}
     local o = s.blessings
-    local d = { bar = true, raidOnly = false, solo = true, scale = 1, freeAssign = false, ppRead = true, ppSync = true, live = true,
+    -- bar: off by default (Setup › Blessings or the page switch it on)
+    local d = { bar = false, raidOnly = false, solo = true, scale = 1, freeAssign = false, ppRead = true, ppSync = true, live = true,
         players = true, times = true, counts = true, side = "auto", aura = true, seal = false, fury = false, autoNew = true,
         compact = false, whisperGuests = true }
     -- 1.0.87: "left" was the stored default; the new default opens toward the screen centre

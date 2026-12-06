@@ -20,7 +20,7 @@ local BOTTOM = 16      -- room under the last line of an open card
 local MARGIN = 20      -- room left and right of the cards (they fill the page's width)
 
 -- an entry's area -> the page it opens on click (areas without a page: none)
-local PAGE_OF = { reminders = "reminders", qol = "qol", cd = "cooldowns", cooldowns = "cooldowns", bless = "blessings",
+local PAGE_OF = { qol = "qol", cd = "cooldowns", cooldowns = "cooldowns", bless = "blessings",
     blessings = "blessings", lc = "lootcouncil", council = "lootcouncil", runs = "runs", macros = "macros",
     notify = "notifications", toast = "notifications", crafts = "professions", prof = "professions", professions = "professions",
     roster = "roster", feed = "feed", stats = "stats", life = "stats", achievements = "achievements", community = "community",

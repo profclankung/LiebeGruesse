@@ -1213,6 +1213,32 @@ end
 
 function Bar.Shown() return frame ~= nil and frame:IsShown() end
 
+-- /lg pp: blessings on screen for anyone – a paladin's own bar, for everyone
+-- else (raid lead, assists) the overview as a full list; again: off
+function Bar.ToggleShown()
+    if ns.InCombat() then ns.Print(L.BLESS_WHEEL_COMBAT); return end
+    if not B.Enabled() then ns.Database.SetModule("blessings", true) end
+    local o = opt()
+    if B.IsPaladin() then
+        o.bar = not o.bar
+        Bar.closed = nil
+        Bar.Update()
+        ns.Print(o.bar and L.BLESS_PP_BAR_ON or L.BLESS_PP_BAR_OFF)
+    else
+        local on = (o.overview or "off") == "off"
+        o.overview = on and "always" or "off"
+        if on then o.overviewMin = false end
+        local Ov = ns.BlessOverview
+        if Ov then
+            Ov.closed = nil
+            Ov.Update()
+            if on and Ov.ShouldShow() and B.RosterChanged then B.RosterChanged() end
+        end
+        ns.Print(on and (IsInGroup() and L.BLESS_PP_OV_ON or L.BLESS_PP_OV_SOLO) or L.BLESS_PP_OV_OFF)
+    end
+    ns.Fire("LG_BLESSINGS")
+end
+
 -- scale of the bar (also in "Move elements")
 function Bar.Scale() return ns.Movers.Scale and ns.Movers.Scale("blessingsBar") or 1 end
 function Bar.SetScale(v)
@@ -1402,6 +1428,7 @@ ns.On("PLAYER_ENTERING_WORLD", reopen)
 ns.On("GROUP_JOINED", reopen)
 function Bar.Reopen() reopen() end
 ns.On("LG_MOVERS", function() ns.AfterCombat("bless-bar", Bar.Update) end)
+ns.On("LG_MODULES", function() ns.AfterCombat("bless-bar", Bar.Update) end)
 ns.On("PLAYER_REGEN_ENABLED", function() ns.After(0.5, Bar.Update) end)
 ns.On("LG_READY", function()
     Bar.holder = ns.Movers.Anchor("blessingsBar", L.BLESS_BAR, { "RIGHT", "RIGHT", -40, 120 }, WIDTH, 120, nil, { icon = "sparkles", scalable = true,

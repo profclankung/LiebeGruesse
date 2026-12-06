@@ -25,7 +25,7 @@ local STYLE_DEFAULTS = {
     colorMode = "wa", barColor = { 0.376, 0.376, 0.376, 1 },
     cdColorMode = "same", cdColor = { 0.3, 0.3, 0.3, 1 }, bgColor = { 0, 0, 0, 0.5 }, textColorMode = "white",
     textColor = { 1, 1, 1, 1 }, readyColor = { 1, 1, 1, 1 }, fill = "fill", reverse = true, grow = "DOWN", sort = "name",
-    hideReady = false, excludeSelf = false, collapse = true, showTitle = true, nameAbove = false, iconSize = 32, iconsPerRow = 5,
+    hideReady = false, hideRunning = false, excludeSelf = false, collapse = true, showTitle = true, nameAbove = false, iconSize = 32, iconsPerRow = 5,
     iconWidth = 30, iconHeight = 26, iconBorder = "none",
     -- icons: where time and name sit (and their size, 0 = by the icon)
     iconTimePos = "CENTER", iconTimeSize = 0, iconTimeX = 0, iconTimeY = 0,
@@ -101,6 +101,23 @@ function Bars.ApplyWALook(key)
         if v == nil then v = STYLE_DEFAULTS[k] end
         d[k] = copyValue(v)
     end
+end
+
+-- "Apply this look to…": the look of one display onto others (bars and icons
+-- look, sizes, texts, colours, fades); spells, players, conditions, mode and
+-- position stay their own
+local COPY_EXTRA = { "scale", "iconSize", "iconsPerRow", "iconWidth", "iconHeight", "iconBorder", "iconTimePos", "iconTimeSize",
+    "iconTimeX", "iconTimeY", "iconNamePos", "iconNameSize", "iconNameX", "iconNameY", "showNames", "iconDimCd", "nameWidth",
+    "sort", "staleAlpha", "glowReady" }
+function Bars.CopyLook(from, to)
+    local src, dst = settings().displays[from], settings().displays[to]
+    if not src or not dst or from == to then return false end
+    for _, list in ipairs({ LOOK_KEYS, COPY_EXTRA }) do
+        for _, k in ipairs(list) do
+            if src[k] ~= nil then dst[k] = copyValue(src[k]) end
+        end
+    end
+    return true
 end
 
 Bars.STYLE_DEFAULTS = STYLE_DEFAULTS
@@ -262,19 +279,46 @@ function Bars.TemplateKind(template)
 end
 
 -- Creates a display with the template's spells in one column (arranged like
--- any other display on the cooldowns page).
+-- any other display on the cooldowns page). template: a key, or a list of
+-- keys to combine – each template gets a column of its own named after it
+-- (a spell already in an earlier column stays there); the look comes from
+-- the first one that has its own, "only me" / "my group" only when every
+-- picked template has it.
 -- key (optional): a fixed key, e.g. for the test display
 function Bars.AddDisplay(template, key)
+    local list = type(template) == "table" and template or { template }
+    local picked = {}
+    for _, t in ipairs(list) do if TEMPLATES[t] and t ~= "empty" then picked[#picked + 1] = t end end
     local n = 1
     while settings().displays["custom" .. n] do n = n + 1 end
     key = key or ("custom" .. n)
-    local t = TEMPLATES[template or "empty"] or TEMPLATES.empty
-    local d = { name = template and template ~= "empty" and L["CD_TPL_" .. template] or L.CD_NEW_DISPLAY:format(n),
-        order = 10 + n, onlyMe = t.onlyMe or false, mySubgroup = t.mySubgroup or false,
-        players = "", width = 150, height = 18, fontSize = 11, template = template }
-    for k, v in pairs(t.style or {}) do d[k] = copyValue(v) end
+    local names, onlyMe, mySubgroup, style = {}, #picked > 0, #picked > 0, nil
+    for _, t in ipairs(picked) do
+        local def = TEMPLATES[t]
+        names[#names + 1] = L["CD_TPL_" .. t]
+        onlyMe = onlyMe and def.onlyMe == true
+        mySubgroup = mySubgroup and def.mySubgroup == true
+        style = style or def.style
+    end
+    local d = { name = #names > 0 and table.concat(names, " + ") or L.CD_NEW_DISPLAY:format(n),
+        order = 10 + n, onlyMe = onlyMe, mySubgroup = mySubgroup,
+        players = "", width = 150, height = 18, fontSize = 11, template = picked[1] or "empty" }
+    if #picked > 1 then d.templates = picked end
+    for k, v in pairs(style or {}) do d[k] = copyValue(v) end
     settings().displays[key] = d
-    for row, spell in ipairs(Bars.TemplateSpells(template)) do Spells.SetPlace(spell, key, 1, row) end
+    local placed = {}
+    for col, t in ipairs(picked) do
+        local row = 0
+        for _, spell in ipairs(Bars.TemplateSpells(t)) do
+            if not placed[spell] then
+                placed[spell] = true
+                row = row + 1
+                Spells.SetPlace(spell, key, col, row)
+            end
+        end
+        if #picked > 1 then d.colNames = d.colNames or {}; d.colNames[col] = L["CD_TPL_" .. t] end
+    end
+    if #picked > 1 then d.boardCols = #picked end
     Bars.Display(key)
     Bars.Layout()
     return key
@@ -363,6 +407,8 @@ end
 
 -- Player filters of a display (own bars): only me, only my raid group, names
 local function memberAllowed(style, mkey, m, me)
+    -- own cooldowns off for every display (Tracker settings); they are still sent to the group
+    if ns.Database.Settings().cd.hideOwn and Names.Same(mkey, me) then return false end
     if style.onlyMe and not Names.Same(mkey, me) then return false end
     if style.players and style.players ~= "" then
         local ok = false
@@ -381,6 +427,8 @@ local function memberAllowed(style, mkey, m, me)
 end
 Bars.MemberAllowed = memberAllowed
 
+-- hidden running cooldowns ("only ready"): when the next one is ready (the ticker relays then)
+local nextReady
 local function collectEntries(key, style)
     local columns = {}
     local me, now = Names.Me(), GetTime()
@@ -405,7 +453,9 @@ local function collectEntries(key, style)
             if not skip and m.known[s.spell.id] and (s.spell.class == "ALL" or not m.class or m.class == s.spell.class)
                 and passesFilter(s.cfg, m) then
                 local left = remaining(m, s.spell.id, now)
-                if not (style.hideReady and left <= 0) then
+                if style.hideRunning and left > 0 then
+                    nextReady = math.min(nextReady or math.huge, now + left)
+                elseif not (style.hideReady and left <= 0) then
                     list[#list + 1] = { member = m, spell = s.spell, left = left, cfg = s.cfg }
                 end
             end
@@ -561,6 +611,7 @@ local function createDisplay(key)
     -- mover: covers title and bars while "move elements" is on, so the whole
     -- display can be dragged (also at the screen edge); right-click = menu
     f.mover = ns.Movers.NewOverlay(f)
+    f.mover.targetId = "cd:" .. key   -- an anchor target in unlock mode
     f.mover:SetFrameLevel(f:GetFrameLevel() + 40)
     f.mover:SetScript("OnDragStart", function(self) ns.Movers.Select(self); f:StartMoving() end)
     f.mover:SetScript("OnDragStop", function() f:StopMovingOrSizing(); savePosition(f) end)
@@ -1642,8 +1693,12 @@ local function finishDisplay(f, style, s, active, n, width, height)
     if style.smoothFade ~= false and s.locked then ns.FadeShown(f, show) else ns.FadeShown(f, show, 1, 0) end
     local moving = not s.locked and active and not f.noMover
     f.mover:SetShown(moving)
-    -- room for the label while moving
-    if moving then f:SetSize(math.max(150, f:GetWidth() or 0), math.max(24, f:GetHeight() or 0)) end
+    -- the placeholder is exactly the boxes on screen; only an empty display
+    -- gets room for its label (as wide as one bar would be)
+    if moving and n == 0 then
+        local w = style.mode == "icons" and 150 or (tonumber(style.width) or 150)
+        f:SetSize(math.max(60, w), math.max(24, f:GetHeight() or 0))
+    end
     if moving then
         f.mover:ClearAllPoints()
         f.mover:SetPoint("TOPLEFT", f, "TOPLEFT", -1, 1)
@@ -1656,6 +1711,7 @@ end
 
 function Bars.Layout()
     migrateOldDefaults()
+    nextReady = nil   -- the displays below note it again
     local show = visible()
     Bars.ResetBlockCheck()   -- a layout always sees the current message block state
     local s = settings()
@@ -1749,6 +1805,8 @@ function Bars.UpdateTicker()
             end
         end
     end
+    -- a hidden running cooldown ("only ready") comes back when it is ready
+    if nextReady then rate = math.min(rate or 1, 1) end
     ticker.rate = rate
     ticker:SetShown(rate ~= nil)
 end
@@ -1775,9 +1833,16 @@ ns.OnUpdate(ticker, "Bars.lua:1611", function(self, elapsed)
             end
         end
     end
+    if nextReady and GetTime() >= nextReady then nextReady = nil; relayout = true end
     if relayout then Bars.RequestLayout(0.2) end
     Bars.UpdateTicker()   -- stops once the last cooldown on screen is over
 end)
+
+-- every display back to its saved spot (unlock mode "Discard")
+function Bars.Replace()
+    for _, f in pairs(frames) do f.positioned = false end
+    Bars.Layout()
+end
 
 function Bars.ResetPosition(key)
     settings().pos[key] = nil
