@@ -1,6 +1,8 @@
 -- Auto need: items on the list are rolled "Need" as soon as the roll starts,
 -- and the "binds when picked up" question is answered by itself (only for
 -- these rolls). Items: link (shift-click into the box), item ID or name.
+-- Besides the own list: groups of known items (scourgestones, ZG coins, …),
+-- each one switched on or off as a whole; only the scourgestones start on.
 local _, ns = ...
 local L, Items = ns.L, ns.Items
 local Q = ns.QoLKit
@@ -8,11 +10,13 @@ local Need = {}
 ns.QoLNeed = Need
 
 local NEED = 1
-local DEFAULTS = { enabled = false, confirm = true, announce = true, items = {} }
+local DEFAULTS = { enabled = false, confirm = true, announce = true, items = {}, groups = { scourgestones = true } }
 
 -- the items everybody rolls Need on (checked with Wowhead's classic data, 2026-12-05):
--- Zul'Gurub coins and bijous, Ahn'Qiraj scarabs and idols
+-- scourgestones, Zul'Gurub coins and bijous, Ahn'Qiraj scarabs and idols
 Need.PRESETS = {
+    { key = "scourgestones", ids = {
+        { 12840, "Minion's Scourgestone" }, { 12841, "Invader's Scourgestone" }, { 12843, "Corruptor's Scourgestone" } } },
     { key = "zgCoins", ids = {
         { 19698, "Zulian Coin" }, { 19699, "Razzashi Coin" }, { 19700, "Hakkari Coin" }, { 19701, "Gurubashi Coin" },
         { 19702, "Vilebranch Coin" }, { 19703, "Witherbark Coin" }, { 19704, "Sandfury Coin" }, { 19705, "Skullsplitter Coin" },
@@ -31,32 +35,40 @@ Need.PRESETS = {
         { 20878, "Idol of Rebirth" }, { 20879, "Idol of Life" }, { 20881, "Idol of Strife" }, { 20882, "Idol of War" } } },
 }
 
--- puts the preset items on the list that are not there yet; returns how many were added
-function Need.AddPresets(s)
-    s = s or Need.Settings()
-    local have, n = {}, 0
-    for _, it in ipairs(s.items) do if it.id then have[it.id] = true end end
-    for _, p in ipairs(Need.PRESETS) do
-        for _, e in ipairs(p.ids) do
-            if not have[e[1]] then
-                s.items[#s.items + 1] = { id = e[1], name = e[2] }
-                have[e[1]] = true
-                n = n + 1
-            end
-        end
-    end
-    return n
+local byKey, groupOf = {}, {}   -- [group key] = preset, [item id] = group key
+for _, p in ipairs(Need.PRESETS) do
+    byKey[p.key] = p
+    for _, e in ipairs(p.ids) do groupOf[e[1]] = p.key end
 end
 
 function Need.Settings()
     local s = Q.Settings("need", DEFAULTS)
-    -- once for everyone (new and existing lists): the ZG and AQ items join the list
-    -- (auto need itself stays as it is – off until switched on)
-    if not s.presetsAdded then
-        s.presetsAdded = true
-        Need.AddPresets(s)
+    if type(s.groups) ~= "table" then s.groups = { scourgestones = true } end
+    -- 1.x: the ZG and AQ items were put on the own list for everyone; they are
+    -- groups now (off unless switched on) – off the list with them
+    if s.presetsAdded and not s.presetsGrouped then
+        for i = #s.items, 1, -1 do
+            local id = s.items[i].id
+            if id and groupOf[id] then table.remove(s.items, i) end
+        end
     end
+    s.presetsAdded, s.presetsGrouped = nil, true
     return s
+end
+
+function Need.GroupOn(key) return Need.Settings().groups[key] == true end
+function Need.SetGroup(key, on)
+    if not byKey[key] then return end
+    Need.Settings().groups[key] = on and true or false
+    ns.Fire("LG_QOL", "need")
+end
+-- the item names of a group (tooltip)
+function Need.GroupItems(key)
+    local out = {}
+    for _, e in ipairs(byKey[key] and byKey[key].ids or {}) do
+        out[#out + 1] = Items.Link(e[1], e[2])
+    end
+    return out
 end
 
 local plain = Q.Plain
@@ -118,13 +130,14 @@ function Need.Listed(rollID)
     local _, name = ns.Call(GetLootRollItemInfo, rollID)
     name = plain(name)
     local _, it = Need.Find(id, type(name) == "string" and name or nil)
-    return it ~= nil, link or name
+    local group = id and groupOf[id]
+    return it ~= nil or (group ~= nil and Need.GroupOn(group)), link or name
 end
 
 ns.On("START_LOOT_ROLL", function(_, rollID)
     if ns.IsSecret(rollID) or not rollID then return end
     local s = Need.Settings()
-    if not s.enabled or #s.items == 0 then return end
+    if not s.enabled then return end
     local listed, what = Need.Listed(rollID)
     if not listed then return end
     local _, _, _, _, _, canNeed = ns.Call(GetLootRollItemInfo, rollID)

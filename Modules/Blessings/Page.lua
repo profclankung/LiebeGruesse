@@ -34,6 +34,10 @@ UI.AddPage("blessings", L.PAGE_BLESSINGS, 33, function(root, page)
         -- the bar with sample classes, as it looks with these settings (drawn only while visible)
         bar:Custom(UI.LivePreview(ns.BlessingsBar.PaintPreview, { fixed = true, title = L.QOL_LIVE }), 250)
         bar:Toggle(L.BLESS_SHOW_BAR, function() return o().bar end, function(v) o().bar = v; barUpdate() end, { tip = L.BLESS_SHOW_BAR_TIP })
+        bar:Toggle(L.BLESS_PAL_ICON, function() return o().palIcon ~= false end, function(v)
+            o().palIcon = v
+            if ns.BlessOverview then ns.BlessOverview.Update(); if ns.BlessOverview.ShouldShow() then B.RosterChanged() end end
+        end, { tip = L.BLESS_PAL_ICON_TIP, show = B.IsPaladin })
         bar:Toggle(L.BLESS_RAID_ONLY, function() return o().raidOnly end, function(v) o().raidOnly = v; barUpdate() end)
         bar:Toggle(L.BLESS_SOLO, function() return o().solo end, function(v) o().solo = v; barUpdate() end, { tip = L.BLESS_SOLO_TIP })
         bar:Toggle(L.BLESS_LIVE, function() return o().live ~= false end, function(v) o().live = v; barUpdate() end, { tip = L.BLESS_LIVE_TIP })

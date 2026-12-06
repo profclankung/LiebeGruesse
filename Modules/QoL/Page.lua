@@ -884,12 +884,12 @@ UI.AddPage("qol", L.PAGE_QOL, 55, function(content, page)
             needList.Rebuild()
             form:Refresh()
         end, { placeholder = L.QOL_NEED_ADD_PH, tip = L.QOL_NEED_ADD_TIP })
-        items:Buttons({ { L.QOL_NEED_PRESETS, function()
-            local n = Need.AddPresets()
-            ns.Print(n > 0 and L.QOL_NEED_PRESETS_ADDED:format(n) or L.QOL_NEED_PRESETS_HAVE)
-            ns.Fire("LG_QOL", "need")
-            form:Refresh()
-        end, width = 220, icon = "gem", tip = L.QOL_NEED_PRESETS_TIP } })
+        -- known items as groups: each one on or off as a whole
+        local groups = form:Section(L.QOL_NEED_GROUPS)
+        for _, p in ipairs(Need.PRESETS) do
+            groups:Toggle(L["QOL_NEED_G_" .. p.key], function() return Need.GroupOn(p.key) end,
+                function(v) Need.SetGroup(p.key, v) end, { tip = table.concat(Need.GroupItems(p.key), "\n") })
+        end
         needList.Rebuild()
         form.built = true
     end)

@@ -445,24 +445,6 @@ local function buildDisplayForm(parent, page)
         { L.CD_RESET_STYLE, function() Bars().ResetDisplay(state.display); pane.Refresh() end, width = 160, icon = "rotate-ccw" },
         { L.CD_WA_LOOK, function() Bars().ApplyWALook(state.display); relayout(); pane.Refresh() end, width = 160, icon = "palette" },
     })
-    -- this display's look onto another one (or all of them)
-    fine:Buttons({ { L.CD_COPY_LOOK, function(self)
-        local items = { { value = "*", text = L.CD_COPY_LOOK_ALL } }
-        for _, k in ipairs(Bars().Keys()) do
-            if k ~= state.display then
-                local d = Bars().Display(k)
-                items[#items + 1] = { value = k, text = d and (L[d.name] or d.name) or k }
-            end
-        end
-        UI.OpenMenu(self, items, function(v)
-            local n = 0
-            for _, k in ipairs(Bars().Keys()) do
-                if (v == "*" or v == k) and Bars().CopyLook(state.display, k) then n = n + 1 end
-            end
-            relayout()
-            ns.Print(L.CD_COPY_LOOK_DONE:format(n))
-        end, 240)
-    end, width = 230, icon = "copy", tip = L.CD_COPY_LOOK_TIP } })
 
     function pane.Refresh() form:Refresh() end
     pane.form = form
@@ -1569,9 +1551,27 @@ UI.AddPage("cooldowns", L.PAGE_COOLDOWNS, 50, function(content, page)
         { L.CD_PREVIEW_SHORT, function() Cooldowns.SetPreview(not Cooldowns.IsPreview()); page.OnShow() end,
           icon = "eye", width = 130, tip = L.CD_PREVIEW_TIP },
         { L.QOL_PLACE, function() ns.Window.ToggleMovers() end, icon = "move", width = 150, tip = L.MOVE_ELEMENTS_TIP },
+        -- another display's look onto the shown one
+        { L.CD_COPY_LOOK, function(self)
+            local items = {}
+            for _, k in ipairs(Bars().Keys()) do
+                if k ~= state.display then
+                    local d = Bars().Display(k)
+                    items[#items + 1] = { value = k, text = d and (L[d.name] or d.name) or k }
+                end
+            end
+            UI.OpenMenu(self, items, function(v)
+                if not Bars().CopyLook(v, state.display) then return end
+                Bars().Layout()
+                page.ShowPanel(page.panelMode)
+                local d = Bars().Display(v)
+                ns.Print(L.CD_COPY_LOOK_DONE:format(d and (L[d.name] or d.name) or v))
+            end, 240)
+        end, icon = "copy", width = 170, tip = L.CD_COPY_LOOK_TIP },
     })
     -- (PreviewActions builds them right to left: the last one is the leftmost, "Preview")
     local previewBtn = actions[#actions]
+    local copyLookBtn = actions[1]
     local delBtn = UI.IconButton(live, "trash-2", 24, function()
         if Bars().RemoveDisplay(state.display) then state.display = "raid"; page.ShowPanel("display") else ns.Print(L.CD_CANNOT_REMOVE) end
     end, true)
@@ -1630,6 +1630,7 @@ UI.AddPage("cooldowns", L.PAGE_COOLDOWNS, 50, function(content, page)
         if isBuffs() then on = ns.CooldownBuffs.Settings().enabled end
         onText:SetText(on and L.CD_ON or Theme.HexColor("muted", L.CD_GROUP_OFF))
         delBtn:SetShown(not isBuffs() and not Bars().IsBuiltin(state.display))
+        copyLookBtn:SetShown(not isBuffs())
         live.title:SetText(ns.Upper(L.QOL_LIVE .. "  ·  " .. (isBuffs() and L.CD_BUFFS or (d and d.name or ""))))
         previewBtn:SetText(Cooldowns.IsPreview() and L.CD_PREVIEW_OFF or L.CD_PREVIEW_SHORT)
         -- the tracker settings: the whole width, no preview, no board

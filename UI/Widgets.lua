@@ -716,6 +716,8 @@ function UI.Tooltip(owner, title, lines)
     local tr, tg, tb = Theme.Color("text")
     GameTooltip:SetText(title or "", tr, tg, tb)
     local r, g, b = Theme.Color("textDim")
+    -- a bare string is one line (UI.Button .tip is a list, UI.IconButton .tip a string)
+    if type(lines) == "string" then lines = { lines } end
     for _, line in ipairs(lines or {}) do GameTooltip:AddLine(line, r, g, b, true) end
     GameTooltip:Show()
 end

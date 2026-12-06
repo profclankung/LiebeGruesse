@@ -6,16 +6,20 @@ local strings = {
     -- blessing overview (no paladin needed)
     BLESS_OV_TITLE = "Blessings", BLESS_OV_MOVER = "Blessing overview (raid lead)",
     BLESS_OV_SECTION = "Overview for raid leaders",
-    BLESS_OV_NOTE = "For raid leaders and players who are no paladin: one line per class with the blessings the paladins planned and how many have them. Paladins use the blessing bar – or this overview while their bar is switched off. Off by default.",
+    BLESS_OV_NOTE = "For raid leaders and players who are no paladin: one line per class with the blessings the paladins planned and how many have them. Paladins always get the icon (click: quick assign) and the full list while their bar is switched off. Off by default.",
     BLESS_OV_MODE = "Show the overview", BLESS_OV_MODE_OFF = "Off", BLESS_OV_MODE_LEAD = "As lead/assist", BLESS_OV_MODE_ALWAYS = "In a group",
     BLESS_OV_MODE_TIP = "As lead/assist: only while you lead the group or are an assistant. In a group: in every group.",
-    BLESS_OV_MIN = "Show as an icon (like the bell)", BLESS_OV_MIN_TIP = "A small icon like the notification bell: green sparkles when every planned blessing is up, otherwise a red badge with the number of missing blessings. Click it to open the overview; it moves in unlock mode.",
+    BLESS_OV_MIN = "Show as an icon (like the bell)", BLESS_OV_MIN_TIP = "A small icon like the notification bell: green sparkles when every planned blessing is up, otherwise a red badge with the number of missing blessings. Click: quick assign, right-click: the full overview; it moves in unlock mode.",
     BLESS_OV_TRY = "Try it", BLESS_OV_MINIMIZE = "Minimise to the icon",
     BLESS_OV_ALL_UP = "Every planned blessing is up", BLESS_OV_ALL_UP_SHORT = "All up",
     BLESS_OV_MISSING_N = "%d blessings missing", BLESS_OV_MISSING_SHORT = "%d missing", BLESS_OV_MISSING_HEAD = "Missing",
     BLESS_OV_NOTHING = "No blessings planned yet", BLESS_OV_NONE_CLASS = "No paladin gives this class a blessing.",
     BLESS_OV_NONE_SHORT = "nothing planned", BLESS_OV_SINGLES = "single blessings",
-    BLESS_OV_CLICK_OPEN = "Click: open the overview", BLESS_OV_CLICK_MIN = "– (top right): minimise to the icon",
+    BLESS_OV_CLICK_MIN = "– (top right): minimise to the icon",
+    BLESS_OV_CLICK_QUICK = "Click: quick assign", BLESS_OV_RCLICK_OPEN = "Right-click: open the overview",
+    BLESS_OV_RCLICK_BAR = "Right-click: blessing bar on / off",
+    BLESS_PAL_ICON = "Blessing icon (like the bell)",
+    BLESS_PAL_ICON_TIP = "A small icon like the notification bell: red badge with the missing blessings, green when all are up. Click: quick assign, right-click: blessing bar on / off. Moves in unlock mode.",
 }
 for k, v in pairs(strings) do L[k] = v end
 
@@ -99,7 +103,7 @@ for k, v in pairs({
     SETUP_STEP_BLESS = "Blessings", SETUP_HEAD_BLESS = "The blessing bar for paladins and an overview icon for raid leaders – both start switched off.",
     SETUP_BLESS_ICON_SAMPLE = "Green when every planned blessing is up, otherwise the number missing. Click: the full overview.",
     SETUP_BLESS_NONE = "Nothing on screen – switch the overview on to get an icon like the bell.",
-    SETUP_BLESS_PAL_NOTE = "Your blessing bar is on: the overview stays hidden for you while the bar shows.",
+    SETUP_BLESS_PAL_NOTE = "Your blessing bar is on: the overview stays an icon for you while the bar shows (click: quick assign).",
 }) do L[k] = v end
 
 -- cooldowns (only ready, own cooldowns, column names), /lg pp
@@ -132,7 +136,7 @@ for k, v in pairs({
     MOVE_DONE_TIP = "Leaves unlock mode and keeps the changes (Escape does the same).",
     MOVE_EUI = "UI addon", MOVE_EUI_TIP = "Shows the elements of your UI addon (EllesmereUI) in their own colour – targets for \"Anchor to…\" and the magnet. Move them in its own unlock mode.",
     MOVE_EUI_ELEMENT_TIP = "Element of your UI addon – a target for \"Anchor to…\". It is moved in the UI addon's own unlock mode.",
-    CD_COPY_LOOK = "Apply this look to…", CD_COPY_LOOK_ALL = "All other displays",
-    CD_COPY_LOOK_TIP = "Copies sizes, texture, font, texts, colours and fades of this display onto another one. Spells, players, conditions and position stay their own.",
-    CD_COPY_LOOK_DONE = "Look applied to %d display(s).",
+    CD_COPY_LOOK = "Apply look from…",
+    CD_COPY_LOOK_TIP = "Copies sizes, texture, font, texts, colours and fades of another display onto this one. Spells, players, conditions and position stay their own.",
+    CD_COPY_LOOK_DONE = "Look of %s applied.",
 }) do L[k] = v end

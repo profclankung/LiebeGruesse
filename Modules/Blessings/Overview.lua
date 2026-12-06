@@ -2,8 +2,10 @@
 -- one line per class in the group with the blessings the paladins planned
 -- for it and how many players have them. Read-only, no secure buttons.
 -- Minimised it is an icon like the notification bell: sparkles (green when
--- everything is up) with a red badge counting the missing blessings. Paladins
--- who switched their blessing bar off can use it too.
+-- everything is up) with a red badge counting the missing blessings. A click
+-- on the icon opens the quick assignment window, right click the full list
+-- (paladins: the blessing bar on / off). Paladins always get the icon (off in
+-- the bar settings); while their bar is on it stays an icon.
 local _, ns = ...
 local UI, Theme, L, Names = ns.UI, ns.Theme, ns.L, ns.Names
 local B = ns.Blessings
@@ -25,11 +27,14 @@ local function opt()
     return o
 end
 function Ov.Mode() return opt().overview or "off" end
--- the icon is the default look (overviewMin false = the full list)
-function Ov.Minimized() return opt().overviewMin ~= false end
-
--- paladins have their own bar; with the bar switched off they may use this
+-- paladins have their own bar; with the bar switched off they may use the full list
 local function palBar() return B.IsPaladin() and opt().bar ~= false end
+-- paladins: the icon in every case (quick assignment with one click)
+local function palIcon() return B.IsPaladin() and opt().palIcon ~= false end
+
+-- the icon is the default look (overviewMin false = the full list); a paladin
+-- with the bar on only gets the icon
+function Ov.Minimized() return opt().overviewMin ~= false or palBar() end
 
 local function isLead()
     if not IsInGroup() then return false end
@@ -43,6 +48,7 @@ function Ov.ShouldShow()
     -- closed with the cross: back with the next group or zone (tests still show it)
     if Ov.closed and not (B.test and Ov.testing) then return false end
     if B.test and Ov.testing then return true end
+    if palIcon() then return true end
     if palBar() or not IsInGroup() then return false end
     local mode = Ov.Mode()
     if mode == "always" then return true end
@@ -127,7 +133,12 @@ local function summaryTip(owner)
         end
         if #B.missing > 10 then lines[#lines + 1] = Theme.HexColor("muted", ("+%d"):format(#B.missing - 10)) end
     end
-    lines[#lines + 1] = Theme.HexColor("muted", Ov.Minimized() and L.BLESS_OV_CLICK_OPEN or L.BLESS_OV_CLICK_MIN)
+    if Ov.Minimized() then
+        lines[#lines + 1] = Theme.HexColor("muted", L.BLESS_OV_CLICK_QUICK)
+        lines[#lines + 1] = Theme.HexColor("muted", B.IsPaladin() and L.BLESS_OV_RCLICK_BAR or L.BLESS_OV_RCLICK_OPEN)
+    else
+        lines[#lines + 1] = Theme.HexColor("muted", L.BLESS_OV_CLICK_MIN)
+    end
     UI.Tooltip(owner, L.BLESS_OV_TITLE, lines)
 end
 
@@ -223,8 +234,16 @@ local function create()
     badge.count:SetFrameLevel(badge:GetFrameLevel() + 5)
     badge.num = UI.Text(badge.count, 10, "text", "CENTER", nil, true)
     badge.num:SetPoint("CENTER", 0, 0)
-    badge:RegisterForClicks("LeftButtonUp")
-    badge:SetScript("OnClick", function() setMin(false) end)
+    badge:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    badge:SetScript("OnClick", function(_, button)
+        if button ~= "RightButton" then
+            if ns.BlessAssign then ns.BlessAssign.Toggle() end
+        elseif B.IsPaladin() then
+            if ns.BlessingsBar then ns.BlessingsBar.ToggleShown() end
+        else
+            setMin(false)
+        end
+    end)
     badge:SetScript("OnEnter", function(self)
         self:SetBackdropBorderColor(Theme.Color("accent"))
         summaryTip(self)
@@ -265,7 +284,7 @@ end
 
 function Ov.Update()
     -- unlock mode: a placeholder only where the overview can show at all
-    ns.Movers.SetDisabled("blessOverview", not Ov.preview and (Ov.Mode() == "off" or palBar()) and not Ov.testing)
+    ns.Movers.SetDisabled("blessOverview", not Ov.preview and not palIcon() and (Ov.Mode() == "off" or palBar()) and not Ov.testing)
     if not Ov.ShouldShow() then
         if frame then frame:Hide(); badge:Hide() end
         return

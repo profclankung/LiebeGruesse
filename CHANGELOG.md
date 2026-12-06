@@ -2,6 +2,13 @@
 
 All notable changes to Liebe Grüße – Guild Tools. Newest first.
 
+## [1.3.1] – 2026-12-06
+
+- change(blessings): The blessing icon (like the bell) opens quick assign with a click; right-click: the full overview, for paladins the blessing bar on / off. Paladins always get the icon, also with the bar on (new switch "Blessing icon" in the bar settings)
+- change(auto need): Item groups with one switch each – Scourgestones (on by default), Zul'Gurub coins, Zul'Gurub bijous, Ahn'Qiraj scarabs, Ahn'Qiraj idols; the ZG / AQ items leave the own list and are off until switched on
+- change(cooldowns): "Apply look from…" next to "Move elements" in the preview – another display's look onto the shown one (was "Apply this look to…" in the fine tuning)
+- fix(ui): Tooltip error on buttons whose tip is a single text ("bad argument #1 to 'ipairs'")
+
 ## [1.3.0] – 2026-12-06
 
 - change(modules): One switch per module everywhere – Modules page, setup step 1, menu power button and guide read and write the same value; new switches for Quick actions, Tooltips, Attunements and Partner guild; greetings need quick actions (on together, off together)
