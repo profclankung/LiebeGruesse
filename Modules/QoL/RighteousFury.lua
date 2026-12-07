@@ -210,8 +210,9 @@ local function paint(list)
     frame:SetShown(#list > 0)
 end
 
+-- (the speech of the Texts helper: voice, speed and volume from there)
 local function speak(text)
-    if C_VoiceChat and C_VoiceChat.SpeakText then pcall(C_VoiceChat.SpeakText, 0, text, 0, 100, true) end
+    if ns.Texts and ns.Texts.Speak then ns.Texts.Speak(text) end
 end
 
 function RF.Update()

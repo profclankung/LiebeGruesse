@@ -15,13 +15,19 @@ local state = { kind = "party", wing = "all", which = "guild", selected = nil, b
 Page.state = state
 
 local function shareMenu(anchor, rec)
-    UI.OpenMenu(anchor, {
+    local items = {
         { value = "GUILD", text = L.RUN_SHARE_GUILD },
         { value = "PARTY", text = L.RUN_SHARE_PARTY },
         { value = "discord", text = L.RUN_SHARE_DISCORD },
-    }, function(v)
-        if v == "discord" then Runs.ShowDiscord(rec) else Runs.Post(rec, v) end
-    end, 180)
+    }
+    -- the timer compares against a pinned run (only runs that count)
+    if rec and rec.w and not Runs.Invalid(rec) then
+        items[#items + 1] = { value = "pin", text = Runs.IsPinned(rec) and L.RUN_UNPIN or L.RUN_PIN }
+    end
+    UI.OpenMenu(anchor, items, function(v)
+        if v == "pin" then Runs.Pin(rec)
+        elseif v == "discord" then Runs.ShowDiscord(rec) else Runs.Post(rec, v) end
+    end, 200)
 end
 Page.ShareMenu = shareMenu
 
@@ -215,6 +221,9 @@ local function buildDetail(parent)
     d.share = UI.Button(body, L.RUN_SHARE, 84, 24, function(self) if d.rec then shareMenu(self, d.rec) end end, "share-2")
     d.share:SetPoint("TOPRIGHT", 0, 0)
     d.share.tip = { L.RUN_SHARE_TIP }
+    d.pin = UI.IconButton(body, "map-pin", 24, function() if d.rec then Runs.Pin(d.rec) end end)
+    d.pin:SetPoint("RIGHT", d.share, "LEFT", -6, 0)
+    d.pin.tip, d.pin.tipLines = L.RUN_PIN, { L.RUN_PIN_TIP }
     d.time = UI.Text(body, 32, "text", nil, nil, true); d.time:SetPoint("TOPLEFT", 0, -26)
     -- gap to the record (or lead over #2) next to the big time
     d.gap = UI.Text(body, 12, "muted", nil, nil, true); d.gap:SetPoint("BOTTOMLEFT", d.time, "BOTTOMRIGHT", 10, 5)
@@ -302,6 +311,11 @@ local function buildDetail(parent)
         d.sub:SetText(L.RUN_DETAIL_SUB:format(Runs.Format(rec.raw), rec.d or 0, pen, ns.Date(rec.t), rec.v or "?"))
         d.sub:SetWidth(w)
         d.share:SetShown(rec.w ~= nil)
+        local canPin = rec.w ~= nil and not Runs.Invalid(rec)
+        d.pin:SetShown(canPin)
+        if canPin and d.pin.SetActive then d.pin:SetActive(Runs.IsPinned(rec)) end
+        if canPin and d.pin.icon then d.pin.icon:SetVertexColor(Theme.Color(Runs.IsPinned(rec) and "accent" or "textDim")) end
+        d.pin.tip = Runs.IsPinned(rec) and L.RUN_UNPIN or L.RUN_PIN
 
         -- chips
         local x, y = 0, -84
@@ -452,7 +466,7 @@ UI.AddPage("runs", L.PAGE_RUNS, 52, function(content, page)
     local lb = CreateFrame("Frame", nil, holder)
     lb:SetAllPoints()
 
-    -- left: Dungeons | Raids and every instance with its record
+    -- left: Dungeons | Raids, every instance by level band with its record
     local side = UI.Panel(lb, "panel", "borderDim")
     side:SetPoint("TOPLEFT"); side:SetPoint("BOTTOMLEFT")
     side:SetWidth(250)
@@ -460,38 +474,80 @@ UI.AddPage("runs", L.PAGE_RUNS, 52, function(content, page)
         function() return state.kind end, function(v) state.kind = v; state.wing = "all"; page.OnShow() end)
     kindSeg:SetPoint("TOPLEFT", 8, -8); kindSeg:SetPoint("TOPRIGHT", -8, -8)
 
+    local center = CreateFrame("Frame", nil, lb)
+    center:SetPoint("TOPLEFT", side, "TOPRIGHT", 14, 0)
+    center:SetPoint("BOTTOMRIGHT")
+    -- the picked run: splits over the right side, closed with its cross
     local detail = buildDetail(lb)
     detail:SetPoint("TOPRIGHT"); detail:SetPoint("BOTTOMRIGHT")
-    detail:SetWidth(300)
-    local center = CreateFrame("Frame", nil, lb)
-    center:SetPoint("TOPLEFT", side, "TOPRIGHT", 12, 0)
-    center:SetPoint("BOTTOMRIGHT", detail, "BOTTOMLEFT", -12, 0)
-
-    local function select(rec) state.selected = rec and rec.id or nil; detail.Show_(rec) end
+    detail:SetWidth(320)
+    detail:SetFrameLevel(lb:GetFrameLevel() + 30)
+    detail:Hide()
+    detail.share:ClearAllPoints(); detail.share:SetPoint("TOPRIGHT", -28, 0)
+    local podium, paintPodium = {}, nil
     local lbList, wingList
+    -- open splits: the middle gets narrower (on a narrow window they lie on top)
+    local function placeCenter()
+        local W = lb:GetWidth() or 0
+        local dw = math.max(260, math.min(330, math.floor(W * 0.3)))
+        detail:SetWidth(dw)
+        local room = W - side:GetWidth() - 14 - dw - 12
+        local beside = room >= 440
+        center:ClearAllPoints()
+        center:SetPoint("TOPLEFT", side, "TOPRIGHT", 14, 0)
+        if detail:IsShown() and beside then center:SetPoint("BOTTOMRIGHT", detail, "BOTTOMLEFT", -12, 0)
+        else center:SetPoint("BOTTOMRIGHT") end
+        -- narrow: the splits take the whole middle (nothing half covered)
+        detail:ClearAllPoints()
+        detail:SetPoint("TOPRIGHT"); detail:SetPoint("BOTTOMRIGHT")
+        if not beside then detail:SetPoint("TOPLEFT", side, "TOPRIGHT", 14, 0) end
+        center:SetShown(beside or not detail:IsShown())
+    end
+    local function closeDetail()
+        state.selected = nil
+        detail:Hide()
+        placeCenter()
+        if lbList then lbList:Draw() end
+        if paintPodium then paintPodium() end
+    end
+    detail.close = UI.IconButton(detail, "x", 20, closeDetail)
+    detail.close:SetPoint("TOPRIGHT", -8, -12)
+    detail.close:SetFrameLevel(detail:GetFrameLevel() + 10)
+    detail.close.tip = L.CLOSE
 
-    -- one row per instance: name and number of runs, the record and your PB on the right
+    -- a click opens the run, the same click again closes it
+    local function select(rec)
+        if not rec or state.selected == rec.id then closeDetail(); return end
+        state.selected = rec.id
+        detail:Show()
+        placeCenter()
+        detail.Show_(rec)
+        if lbList then lbList:Draw() end
+        if paintPodium then paintPodium() end
+    end
+
+    -- one row per instance: name, the record on the right (grey without runs)
     wingList = UI.List(side, {
-        rowHeight = 36, noSort = true, noHeader = true,
+        rowHeight = 30, noSort = true, noHeader = true,
         columns = {
-            { key = "name", flex = true, minWidth = 80, wrap = true,
+            { key = "name", flex = true, minWidth = 80,
               text = function(r)
-                  if r.kind == "head" then return Theme.HexColor(r.none and "muted" or "accent", ns.Upper(r.name)) end
-                  if not r.best then return Theme.HexColor("muted", r.name) end
-                  return Theme.HexColor("text", r.name) .. "\n"
-                      .. Theme.HexColor("muted", (r.count == 1 and L.RUN_HEAD_ONE or L.RUN_HEAD_COUNT):format(r.count))
+                  if r.kind == "head" then return Theme.HexColor("muted", ns.Upper(r.name)) end
+                  return Theme.HexColor(r.best and "text" or "muted", r.name)
               end },
-            { key = "rec", width = 80, align = "RIGHT", wrap = true, noHighlight = true,
+            { key = "rec", width = 62, align = "RIGHT", noHighlight = true,
               text = function(r)
-                  if r.kind == "head" then return Theme.HexColor("muted", tostring(r.count)) end
-                  if not r.best then return "" end
-                  return Theme.HexColor("tier3", Runs.Format(Runs.Final(r.best))) .. (r.note and ("\n" .. r.note) or "")
+                  if r.kind == "head" then return "" end
+                  if not r.best then return Theme.HexColor("muted", "–") end
+                  local t = Runs.Format(Runs.Final(r.best))
+                  return state.wing == r.key and Theme.HexColor("tier3", t) or Theme.HexColor("textDim", t)
               end },
         },
         onClick = function(r)
             if r.kind ~= "wing" then return end
             state.wing = r.key
             state.selected = nil
+            detail:Hide()
             lb.Refresh()
         end,
         onEnter = function(frame, r)
@@ -499,6 +555,7 @@ UI.AddPage("runs", L.PAGE_RUNS, 52, function(content, page)
             local lines = {}
             if r.best then lines[1] = L.RUN_KICK_RECORD .. ": " .. Theme.HexColor("tier3", Runs.Format(Runs.Final(r.best))) end
             if r.pb then lines[#lines + 1] = L.RUN_YOUR_BEST .. ": " .. Theme.HexColor("accent", Runs.Format(Runs.Final(r.pb))) end
+            lines[#lines + 1] = Theme.HexColor("muted", (r.count == 1 and L.RUN_HEAD_ONE or L.RUN_HEAD_COUNT):format(r.count))
             UI.Tooltip(frame, r.name, lines)
         end,
         isSelected = function(r) return r.kind == "wing" and state.wing == r.key end,
@@ -515,47 +572,132 @@ UI.AddPage("runs", L.PAGE_RUNS, 52, function(content, page)
     wingList:SetPoint("TOPLEFT", 0, -40)
     wingList:SetPoint("BOTTOMRIGHT", 0, 4)
 
-    -- the instance on top: the record big, your best and the number of guild runs beside it
-    local hero = UI.Panel(center, "panel", "borderDim")
-    UI.Corners(hero)
-    hero:SetPoint("TOPLEFT"); hero:SetPoint("TOPRIGHT")
-    hero:SetHeight(96)
-    hero.kicker = UI.Text(hero, 11, "accent", nil, nil, true); hero.kicker:SetPoint("TOPLEFT", 14, -12)
-    hero.name = UI.Text(hero, 15, "text", nil, nil, true); hero.name:SetPoint("TOPLEFT", 14, -28)
-    -- trophy as its own texture: an inline icon in a big font grows with the font
-    hero.trophy = UI.Icon(hero, "trophy", 22, "tier3"); hero.trophy:SetPoint("TOPLEFT", 14, -58)
-    hero.time = UI.Text(hero, 28, "tier3", nil, nil, true); hero.time:SetPoint("LEFT", hero.trophy, "RIGHT", 8, 0)
-    hero.meta = UI.Text(hero, 11, "muted"); hero.meta:SetPoint("BOTTOMLEFT", hero.time, "BOTTOMRIGHT", 12, 4)
-    -- right block: your best (or the guild record in "With me") and the guild runs
-    hero.right = CreateFrame("Frame", nil, hero)
-    hero.right:SetPoint("TOPRIGHT", -14, -12); hero.right:SetPoint("BOTTOMRIGHT", -14, 12)
-    hero.right:SetWidth(120)
-    hero.sep = UI.Fill(hero.right, "borderDim", "ARTWORK"); hero.sep:SetWidth(1)
-    hero.sep:SetPoint("TOPLEFT", -14, 0); hero.sep:SetPoint("BOTTOMLEFT", -14, 0)
-    hero.l1 = UI.Text(hero.right, 10, "muted", nil, nil, true); hero.l1:SetPoint("TOPLEFT", 0, 0)
-    hero.v1 = UI.Text(hero.right, 15, "text", nil, nil, true); hero.v1:SetPoint("TOPLEFT", 0, -13)
-    hero.l2 = UI.Text(hero.right, 10, "muted", nil, nil, true); hero.l2:SetPoint("TOPLEFT", 0, -38)
-    hero.v2 = UI.Text(hero.right, 15, "text", nil, nil, true); hero.v2:SetPoint("TOPLEFT", 0, -51)
-    for _, fs in ipairs({ hero.l1, hero.v1, hero.l2, hero.v2 }) do fs:SetWidth(120); fs:SetWordWrap(false) end
-    -- share for the record when the detail card has no room
-    hero.share = UI.IconButton(hero, "share-2", 22, function(self) if hero.rec then shareMenu(self, hero.rec) end end)
-    hero.share:SetPoint("TOPRIGHT", -10, -10)
-    hero.share.tip, hero.share.tipLines = L.RUN_SHARE, { L.RUN_SHARE_TIP }
+    -- head: the instance with its map strip (Forever dungeons), your best on the right
+    local head = UI.Panel(center, "panel", "borderDim")
+    UI.Corners(head)
+    head:SetPoint("TOPLEFT"); head:SetPoint("TOPRIGHT")
+    head:SetHeight(72)
+    head.map = head:CreateTexture(nil, "BACKGROUND", nil, 1)
+    head.map:SetPoint("TOPLEFT", 1, -1); head.map:SetPoint("BOTTOMRIGHT", -1, 1)
+    head.shade = head:CreateTexture(nil, "BACKGROUND", nil, 2)
+    head.shade:SetTexture(Theme.WHITE)
+    head.shade:SetAllPoints(head.map)
+    if head.shade.SetGradient and CreateColor then pcall(head.shade.SetGradient, head.shade, "HORIZONTAL", CreateColor(0.05, 0.05, 0.06, 0.92), CreateColor(0.05, 0.05, 0.06, 0.45)) else head.shade:SetVertexColor(0.05, 0.05, 0.06, 0.7) end
+    head.kicker = UI.Text(head, 11, "accent", nil, nil, true); head.kicker:SetPoint("TOPLEFT", 16, -14)
+    head.name = UI.Text(head, 22, "text", nil, nil, true); head.name:SetPoint("TOPLEFT", 16, -32)
+    for _, fs in ipairs({ head.kicker, head.name }) do fs:SetWordWrap(false); fs:SetJustifyH("LEFT") end
+    head.l1 = UI.Text(head, 11, "muted", "RIGHT", nil, true); head.l1:SetPoint("TOPRIGHT", -16, -14)
+    head.v1 = UI.Text(head, 20, "text", "RIGHT", nil, true); head.v1:SetPoint("TOPRIGHT", -16, -30)
+    head.r1 = UI.Text(head, 11, "accent", "RIGHT", nil, true); head.r1:SetPoint("TOPRIGHT", head.v1, "TOPLEFT", -10, -6)
+    -- the dungeon's picture strip (Modules/Runs/Art.lua)
+    local function fitMap()
+        local on = head.key and ns.RunsArt.Paint(head.map, head.key, head:GetWidth() - 2, head:GetHeight() - 2)
+        head.shade:SetShown(on and true or false)
+    end
 
     -- toolbar: Guild | With me, Show invalid runs
     local whichSeg = UI.Segmented(center, 170, { { value = "guild", text = L.RUN_WHICH_GUILD }, { value = "pb", text = L.RUN_WHICH_MINE } },
-        function() return state.which end, function(v) state.which = v; state.selected = nil; page.OnShow() end)
-    whichSeg:SetPoint("TOPLEFT", hero, "BOTTOMLEFT", 0, -10)
+        function() return state.which end, function(v) state.which = v; state.selected = nil; detail:Hide(); page.OnShow() end)
+    whichSeg:SetPoint("TOPLEFT", head, "BOTTOMLEFT", 0, -10)
     local showInvalid = UI.Check(center, L.RUN_SHOW_INVALID_RUNS, function() return state.invalid end,
         function(v) state.invalid = v; page.OnShow() end, L.RUN_SHOW_INVALID_TIP)
-    showInvalid:SetPoint("TOPRIGHT", hero, "BOTTOMRIGHT", 0, -12)
+    showInvalid:SetPoint("TOPRIGHT", head, "BOTTOMRIGHT", 0, -12)
+
+    -- podium: 2 · 1 · 3, the record in the middle and higher
+    local POD_H, POD_LOW = 148, 22
+    local pod = CreateFrame("Frame", nil, center)
+    -- (top corners only: a RIGHT point would also pin the middle and stretch it)
+    local function placePod()
+        local y = -(10 + (whichSeg:GetHeight() or 26) + 12)
+        pod:ClearAllPoints()
+        pod:SetPoint("TOPLEFT", head, "BOTTOMLEFT", 0, y)
+        pod:SetPoint("TOPRIGHT", head, "BOTTOMRIGHT", 0, y)
+        pod:SetHeight(POD_H)
+    end
+    placePod()
+    local MEDAL = { "tier3", "tier2", "tier1" }
+    for slot, rank in ipairs({ 2, 1, 3 }) do
+        local c = CreateFrame("Button", nil, pod, "BackdropTemplate")
+        c:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+        UI.Skin(c, "panel", rank == 1 and "accent" or "borderDim")
+        c.rank, c.slot = rank, slot
+        c.medal = UI.Icon(c, "trophy", rank == 1 and 20 or 16, MEDAL[rank])
+        c.medal:SetPoint("TOPLEFT", 14, -14)
+        c.label = UI.Text(c, 12, "textDim", nil, nil, true)
+        c.label:SetPoint("LEFT", c.medal, "RIGHT", 7, 0)
+        c.date = UI.Text(c, 11, "muted", "RIGHT")
+        c.date:SetPoint("TOPRIGHT", -14, -16)
+        c.time = UI.Text(c, rank == 1 and 34 or 26, rank == 1 and "tier3" or "text", nil, nil, true)
+        c.time:SetPoint("TOPLEFT", 14, rank == 1 and -44 or -40)
+        c.gap = UI.Text(c, 12, "muted", nil, nil, true)
+        c.gap:SetPoint("TOPLEFT", c.time, "BOTTOMLEFT", 0, -6)
+        c.tiles = CreateFrame("Frame", nil, c)
+        c.tiles:SetPoint("BOTTOMLEFT", 14, 14); c.tiles:SetPoint("BOTTOMRIGHT", -14, 14)
+        c.tiles:SetHeight(TILE_H)
+        c:SetScript("OnClick", function(self, button)
+            if not self.rec then return end
+            if button == "RightButton" then shareMenu(self, self.rec) else select(self.rec) end
+        end)
+        c:SetScript("OnEnter", function(self)
+            if not self.rec then return end
+            if state.selected ~= self.rec.id then self:SetBackdropBorderColor(Theme.Color("accentDim")) end
+            local lines = groupTip(self.rec)
+            lines[#lines + 1] = Theme.HexColor("muted", L.RUN_ROW_TIP)
+            UI.Tooltip(self, Data.Name(self.rec.w) .. "  ·  " .. Runs.Format(Runs.Final(self.rec)), lines)
+        end)
+        c:SetScript("OnLeave", function() GameTooltip:Hide(); paintPodium() end)
+        podium[rank] = c
+    end
+    function paintPodium()
+        for rank, c in pairs(podium) do
+            local on = c.rec and state.selected == c.rec.id
+            c:SetBackdropBorderColor(Theme.Color(on and "accent" or (rank == 1 and "accentDim" or "borderDim")))
+            c:SetBackdropColor(Theme.Color(on and "selected" or "panel"))
+        end
+    end
+    local function layoutPodium()
+        local w = pod:GetWidth() or 0
+        if w <= 0 then return end
+        local gap = 12
+        local cw = math.floor((w - 2 * gap) / 3)
+        for rank, c in pairs(podium) do
+            c:ClearAllPoints()
+            c:SetPoint("BOTTOMLEFT", pod, "BOTTOMLEFT", (c.slot - 1) * (cw + gap), 0)
+            c:SetSize(cw, rank == 1 and POD_H or POD_H - POD_LOW)
+            c.label:SetWidth(math.max(40, cw - 14 - 27 - 80))
+            if c.rec then drawTiles(c.tiles, c.rec, cw - 28) end
+        end
+    end
+    pod:SetScript("OnSizeChanged", layoutPodium)
+    local function fillPodium(list, which)
+        local best = list[1]
+        for rank, c in pairs(podium) do
+            local rec = list[rank]
+            c.rec = rec
+            c.label:SetText((rank == 1 and (which == "pb" and L.RUN_YOUR_BEST or L.RUN_GUILD_RECORD) or L["RUN_PLACE_" .. rank])
+                .. ((rec and Runs.IsPinned(rec)) and ("  " .. UI.Glyph("map-pin", "accent", 11)) or ""))
+            c:SetAlpha(rec and 1 or 0.45)
+            if rec then
+                c.time:SetText(Runs.Format(Runs.Final(rec)))
+                c.gap:SetText(rank == 1 and Theme.HexColor((rec.d or 0) == 0 and "good" or "warn", L.RUN_DEATHS_N:format(rec.d or 0))
+                    or Theme.HexColor("muted", "+" .. Runs.Format(Runs.Final(rec) - Runs.Final(best))))
+                c.date:SetText(date("%d.%m.%y", rec.t or 0))
+                drawTiles(c.tiles, rec, (c:GetWidth() or 200) - 28)
+            else
+                c.time:SetText(Theme.HexColor("muted", "–"))
+                c.gap:SetText(Theme.HexColor("muted", L.RUN_PLACE_FREE))
+                c.date:SetText("")
+                hideTiles(c.tiles)
+            end
+        end
+        paintPodium()
+    end
 
     local foot = UI.Text(center, 11, "muted")
     foot:SetPoint("BOTTOMLEFT", 2, 2); foot:SetPoint("BOTTOMRIGHT", -2, 2)
     foot:SetWordWrap(false)
 
-    -- the top 10 of the instance: medal, time, gap to the record, the group as
-    -- class tiles (names in the detail card and the tooltip), deaths, date
+    -- places 4 and on: rank, time, gap to the record, the group as class tiles, deaths, date
     local GROUP_COL = 4
     lbList = UI.List(center, {
         rowHeight = 30, noSort = true,
@@ -563,39 +705,36 @@ UI.AddPage("runs", L.PAGE_RUNS, 52, function(content, page)
             { key = "rank", title = "#", width = 34, align = "CENTER",
               text = function(r)
                   if r.invalid then return UI.Glyph("x", "bad", 12) end
-                  return rankText(r.rank)
+                  if Runs.IsPinned(r.rec) then return UI.Glyph("map-pin", "accent", 12) end
+                  return Theme.HexColor("muted", r.rank .. ".")
               end },
             { key = "time", title = L.RUN_COL_TIME, width = 62, align = "RIGHT",
-              text = function(r)
-                  local role = r.invalid and "muted" or (r.rank == 1 and "tier3" or "text")
-                  return Theme.HexColor(role, Runs.Format(Runs.Final(r.rec)))
-              end },
+              text = function(r) return Theme.HexColor(r.invalid and "muted" or "text", Runs.Format(Runs.Final(r.rec))) end },
             { key = "gap", title = L.RUN_COL_GAP, width = 70, align = "RIGHT", optional = 1,
               text = function(r)
                   if r.invalid then return Theme.HexColor("bad", (Runs.Invalid(r.rec))) end
                   if not r.best then return "" end
-                  if r.rank == 1 then return Theme.HexColor("tier3", L.RUN_GAP_RECORD) end
                   return Theme.HexColor("muted", "+" .. Runs.Format(Runs.Final(r.rec) - Runs.Final(r.best)))
               end },
             { key = "group", title = L.RUN_COL_GROUP, flex = true, minWidth = 110, noHighlight = true,
               text = function() return "" end },
             { key = "deaths", title = L.RUN_COL_DEATHS, width = 56, align = "CENTER", optional = 2,
               text = function(r) return Theme.HexColor((r.rec.d or 0) == 0 and "good" or "warn", tostring(r.rec.d or 0)) end },
-            { key = "date", title = L.RUN_COL_DATE, width = 54, align = "CENTER", optional = 3,
+            { key = "date", title = L.RUN_COL_DATE, width = 64, align = "CENTER", optional = 3,
               text = function(r) return Theme.HexColor("muted", date("%d.%m.", r.rec.t or 0)) end },
         },
-        -- left click: the run in the detail card; right click: share
+        -- left click: the run's splits; right click: share
         onClick = function(r, button, frame)
             if button == "RightButton" then
                 if r.rec.w then shareMenu(frame, r.rec) end
                 return
             end
-            select(r.rec); lbList:Draw()
+            select(r.rec)
         end,
         onEnter = function(frame, r)
-            local head, why = Runs.Invalid(r.rec)
+            local h, why = Runs.Invalid(r.rec)
             local lines = groupTip(r.rec)
-            if head then table.insert(lines, 1, Theme.HexColor("bad", head) .. "  " .. Theme.HexColor("muted", why or "")) end
+            if h then table.insert(lines, 1, Theme.HexColor("bad", h) .. "  " .. Theme.HexColor("muted", why or "")) end
             lines[#lines + 1] = Theme.HexColor("muted", L.RUN_ROW_TIP)
             UI.Tooltip(frame, Data.Name(r.rec.w) .. "  ·  " .. Runs.Format(Runs.Final(r.rec)), lines)
         end,
@@ -606,7 +745,7 @@ UI.AddPage("runs", L.PAGE_RUNS, 52, function(content, page)
             return table.concat(parts, " ")
         end,
     })
-    lbList:SetPoint("TOPLEFT", whichSeg, "BOTTOMLEFT", 0, -10)
+    lbList:SetPoint("TOPLEFT", pod, "BOTTOMLEFT", 0, -14)
     lbList:SetPoint("BOTTOMRIGHT", 0, 20)
     lbList:SetEmptyText(L.RUN_EMPTY, L.RUN_EMPTY_HINT, "flag")
     -- the group cell draws class tiles instead of text (pooled with the rows)
@@ -620,134 +759,98 @@ UI.AddPage("runs", L.PAGE_RUNS, 52, function(content, page)
         end
     end
 
-    -- the texts of the hero card share its width with the right block (or the share button)
-    local function fitHero()
-        local hw = hero:GetWidth() or 0
-        if hw <= 0 then return end
-        local right = hero.right:IsShown() and 150 or (hero.share:IsShown() and 40 or 14)
-        hero.name:SetWidth(math.max(60, hw - 14 - right))
-        hero.kicker:SetWidth(math.max(60, hw - 14 - right))
-        hero.meta:SetWidth(math.max(40, hw - (14 + 22 + 8 + (hero.time:GetStringWidth() or 80) + 12) - right))
-    end
-
-    -- narrow: a slimmer instance column, the detail card leaves (the hero gets a share button)
-    local wide = true
+    -- narrow: a slimmer instance column; low: no podium dates, a smaller head
     local function layout()
         local W = lb:GetWidth() or 0
         if W <= 0 then return end
         local sideW = W < 1000 and 220 or 250
         side:SetWidth(sideW)
-        local dw = math.max(260, math.min(320, math.floor(W * 0.28)))
-        wide = W - sideW - 24 - dw >= 340
-        detail:SetShown(wide)
-        detail:SetWidth(dw)
-        center:ClearAllPoints()
-        center:SetPoint("TOPLEFT", side, "TOPRIGHT", 12, 0)
-        if wide then center:SetPoint("BOTTOMRIGHT", detail, "BOTTOMLEFT", -12, 0) else center:SetPoint("BOTTOMRIGHT") end
-        local cw = W - sideW - 12 - (wide and dw + 12 or 0)
-        hero.share:SetShown(not wide and hero.rec ~= nil)
-        hero.right:SetShown(cw >= (wide and 400 or 430))
-        hero.right:SetPoint("TOPRIGHT", wide and -14 or -40, -12)
+        detail:SetWidth(math.max(260, math.min(330, math.floor(W * 0.3))))
+        placeCenter()
+        local cw = (center:GetWidth() and center:GetWidth() > 0) and center:GetWidth() or (W - sideW - 14)
         showInvalid:SetShown(cw >= 170 + 16 + showInvalid:GetWidth())
-        -- low window: a slim hero (no kicker, only your best on the right) leaves the room to the table
-        local compact = (lb:GetHeight() or 600) < 400
-        hero:SetHeight(compact and 66 or 96)
-        hero.kicker:SetShown(not compact)
-        hero.name:SetPoint("TOPLEFT", 14, compact and -10 or -28)
-        hero.trophy:SetPoint("TOPLEFT", 14, compact and -34 or -58)
-        hero.l2:SetShown(not compact); hero.v2:SetShown(not compact)
-        fitHero()
+        local nameRoom = cw - 32 - math.max(head.v1:GetStringWidth() + head.r1:GetStringWidth() + 20, head.l1:GetStringWidth())
+        head.name:SetWidth(math.max(80, nameRoom)); head.kicker:SetWidth(math.max(80, nameRoom))
+        fitMap()
     end
     lb:SetScript("OnSizeChanged", layout)
+    head:SetScript("OnSizeChanged", fitMap)
 
-    local function heroShow(d, list, guild, pb)
-        local best = list[1]
-        hero.rec = best
-        local kick = state.which == "pb" and L.RUN_PERSONAL or L.RUN_GUILD_RECORD
-        hero.kicker:SetText(ns.Upper(L.RUN_HERO_KICK:format(kick, d.level or 0, #d.required)))
-        hero.name:SetText(d.name)
-        if best then
-            hero.trophy:Show()
-            hero.time:SetText(Runs.Format(Runs.Final(best)))
-            local n, size = guildCount(best)
-            hero.meta:SetText(table.concat({
-                Theme.HexColor((best.d or 0) == 0 and "good" or "warn", L.RUN_DEATHS_N:format(best.d or 0)),
-                Theme.HexColor(n == size and "good" or "lapis", L.RUN_TAG_GUILD:format(n, size)),
-                ns.Date(best.t):match("^(%S+)") or "",
-            }, Theme.HexColor("muted", " · ")))
-        else
-            hero.trophy:Hide()
-            hero.time:SetText(Theme.HexColor("muted", "–"))
-            hero.meta:SetText(L.RUN_EMPTY)
-        end
-        -- the other list beside the big time: your best against the guild record, or the other way round
-        local other = state.which == "pb" and guild[1] or pb[1]
-        hero.l1:SetText(ns.Upper(state.which == "pb" and L.RUN_GUILD_RECORD or L.RUN_YOUR_BEST))
-        if other then
-            local dv = best and Runs.Final(other) - Runs.Final(best) or nil
-            local tail = ""
-            if dv and dv ~= 0 then tail = "  " .. Theme.HexColor(dv < 0 and "good" or "muted", Runs.Delta(dv)) end
-            hero.v1:SetText(Runs.Format(Runs.Final(other)) .. tail)
-        else
-            hero.v1:SetText(Theme.HexColor("muted", "–"))
-        end
-        hero.l2:SetText(ns.Upper(L.RUN_GUILD_RUNS))
-        hero.v2:SetText(#guild .. "  " .. Theme.HexColor("muted", L.RUN_GUILD_RUNS_SUB))
+    -- level bands of the dungeon list
+    local BANDS = { { 0, 30 }, { 31, 45 }, { 46, 60 } }
+    local function bandOf(d)
+        if d.kind == "raid" then return 1 end
+        for i, b in ipairs(BANDS) do if (d.level or 60) <= b[2] then return i end end
+        return #BANDS
     end
 
     function lb.Refresh()
         kindSeg:Refresh(); whichSeg:Refresh(); showInvalid:Refresh()
         local guild, pb = byWing("guild"), byWing("pb")
         local recs = state.which == "pb" and pb or guild
-        -- instances of the kind: with records first, then the ones without runs
-        local with, without = {}, {}
-        for _, d in ipairs(Data.LIST) do
-            if d.kind == state.kind then
-                if recs[d.key] then with[#with + 1] = d else without[#without + 1] = d end
-            end
-        end
-        local function byName(a, b) return a.name < b.name end
-        table.sort(with, byName); table.sort(without, byName)
+        local inst = {}
+        for _, d in ipairs(Data.LIST) do if d.kind == state.kind then inst[#inst + 1] = d end end
+        -- level 60 on top, down to the low ones
+        table.sort(inst, function(a, b)
+            if (a.level or 0) ~= (b.level or 0) then return (a.level or 0) > (b.level or 0) end
+            return a.name < b.name
+        end)
         -- one instance is always open: the one picked before, else the first with records
         local ok = Data.BY_KEY[state.wing] and Data.BY_KEY[state.wing].kind == state.kind
-        if not ok then state.wing = (with[1] or without[1] or {}).key or "all" end
-        local rows = {}
-        rows[#rows + 1] = { kind = "head", key = "h:rec", name = L.RUN_LB_RECORDS, count = #with }
-        for _, d in ipairs(with) do
-            local list, mine, g = recs[d.key], pb[d.key], guild[d.key]
-            local note
-            if state.which == "pb" then
-                -- your best against the guild record
-                if g and g[1] then
-                    local dv = Runs.Final(list[1]) - Runs.Final(g[1])
-                    note = dv <= 0 and Theme.HexColor("tier3", UI.Glyph("trophy", "tier3", 10) .. " " .. L.RUN_GAP_RECORD)
-                        or Theme.HexColor("muted", L.RUN_REC_GAP:format("+" .. Runs.Format(dv)))
-                end
-            elseif mine and mine[1] then
-                local dv = Runs.Final(mine[1]) - Runs.Final(list[1])
-                local star = UI.Glyph("star-filled", "accent", 9) .. " "
-                note = dv <= 0 and Theme.HexColor("accent", star .. L.RUN_PB_RECORD)
-                    or Theme.HexColor("good", star .. L.RUN_PB_GAP:format("+" .. Runs.Format(dv)))
-            end
-            rows[#rows + 1] = { kind = "wing", key = d.key, name = d.name, count = #list, best = list[1], recs = list,
-                pb = mine and mine[1], note = note }
+        if not ok then
+            state.wing = nil
+            for _, d in ipairs(inst) do if recs[d.key] then state.wing = d.key; break end end
+            state.wing = state.wing or (inst[1] or {}).key or "all"
         end
-        rows[#rows + 1] = { kind = "head", key = "h:none", name = L.RUN_LB_NONE, count = #without, none = true }
-        for _, d in ipairs(without) do rows[#rows + 1] = { kind = "wing", key = d.key, name = d.name, count = 0 } end
+        local rows, band = {}, nil
+        for _, d in ipairs(inst) do
+            local b = bandOf(d)
+            if b ~= band then
+                band = b
+                local name = state.kind == "raid" and L.RUN_RAIDS or L.RUN_BAND:format(math.max(BANDS[b][1], 10), BANDS[b][2])
+                rows[#rows + 1] = { kind = "head", key = "h:" .. b, name = name }
+            end
+            local list, mine = recs[d.key], pb[d.key]
+            rows[#rows + 1] = { kind = "wing", key = d.key, name = d.name, count = list and #list or 0,
+                best = list and list[1], recs = list, pb = mine and mine[1] }
+        end
         wingList:SetRows(rows)
+        if lb.reveal ~= state.wing then lb.reveal = state.wing; wingList:Reveal(state.wing) end
 
         -- the open instance
         local d = Data.BY_KEY[state.wing]
         local list = d and recs[d.key] or {}
-        if d then heroShow(d, list, guild[d.key] or {}, pb[d.key] or {}) end
-        hero:SetShown(d ~= nil)
-        -- layout first: the tables lay out their columns for the final width
+        local gl = d and guild[d.key] or {}
+        head:SetShown(d ~= nil)
+        if d then
+            head.key = d.key
+            fitMap()
+            head.kicker:SetText(ns.Upper(L.RUN_HEAD_KICK:format(d.level or 0, #(d.required or {}), #gl)))
+            head.name:SetText(d.name)
+            -- your best and its place in the guild (or the guild record in "With me")
+            local mineBest = (pb[d.key] or {})[1]
+            local place
+            for i, rec in ipairs(gl) do if hasMe(rec) then place = i; break end end
+            -- a guild run with you counts as your best too
+            if place and (not mineBest or Runs.Final(gl[place]) < Runs.Final(mineBest)) then mineBest = gl[place] end
+            if state.which == "pb" then
+                head.l1:SetText(ns.Upper(L.RUN_GUILD_RECORD))
+                head.v1:SetText(gl[1] and Theme.HexColor("tier3", Runs.Format(Runs.Final(gl[1]))) or Theme.HexColor("muted", "–"))
+                head.r1:SetText("")
+            else
+                head.l1:SetText(ns.Upper(L.RUN_YOUR_BEST))
+                head.v1:SetText(mineBest and Runs.Format(Runs.Final(mineBest)) or Theme.HexColor("muted", "–"))
+                head.r1:SetText(place and L.RUN_RANK_GUILD:format(place) or (mineBest and "" or L.RUN_NO_RUN))
+            end
+        end
+        fillPodium(list, state.which)
+        pod:SetShown(d ~= nil)
         layout()
-        local tableRows, sel, first = {}, nil, nil
+        layoutPodium()
+        local tableRows, sel = {}, nil
         for i, rec in ipairs(list) do
             if i > 10 then break end
-            tableRows[#tableRows + 1] = { key = rec.id, rank = i, rec = rec, best = list[1] }
-            first = first or rec
+            if i > 3 then tableRows[#tableRows + 1] = { key = rec.id, rank = i, rec = rec, best = list[1] } end
             if rec.id == state.selected then sel = rec end
         end
         -- runs that do not count: below the ranked ones, without a rank
@@ -755,15 +858,17 @@ UI.AddPage("runs", L.PAGE_RUNS, 52, function(content, page)
             for i, rec in ipairs(Runs.Invalids(d.key, state.which)) do
                 if i > 10 then break end
                 tableRows[#tableRows + 1] = { key = "x:" .. tostring(rec.id), rec = rec, invalid = true }
-                first = first or rec
                 if rec.id == state.selected then sel = rec end
             end
         end
+        lbList:SetEmptyText(#list > 0 and L.RUN_TOP3_ONLY or L.RUN_EMPTY, #list > 0 and "" or L.RUN_EMPTY_HINT, "flag")
         lbList:SetRows(tableRows)
         local pen = Runs.Penalty()
         foot:SetText(L.RUN_LB_FOOT:format(pen > 0 and L.RUN_FOOT_PEN:format(pen) or L.RUN_FOOT_NOPEN, UI.Glyph("star-filled", "accent", 10)))
-        detail.Show_(sel or first)
-        state.selected = (sel or first) and (sel or first).id or nil
+        if sel then detail:Show() else state.selected = nil; detail:Hide() end
+        placeCenter()
+        if sel then detail.Show_(sel) end
+        paintPodium()
     end
     tabs.lb = lb
 
@@ -1182,17 +1287,298 @@ UI.AddPage("runs", L.PAGE_RUNS, 52, function(content, page)
     end)
     tabs.settings = settingsTab
 
+    ---------------------------------------------------------------------
+    -- Overview: the latest run big, a few numbers, recent runs, fresh records
+    ---------------------------------------------------------------------
+    local home = CreateFrame("Frame", nil, holder)
+    home:SetAllPoints()
+    home:Hide()
+
+    -- a run opens on the leaderboard with its splits
+    local function openRun(rec)
+        if not rec or not rec.w then return end
+        local d = Data.BY_KEY[rec.w]
+        state.kind = d and d.kind or state.kind
+        state.wing, state.which = rec.w, "guild"
+        state.selected = rec.id
+        Page.ShowTab("lb")
+    end
+
+    -- what a run is: guild record, personal best, place in the guild
+    local function standing(rec, guild, pb)
+        local list = guild[rec.w] or {}
+        local place
+        for i, r in ipairs(list) do if r.id == rec.id then place = i; break end end
+        if place == 1 then return Theme.HexColor("tier3", UI.Glyph("trophy", "tier3", 11) .. " " .. L.RUN_KICK_RECORD), place end
+        local mine = (pb[rec.w] or {})[1]
+        if mine and mine.id == rec.id then return Theme.HexColor("accent", UI.Glyph("star-filled", "accent", 10) .. " " .. L.RUN_PB), place end
+        if place and list[1] then
+            return Theme.HexColor("muted", L.RUN_RANK_GUILD:format(place) .. "  ·  +" .. Runs.Format(Runs.Final(rec) - Runs.Final(list[1]))), place
+        end
+        return "", place
+    end
+
+    -- latest run: the dungeon's picture behind it
+    local latest = CreateFrame("Button", nil, home, "BackdropTemplate")
+    UI.Skin(latest, "panel", "borderDim")
+    latest:SetPoint("TOPLEFT"); latest:SetPoint("TOPRIGHT")
+    latest:SetHeight(150)
+    latest.art = latest:CreateTexture(nil, "BACKGROUND", nil, 1)
+    latest.art:SetPoint("TOPLEFT", 1, -1); latest.art:SetPoint("BOTTOMRIGHT", -1, 1)
+    latest.shade = latest:CreateTexture(nil, "BACKGROUND", nil, 2)
+    latest.shade:SetTexture(Theme.WHITE); latest.shade:SetAllPoints(latest.art)
+    if latest.shade.SetGradient and CreateColor then
+        pcall(latest.shade.SetGradient, latest.shade, "HORIZONTAL", CreateColor(0.05, 0.05, 0.06, 0.95), CreateColor(0.05, 0.05, 0.06, 0.35))
+    else latest.shade:SetVertexColor(0.05, 0.05, 0.06, 0.7) end
+    latest.kicker = UI.Text(latest, 11, "accent", nil, nil, true); latest.kicker:SetPoint("TOPLEFT", 20, -18)
+    latest.name = UI.Text(latest, 22, "text", nil, nil, true); latest.name:SetPoint("TOPLEFT", 20, -36)
+    latest.time = UI.Text(latest, 40, "text", nil, nil, true); latest.time:SetPoint("TOPLEFT", 20, -70)
+    latest.badge = UI.Text(latest, 13, "text", nil, nil, true); latest.badge:SetPoint("BOTTOMLEFT", latest.time, "BOTTOMRIGHT", 14, 6)
+    latest.tiles = CreateFrame("Frame", nil, latest)
+    latest.tiles:SetSize(5 * (TILE_W + TILE_GAP) + 14, TILE_H)
+    latest.tiles:SetPoint("BOTTOMRIGHT", -20, 20)
+    latest.deaths = UI.Text(latest, 12, "muted", "RIGHT", nil, true); latest.deaths:SetPoint("BOTTOMRIGHT", latest.tiles, "TOPRIGHT", 0, 8)
+    latest.empty = UI.Empty(latest); latest.empty:SetPoint("CENTER")
+    for _, fs in ipairs({ latest.kicker, latest.name }) do fs:SetWordWrap(false) end
+    latest:SetScript("OnClick", function(self) openRun(self.rec) end)
+    latest:SetScript("OnEnter", function(self)
+        if not self.rec then return end
+        self:SetBackdropBorderColor(Theme.Color("accentDim"))
+        local lines = groupTip(self.rec)
+        lines[#lines + 1] = Theme.HexColor("muted", L.RUN_OPEN_TIP)
+        UI.Tooltip(self, Data.Name(self.rec.w), lines)
+    end)
+    latest:SetScript("OnLeave", function(self) GameTooltip:Hide(); self:SetBackdropBorderColor(Theme.Color("borderDim")) end)
+    latest:SetScript("OnSizeChanged", function(self)
+        local on = self.rec and ns.RunsArt.Paint(self.art, self.rec.w, self:GetWidth() - 2, self:GetHeight() - 2)
+        self.shade:SetShown(on and true or false)
+    end)
+
+    -- four numbers
+    local stats = {}
+    for i = 1, 4 do
+        local s = UI.Panel(home, "panel", "borderDim")
+        s:SetHeight(62)
+        s.value = UI.Text(s, 22, "text", nil, nil, true); s.value:SetPoint("TOPLEFT", 14, -10)
+        s.label = UI.Text(s, 11, "muted", nil, nil, true); s.label:SetPoint("TOPLEFT", 14, -40)
+        s.label:SetWordWrap(false)
+        stats[i] = s
+    end
+
+    -- recent runs (left) and fresh records (right)
+    local recentHead = UI.Text(home, 11, "muted", nil, nil, true)
+    local freshHead = UI.Text(home, 11, "muted", nil, nil, true)
+    recentHead:SetText(ns.Upper(L.RUN_RECENT)); freshHead:SetText(ns.Upper(L.RUN_FRESH))
+    local recentBox = CreateFrame("Frame", nil, home)
+    local freshBox = UI.Panel(home, "panel", "borderDim")
+    local ROW_H, ROW_GAP, THUMB_W = 48, 6, 112
+    local recentRows, freshRows = {}, {}
+    local function recentRow(i)
+        local r = recentRows[i]
+        if r then return r end
+        r = CreateFrame("Button", nil, recentBox, "BackdropTemplate")
+        r:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+        UI.Skin(r, "panel", "borderDim")
+        r:SetHeight(ROW_H)
+        r.thumbBg = UI.Fill(r, "input", "BACKGROUND")
+        r.thumbBg:SetPoint("TOPLEFT", 1, -1); r.thumbBg:SetPoint("BOTTOMLEFT", 1, 1); r.thumbBg:SetWidth(THUMB_W)
+        r.thumb = r:CreateTexture(nil, "ARTWORK")
+        r.thumb:SetAllPoints(r.thumbBg)
+        r.name = UI.Text(r, 13, "text", nil, nil, true); r.name:SetPoint("TOPLEFT", THUMB_W + 12, -8)
+        r.sub = UI.Text(r, 11, "muted"); r.sub:SetPoint("TOPLEFT", THUMB_W + 12, -27)
+        r.time = UI.Text(r, 17, "text", "RIGHT", nil, true); r.time:SetPoint("TOPRIGHT", -12, -7)
+        r.badge = UI.Text(r, 11, "text", "RIGHT", nil, true); r.badge:SetPoint("TOPRIGHT", -12, -28)
+        r.tiles = CreateFrame("Frame", nil, r)
+        r.tiles:SetSize(5 * (TILE_W + TILE_GAP) + 14, TILE_H)
+        for _, fs in ipairs({ r.name, r.sub }) do fs:SetWordWrap(false); fs:SetJustifyH("LEFT") end
+        r:SetScript("OnClick", function(self, button)
+            if not self.rec then return end
+            if button == "RightButton" then shareMenu(self, self.rec) else openRun(self.rec) end
+        end)
+        r:SetScript("OnEnter", function(self)
+            if not self.rec then return end
+            self:SetBackdropBorderColor(Theme.Color("accentDim"))
+            local lines = groupTip(self.rec)
+            lines[#lines + 1] = Theme.HexColor("muted", L.RUN_ROW_TIP)
+            UI.Tooltip(self, Data.Name(self.rec.w) .. "  ·  " .. Runs.Format(Runs.Final(self.rec)), lines)
+        end)
+        r:SetScript("OnLeave", function(self) GameTooltip:Hide(); self:SetBackdropBorderColor(Theme.Color("borderDim")) end)
+        recentRows[i] = r
+        return r
+    end
+    local function freshRow(i)
+        local r = freshRows[i]
+        if r then return r end
+        r = CreateFrame("Button", nil, freshBox)
+        r:SetHeight(40)
+        r.hl = UI.Fill(r, "hover", "BACKGROUND"); r.hl:SetAllPoints(); r.hl:Hide()
+        r.icon = UI.Icon(r, "trophy", 14, "tier3"); r.icon:SetPoint("LEFT", 12, 0)
+        r.name = UI.Text(r, 12, "text", nil, nil, true); r.name:SetPoint("TOPLEFT", 34, -6)
+        r.sub = UI.Text(r, 11, "muted"); r.sub:SetPoint("TOPLEFT", 34, -22)
+        r.time = UI.Text(r, 13, "tier3", "RIGHT", nil, true); r.time:SetPoint("RIGHT", -12, 0)
+        for _, fs in ipairs({ r.name, r.sub }) do fs:SetWordWrap(false); fs:SetJustifyH("LEFT") end
+        r:SetScript("OnClick", function(self) openRun(self.rec) end)
+        r:SetScript("OnEnter", function(self) self.hl:Show() end)
+        r:SetScript("OnLeave", function(self) self.hl:Hide() end)
+        freshRows[i] = r
+        return r
+    end
+    local recentEmpty = UI.Empty(recentBox); recentEmpty:SetPoint("CENTER")
+    local freshEmpty = UI.Text(freshBox, 11, "muted", "CENTER"); freshEmpty:SetPoint("CENTER")
+
+    local data = { recent = {}, fresh = {} }
+    local function drawLists()
+        local guild, pb = data.guild or {}, data.pb or {}
+        -- recent: as many as fit
+        local h = recentBox:GetHeight() or 0
+        local w = recentBox:GetWidth() or 0
+        local fit = math.max(0, math.floor((h + ROW_GAP) / (ROW_H + ROW_GAP)))
+        local n = 0
+        for i, rec in ipairs(data.recent) do
+            if i > fit then break end
+            local r = recentRow(i)
+            r.rec = rec
+            r:ClearAllPoints()
+            r:SetPoint("TOPLEFT", 0, -(i - 1) * (ROW_H + ROW_GAP)); r:SetPoint("TOPRIGHT", 0, -(i - 1) * (ROW_H + ROW_GAP))
+            r.name:SetText(Data.Name(rec.w))
+            local died = (rec.d or 0) > 0 and ("  ·  " .. Theme.HexColor("warn", L.RUN_DEATHS_N:format(rec.d))) or ""
+            r.sub:SetText(ns.Ago(rec.t or 0) .. died)
+            r.time:SetText(Runs.Format(Runs.Final(rec)))
+            r.badge:SetText((standing(rec, guild, pb)))
+            -- tiles between the name and the time when there is room
+            local NAME_W = 190
+            local room = w - (THUMB_W + 12 + NAME_W) - 130
+            local tw = r.tiles:GetWidth()
+            r.tiles:ClearAllPoints()
+            r.tiles:SetPoint("LEFT", r, "LEFT", THUMB_W + 12 + NAME_W, 0)
+            if room >= tw then drawTiles(r.tiles, rec, tw); r.tiles:Show() else r.tiles:Hide() end
+            r.name:SetWidth(room >= tw and NAME_W - 10 or math.max(60, w - THUMB_W - 140))
+            r.sub:SetWidth(r.name:GetWidth())
+            ns.RunsArt.Paint(r.thumb, rec.w, THUMB_W, ROW_H - 2)
+            r:Show()
+            n = i
+        end
+        for i = n + 1, #recentRows do recentRows[i]:Hide() end
+        recentEmpty:SetShown(#data.recent == 0)
+        if #data.recent == 0 then recentEmpty:Set("flag", L.RUN_EMPTY, L.RUN_EMPTY_HINT) end
+        -- fresh records
+        local fh = freshBox:GetHeight() or 0
+        local ffit = math.max(0, math.floor((fh - 8) / 40))
+        local m = 0
+        for i, rec in ipairs(data.fresh) do
+            if i > ffit then break end
+            local r = freshRow(i)
+            r.rec = rec
+            r:ClearAllPoints()
+            r:SetPoint("TOPLEFT", 0, -4 - (i - 1) * 40); r:SetPoint("TOPRIGHT", 0, -4 - (i - 1) * 40)
+            r.name:SetText(Data.Name(rec.w))
+            r.sub:SetText(ns.Ago(rec.t or 0))
+            r.time:SetText(Runs.Format(Runs.Final(rec)))
+            local fw = (freshBox:GetWidth() or 280) - 34 - 70
+            r.name:SetWidth(math.max(40, fw)); r.sub:SetWidth(math.max(40, fw))
+            r:Show()
+            m = i
+        end
+        for i = m + 1, #freshRows do freshRows[i]:Hide() end
+        freshEmpty:SetShown(#data.fresh == 0)
+        freshEmpty:SetText(L.RUN_FRESH_NONE)
+    end
+
+    local function layoutHome()
+        local W, H = home:GetWidth() or 0, home:GetHeight() or 0
+        if W <= 0 then return end
+        local gap = 12
+        local sw = math.floor((W - 3 * gap) / 4)
+        for i, s in ipairs(stats) do
+            s:ClearAllPoints()
+            s:SetPoint("TOPLEFT", latest, "BOTTOMLEFT", (i - 1) * (sw + gap), -gap)
+            s:SetWidth(sw)
+        end
+        local fw = W >= 820 and math.min(320, math.floor(W * 0.32)) or 0
+        freshBox:SetShown(fw > 0); freshHead:SetShown(fw > 0)
+        recentHead:ClearAllPoints(); recentHead:SetPoint("TOPLEFT", stats[1], "BOTTOMLEFT", 2, -18)
+        recentBox:ClearAllPoints()
+        recentBox:SetPoint("TOPLEFT", stats[1], "BOTTOMLEFT", 0, -38)
+        recentBox:SetPoint("BOTTOMRIGHT", home, "BOTTOMRIGHT", fw > 0 and -(fw + 14) or 0, 0)
+        freshHead:ClearAllPoints(); freshHead:SetPoint("TOPLEFT", recentBox, "TOPRIGHT", 16, 20)
+        freshBox:ClearAllPoints()
+        freshBox:SetPoint("TOPLEFT", recentBox, "TOPRIGHT", 14, 0)
+        freshBox:SetPoint("BOTTOMRIGHT", home, "BOTTOMRIGHT")
+        latest:SetHeight(H < 520 and 116 or 150)
+        latest.time:SetPoint("TOPLEFT", 20, H < 520 and -62 or -70)
+        drawLists()
+    end
+    home:SetScript("OnSizeChanged", layoutHome)
+    recentBox:SetScript("OnSizeChanged", drawLists)
+    freshBox:SetScript("OnSizeChanged", drawLists)
+
+    function home.Refresh()
+        local guild, pb = byWing("guild"), byWing("pb")
+        data.guild, data.pb = guild, pb
+        local all = {}
+        for _, list in pairs(guild) do for _, r in ipairs(list) do all[#all + 1] = r end end
+        table.sort(all, function(a, b) return (a.t or 0) > (b.t or 0) end)
+        data.recent = all
+        -- records: every dungeon's #1, newest first
+        local fresh, now = {}, ns.Now()
+        local week, month, mine, withRec = 0, 0, 0, 0
+        for _, list in pairs(guild) do
+            if list[1] then
+                fresh[#fresh + 1] = list[1]
+                withRec = withRec + 1
+                if (list[1].t or 0) >= now - 30 * 86400 then month = month + 1 end
+                if hasMe(list[1]) then mine = mine + 1 end
+            end
+        end
+        for _, r in ipairs(all) do if (r.t or 0) >= now - 7 * 86400 then week = week + 1 end end
+        table.sort(fresh, function(a, b) return (a.t or 0) > (b.t or 0) end)
+        data.fresh = fresh
+        local total = 0
+        for _, d in ipairs(Data.LIST) do if d.kind == "party" then total = total + 1 end end
+        local V = {
+            { tostring(week), L.RUN_STAT_WEEK },
+            { tostring(month), L.RUN_STAT_RECORDS },
+            { withRec .. Theme.HexColor("muted", " / " .. total), L.RUN_STAT_DUNGEONS },
+            { tostring(mine), L.RUN_STAT_MINE },
+        }
+        for i, s in ipairs(stats) do s.value:SetText(V[i][1]); s.label:SetText(ns.Upper(V[i][2])) end
+
+        -- the latest run
+        local rec = all[1]
+        latest.rec = rec
+        local has = rec ~= nil
+        for _, k in ipairs({ "kicker", "name", "time", "badge", "tiles", "deaths" }) do latest[k]:SetShown(has) end
+        latest.empty:SetShown(not has)
+        if has then
+            latest.kicker:SetText(ns.Upper(L.RUN_LATEST:format(ns.Ago(rec.t or 0))))
+            latest.name:SetText(Data.Name(rec.w))
+            latest.time:SetText(Runs.Format(Runs.Final(rec)))
+            local badge, place = standing(rec, guild, pb)
+            latest.time:SetTextColor(Theme.Color(place == 1 and "tier3" or "text"))
+            latest.badge:SetText(badge)
+            latest.deaths:SetText(Theme.HexColor((rec.d or 0) == 0 and "good" or "warn", L.RUN_DEATHS_N:format(rec.d or 0)))
+            drawTiles(latest.tiles, rec, latest.tiles:GetWidth())
+            local on = ns.RunsArt.Paint(latest.art, rec.w, (latest:GetWidth() or 600) - 2, (latest:GetHeight() or 150) - 2)
+            latest.shade:SetShown(on and true or false)
+        else
+            latest.art:Hide(); latest.shade:Hide()
+            latest.empty:Set("flag", L.RUN_EMPTY, L.RUN_EMPTY_HINT)
+        end
+        layoutHome()
+    end
+    tabs.home = home
+
     local bar = UI.SubTabs(content, {
-        { key = "lb", title = L.RUN_TAB_LEADERBOARD }, { key = "mine", title = L.RUN_TAB_MINE },
+        { key = "home", title = L.RUN_TAB_HOME }, { key = "lb", title = L.RUN_TAB_LEADERBOARD }, { key = "mine", title = L.RUN_TAB_MINE },
         { key = "boss", title = L.RUN_TAB_BOSSES }, { key = "settings", title = L.SETTINGS_TAB, icon = "settings", iconOnly = true },
     }, function(key)
-        lb:SetShown(key == "lb"); mine:SetShown(key == "mine")
+        home:SetShown(key == "home"); lb:SetShown(key == "lb"); mine:SetShown(key == "mine")
         boss:SetShown(key == "boss"); settingsTab:SetShown(key == "settings")
         tabs[key].Refresh()
     end)
     bar:SetPoint("TOPLEFT")
     bar:SetPoint("TOPRIGHT", content, "TOPRIGHT", -ns.Window.SearchReserve(), 0)
-    bar:Select("lb")
+    bar:Select("home")
     Page.ShowTab = function(key) bar:Select(key == "settings" and "settings" or key) end
     page.ShowSettings = function() bar:Select("settings") end
     settingsTab.form.reveal = page.ShowSettings

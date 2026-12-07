@@ -1765,12 +1765,36 @@ local function ctlPaint(c)
     ctlLayout(c)
 end
 
+-- the strip sits above the element; at the top edge of the screen it goes
+-- below instead (clamping alone would push it over the element)
+local FLIP_V = { TOP = "BOTTOM", BOTTOM = "TOP", TOPLEFT = "BOTTOMLEFT", TOPRIGHT = "BOTTOMRIGHT",
+    BOTTOMLEFT = "TOPLEFT", BOTTOMRIGHT = "TOPRIGHT" }
+local function ctlPlace(c)
+    local p = c.point
+    if c.opts.inside or not p then return end
+    local rel = p[2] or c.frame
+    local from, to = p[1], p[3] or p[1]
+    local below = false
+    if from:find("^BOTTOM") and to:find("^TOP") then
+        local _, _, top = UI.ScreenBox(rel)
+        local _, sh = UI.Extent(c.strip, 0, c.strip:GetHeight())
+        below = top ~= nil and top + sh + math.abs(p[5] or 0) > UIParent:GetHeight()
+    end
+    c.strip:ClearAllPoints()
+    if below then
+        c.strip:SetPoint(FLIP_V[from] or from, rel, FLIP_V[to] or to, p[4] or 0, -(p[5] or 0))
+    else
+        c.strip:SetPoint(from, rel, to, p[4] or 0, p[5] or 0)
+    end
+end
+
 local function ctlApply(c)
     local unlocked = c.lock ~= nil and Movers.IsUnlocked(c.key)
     local show = (c.hover or unlocked) and not Movers.active and not (c.opts.secure and InCombatLockdown())
     if c.lock then c.lock:SetShown((show and lockShown(c)) and true or false) end
     if show and not c.strip:IsShown() then
         ctlPaint(c)
+        ctlPlace(c)
         c.strip:Show()
         -- fades in with the motion preset (a fixed short fade with motion off)
         if not UI.Motion.FadeIn(c.strip) and c.fade and UI.Motion.On() then c.fade:Stop(); c.fade:Play() end
@@ -1833,6 +1857,7 @@ function Movers.Controls(key, frame, opts)
     strip:SetFrameLevel((frame:GetFrameLevel() or 1) + 25)
     strip:SetClampedToScreen(true)
     local p = opts.point or (opts.inside and { "TOPRIGHT", frame, "TOPRIGHT", -4, -4 } or { "BOTTOMRIGHT", frame, "TOPRIGHT", 0, 2 })
+    c.point = p
     strip:SetPoint(p[1], p[2] or frame, p[3] or p[1], p[4] or 0, p[5] or 0)
     local function blocked()
         if opts.secure and InCombatLockdown() then ns.Print(L.MOVE_CTL_COMBAT); return true end

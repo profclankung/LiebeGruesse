@@ -8,8 +8,80 @@ ns.CraftsPage = Page
 
 local FAV = "__fav"
 
-local state = { prof = nil, mode = "recipes", search = "", onlineOnly = false, expanded = {}, member = nil }
+local state = { prof = nil, mode = "recipes", search = "", onlineOnly = false, expanded = {}, member = nil, slot = nil }
 Page.state = state
+
+---------------------------------------------------------------------------
+-- Slots: what a recipe is for (Neck, Chest, Weapon …) – from the crafted
+-- item, enchants from their name ("Enchant Bracer" / "Armschiene")
+---------------------------------------------------------------------------
+local SLOTS = {
+    { key = "head", inv = { "INVTYPE_HEAD" } }, { key = "neck", inv = { "INVTYPE_NECK" } },
+    { key = "shoulder", inv = { "INVTYPE_SHOULDER" } }, { key = "back", inv = { "INVTYPE_CLOAK" }, words = { "cloak", "umhang" } },
+    { key = "chest", inv = { "INVTYPE_CHEST", "INVTYPE_ROBE" }, words = { "chest", "brust" } },
+    { key = "wrist", inv = { "INVTYPE_WRIST" }, words = { "bracer", "armschiene" } },
+    { key = "hands", inv = { "INVTYPE_HAND" }, words = { "gloves", "handschuhe" } },
+    { key = "waist", inv = { "INVTYPE_WAIST" } }, { key = "legs", inv = { "INVTYPE_LEGS" } },
+    { key = "feet", inv = { "INVTYPE_FEET" }, words = { "boots", "stiefel" } },
+    { key = "finger", inv = { "INVTYPE_FINGER" } }, { key = "trinket", inv = { "INVTYPE_TRINKET" } },
+    { key = "twohand", inv = { "INVTYPE_2HWEAPON" }, words = { "2h weapon", "zweihandwaffe", "zweihändige waffe" } },
+    { key = "weapon", inv = { "INVTYPE_WEAPON", "INVTYPE_WEAPONMAINHAND", "INVTYPE_WEAPONOFFHAND" }, words = { "weapon", "waffe" } },
+    { key = "offhand", inv = { "INVTYPE_SHIELD", "INVTYPE_HOLDABLE" }, words = { "shield", "schild" } },
+    { key = "ranged", inv = { "INVTYPE_RANGED", "INVTYPE_RANGEDRIGHT", "INVTYPE_THROWN", "INVTYPE_RELIC" } },
+    { key = "bag", inv = { "INVTYPE_BAG", "INVTYPE_QUIVER" } },
+}
+local SLOT_BY_INV, SLOT_BY_KEY = {}, {}
+for i, s in ipairs(SLOTS) do
+    s.order = i
+    SLOT_BY_KEY[s.key] = s
+    for _, inv in ipairs(s.inv) do SLOT_BY_INV[inv] = s.key end
+end
+Page.SLOTS = SLOTS
+-- the slot name of the client (INVTYPE_* globals), English as fallback
+local SLOT_NAME = { head = "Head", neck = "Neck", shoulder = "Shoulder", back = "Back", chest = "Chest", wrist = "Wrist",
+    hands = "Hands", waist = "Waist", legs = "Legs", feet = "Feet", finger = "Finger", trinket = "Trinket",
+    twohand = "Two-Hand", weapon = "One-Hand", offhand = "Off Hand", ranged = "Ranged", bag = "Bag" }
+local SLOT_GLOBAL = { head = "INVTYPE_HEAD", neck = "INVTYPE_NECK", shoulder = "INVTYPE_SHOULDER", back = "INVTYPE_CLOAK",
+    chest = "INVTYPE_CHEST", wrist = "INVTYPE_WRIST", hands = "INVTYPE_HAND", waist = "INVTYPE_WAIST", legs = "INVTYPE_LEGS",
+    feet = "INVTYPE_FEET", finger = "INVTYPE_FINGER", trinket = "INVTYPE_TRINKET", twohand = "INVTYPE_2HWEAPON",
+    weapon = "INVTYPE_WEAPON", offhand = "INVTYPE_WEAPONOFFHAND", ranged = "INVTYPE_RANGED", bag = "INVTYPE_BAG" }
+function Page.SlotName(key)
+    local g = SLOT_GLOBAL[key] and _G[SLOT_GLOBAL[key]]
+    return type(g) == "string" and g ~= "" and g or SLOT_NAME[key] or key
+end
+
+local slotCache = {}
+function Page.SlotOf(id)
+    local hit = slotCache[id]
+    if hit ~= nil then return hit or nil end
+    local e = Crafts.Meta(id)
+    local slot
+    if e and e.o then
+        -- the instant info knows every item; "" = not worn (a potion)
+        local instant = (C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant
+        local known, inv
+        if instant then
+            local itemID, _, _, loc = ns.Call(instant, e.o)
+            if itemID then known, inv = true, loc end
+        end
+        if not known then
+            local info = Items.Info(e.o)
+            if not info then return nil end   -- (unknown yet: not cached)
+            inv = info.equipLoc
+        end
+        slot = inv and inv ~= "" and SLOT_BY_INV[inv] or false
+    elseif Crafts.RecipeProf(id) == "enchanting" then
+        -- enchants: the slot word of the name (2H before weapon)
+        local names = { (Crafts.Name(id) or ""):lower(), (e and e.n or ""):lower() }
+        for _, s in ipairs(SLOTS) do
+            for _, w in ipairs(s.words or {}) do
+                for _, n in ipairs(names) do if not slot and n:find(w, 1, true) then slot = s.key end end
+            end
+        end
+    end
+    slotCache[id] = slot or false
+    return slot
+end
 
 local function glyph(name, role, size) return UI.Glyph(name, role, size) end
 
@@ -90,10 +162,52 @@ local function addRecipe(rows, id, prefix)
     end
 end
 
+-- Strength of a recipe, best first: the item level of what it makes, for
+-- enchants and the like the best material (Illusion Dust over Vision Dust);
+-- then the quality and the tier word of the name (Major > Superior > Greater …)
+local TIERS = {
+    { 6, { "major", "erhebliche", "erheblicher" } }, { 5, { "superior", "überragende", "überragender" } },
+    { 4, { "greater", "große", "großer", "großes" } },
+    { 2, { "lesser", "geringe", "geringer" } }, { 1, { "minor", "schwache", "schwacher" } },
+}
+local function tierOf(name)
+    local padded = " " .. name:gsub("[%-:,%(%)%[%]]", " ") .. " "
+    for _, t in ipairs(TIERS) do
+        for _, w in ipairs(t[2]) do
+            if padded:find(" " .. w .. " ", 1, true) then return t[1] end
+        end
+    end
+    return 3
+end
+function Page.Strength(id)
+    local e = Crafts.Meta(id)
+    local level, quality = 0, 0
+    if e and e.o then
+        local info = Items.Info(e.o)
+        if info then level, quality = info.level or 0, info.quality or 0 end
+    end
+    if level <= 1 and e and e.r then
+        for item in pairs(e.r) do
+            local info = Items.Info(item)
+            if info and (info.level or 0) > level then level = info.level end
+        end
+    end
+    return level, quality, tierOf(Crafts.Name(id):lower())
+end
+
 local function sortedIds(ids)
     local list = {}
-    for id in pairs(ids) do list[#list + 1] = { id = id, name = Crafts.Name(id):lower() } end
-    table.sort(list, function(a, b) if a.name == b.name then return a.id < b.id end return a.name < b.name end)
+    for id in pairs(ids) do
+        local level, quality, tier = Page.Strength(id)
+        list[#list + 1] = { id = id, name = Crafts.Name(id):lower(), level = level, quality = quality, tier = tier }
+    end
+    table.sort(list, function(a, b)
+        if a.level ~= b.level then return a.level > b.level end
+        if a.quality ~= b.quality then return a.quality > b.quality end
+        if a.tier ~= b.tier then return a.tier > b.tier end
+        if a.name == b.name then return a.id < b.id end
+        return a.name < b.name
+    end)
     return list
 end
 
@@ -135,7 +249,9 @@ local function recipeRowsFor(prof, query)
     local p = idx.profs[prof]
     local rows = {}
     if not p then return rows end
-    for _, e in ipairs(sortedIds(p.recipes)) do addRecipe(rows, e.id) end
+    for _, e in ipairs(sortedIds(p.recipes)) do
+        if not state.slot or Page.SlotOf(e.id) == state.slot then addRecipe(rows, e.id) end
+    end
     return rows
 end
 
@@ -385,7 +501,7 @@ function Page.Build(parent)
             { key = "count", width = 40, align = "RIGHT", noHighlight = true,
               text = function(r) return r.section and "" or Theme.HexColor("textDim", r.countText or "") end },
         },
-        onClick = function(row) if row.section then return end state.prof = row.key; state.member = nil; f.Refresh() end,
+        onClick = function(row) if row.section then return end state.prof = row.key; state.member = nil; state.slot = nil; f.Refresh() end,
         isSelected = function(row) return not row.section and row.key == state.prof end,
         onEnter = function(frame, row)
             if row.tip then UI.Tooltip(frame, row.name, { row.tip }) end
@@ -481,9 +597,100 @@ function Page.Build(parent)
     viewBar:HookScript("OnSizeChanged", fitViewBar)
     f.FitViewBar = fitViewBar
 
+    -- slot bar: the slots of this profession's recipes as chips (All, Neck, Chest …)
+    local slotBar = CreateFrame("Frame", nil, right)
+    slotBar:SetPoint("TOPLEFT", viewBar, "BOTTOMLEFT", 0, -8)
+    slotBar:SetPoint("TOPRIGHT", viewBar, "BOTTOMRIGHT", 0, -8)
+    slotBar:SetHeight(24)
+    slotBar:Hide()
+    slotBar.chips = {}
+    local CHIP_H, CHIP_GAP = 24, 6
+    local function paintChip(c)
+        local on = c.key == (state.slot or "all")
+        c:SetBackdropColor(Theme.Color(on and "selected" or "input"))
+        c:SetBackdropBorderColor(Theme.Color(on and "accent" or (c.hovered and "accentDim" or "borderDim")))
+        c.label:SetTextColor(Theme.Color(on and "text" or "textDim"))
+    end
+    local function chip(i)
+        local c = slotBar.chips[i]
+        if c then return c end
+        c = CreateFrame("Button", nil, slotBar, "BackdropTemplate")
+        UI.Skin(c, "input", "borderDim")
+        c:SetHeight(CHIP_H)
+        c.label = UI.Text(c, 11, "textDim", "LEFT", nil, true)
+        c.label:SetPoint("LEFT", 10, 0)
+        c.count = UI.Text(c, 10, "muted", "LEFT")
+        c.count:SetPoint("LEFT", c.label, "RIGHT", 5, 0)
+        c:SetScript("OnClick", function(self)
+            state.slot = self.key ~= "all" and self.key or nil
+            f.Refresh()
+        end)
+        c:SetScript("OnEnter", function(self) self.hovered = true; paintChip(self) end)
+        c:SetScript("OnLeave", function(self) self.hovered = nil; paintChip(self) end)
+        slotBar.chips[i] = c
+        return c
+    end
+    -- the chips flow into a second line when the row is full
+    local function layoutSlots()
+        local w = slotBar:GetWidth() or 0
+        if w <= 0 then return end
+        local x, y = 0, 0
+        for _, c in ipairs(slotBar.chips) do
+            if c:IsShown() then
+                local cw = c:GetWidth()
+                if x > 0 and x + cw > w then x = 0; y = y + CHIP_H + CHIP_GAP end
+                c:ClearAllPoints()
+                c:SetPoint("TOPLEFT", x, -y)
+                x = x + cw + CHIP_GAP
+            end
+        end
+        slotBar:SetHeight(y + CHIP_H)
+    end
+    slotBar:SetScript("OnSizeChanged", layoutSlots)
+    -- the slots of a profession with their number of recipes; shown with two or more
+    local function fillSlots(prof)
+        local idx = Crafts.Index()
+        local p = idx.profs[prof]
+        local counts, total = {}, 0
+        if p and state.mode == "recipes" and state.search == "" and prof ~= FAV then
+            for id in pairs(p.recipes) do
+                local s = Page.SlotOf(id)
+                if s then counts[s] = (counts[s] or 0) + 1 end
+                total = total + 1
+            end
+        end
+        local list = {}
+        for _, s in ipairs(SLOTS) do if counts[s.key] then list[#list + 1] = s.key end end
+        if state.slot and not counts[state.slot] then state.slot = nil end
+        local show = #list >= 2
+        slotBar:SetShown(show)
+        if not show then for _, c in ipairs(slotBar.chips) do c:Hide() end; return end
+        local defs = { { "all", L.CRAFT_SLOT_ALL, total } }
+        for _, k in ipairs(list) do defs[#defs + 1] = { k, Page.SlotName(k), counts[k] } end
+        for i, d in ipairs(defs) do
+            local c = chip(i)
+            c.key = d[1]
+            c.label:SetText(d[2])
+            c.count:SetText(tostring(d[3]))
+            c:SetWidth(10 + (c.label:GetStringWidth() or 40) + 5 + (c.count:GetStringWidth() or 12) + 10)
+            paintChip(c)
+            c:Show()
+        end
+        for i = #defs + 1, #slotBar.chips do slotBar.chips[i]:Hide() end
+        layoutSlots()
+    end
+    f.FillSlots = fillSlots
+
     local body = CreateFrame("Frame", nil, right)
-    body:SetPoint("TOPLEFT", viewBar, "BOTTOMLEFT", 0, -8)
-    body:SetPoint("BOTTOMRIGHT")
+    local function placeBody()
+        body:ClearAllPoints()
+        body:SetPoint("TOPLEFT", slotBar:IsShown() and slotBar or viewBar, "BOTTOMLEFT", 0, -8)
+        body:SetPoint("BOTTOMRIGHT")
+    end
+    placeBody()
+    slotBar:HookScript("OnShow", placeBody)
+    slotBar:HookScript("OnHide", placeBody)
+    f.PlaceBody = placeBody
 
     -- recipes mode
     local recipes = CreateFrame("Frame", nil, body)
@@ -600,6 +807,8 @@ function Page.Build(parent)
     end
 
     local function refreshRecipes(idx)
+        fillSlots(state.prof)
+        placeBody()
         -- a search lists the hits of every profession, grouped by profession (as before 1.0.58)
         local rows = recipeRowsFor(state.prof, state.search)
         tree:SetRows(rows)
@@ -613,6 +822,7 @@ function Page.Build(parent)
     end
 
     local function refreshMembers(idx)
+        slotBar:Hide(); placeBody()
         local rows = {}
         local favs = Crafts.Favs("members")
         local function add(prof, key, m)

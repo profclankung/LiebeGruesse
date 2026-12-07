@@ -2,6 +2,17 @@
 
 All notable changes to Liebe Grüße – Guild Tools. Newest first.
 
+## [1.3.2] – 2026-12-07
+
+- change(blessings): Assignment window redesigned – same handling as before (players under their class, single blessings in the cells), new look: class colours, paladin cards, actions in the header, sync state in the footer
+- change(blessings): Blessings page as three cards – button, assignment strip and blessing bar with picture and switch, their settings below; "Who sees it" (paladins only by default) gives raid lead / assist (or everyone) the same button and strip
+- change(runs): New overview and a podium leaderboard – latest run, numbers, recent runs and guild records at a glance; dungeons from level 60 down, places 1–3 as a podium, a click on a run shows its splits; every dungeon with its loading screen from the game
+- feat(runs): Smarter run timer – the boss in fight is highlighted with its pull time; pin any run as the reference; a reset or a boss pulled again starts a new run
+- change(qol): Quality of life as a list – every helper on the left with its own switch, its settings on the right; the riding gear warning of the item manager moved to Texts
+- feat(qol): Texts – short lines on screen: durability low, riding gear and shield on (they stay while it lasts), taunts of the group, your taunt resisted, tank died, aggro, health low, wrong hunter aspect, no Master Loot; each with own text, colour, sound, text to speech, chat line and conditions (combat, group, place, role, class) – one tile per text, right-click for its settings
+- feat(professions): Slot bar & best first – a row of slots (Neck, Chest, Wrist …) filters gear and enchants; recipes are sorted strongest first (item level, materials, Major > Superior > Greater)
+- fix(ui): Menus and the hover strip over the bell and the blessing button open toward the side with room – never off screen
+
 ## [1.3.1] – 2026-12-06
 
 - change(blessings): The blessing icon (like the bell) opens quick assign with a click; right-click: the full overview, for paladins the blessing bar on / off. Paladins always get the icon, also with the bar on (new switch "Blessing icon" in the bar settings)

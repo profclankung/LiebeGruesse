@@ -398,6 +398,18 @@ function UI.List(parent, opts)
         return n
     end
 
+    -- scrolls a row into view (only when it is not visible yet)
+    function list:Reveal(key)
+        local index
+        for i, row in ipairs(self.rows) do if row.key == key then index = i end end
+        local visible = self:Visible()
+        if index and visible > 0 and (index <= self.offset or index > self.offset + visible) then
+            self.offset = math.max(0, math.min(math.max(0, #self.rows - visible), index - 2))
+            self.bar:SetValue(self.offset)
+            self:Draw()
+        end
+    end
+
     function list:SetRows(rows)
         self.rows = rows or {}
         self:Sort()

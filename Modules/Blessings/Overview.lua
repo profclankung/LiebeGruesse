@@ -237,7 +237,7 @@ local function create()
     badge:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     badge:SetScript("OnClick", function(_, button)
         if button ~= "RightButton" then
-            if ns.BlessAssign then ns.BlessAssign.Toggle() end
+            if ns.BlessAssign then ns.BlessAssign.Toggle(badge) end
         elseif B.IsPaladin() then
             if ns.BlessingsBar then ns.BlessingsBar.ToggleShown() end
         else

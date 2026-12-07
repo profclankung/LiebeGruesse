@@ -98,6 +98,7 @@ Runs.Here = here
 
 local function closeLeftover(run)
     -- unfinished runs with kills stay in the history (not on any leaderboard)
+    if run then run.eng, run.reset = nil, nil end
     if run and not run.fin and #(run.s or {}) > 0 and run.start then
         run.raw = (run.last or ns.Now()) - run.start
         run.t = run.last or ns.Now()
@@ -142,6 +143,12 @@ function Runs.Check()
     end
     -- only instances with known bosses (Modules/Runs/Data.lua)
     if not on() or not inst or not Data.BY_INST[inst] or (kind == "raid" and not Runs.Settings().raids) then
+        if run and run.reset then
+            -- the dungeon was reset while we were inside: leaving ends the run
+            closeLeftover(run); store.active = nil
+            ns.Fire("LG_RUNS")
+            return
+        end
         if run then
             -- out of the instance while alive (hearthstone, portal, walked out): the run
             -- no longer counts; dead (released, corpse run) is fine
@@ -343,14 +350,72 @@ end)
 ---------------------------------------------------------------------------
 -- Bosses and deaths
 ---------------------------------------------------------------------------
+-- a new copy of the dungeon while a run goes on (a boss it already killed is
+-- pulled again): the old run is over, a new one starts with this pull
+function Runs.NewCopy()
+    local store = Runs.Store()
+    local run = store.active
+    if not run then return end
+    if not run.fin then run.x = run.x or "reset" end
+    closeLeftover(run)
+    store.active = nil
+    ns.Print(L.RUN_NEW_COPY)
+    Runs.Check()
+end
+
 ns.On("ENCOUNTER_START", function(_, encounterID)
     local run = Runs.Active()
-    if not run or run.fin or ns.IsSecret(encounterID) then return end
+    if not run or ns.IsSecret(encounterID) then return end
+    if run.start and ns.Num(encounterID) then
+        for _, sp in ipairs(run.s or {}) do
+            if sp.e == encounterID then Runs.NewCopy(); run = Runs.Active(); break end
+        end
+    end
+    if not run or run.fin then return end
     -- a boss pull always starts the clock
     if not run.start then Runs.Start() end
     run.p = run.p or {}
     local key = tostring(encounterID)
     run.p[key] = (run.p[key] or 0) + 1
+    -- the boss in fight: highlighted in the timer with its pull time
+    run.eng = { e = encounterID, at = GetTime() }
+    ns.Fire("LG_RUNS")
+end)
+
+-- "<dungeon> has been reset." (or "Cannot reset <dungeon>. There are players
+-- still inside", which resets it for everyone outside): outside the run is
+-- over now (back in: a fresh run); inside it ends when we leave
+local function resetPattern(fmt)
+    if type(fmt) ~= "string" or not fmt:find("%%s") then return nil end
+    local p = fmt:gsub("[%^%$%(%)%.%[%]%*%+%-%?%%]", "%%%0")
+    return "^" .. p:gsub("%%%%s", "(.+)") .. "$"
+end
+local RESET_LINES
+ns.On("CHAT_MSG_SYSTEM", function(_, msg)
+    if type(msg) ~= "string" or ns.IsSecret(msg) then return end
+    local run = Runs.Active()
+    if not run or not run.start then return end
+    if not RESET_LINES then
+        RESET_LINES = {}
+        for _, f in ipairs({ _G.INSTANCE_RESET_SUCCESS or "%s has been reset.", _G.INSTANCE_RESET_FAILED or "Cannot reset %s.  There are players still inside the instance.",
+            _G.INSTANCE_RESET_FAILED_OFFLINE }) do
+            local p = resetPattern(f)
+            if p then RESET_LINES[#RESET_LINES + 1] = p end
+        end
+    end
+    local name
+    for _, p in ipairs(RESET_LINES) do name = msg:match(p); if name then break end end
+    if not name or (name ~= run.n and name ~= Data.InstanceName(run.i)) then return end
+    if here() == run.i then
+        run.reset = true
+    else
+        local store = Runs.Store()
+        if not run.fin then run.x = run.x or "reset" end
+        closeLeftover(run)
+        store.active = nil
+        ns.Print(L.RUN_RESET_SEEN)
+        ns.Fire("LG_RUNS")
+    end
 end)
 
 -- a boss died: by its encounter (ENCOUNTER_END) or seen dead (NPC ID). Splits use
@@ -497,6 +562,8 @@ ns.On("GROUP_ROSTER_UPDATE", function()
 end)
 
 ns.On("ENCOUNTER_END", function(_, encounterID, name, _, _, success)
+    local run = Runs.Active()
+    if run and run.eng then run.eng = nil; ns.Fire("LG_RUNS") end
     if ns.IsSecret(success) or ns.IsSecret(name) or success ~= 1 then return end
     Runs.Kill(encounterID, name)
 end)
@@ -619,20 +686,51 @@ end
 
 -- the run to compare splits with: the best record of the same instance that
 -- has every boss we killed so far (wing still unknown in shared instances)
+-- a pinned run per wing: the timer compares against it instead of the best
+function Runs.Pins()
+    local o = Runs.Settings()
+    o.pins = o.pins or {}
+    return o.pins
+end
+function Runs.Pinned(wing)
+    local id = wing and Runs.Pins()[wing]
+    if not id then return nil end
+    for _, which in ipairs({ "guild", "pb" }) do
+        for _, r in ipairs(Runs.Records(wing, which)) do if r.id == id then return r end end
+    end
+    return nil
+end
+function Runs.IsPinned(rec) return rec ~= nil and rec.w ~= nil and Runs.Pins()[rec.w] == rec.id end
+function Runs.Pin(rec)
+    if not rec or not rec.w then return end
+    local pins = Runs.Pins()
+    if pins[rec.w] == rec.id then pins[rec.w] = nil; ns.Print(L.RUN_UNPINNED:format(Data.Name(rec.w)))
+    else pins[rec.w] = rec.id; ns.Print(L.RUN_PINNED:format(Runs.Format(Runs.Final(rec)), Data.Name(rec.w))) end
+    ns.Fire("LG_RUNS")
+end
+
 function Runs.Reference(run)
     run = run or Runs.Active()
     if not run then return nil end
     local best
     local which = Runs.Settings().compare
+    local function fits(r)
+        local has = {}
+        for _, sp in ipairs(r.s or {}) do has[sp.b] = sp.s end
+        for _, sp in ipairs(run.s or {}) do if not has[sp.b] then return false end end
+        return true
+    end
     -- the wing when known (a room or the first boss), else every wing of the instance
-    for _, w in ipairs(run.w and Data.BY_KEY[run.w] and { Data.BY_KEY[run.w] } or Data.BY_INST[run.i] or {}) do
+    local wings = run.w and Data.BY_KEY[run.w] and { Data.BY_KEY[run.w] } or Data.BY_INST[run.i] or {}
+    for _, w in ipairs(wings) do
+        local pin = Runs.Pinned(w.key)
+        if pin and fits(pin) then return pin end
+    end
+    for _, w in ipairs(wings) do
         for _, r in ipairs(Runs.Records(w.key, which)) do
-            local has = {}
-            for _, sp in ipairs(r.s or {}) do has[sp.b] = sp.s end
-            local fits = true
-            for _, sp in ipairs(run.s or {}) do if not has[sp.b] then fits = false; break end end
-            if fits and (not best or Runs.Final(r) < Runs.Final(best)) then best = r end
-            if fits then break end
+            local ok = fits(r)
+            if ok and (not best or Runs.Final(r) < Runs.Final(best)) then best = r end
+            if ok then break end
         end
     end
     return best

@@ -6,6 +6,7 @@ local UI, Theme, L, Items = ns.UI, ns.Theme, ns.L, ns.Items
 local Q = ns.QoLKit
 local RF, DB, Lava, Need, Mana, IM = ns.RF, ns.QoLDebuffs, ns.QoLLava, ns.QoLNeed, ns.QoLMana, ns.QoLItems
 local TTK = ns.QoLTTK
+local TX = ns.Texts
 
 -- A list as a grid of tiles (icon, name, a short line below) inside a form –
 -- several per line instead of one long line each.
@@ -333,6 +334,48 @@ local function paintRF(stage)
     return math.max(100, (stage.text:GetStringWidth() or 200) + 10), (s.size or 22) + 6
 end
 
+-- the texts: the picked one first, then the next ones that are on
+local function paintTexts(stage, sel)
+    local s = TX.Settings()
+    stage.rows = stage.rows or {}
+    local list = { sel }
+    for _, d in ipairs(TX.DEFS) do
+        if #list < 3 and d.key ~= sel and TX.Get(d.key).on then list[#list + 1] = d.key end
+    end
+    local size = s.size or 24
+    local isz = math.floor(size * 1.15 + 0.5)
+    local step = isz + 10
+    local maxW = 0
+    for i, key in ipairs(list) do
+        local r = stage.rows[i]
+        if not r then
+            r = CreateFrame("Frame", nil, stage)
+            r.icon = r:CreateTexture(nil, "ARTWORK"); Theme.Crop(r.icon)
+            r.text = r:CreateFontString(nil, "OVERLAY")
+            stage.rows[i] = r
+        end
+        Q.Font(r.text, s, "", size)
+        r.text:SetTextColor(TX.Color(key))
+        r.text:SetText(TX.Fill(TX.Template(key), TX.SampleVarsFull(key)))
+        local iconOn = s.icons ~= false
+        r.icon:SetShown(iconOn)
+        r.icon:SetTexture(TX.BY_KEY[key].icon)
+        r.icon:SetSize(isz, isz)
+        r.icon:ClearAllPoints(); r.icon:SetPoint("LEFT")
+        r.text:ClearAllPoints()
+        if iconOn then r.text:SetPoint("LEFT", r.icon, "RIGHT", 8, 0) else r.text:SetPoint("LEFT") end
+        local w = (r.text:GetStringWidth() or 100) + (iconOn and isz + 8 or 0)
+        r:SetSize(w, isz)
+        r:SetAlpha(i == 1 and 1 or 0.55)
+        r:ClearAllPoints()
+        r:SetPoint("TOP", stage, "TOP", 0, -(i - 1) * step)
+        r:Show()
+        maxW = math.max(maxW, w)
+    end
+    for i = #list + 1, #stage.rows do stage.rows[i]:Hide() end
+    return math.max(120, maxW + 10), #list * step
+end
+
 -- the debuff icons: some on (one running out), some missing
 local function paintDebuffs(stage, now)
     local s = DB.Settings()
@@ -539,17 +582,38 @@ end
 
 UI.AddPage("qol", L.PAGE_QOL, 55, function(content, page)
     page.head = L.HEAD_QOL
+    -- left: every helper with its switch; right: name, what it does, then its settings
+    local railHolder = CreateFrame("Frame", nil, content)
+    railHolder:SetPoint("TOPLEFT", 0, 0)
+    railHolder:SetPoint("BOTTOMLEFT", 0, 0)
+    railHolder:SetWidth(UI.SIDE_TABS_W)
+    local head = CreateFrame("Frame", nil, content)
+    head:SetPoint("TOPLEFT", railHolder, "TOPRIGHT", 20, -6)
+    head:SetPoint("TOPRIGHT", content, "TOPRIGHT", -4, -6)
+    head:SetHeight(64)
+    head.title = UI.Text(head, 20, "text", "LEFT", nil, true)
+    head.title:SetPoint("TOPLEFT", 0, 0)
+    head.desc = UI.Text(head, 12, "textDim", "LEFT")
+    head.desc:SetPoint("TOPLEFT", head.title, "BOTTOMLEFT", 0, -5)
+    head.desc:SetPoint("RIGHT", head, "RIGHT", 0, 0)
+    head.desc:SetWordWrap(true)
+    if head.desc.SetMaxLines then head.desc:SetMaxLines(2) end
     local holder = CreateFrame("Frame", nil, content)
-    holder:SetPoint("TOPLEFT", 0, -38)
+    holder:SetPoint("TOPLEFT", head, "BOTTOMLEFT", -4, -4)
     holder:SetPoint("BOTTOMRIGHT")
     local tabs, lists = {}, {}
     local pct = function(v) return ("%d%%"):format(v * 100 + 0.5) end
     local secs = function(v) return ("%d s"):format(math.floor(v + 0.5)) end
     local secs1 = function(v) return ("%.1f s"):format(v) end
+    local pct100 = function(v) return ("%d %%"):format(v) end
     -- (two functions each: a call returning both would be cut to one in the middle of an argument list)
     local function def(settings, key) return function() return Q.DefaultOf(settings(), key) end end
     local function get(settings, key) return UI.WithDefault(function() return settings()[key] end, def(settings, key)) end
-    local function set(settings, key, after) return function(v) settings()[key] = v; if after then after() end end end
+    local function set(settings, key, after) return function(v)
+        settings()[key] = v
+        if after then after() end
+        if key == "enabled" and page.rail then page.rail.Refresh() end   -- the switch in the list follows
+    end end
     local function cget(settings, key) return UI.WithDefault(function() local c = settings()[key]; return c[1], c[2], c[3], nil, c.m end, def(settings, key)) end
     local function cset(settings, key, after) return function(r, g, b, _, m) settings()[key] = UI.ColorTable(r, g, b, nil, m); if after then after() end end end
 
@@ -571,6 +635,199 @@ UI.AddPage("qol", L.PAGE_QOL, 55, function(content, page)
               swatch = { cget(RF.Settings, "color"), cset(RF.Settings, "color", rfUpdate) } })
         look:Dropdown(L.QOL_SOUND, Q.SoundItems, get(RF.Settings, "sound"), set(RF.Settings, "sound"))
         look:Toggle(L.QOL_RF_SPEAK_OPT, get(RF.Settings, "speak"), set(RF.Settings, "speak"), { tip = L.QOL_RF_SPEAK_TIP })
+    end)
+
+    -- Texts: the general look, which texts, then one text at a time
+    tabs.texts = UI.SettingsPane(holder, function(form)
+        local txUp = function() TX.ShowSamples() end
+        local sel = TX.DEFS[1].key
+        local live = livePreview(form, function(stage) return paintTexts(stage, sel) end)
+        sticky(form, live, "texts")
+        local basics = form:Section(L.QOL_TX_GENERAL)
+        basics:Toggle(L.QOL_ON, get(TX.Settings, "enabled"), set(TX.Settings, "enabled", txUp), { tip = L.QOL_TX_NOTE })
+        basics:Slider(L.QOL_TEXT_SIZE, 12, 48, 1, get(TX.Settings, "size"), set(TX.Settings, "size", txUp),
+            { more = textMore(TX.Settings, "", nil, txUp, true, { noColor = true }), moreTitle = L.QOL_TEXT_SIZE })
+        basics:Dropdown(L.QOL_TX_ANIM, { { value = "slide", text = L.QOL_TX_ANIM_SLIDE }, { value = "pop", text = L.QOL_TX_ANIM_POP },
+            { value = "bounce", text = L.QOL_TX_ANIM_BOUNCE }, { value = "pulse", text = L.QOL_TX_ANIM_PULSE }, { value = "fade", text = L.QOL_TX_ANIM_FADE } },
+            get(TX.Settings, "anim"), set(TX.Settings, "anim", txUp))
+        basics:Slider(L.QOL_TX_DUR, 1, 10, 0.5, get(TX.Settings, "dur"), set(TX.Settings, "dur"), { fmt = secs1 })
+        basics:Slider(L.QOL_TX_LINES, 1, 8, 1, get(TX.Settings, "lines"), set(TX.Settings, "lines", txUp))
+        basics:Segment(L.QOL_TX_GROW, { { value = "down", text = L.QOL_TX_GROW_DOWN }, { value = "up", text = L.QOL_TX_GROW_UP } },
+            get(TX.Settings, "grow"), set(TX.Settings, "grow", txUp), { width = 220 })
+        basics:Toggle(L.QOL_TX_ICONS, get(TX.Settings, "icons"), set(TX.Settings, "icons", txUp))
+
+        -- speech: the game's text to speech for every text with "Read aloud"
+        local speech = form:Section(L.QOL_TX_SPEECH)
+        speech:Note(L.QOL_TX_SPEECH_NOTE, { height = 28 })
+        speech:Dropdown(L.QOL_TX_VOICE, function()
+            local list = { { value = "default", text = L.QOL_TX_VOICE_GAME } }
+            for _, v in ipairs(TX.Voices()) do list[#list + 1] = { value = v.id, text = v.name } end
+            return list
+        end, function() return TX.Settings().ttsVoice or "default" end,
+            function(v) TX.Settings().ttsVoice = v ~= "default" and v or nil; TX.Speak(L.QOL_TX_SPEECH_SAMPLE) end)
+        speech:Slider(L.QOL_TX_RATE, -10, 10, 1, get(TX.Settings, "ttsRate"), set(TX.Settings, "ttsRate"),
+            { fmt = function(v) return v == 0 and L.QOL_TX_RATE_NORMAL or ((v > 0 and "+" or "") .. v) end })
+        speech:Slider(L.QOL_TX_VOLUME, 0, 100, 5, get(TX.Settings, "ttsVolume"), set(TX.Settings, "ttsVolume"), { fmt = pct100 })
+        speech:Buttons({ { L.QOL_TX_SPEECH_TEST, function() TX.Speak(L.QOL_TX_SPEECH_SAMPLE) end, width = 150, icon = "message-circle" } })
+
+        -- every text as a tile: click on / off, right-click its settings (a popover)
+        local all = form:Section(L.QOL_TX_ALL)
+        all:Note(L.QOL_TX_TILES_TIP, { height = 16 })
+        local tiles
+        local editTile
+        tiles = listFrame(form, function()
+            local out = {}
+            for _, d in ipairs(TX.DEFS) do
+                local key = d.key
+                out[#out + 1] = { icon = d.icon, title = TX.Title(key), sub = TX.CondText(key),
+                    get = function() return TX.Get(key).on end,
+                    set = function(v) TX.Get(key).on = v and true or false; txUp(); TX.RefreshSticky() end,
+                    tip = function() return { L["QOL_TX_" .. key:upper() .. "_HINT"] } end,
+                    edit = function(tile) editTile(tile, key) end }
+            end
+            return out
+        end)
+        lists.texts = tiles
+        all:Custom(tiles, 100)
+
+        -- one text: picked in the first row
+        local one = form:Section(L.QOL_TX_ONE:format(TX.Title(sel)))
+        local function cur() return TX.Get(sel) end
+        local items = {}
+        for _, d in ipairs(TX.DEFS) do items[#items + 1] = { value = d.key, text = TX.Title(d.key) } end
+        one:Dropdown(L.QOL_TX_EDIT, items, function() return sel end, function(v)
+            sel = v
+            one.head.text:SetText(ns.Upper(L.QOL_TX_ONE:format(TX.Title(sel))))
+            if live.Paint then live.Paint() end
+        end, { tip = L.QOL_TX_EDIT_TIP })
+        for _, d in ipairs(TX.DEFS) do
+            local key = d.key
+            local K = "QOL_TX_" .. key:upper()
+            local only = function() return sel == key end
+            one:Note(L[K .. "_HINT"], { show = only, height = 28 })
+            one:Edit(L.QOL_TX_TEXT, function() return TX.Get(key).text or "" end,
+                function(v) TX.Get(key).text = v ~= "" and v or nil; txUp(); if live.Paint then live.Paint() end end,
+                { show = only, placeholder = L[K .. "_TEXT"], tip = L.QOL_TX_TEXT_TIP:format(d.vars or "") })
+            if d.value then
+                one:Slider(L[K .. "_VALUE"] or L.QOL_TX_DURA_VALUE, d.min, d.max, d.step,
+                    function() return TX.Get(key).value end, function(v) TX.Get(key).value = v end,
+                    { show = only, fmt = d.pct and pct100 or nil })
+            end
+            if d.mobs then
+                one:Segment(L.QOL_TX_MOBS, { { value = "boss", text = L.QOL_TX_MOBS_BOSS }, { value = "elite", text = L.QOL_TX_MOBS_ELITE },
+                    { value = "all", text = L.QOL_TX_MOBS_ALL } }, function() return TX.Get(key).mobs end,
+                    function(v) TX.Get(key).mobs = v end, { show = only, width = 240 })
+                one:Toggle(L.QOL_TX_SELF, function() return TX.Get(key).self and true or false end,
+                    function(v) TX.Get(key).self = v and true or nil end, { show = only })
+            end
+        end
+        for _, d in ipairs(TX.DEFS) do
+            if d.sticky then
+                local key = d.key
+                one:Toggle(L.QOL_TX_STAY, function() return TX.Get(key).stay ~= false end,
+                    function(v) TX.Get(key).stay = v and true or false; TX.Remove(key); TX.RefreshSticky() end,
+                    { show = function() return sel == key end, tip = L.QOL_TX_STAY_TIP })
+            end
+        end
+        one:Toggle(L.QOL_ON, function() return cur().on end, function(v) cur().on = v and true or false; txUp() end)
+        one:Color(L.QOL_COLOR, function() return TX.Color(sel) end,
+            function(r, g, b) cur().color = { r, g, b }; txUp(); if live.Paint then live.Paint() end end, { plain = true })
+        one:Dropdown(L.QOL_SOUND, TX.SoundItems, function() return cur().sound end, function(v) cur().sound = v; TX.PlaySound(v) end)
+        one:Toggle(L.QOL_TX_SPEAK, function() return cur().speak and true or false end, function(v) cur().speak = v and true or false end,
+            { tip = L.QOL_TX_SPEAK_TIP })
+        one:Edit(L.QOL_TX_SAY, function() return cur().say or "" end, function(v) cur().say = v ~= "" and v or nil end,
+            { placeholder = L.QOL_TX_SAY_PH, tip = L.QOL_TX_SAY_TIP, show = function() return cur().speak and true or false end })
+        one:Dropdown(L.QOL_TX_CHAT, { { value = "none", text = L.QOL_TX_CHAT_NONE }, { value = "self", text = L.QOL_TX_CHAT_SELF },
+            { value = "group", text = L.QOL_TX_CHAT_GROUP }, { value = "say", text = L.QOL_TX_CHAT_SAY } },
+            function() return cur().chat end, function(v) cur().chat = v end, { tip = L.QOL_TX_CHAT_TIP })
+        -- conditions: when the text counts (all must hold; nothing ticked = every one)
+        local function cond() return cur().cond end
+        one:Segment(L.QOL_TX_C_COMBAT, { { value = "any", text = L.QOL_TX_C_ANY }, { value = "yes", text = L.QOL_TX_C_IN_COMBAT },
+            { value = "no", text = L.QOL_TX_C_NO_COMBAT } }, function() return cond().combat or "any" end,
+            function(v) cond().combat = v ~= "any" and v or nil; TX.RefreshSticky() end, { width = 300 })
+        one:Segment(L.QOL_TX_C_GROUP, { { value = "any", text = L.QOL_TX_C_ANY }, { value = "solo", text = L.QOL_TX_C_SOLO },
+            { value = "group", text = L.QOL_TX_C_IN_GROUP }, { value = "raid", text = L.QOL_TX_C_RAID } }, function() return cond().group or "any" end,
+            function(v) cond().group = v ~= "any" and v or nil; TX.RefreshSticky() end, { width = 300 })
+        one:Segment(L.QOL_TX_C_PLACE, { { value = "any", text = L.QOL_TX_C_ANYWHERE }, { value = "instance", text = L.QOL_TX_C_INSTANCE },
+            { value = "outside", text = L.QOL_TX_C_OUTSIDE } }, function() return cond().place or "any" end,
+            function(v) cond().place = v ~= "any" and v or nil; TX.RefreshSticky() end, { width = 300 })
+        -- several roles / classes: an empty choice means every one
+        local function multi(field, list, names)
+            local items = {}
+            for _, k in ipairs(list) do items[#items + 1] = { value = k, text = names(k) } end
+            return items, function(v)
+                local set = cond()[field]
+                if type(set) ~= "table" or not next(set) then return true end
+                return set[v] and true or false
+            end, function(v, on)
+                local set = cond()[field]
+                if type(set) ~= "table" or not next(set) then
+                    set = {}
+                    for _, k in ipairs(list) do set[k] = true end
+                end
+                set[v] = on and true or nil
+                local all = true
+                for _, k in ipairs(list) do if not set[k] then all = false end end
+                cond()[field] = (not all and next(set)) and set or nil
+                TX.RefreshSticky()
+            end
+        end
+        local rItems, rGet, rSet = multi("roles", TX.ROLES, function(k) return L["QOL_TX_R_" .. k] end)
+        one:Multi(L.QOL_TX_C_ROLES, rItems, rGet, rSet, { tip = L.QOL_TX_C_ROLES_TIP })
+        local cItems, cGet, cSet = multi("classes", TX.CLASSES, function(k)
+            return (LOCALIZED_CLASS_NAMES_MALE and LOCALIZED_CLASS_NAMES_MALE[k]) or (k:sub(1, 1) .. k:sub(2):lower())
+        end)
+        one:Multi(L.QOL_TX_C_CLASSES, cItems, cGet, cSet)
+        one:Buttons({
+            { L.QOL_TX_TEST, function() TX.Test(sel) end, width = 120, icon = "eye" },
+            { L.QOL_TX_C_RESET, function() TX.ResetCond(sel); form:Refresh(); TX.RefreshSticky() end, width = 170, icon = "rotate-ccw" },
+            { L.QOL_TX_RESET, function() cur().text = nil; cur().color = nil; form:Refresh(); txUp() end, width = 140, icon = "rotate-ccw" },
+        })
+
+        -- right-click on a tile: the text's settings in a popover (and it is the one below as well)
+        editTile = function(tile, key)
+            sel = key
+            one.head.text:SetText(ns.Upper(L.QOL_TX_ONE:format(TX.Title(sel))))
+            local d = TX.BY_KEY[key]
+            local K = "QOL_TX_" .. key:upper()
+            local function t() return TX.Get(key) end
+            local function c() return t().cond end
+            UI.Popover(tile, TX.Title(key), function(pop)
+                pop:Toggle(L.QOL_ON, function() return t().on end, function(v) t().on = v and true or false end)
+                pop:Edit(L.QOL_TX_TEXT, function() return t().text or "" end, function(v) t().text = v ~= "" and v or nil end, L[K .. "_TEXT"])
+                if d.sticky then
+                    pop:Toggle(L.QOL_TX_STAY, function() return t().stay ~= false end,
+                        function(v) t().stay = v and true or false; TX.Remove(key) end)
+                end
+                if d.value then
+                    pop:Slider(L[K .. "_VALUE"] or L.QOL_TX_DURA_VALUE, d.min, d.max, d.step, function() return t().value end,
+                        function(v) t().value = v end, d.pct and pct100 or nil)
+                end
+                pop:Color(L.QOL_COLOR, function() return TX.Color(key) end, function(r, g, b) t().color = { r, g, b } end, nil,
+                    function() t().color = nil end)
+                pop:Dropdown(L.QOL_SOUND, TX.SoundItems(), function() return t().sound end, function(v) t().sound = v; TX.PlaySound(v) end)
+                pop:Toggle(L.QOL_TX_SPEAK, function() return t().speak and true or false end, function(v) t().speak = v and true or false end)
+                pop:Dropdown(L.QOL_TX_CHAT, { { value = "none", text = L.QOL_TX_CHAT_NONE }, { value = "self", text = L.QOL_TX_CHAT_SELF },
+                    { value = "group", text = L.QOL_TX_CHAT_GROUP }, { value = "say", text = L.QOL_TX_CHAT_SAY } },
+                    function() return t().chat end, function(v) t().chat = v end)
+                pop:Heading(L.QOL_TX_CONDITIONS)
+                pop:Dropdown(L.QOL_TX_C_COMBAT, { { value = "any", text = L.QOL_TX_C_ANY }, { value = "yes", text = L.QOL_TX_C_IN_COMBAT },
+                    { value = "no", text = L.QOL_TX_C_NO_COMBAT } }, function() return c().combat or "any" end,
+                    function(v) c().combat = v ~= "any" and v or nil end)
+                pop:Dropdown(L.QOL_TX_C_GROUP, { { value = "any", text = L.QOL_TX_C_ANY }, { value = "solo", text = L.QOL_TX_C_SOLO },
+                    { value = "group", text = L.QOL_TX_C_IN_GROUP }, { value = "raid", text = L.QOL_TX_C_RAID } },
+                    function() return c().group or "any" end, function(v) c().group = v ~= "any" and v or nil end)
+                pop:Dropdown(L.QOL_TX_C_PLACE, { { value = "any", text = L.QOL_TX_C_ANYWHERE }, { value = "instance", text = L.QOL_TX_C_INSTANCE },
+                    { value = "outside", text = L.QOL_TX_C_OUTSIDE } }, function() return c().place or "any" end,
+                    function(v) c().place = v ~= "any" and v or nil end)
+                pop:Button(L.QOL_TX_TEST, L.QOL_TX_TEST, function() TX.Test(key) end, "eye")
+            end, function()
+                txUp(); TX.RefreshSticky()
+                if live.Paint then live.Paint() end
+                form:Refresh()
+                tiles.Rebuild()
+            end)
+        end
     end)
 
     -- debuffs on the target
@@ -978,11 +1235,7 @@ UI.AddPage("qol", L.PAGE_QOL, 55, function(content, page)
         queue:Buttons({ { L.QOL_IT_QUEUE_CLEAR, function() IM.CancelAll(); form:Refresh() end, width = 140, icon = "x" } })
 
         local alerts = form:Section(L.QOL_IT_ALERTS)
-        optionRows(alerts, "alerts", IM.Settings, function() IM.PaintAlerts(); IM.UpdateRide() end)
-        alerts:Edit(L.QOL_IT_RIDE_TEXT, function() return IM.RideText() end, function(text)
-            IM.Settings().rideText = (text ~= "" and text ~= L.QOL_IT_RIDE_ON) and text or nil
-            IM.UpdateRide()
-        end, { placeholder = L.QOL_IT_RIDE_ON, tip = L.QOL_IT_RIDE_TEXT_TIP })
+        optionRows(alerts, "alerts", IM.Settings, function() IM.PaintAlerts() end)
 
         -- effect catalogue: own entries (added, taken from a running buff or learned) and the built-in ones
         local cat = form:Section(L.QOL_IT_CAT)
@@ -1129,18 +1382,41 @@ UI.AddPage("qol", L.PAGE_QOL, 55, function(content, page)
     end)
 
 
-    local bar = UI.SubTabs(content, {
-        { key = "items", title = L.QOL_TAB_IT, icon = "arrow-left-right" },
-        { key = "need", title = L.QOL_TAB_NEED, icon = "gem" },
-        { key = "ttk", title = L.QOL_TAB_TTK, icon = "timer" },
-        { key = "mana", title = L.QOL_TAB_MANA, icon = "sparkles" },
-        { key = "debuffs", title = L.QOL_TAB_DB, icon = "skull" },
-        { key = "rf", title = L.QOL_TAB_RF, icon = "shield" },
-        { key = "lava", title = L.QOL_TAB_LAVA, icon = "mountain" },
-    }, function(key)
+    -- on / off of a helper from the list: the same switch as "On" in its settings
+    local function onOff(settings, update)
+        return function()
+            local v = settings().enabled
+            if v == nil then v = Q.DefaultOf(settings(), "enabled") end
+            return v and true or false
+        end, function(v)
+            settings().enabled = v and true or false
+            if update then ns.Safe(update) end
+            for _, t in pairs(tabs) do if t:IsVisible() then t.Refresh() end end
+        end
+    end
+    local DEFS = {
+        { key = "items", title = L.QOL_TAB_IT, sub = L.QOL_SUB_IT, note = L.QOL_IT_NOTE, icon = "arrow-left-right", s = IM.Settings, up = function() IM.Update() end },
+        { key = "need", title = L.QOL_TAB_NEED, sub = L.QOL_SUB_NEED, note = L.QOL_NEED_NOTE, icon = "gem", s = Need.Settings },
+        { key = "ttk", title = L.QOL_TAB_TTK, sub = L.QOL_SUB_TTK, note = L.QOL_TTK_NOTE, icon = "timer", s = TTK.Settings, up = function() TTK.Update() end },
+        { key = "mana", title = L.QOL_TAB_MANA, sub = L.QOL_SUB_MANA, note = L.QOL_MANA_NOTE, icon = "sparkles", s = Mana.Settings, up = function() Mana.Refresh() end },
+        { key = "debuffs", title = L.QOL_TAB_DB, sub = L.QOL_SUB_DB, note = L.QOL_DB_NOTE, icon = "skull", s = DB.Settings, up = function() DB.Update() end },
+        { key = "texts", title = L.QOL_TAB_TX, sub = L.QOL_SUB_TX, note = L.QOL_TX_NOTE, icon = "message-circle", s = TX.Settings, up = function() TX.ShowSamples() end },
+        { key = "rf", title = L.QOL_TAB_RF, sub = L.QOL_SUB_RF, note = L.QOL_RF_NOTE, icon = "shield", s = RF.Settings, up = function() RF.Update() end },
+        { key = "lava", title = L.QOL_TAB_LAVA, sub = L.QOL_SUB_LAVA, note = L.QOL_LAVA_NOTE, icon = "mountain", s = Lava.Settings, up = function() Lava.Refresh() end },
+    }
+    local byKey = {}
+    for _, d in ipairs(DEFS) do
+        d.get, d.set = onOff(d.s, d.up)
+        byKey[d.key] = d
+    end
+    local bar = UI.SideTabs(railHolder, DEFS, function(key)
+        local d = byKey[key]
+        head.title:SetText(d and d.title or "")
+        head.desc:SetText(d and d.note or "")
         for k, t in pairs(tabs) do t:SetShown(k == key) end
         if key == "debuffs" and lists.debuffs then lists.debuffs.Rebuild() end
         if key == "need" and lists.need then lists.need.Rebuild() end
+        if key == "texts" and lists.texts then lists.texts.Rebuild() end
         if key == "items" then
             if lists.itSlots then lists.itSlots.Rebuild() end
             if lists.itPrio then lists.itPrio.Rebuild() end
@@ -1148,12 +1424,10 @@ UI.AddPage("qol", L.PAGE_QOL, 55, function(content, page)
         end
         tabs[key].Refresh()
     end)
-    bar:SetPoint("TOPLEFT")
-    bar:SetPoint("TOPRIGHT", content, "TOPRIGHT", -ns.Window.SearchReserve(), 0)
-    -- little room (seven tabs and the page search): narrower tabs, then icons only
-    local function fitTabs() if bar.Fit then bar:Fit(math.max(200, (content:GetWidth() or 900) - ns.Window.SearchReserve())) end end
-    fitTabs()
-    content:HookScript("OnSizeChanged", fitTabs)
+    bar:SetPoint("TOPLEFT", railHolder, "TOPLEFT")
+    bar:SetPoint("BOTTOMRIGHT", railHolder, "BOTTOMRIGHT")
+    page.rail = bar
+    local function fitTabs() bar.Refresh() end
     bar:Select("items")
     for key, t in pairs(tabs) do t.form.reveal = function() bar:Select(key) end end
     page.ShowTab = function(key) if tabs[key] then bar:Select(key) end end

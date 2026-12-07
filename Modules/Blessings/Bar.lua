@@ -725,7 +725,7 @@ local function create()
     local open = UI.IconButton(head, "users", 22, function() ns.Window.Show("blessings") end)
     open:SetPoint("LEFT")
     open.tip = L.PAGE_BLESSINGS
-    local quick = UI.IconButton(head, "layout-grid", 22, function() if ns.BlessAssign then ns.BlessAssign.Toggle() end end)
+    local quick = UI.IconButton(head, "layout-grid", 22, function() if ns.BlessAssign then ns.BlessAssign.Toggle(frame) end end)
     quick:SetPoint("LEFT", open, "RIGHT", 3, 0)
     quick.tip = L.BLESS_QUICK
     local smart = UI.IconButton(head, "sparkles", 22, smartAssign)

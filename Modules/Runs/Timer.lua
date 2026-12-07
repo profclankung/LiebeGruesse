@@ -53,6 +53,7 @@ local function create()
     frame:SetScript("OnMouseUp", function(_, button) if button == "RightButton" then ns.Window.Show("runs") end end)
     frame:Hide()
     ns.Movers.Attach("runTimer", frame)
+    _G.LiebeGruesseRunTimer = frame   -- (named like the other windows: guide pictures, /fstack)
 end
 
 local function row(i)
@@ -79,8 +80,8 @@ local function sample()
     local base = Timer.test or {}
     return base.run or { n = Data.Name("stratlive"), i = 329, start = 1, s = {
         { e = 472, b = "The Unforgiven", s = 252 }, { e = 2798, b = "Postmaster Malown", s = 590 }, { e = 474, b = "Timmy the Cruel", s = 958 } },
-        d = 1 }, base.ref or { s = { { b = "The Unforgiven", s = 266 }, { b = "Postmaster Malown", s = 571 }, { b = "Timmy the Cruel", s = 950 },
-        { b = "Archivist Galford", s = 1210 }, { b = "Balnazzar", s = 1450 } } }, base.elapsed or 984
+        d = 1, eng = { e = 477, at = GetTime() - 42 } }, base.ref or { s = { { b = "The Unforgiven", s = 266 }, { b = "Postmaster Malown", s = 571 }, { b = "Timmy the Cruel", s = 950 },
+        { b = "Archivist Galford", s = 1210 }, { b = "Balnazzar", s = 1450 } }, raw = 1450 }, base.elapsed or 984
 end
 
 function Timer.Update()
@@ -119,12 +120,16 @@ function Timer.Update()
     colorDelta(frame.delta, lastDelta)
     local sub = {}
     sub[#sub + 1] = L.RUN_TIMER_DEATHS:format(run.d or 0) .. (pen > 0 and ((run.d or 0) > 0) and (" · +" .. Runs.Format((run.d or 0) * pen)) or "")
-    if ref then sub[#sub + 1] = L.RUN_TIMER_REF:format(Runs.Format(Runs.Final(ref))) end
+    if ref then
+        sub[#sub + 1] = L.RUN_TIMER_REF:format(Runs.Format(Runs.Final(ref)))
+            .. (Runs.IsPinned(ref) and (" " .. ns.UI.Glyph("map-pin", "accent", 10)) or "")
+    end
     frame.sub:SetText(table.concat(sub, "  ·  "))
     local refEnd = ref and ref.s and ref.s[#ref.s] and ref.s[#ref.s].s
     local progress = refEnd and refEnd > 0 and math.min(1, elapsed / refEnd) or 0
     frame.fill:SetWidth(math.max(1, (W - 2) * progress))
     local n = 0
+    frame.engRow, frame.engAt = nil, nil
     local hideRows = o.hideCombat and ns.InCombat() and not Timer.test and not ns.Movers.active
     -- minimised (control strip): header and running time only
     local mini = ns.Movers.IsMinimized("runTimer") and not ns.Movers.active
@@ -143,15 +148,34 @@ function Timer.Update()
             local rs = Runs.SplitOf(ref, sp.b)
             colorDelta(r.delta, rs and (sp.s - rs) or nil)
             r.bg:Hide()
+            r.bg:SetColorTexture(Theme.Color("accentDim"))
         end
+        -- the boss in fight: right below the kills, its pull time running
+        local eng = run.eng and Data.Boss(run.i, run.eng.e)
         local first = true
+        if eng and not killed[eng.n] then
+            n = n + 1
+            local r = row(n)
+            killed[eng.n] = true
+            r.name:SetText(ns.UI.Glyph("swords", "accent", 11) .. " " .. Data.BossName(eng.n)); r.name:SetTextColor(Theme.Color("text"))
+            local rs = Runs.SplitOf(ref, eng.n)
+            r.time:SetText(rs and Runs.Format(rs) or ""); r.time:SetTextColor(Theme.Color("muted"))
+            r.delta:SetTextColor(Theme.Color("accent"))
+            r.delta:SetText(Runs.Format(math.max(0, GetTime() - (run.eng.at or GetTime()))))
+            local ar, ag, ab = Theme.Color("accent")
+            r.bg:SetColorTexture(ar, ag, ab, 0.28)
+            r.bg:Show()
+            frame.engRow, frame.engAt = r, run.eng.at
+            first = false
+        end
         for _, sp in ipairs(ref and ref.s or {}) do
-            if not killed[sp.b] and n < (o.rows or 6) + #run.s then
+            if not killed[sp.b] and n < (o.rows or 6) + #run.s + (eng and 1 or 0) then
                 n = n + 1
                 local r = row(n)
                 r.name:SetText(Data.BossName(sp.b or "?")); r.name:SetTextColor(Theme.Color(first and "text" or "muted"))
                 r.time:SetText(Runs.Format(sp.s)); r.time:SetTextColor(Theme.Color("muted"))
                 r.delta:SetText("")
+                r.bg:SetColorTexture(Theme.Color("accentDim"))
                 r.bg:SetShown(first)
                 first = false
             end
@@ -191,6 +215,9 @@ function Timer.Tick()
     local run = Runs.Active()
     if not frame or not run or not run.start or run.fin then return Timer.Update() end
     frame.time:SetText(Runs.Format(Runs.Elapsed(run) + (run.d or 0) * Runs.Penalty()))
+    if frame.engRow and frame.engAt and frame.engRow:IsShown() then
+        frame.engRow.delta:SetText(Runs.Format(math.max(0, GetTime() - frame.engAt)))
+    end
 end
 
 -- /lg test runtimer: the timer with sample data for 30 s

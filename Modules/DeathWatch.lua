@@ -61,6 +61,7 @@ end
 function DW.Needed()
     if not IsInGroup() then return false end
     if ns.CommunityRaid and ns.CommunityRaid.Active() then return true end
+    if ns.Texts and ns.Texts.WantsDeaths() then return true end
     local run = ns.Runs and ns.Runs.Active()
     return run ~= nil and run.start ~= nil and not run.fin
 end

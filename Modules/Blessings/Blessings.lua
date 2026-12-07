@@ -208,6 +208,8 @@ function B.Settings()
     local d = { bar = false, raidOnly = false, solo = true, scale = 1, freeAssign = false, ppRead = true, ppSync = true, live = true,
         players = true, times = true, counts = true, side = "auto", aura = true, seal = false, fury = false, autoNew = true,
         compact = false, whisperGuests = true }
+    -- 1.3.2: button and strip for paladins only by default (once for everyone; raid leads switch it on under "Who sees it")
+    if not o.whoPaladins then o.whoPaladins = true; o.overview = "off" end
     -- 1.0.87: "left" was the stored default; the new default opens toward the screen centre
     if o.sideAuto == nil then
         if o.side == "left" or o.side == nil then o.side = "auto" end
@@ -700,7 +702,12 @@ end
 -- counts for the page header
 function B.Summary()
     local pal, synced = 0, 0
-    for _, p in pairs(B.paladins) do pal = pal + 1; if p.addon then synced = synced + 1 end end
+    local pp = 0
+    for _, p in pairs(B.paladins) do
+        pal = pal + 1
+        if p.addon then synced = synced + 1 end
+        if p.addon == "pp" then pp = pp + 1 end
+    end
     local dup = 0
     local given = {}
     for _, p in pairs(B.paladins) do
@@ -710,7 +717,7 @@ function B.Summary()
             given[k] = true
         end
     end
-    return { paladins = pal, synced = synced, missing = #B.missing, duplicates = dup }
+    return { paladins = pal, synced = synced, pallyPower = pp, missing = #B.missing, duplicates = dup }
 end
 
 ---------------------------------------------------------------------------

@@ -1102,6 +1102,24 @@ function UI.Check(parent, label, get, set, tip)
 end
 
 ---------------------------------------------------------------------------
+-- Smart placement: menus and hover strips open to the side with room, so
+-- they never end up off screen or clamped over the element that opened them.
+--   UI.ScreenBox(f)       left, right, top, bottom of f in UIParent units (nil: not placed)
+--   UI.Extent(f, w, h)    w and h of f's own units in UIParent units
+---------------------------------------------------------------------------
+function UI.ScreenBox(f)
+    if not (f and f.GetLeft) then return nil end
+    local l, r, t, b = f:GetLeft(), f:GetRight(), f:GetTop(), f:GetBottom()
+    if not (l and r and t and b) then return nil end
+    local s = (f:GetEffectiveScale() or 1) / (UIParent:GetEffectiveScale() or 1)
+    return l * s, r * s, t * s, b * s
+end
+function UI.Extent(f, w, h)
+    local s = ((f and f.GetEffectiveScale and f:GetEffectiveScale()) or 1) / (UIParent:GetEffectiveScale() or 1)
+    return (w or 0) * s, (h or 0) * s
+end
+
+---------------------------------------------------------------------------
 -- Dropdown: items() returns { {value=, text=}, ... }
 ---------------------------------------------------------------------------
 local menu
@@ -1418,7 +1436,17 @@ function UI.OpenMenu(anchor, items, onPick, width, current)
     draw()
     m:SetSize(width, visible * ROW + 7)
     m:ClearAllPoints()
-    m:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 0, -2)
+    -- below the anchor; above it when there is no room below (and room above),
+    -- right-aligned when it would run off the right edge
+    local l, r, t, b = UI.ScreenBox(anchor)
+    local up, right = false, false
+    if l then
+        local mw, mh = UI.Extent(m, width, visible * ROW + 7)
+        up = b - mh - 2 < 0 and t + mh + 2 <= UIParent:GetHeight()
+        right = l + mw > UIParent:GetWidth() and r - mw >= 0
+    end
+    local h = right and "RIGHT" or "LEFT"
+    m:SetPoint((up and "BOTTOM" or "TOP") .. h, anchor, (up and "TOP" or "BOTTOM") .. h, 0, up and 2 or -2)
     -- above whatever opened it (an option popover sits in the same strata at
     -- level 50); the click catcher between the two
     local top = math.max(60, (anchor.GetFrameLevel and anchor:GetFrameLevel() or 0) + 10)
@@ -2667,6 +2695,116 @@ function UI.SubTabs(parent, tabs, onSelect)
 end
 
 ---------------------------------------------------------------------------
+-- Side tabs: the tabs of a page as a list on the left – icon tile, title, a
+-- short line below and (optional) an on / off switch per entry. Same calls as
+-- UI.SubTabs (Select, SetHits, buttons, current), so UI.TabSearch works.
+--   tabs = { { key, title, sub, icon, get = fn() -> on, set = fn(on) }, ... }
+--   bar.Refresh() repaints every switch (after a change elsewhere)
+---------------------------------------------------------------------------
+UI.SIDE_TABS_W = 236
+function UI.SideTabs(parent, tabs, onSelect)
+    local ROW, GAPY = 50, 4
+    local bar = CreateFrame("Frame", nil, parent)
+    bar:SetWidth(UI.SIDE_TABS_W)
+    bar.buttons = {}
+    bar.bg = UI.Fill(bar, "sidebar", "BACKGROUND")
+    bar.bg:SetAllPoints()
+    bar.edge = UI.Fill(bar, "borderDim", "BORDER")
+    bar.edge:SetPoint("TOPRIGHT"); bar.edge:SetPoint("BOTTOMRIGHT"); bar.edge:SetWidth(1)
+    local function paint(b)
+        local on = b.key == bar.current
+        local live = not b.def.get or b.def.get()
+        b.sel:SetShown(on)
+        b.mark:SetShown(on)
+        b.title:SetTextColor(Theme.Color(on and "text" or (live and "textDim" or "muted")))
+        b.tile:SetBackdropColor(Theme.Color(live and "accentDim" or "input"))
+        b.tile:SetBackdropBorderColor(Theme.Color(on and "accent" or "borderDim"))
+        b.icon:SetVertexColor(Theme.Color(live and "accent" or "muted"))
+        if b.toggle then b.toggle:Refresh() end
+    end
+    for i, tab in ipairs(tabs) do
+        local b = CreateFrame("Button", nil, bar)
+        b:SetHeight(ROW)
+        b:SetPoint("TOPLEFT", 8, -10 - (i - 1) * (ROW + GAPY))
+        b:SetPoint("TOPRIGHT", -9, -10 - (i - 1) * (ROW + GAPY))
+        b.def, b.key = tab, tab.key
+        b.sel = UI.Fill(b, "selected", "BACKGROUND"); b.sel:SetAllPoints()
+        b.hl = UI.Fill(b, "hover", "HIGHLIGHT"); b.hl:SetAllPoints(); b.hl:SetAlpha(0.5)
+        b.mark = UI.Fill(b, "accent", "ARTWORK")
+        b.mark:SetPoint("TOPLEFT", 0, -8); b.mark:SetPoint("BOTTOMLEFT", 0, 8); b.mark:SetWidth(2)
+        b.tile = UI.Panel(b, "accentDim", "borderDim")
+        b.tile:SetSize(32, 32)
+        b.tile:SetPoint("LEFT", 10, 0)
+        b.icon = UI.Icon(b.tile, tab.icon or "dot", 16, "accent")
+        b.icon:SetPoint("CENTER")
+        b.title = UI.Text(b, 14, "textDim", "LEFT", nil, true)
+        b.title:SetText(tab.title)
+        b.sub = UI.Text(b, 11, "muted", "LEFT")
+        b.sub:SetText(tab.sub or "")
+        b.sub:SetWordWrap(false)
+        if tab.get and tab.set then
+            b.toggle = UI.Toggle(b, tab.get, function(v) ns.Safe(tab.set, v); paint(b) end)
+            b.toggle:SetSize(34, 18)
+            b.toggle:SetPoint("RIGHT", -8, 0)
+            b.toggle:SetFrameLevel(b:GetFrameLevel() + 3)
+            b.toggle.tip = tab.title
+        end
+        local right = b.toggle and -50 or -8
+        -- title just above the tile's middle, the short line just below it
+        if tab.sub then
+            b.title:SetHeight(17); b.sub:SetHeight(13)
+            b.title:SetPoint("TOPLEFT", b.tile, "TOPRIGHT", 10, 1)
+            b.sub:SetPoint("TOPLEFT", b.tile, "TOPRIGHT", 10, -19)
+        else
+            b.title:SetPoint("LEFT", b.tile, "RIGHT", 10, 0)
+        end
+        b.title:SetPoint("RIGHT", b, "RIGHT", right, 0)
+        b.sub:SetPoint("RIGHT", b, "RIGHT", right, 0)
+        b.hits = UI.Text(b, 10, "accent", "LEFT", nil, true)
+        b.hits:SetPoint("LEFT", b.title, "LEFT", (b.title:GetStringWidth() or 60) + 4, 4)
+        b.hits:Hide()
+        b:SetScript("OnClick", function() bar:Select(tab.key) end)
+        b:SetScript("OnEnter", function(self)
+            if bar.current ~= self.key then self.title:SetTextColor(Theme.Color("text")) end
+        end)
+        b:SetScript("OnLeave", function(self) paint(self) end)
+        b.tint = function(self) paint(self) end
+        bar.buttons[i] = b
+    end
+    bar:SetHeight(20 + #tabs * (ROW + GAPY))
+    function bar:SetHits(key, n)
+        for _, b in ipairs(self.buttons) do
+            if b.key == key then
+                b.hits:ClearAllPoints()
+                b.hits:SetPoint("LEFT", b.title, "LEFT", math.min((b.title:GetStringWidth() or 60), 130) + 4, 4)
+                b.hits:SetShown(n ~= nil and n > 0)
+                b.hits:SetText(n and n > 0 and tostring(n) or "")
+            end
+        end
+    end
+    function bar:Fit() return self:GetWidth() end
+    function bar.Refresh() for _, b in ipairs(bar.buttons) do paint(b) end end
+    function bar:Select(key)
+        local switching = self.current ~= nil and self.current ~= key and Motion.Time("page")
+        self.current = key
+        for _, b in ipairs(self.buttons) do paint(b) end
+        local before
+        if switching then
+            before = {}
+            for _, c in ipairs({ parent:GetChildren() }) do before[c] = c:IsShown() end
+        end
+        ns.Safe(onSelect, key)
+        if before then
+            for _, c in ipairs({ parent:GetChildren() }) do
+                if c ~= self and not before[c] and c:IsShown() then Motion.FadeIn(c, "page") end
+            end
+        end
+    end
+    Theme.OnApply(function() bar.Refresh() end)
+    return bar
+end
+
+---------------------------------------------------------------------------
 -- Toolbar: a row of buttons at the top of a page
 ---------------------------------------------------------------------------
 function UI.Toolbar(parent, buttons)
@@ -3675,12 +3813,24 @@ local function openLevel(level, entries, anchor)
     for j = i + 1, #m.rows do m.rows[j]:Hide() end
     m:SetSize(math.min(320, width), -y + 4)
     m:ClearAllPoints()
-    if anchor then
-        m:SetPoint("TOPLEFT", anchor, "TOPRIGHT", 2, 4)
+    -- opens toward the side with room: left of the cursor / parent row near the
+    -- right edge, upward near the bottom edge
+    local mw, mh = UI.Extent(m, math.min(320, width), -y + 4)
+    local W, H = UIParent:GetWidth(), UIParent:GetHeight()
+    local l, r, t = UI.ScreenBox(anchor)
+    if anchor and l then
+        local left = r + 2 + mw > W and l - 2 - mw >= 0
+        local up = t + 4 - mh < 0 and mh <= H
+        local v = up and "BOTTOM" or "TOP"
+        m:SetPoint(v .. (left and "RIGHT" or "LEFT"), anchor, v .. (left and "LEFT" or "RIGHT"), left and -2 or 2, up and -4 or 4)
     else
         local x, cy = GetCursorPosition()
         local scale = UIParent:GetEffectiveScale()
-        m:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", x / scale + 2, cy / scale - 2)
+        local px, py = x / scale, cy / scale
+        local left = px + 2 + mw > W and px - 2 - mw >= 0
+        local up = py - 2 - mh < 0 and py + 2 + mh <= H
+        m:SetPoint((up and "BOTTOM" or "TOP") .. (left and "RIGHT" or "LEFT"), UIParent, "BOTTOMLEFT",
+            px + (left and -2 or 2), py + (up and 2 or -2))
     end
     m:Show()
     Motion.Unroll(m, -y + 4)
