@@ -33,6 +33,12 @@ local function listFrame(form, fill, onMove)
         local x, y = GetCursorPosition()
         local sc = f:GetEffectiveScale()
         x, y = x / sc - left, top - y / sc
+        if f.lineMode then
+            local n = 0
+            for _, r in ipairs(f.rows) do if r:IsShown() then n = n + 1 end end
+            local line = math.max(0, math.min(n, math.floor(y / (f.tileH + 4) + 0.5)))
+            return line + 1, 0, line
+        end
         local col = math.max(0, math.min(f.cols, math.floor(x / (f.tileW + GAP) + 0.5)))
         local line = math.max(0, math.floor(y / (f.tileH + GAP)))
         local n = 0
@@ -44,8 +50,16 @@ local function listFrame(form, fill, onMove)
         if not slot then return end
         f.dropAt = slot
         f.drop:ClearAllPoints()
-        f.drop:SetPoint("TOPLEFT", col * (f.tileW + GAP) - 4, -line * (f.tileH + GAP))
-        f.drop:SetHeight(f.tileH)
+        if f.lineMode then
+            -- lines: a bar between two lines
+            f.drop:SetPoint("TOPLEFT", 0, -line * (f.tileH + 4) + 1)
+            f.drop:SetPoint("TOPRIGHT", 0, -line * (f.tileH + 4) + 1)
+            f.drop:SetHeight(2)
+        else
+            f.drop:SetWidth(2)
+            f.drop:SetPoint("TOPLEFT", col * (f.tileW + GAP) - 4, -line * (f.tileH + GAP))
+            f.drop:SetHeight(f.tileH)
+        end
         f.drop:Show()
     end
     function f.Drop(from, slot)
@@ -95,8 +109,24 @@ local function listFrame(form, fill, onMove)
             r:SetBackdropColor(1, 1, 1, r.hot and 0.07 or 0.03)
             r:SetBackdropBorderColor(1, 1, 1, r.hot and 0.25 or 0.08)
         end
-        r.check:SetShown(active)
-        r.remove:SetShown(d.remove ~= nil and r.hot == true)
+        r.check:SetShown(active and not f.lineMode)
+        r.remove:SetShown(d.remove ~= nil and (r.hot == true or f.lineMode == true))
+        if f.lineMode then
+            if not active then
+                r:SetBackdropColor(1, 1, 1, r.hot and 0.06 or 0.025)
+                r:SetBackdropBorderColor(1, 1, 1, r.hot and 0.18 or 0.06)
+            end
+            r.num:SetText(d.num or "")
+            local st = d.state
+            r.state:SetText(st and Theme.HexColor(st[2] or "muted", st[1]) or "")
+            for _, c in ipairs(r.chips) do
+                local on = c.def and c.def.on and c.def.on() or false
+                local cr, cg, cb = Theme.Color(on and "accent" or "text")
+                c:SetBackdropColor(cr, cg, cb, on and 0.18 or 0.04)
+                c:SetBackdropBorderColor(cr, cg, cb, on and 0.8 or 0.12)
+                c.text:SetTextColor(Theme.Color(on and "accent" or "muted"))
+            end
+        end
     end
 
     local function newTile()
@@ -177,9 +207,12 @@ local function listFrame(form, fill, onMove)
             GameTooltip:Hide()
         end)
         if f.dragTo then
-            -- drag into another list (f.dragTo): an icon follows the cursor, the
-            -- other list shows where it lands
-            local to = f.dragTo
+            -- drag into another list (f.dragTo: one list or several): an icon follows
+            -- the cursor, the list under it shows where it lands
+            local targets = f.dragTo.Track and { f.dragTo } or f.dragTo
+            local function over()
+                for _, t in ipairs(targets) do if t:IsVisible() and t:IsMouseOver() then return t end end
+            end
             r:RegisterForDrag("LeftButton")
             r:SetScript("OnDragStart", function(self)
                 GameTooltip:Hide()
@@ -192,7 +225,10 @@ local function listFrame(form, fill, onMove)
                     local sc = UIParent:GetEffectiveScale()
                     g:ClearAllPoints()
                     g:SetPoint("CENTER", UIParent, "BOTTOMLEFT", x / sc, y / sc)
-                    if to:IsMouseOver() then to.Track() else to.drop:Hide(); to.dropAt = nil end
+                    local o = over()
+                    for _, t in ipairs(targets) do
+                        if t == o then t.Track() else t.drop:Hide(); t.dropAt = nil end
+                    end
                 end)
             end)
             r:SetScript("OnDragStop", function(self)
@@ -200,35 +236,134 @@ local function listFrame(form, fill, onMove)
                 local g = Q.DragGhost()
                 ns.OnUpdate(g, "Page.lua: tile drag out", nil)
                 g:Hide()
-                to.drop:Hide()
-                local slot = to:IsMouseOver() and (to.dropAt or 1e9) or nil
-                to.dropAt = nil
+                local to = over()
+                local slot = to and (to.dropAt or 1e9) or nil
+                for _, t in ipairs(targets) do t.drop:Hide(); t.dropAt = nil end
                 if slot and self.data and to.onDropIn then to.onDropIn(self.data, slot) end
             end)
         elseif f.onMove then
             r:RegisterForDrag("LeftButton")
+            -- (f.peers: other lists a line can be dragged into, e.g. the other trinket slot)
+            local function peerOver()
+                for _, p in ipairs(f.peers or {}) do if p:IsVisible() and p:IsMouseOver() then return p end end
+            end
             r:SetScript("OnDragStart", function(self)
                 GameTooltip:Hide()
                 f.dragFrom, f.dropAt = self.index, nil
                 self:SetAlpha(0.5)
-                ns.OnUpdate(f, "Page.lua: tile drag", track)
+                ns.OnUpdate(f, "Page.lua: tile drag", function()
+                    local p = peerOver()
+                    for _, q in ipairs(f.peers or {}) do if q ~= p then q.drop:Hide(); q.dropAt = nil end end
+                    if p then p.Track(); f.drop:Hide(); f.dropAt = nil else track() end
+                end)
             end)
             r:SetScript("OnDragStop", function(self)
                 self:SetAlpha(1)
                 ns.OnUpdate(f, "Page.lua: tile drag", nil)
                 f.drop:Hide()
+                local p = peerOver()
                 local from, slot = f.dragFrom, f.dropAt
                 f.dragFrom, f.dropAt = nil, nil
+                if p then
+                    local at = p.dropAt or 1e9
+                    for _, q in ipairs(f.peers) do q.drop:Hide(); q.dropAt = nil end
+                    if self.data and p.onDropIn then p.onDropIn(self.data, at) end
+                    return
+                end
                 f.Drop(from, slot)
             end)
         end
         return r
     end
 
+    -- line mode (f.lineMode): one full-width line per entry – number, icon, name and the
+    -- short line, a state on the right (d.state = { text, colour role }) and small
+    -- switch chips (d.chips = { { text, on = fn, click = fn, tip } })
+    local function chip(r, i)
+        local c = r.chips[i]
+        if c then return c end
+        c = CreateFrame("Button", nil, r, "BackdropTemplate")
+        UI.Round(c)
+        c.text = UI.Text(c, 10, "muted", "CENTER")
+        c.text:SetPoint("CENTER")
+        c:SetFrameLevel(r:GetFrameLevel() + 2)
+        c:SetScript("OnClick", function(self)
+            if self.def and self.def.click then self.def.click(); if UI.Sound then UI.Sound("toggle") end; f.Rebuild() end
+        end)
+        c:SetScript("OnEnter", function(self) if self.def and self.def.tip then UI.Tooltip(self, self.def.text, { self.def.tip }) end end)
+        c:SetScript("OnLeave", function() GameTooltip:Hide() end)
+        r.chips[i] = c
+        return c
+    end
+    local function newLine()
+        local r = newTile()
+        r.chips = {}
+        r.num = UI.Text(r, 11, "muted", "CENTER")
+        r.num:SetPoint("LEFT", 4, 0)
+        r.num:SetWidth(18)
+        r.icon:ClearAllPoints()
+        r.icon:SetPoint("LEFT", 24, 0)
+        r.text:ClearAllPoints()
+        r.text:SetJustifyH("LEFT")
+        r.text:SetWordWrap(false)
+        r.text:SetPoint("TOPLEFT", r.icon, "TOPRIGHT", 10, -2)
+        r.sub:ClearAllPoints()
+        r.sub:SetJustifyH("LEFT")
+        r.sub:SetPoint("BOTTOMLEFT", r.icon, "BOTTOMRIGHT", 10, 2)
+        r.remove:ClearAllPoints()
+        r.remove:SetPoint("RIGHT", -6, 0)
+        r.state = UI.Text(r, 11, "muted", "RIGHT")
+        return r
+    end
+    local function placeLine(r, w)
+        local d = r.data or {}
+        local x = -30
+        local defs = d.chips or {}
+        for i = #defs, 1, -1 do
+            local c = chip(r, i)
+            c.def = defs[i]
+            c.text:SetText(defs[i].text or "")
+            local cw = math.max(44, math.ceil((c.text:GetStringWidth() or 30) + 16))
+            c:SetSize(cw, 20)
+            c:ClearAllPoints()
+            c:SetPoint("RIGHT", r, "RIGHT", x, 0)
+            c:Show()
+            x = x - cw - 4
+        end
+        for i = #defs + 1, #r.chips do r.chips[i]:Hide() end
+        r.state:ClearAllPoints()
+        r.state:SetPoint("RIGHT", r, "RIGHT", x - 6, 0)
+        local textW = math.max(60, w + x - 6 - 110 - 64)
+        r.text:SetWidth(textW)
+        r.sub:SetWidth(textW + 100)
+        -- (new chips get their colours right away)
+        paint(r)
+    end
+
     -- tiles in lines as wide as the form allows
     local function place()
         local w = f:GetWidth() or 0
         local grow = UI.FontGrow and UI.FontGrow() or 1
+        if f.lineMode then
+            local lh = math.floor(40 * grow + 0.5)
+            f.cols, f.tileW, f.tileH = 1, w, lh
+            local n = 0
+            for _, r in ipairs(f.rows) do
+                if r:IsShown() then
+                    r:SetSize(w, lh)
+                    r:ClearAllPoints()
+                    r:SetPoint("TOPLEFT", 0, -n * (lh + 4) - 4)
+                    placeLine(r, w)
+                    n = n + 1
+                end
+            end
+            local h = n == 0 and 30 or n * (lh + 4) + 8
+            if math.abs((f:GetHeight() or 0) - h) > 0.5 then
+                f:SetHeight(h)
+                if form.built then form:Layout() end
+            end
+            return
+        end
         local minW = math.floor(TILE_W * grow + 0.5)
         local cols = math.max(1, math.floor((w + GAP) / (minW + GAP)))
         f.cols = cols
@@ -265,7 +400,7 @@ local function listFrame(form, fill, onMove)
     function f.Rebuild()
         local data = fill()
         for i, d in ipairs(data) do
-            local r = f.rows[i] or newTile()
+            local r = f.rows[i] or (f.lineMode and newLine() or newTile())
             f.rows[i] = r
             r.data = d
             r.index = i
@@ -283,8 +418,13 @@ local function listFrame(form, fill, onMove)
                 r.icon:SetSize(30, 30)
                 r.icon:SetPoint("TOP", 0, -7)
             end
+            if f.lineMode then
+                r.icon:ClearAllPoints()
+                r.icon:SetSize(26, 26)
+                r.icon:SetPoint("LEFT", 24, 0)
+            end
             -- a long title takes a second line when there is no short line under it
-            if r.text.SetMaxLines then r.text:SetMaxLines((d.sub and d.sub ~= "") and 1 or 2) end
+            if r.text.SetMaxLines then r.text:SetMaxLines((f.lineMode or (d.sub and d.sub ~= "")) and 1 or 2) end
             r.text:SetText(d.title or "")
             r.sub:SetText(d.sub or "")
             r:Show()
@@ -579,6 +719,10 @@ local function paintTTK(stage, now)
     local mw = st.mark and 2 * math.max(stage.mark:GetStringWidth() or 0, stage.markTime:GetStringWidth() or 0) + 6 or 0
     return math.max(w, lw, mw, 120), labelH + h + markH
 end
+
+-- the elements' live paints, for the guide's previews (the same as on this page)
+Q.Paints = { rf = paintRF, debuffs = paintDebuffs, lava = paintLava, mana = paintMana, ttk = paintTTK, items = function(stage, now) return IM.PaintPreview(stage, now) end,
+    texts = function(stage) return paintTexts(stage, TX.DEFS[1] and TX.DEFS[1].key) end }
 
 UI.AddPage("qol", L.PAGE_QOL, 55, function(content, page)
     page.head = L.HEAD_QOL
@@ -1117,213 +1261,8 @@ UI.AddPage("qol", L.PAGE_QOL, 55, function(content, page)
             end
         end
     end
-    local itEdit   -- profile shown in the slot list: nil = the one this character uses
-    local function itKey() return itEdit or IM.ProfileKey() end
-    tabs.items = UI.SettingsPane(holder, function(form)
-        local up = function() IM.Update() end
-        sticky(form, livePreview(form, function(stage, now) return IM.PaintPreview(stage, now, itKey()) end), "items")
-        local basics = form:Section(L.QOL_IT)
-        basics:Toggle(L.QOL_ON, get(IM.Settings, "enabled"), set(IM.Settings, "enabled", up), { tip = L.QOL_IT_NOTE })
-        optionRows(basics, "basics", IM.Settings, up)
-
-        -- slots of a profile
-        local slots = form:Section(L.QOL_IT_SLOTS)
-        local slotList
-        slots:Dropdown(L.QOL_IT_PROFILE, function()
-            return { { value = "char", text = L.QOL_IT_PROFILE_CHAR:format(IM.CharKey()) }, { value = "DEFAULT", text = L.QOL_IT_PROFILE_DEFAULT } }
-        end, function() return itKey() == "DEFAULT" and "DEFAULT" or "char" end, function(v)
-            if v == "char" then itEdit = IM.CreateCharProfile() else itEdit = "DEFAULT" end
-            if slotList then slotList.Rebuild() end
-        end, { tip = L.QOL_IT_PROFILE_TIP })
-        slots:Info(L.QOL_IT_PROFILE_USED, function()
-            return IM.HasCharProfile() and L.QOL_IT_PROFILE_CHAR:format(IM.CharKey()) or L.QOL_IT_PROFILE_DEFAULT
-        end)
-        -- ticked slots first, in the order the bar shows them (drag to sort)
-        slotList = listFrame(form, function()
-            local out = {}
-            for _, id in ipairs(IM.SlotView(IM.Profile(itKey()))) do
-                out[#out + 1] = { icon = IM.SlotIcon(id), title = IM.SlotName(id), sub = IM.EquippedName(id) or L.QOL_IT_EMPTY_SLOT,
-                    get = function() return IM.IsTicked(IM.Profile(itKey()), id) end,
-                    set = function(v) IM.SetTicked(IM.Profile(itKey()), id, v); if slotList then slotList.Rebuild() end end }
-            end
-            return out
-        end, function(from, to) IM.MoveSlot(IM.Profile(itKey()), from, to) end)
-        lists.itSlots = slotList
-        slotList.itemsList = true
-        slots:Custom(slotList, 200)
-        slots:Buttons({ { L.QOL_IT_PROFILE_DELETE, function()
-            IM.DeleteCharProfile(); itEdit = nil; slotList.Rebuild(); form:Refresh()
-        end, width = 220, icon = "x", tip = L.QOL_IT_PROFILE_DELETE_TIP } }, { show = function() return IM.HasCharProfile() end })
-
-        local look = form:Section(L.QOL_LOOK)
-        optionRows(look, "look", IM.Settings, up)
-        look:Control(L.QOL_IT_GLOW, function(row, changed)
-            return UI.GlowControl(row, { get = IM.GlowGet, set = IM.GlowSet }, function() up(); changed() end)
-        end, { width = UI.GLOW_CONTROL_W, tip = L.QOL_IT_GLOW_TIP })
-        look:Segment(L.QOL_IT_GLOW_WHEN, { { value = "effect", text = L.QOL_IT_GLOW_EFFECT }, { value = "ready", text = L.QOL_IT_GLOW_READY },
-            { value = "both", text = L.QOL_IT_GLOW_BOTH } }, get(IM.Settings, "glowWhen"), set(IM.Settings, "glowWhen", up),
-            { width = 260, show = function() return IM.GlowGet().style ~= "none" end })
-        local menu = form:Section(L.QOL_IT_MENU)
-        optionRows(menu, "menu", IM.Settings, up)
-
-        local queue = form:Section(L.QOL_IT_QUEUE)
-        queue:Note(L.QOL_IT_QUEUE_NOTE, { height = 30 })
-        queue:Info(L.QOL_IT_QUEUE_NOW, function()
-            local parts = {}
-            for k, e in pairs(IM.Queue()) do
-                if type(e) == "table" then parts[#parts + 1] = IM.SlotName(tonumber(k)) .. ": " .. tostring(e.link or e.id) end
-            end
-            table.sort(parts)
-            return #parts > 0 and table.concat(parts, ", ") or L.QOL_IT_QUEUE_EMPTY
-        end)
-        queue:Buttons({ { L.QOL_IT_QUEUE_CLEAR, function() IM.CancelAll(); form:Refresh() end, width = 140, icon = "x" } })
-
-        local alerts = form:Section(L.QOL_IT_ALERTS)
-        optionRows(alerts, "alerts", IM.Settings, function() IM.PaintAlerts() end)
-
-        -- effect catalogue: own entries (added, taken from a running buff or learned) and the built-in ones
-        local cat = form:Section(L.QOL_IT_CAT)
-        cat:Note(L.QOL_IT_CAT_NOTE, { height = 44 })
-        local function spellText(e)
-            local out = {}
-            for _, sid in ipairs(e and (e.buffs or e) or {}) do out[#out + 1] = tostring(sid) end
-            return #out > 0 and table.concat(out, ", ") or L.QOL_IT_CAT_NONE
-        end
-        local showBuiltin, catQuery = false, ""
-        local function itemName(id)
-            local info = Items.Info(id)
-            if not info and C_Item and C_Item.RequestLoadItemDataByID then pcall(C_Item.RequestLoadItemDataByID, id) end
-            return info and info.name or (GetItemInfo and GetItemInfo(id)) or ("#" .. id)
-        end
-        local function matches(id, name, e)
-            if catQuery == "" then return true end
-            local q = catQuery:lower()
-            if tostring(name):lower():find(q, 1, true) or tostring(id):find(q, 1, true) then return true end
-            for _, sid in ipairs(e and (e.buffs or e) or {}) do if tostring(sid):find(q, 1, true) then return true end end
-            return false
-        end
-        local catList = listFrame(form, function()
-            local out = {}
-            local s = IM.Settings()
-            local ids = {}
-            for id in pairs(s.customBuffs) do ids[#ids + 1] = id end
-            table.sort(ids)
-            for _, id in ipairs(ids) do
-                local e = s.customBuffs[id]
-                local name = itemName(id)
-                if matches(id, name, e) then
-                    out[#out + 1] = { icon = Items.Icon(id), title = name,
-                        sub = e.learned and L.QOL_IT_CAT_LEARNED or L.QOL_IT_CAT_OWN,
-                        right = ("#%d  ›  %s"):format(id, spellText(e)),
-                        remove = function() IM.RemoveBuffEntry(id) end }
-                end
-            end
-            if showBuiltin then
-                local b = {}
-                for id in pairs(ns.ITEM_BUFFS or {}) do if not s.customBuffs[id] then b[#b + 1] = id end end
-                table.sort(b)
-                for _, id in ipairs(b) do
-                    local off = s.hiddenBuffs[id]
-                    local name = itemName(id)
-                    if matches(id, name, ns.ITEM_BUFFS[id]) then
-                        out[#out + 1] = { icon = Items.Icon(id), title = name,
-                            sub = off and L.QOL_IT_CAT_OFF or L.QOL_IT_CAT_BUILTIN,
-                            right = ("#%d  ›  %s"):format(id, spellText(ns.ITEM_BUFFS[id])),
-                            get = function() return not IM.Settings().hiddenBuffs[id] end,
-                            set = function(v) IM.Settings().hiddenBuffs[id] = (not v) and true or nil end }
-                    end
-                end
-            end
-            return out
-        end)
-        catList.emptyText = L.QOL_IT_CAT_EMPTY
-        cat:Edit(L.QOL_IT_CAT_SEARCH, function() return catQuery end, function(text)
-            catQuery = text or ""
-            catList.Rebuild()
-            form:Layout()
-        end, { live = true, placeholder = L.QOL_IT_CAT_SEARCH_PH })
-        catList.itemsList = true
-        lists.itCat = catList
-        cat:Custom(catList, 40)
-        lists.itCatAdd = cat:Edit(L.QOL_IT_CAT_ADD, function() return "" end, function(text)
-            if text == "" then return end
-            local id, err = IM.AddBuffEntry(text)
-            if id then ns.Print(L.QOL_ADDED:format(tostring(text)))
-            else ns.Print(err == "buffs" and L.QOL_IT_CAT_NEED_BUFF or L.QOL_IT_CAT_UNKNOWN) end
-            catList.Rebuild()
-            form:Refresh()
-        end, { placeholder = L.QOL_IT_CAT_ADD_PH, tip = L.QOL_IT_CAT_ADD_TIP })
-        local function take(slot)
-            local id, r = IM.TakeNewestBuff(slot)
-            if id then ns.Print(L.QOL_IT_CAT_TAKEN:format(IM.EquippedName(slot) or ("#" .. id), tostring(r)))
-            else ns.Print(L.QOL_IT_CAT_NO_BUFF) end
-            catList.Rebuild()
-            form:Refresh()
-        end
-        cat:Buttons({ { L.QOL_IT_CAT_TAKE13, function() take(13) end, width = 200, icon = "sparkles", tip = L.QOL_IT_CAT_TAKE_TIP },
-            { L.QOL_IT_CAT_TAKE14, function() take(14) end, width = 200, icon = "sparkles", tip = L.QOL_IT_CAT_TAKE_TIP } })
-        cat:Toggle(L.QOL_IT_CAT_SHOW_BUILTIN, function() return showBuiltin end, function(v) showBuiltin = v; catList.Rebuild(); form:Layout() end)
-        catList.Rebuild()
-
-        local auto = form:Section(L.QOL_IT_AUTO_HEAD)
-        optionRows(auto, "auto", IM.Settings, up)
-        auto:Note(L.QOL_IT_PRIO_HOW, { height = 30 })
-        local function addTrinket(id, slot)
-            if not IM.IsTrinket(id) then ns.Print(L.QOL_IT_NOT_TRINKET); return false end
-            IM.AddPriority(id, slot)
-            return true
-        end
-        -- the priority: top first, drag to sort, x removes, items from the bags can be dropped on it
-        local prio = listFrame(form, function()
-            local out = {}
-            for i, id in ipairs(IM.Settings().priority) do
-                local info = Items.Info(id)
-                out[#out + 1] = { icon = Items.Icon(id), title = info and info.name or ("#" .. id),
-                    sub = L.QOL_IT_IN_PRIO:format(i), link = info and info.link or ("item:" .. id), id = id,
-                    hint = L.QOL_IT_PRIO_HINT,
-                    remove = function() table.remove(IM.Settings().priority, i); ns.Fire("LG_QOL", "itemsPriority") end }
-            end
-            return out
-        end, function(from, to) IM.MovePriority(from, to) end)
-        prio.emptyText = L.QOL_IT_PRIORITY_EMPTY
-        prio.itemsList = true
-        prio.AcceptItems(function(id, _, slot) return addTrinket(id, slot) end)
-        prio.onDropIn = function(d, slot) addTrinket(d.id, slot) end
-        lists.itPrio = prio
-        auto:Custom(prio, 40)
-        -- your trinkets (worn and in the bags) that are not in the priority yet: click adds, drag puts it at a place
-        local own = listFrame(form, function()
-            local out = {}
-            for _, it in ipairs(IM.OwnTrinkets()) do
-                if not IM.InPriority(it.id) then
-                    local info = Items.Info(it.id)
-                    out[#out + 1] = { icon = it.icon or Items.Icon(it.id), title = info and info.name or ("#" .. it.id),
-                        sub = it.worn and L.QOL_IT_WORN or L.QOL_IT_IN_BAGS, link = it.link, id = it.id,
-                        hint = L.QOL_IT_OWN_HINT,
-                        click = function() addTrinket(it.id) end }
-                end
-            end
-            return out
-        end)
-        own.emptyText = L.QOL_IT_OWN_EMPTY
-        own.itemsList = true
-        own.dragTo = prio
-        lists.itOwn = own
-        auto:Note(Theme.HexColor("text", L.QOL_IT_OWN), { height = 14 })
-        auto:Custom(own, 40)
-        lists.itAdd = auto:Edit(L.QOL_IT_PRIO_ADD, function() return "" end, function(text)
-            if text == "" then return end
-            local r, err = IM.AddPriority(text)
-            if r then ns.Print(L.QOL_ADDED:format(tostring(text)))
-            else ns.Print(err == "exists" and L.QOL_IT_PRIO_EXISTS or L.QOL_IT_PRIO_UNKNOWN) end
-            prio.Rebuild()
-            form:Refresh()
-        end, { placeholder = L.QOL_IT_PRIO_ADD_PH, tip = L.QOL_IT_PRIO_ADD_TIP })
-        slotList.Rebuild()
-        prio.Rebuild()
-        own.Rebuild()
-        form.built = true
-    end)
+    -- item manager: its own card page (Modules/QoL/ItemsPage.lua)
+    tabs.items = Q.ItemsPane(holder, lists)
 
 
     -- on / off of a helper from the list: the same switch as "On" in its settings
@@ -1364,6 +1303,7 @@ UI.AddPage("qol", L.PAGE_QOL, 55, function(content, page)
         if key == "items" then
             if lists.itSlots then lists.itSlots.Rebuild() end
             if lists.itPrio then lists.itPrio.Rebuild() end
+            if lists.itPrio2 then lists.itPrio2.Rebuild() end
             if lists.itOwn then lists.itOwn.Rebuild() end
         end
         tabs[key].Refresh()
@@ -1383,6 +1323,7 @@ UI.AddPage("qol", L.PAGE_QOL, 55, function(content, page)
     ns.On("LG_QOL", function(_, key)
         if key == "need" and lists.need then lists.need.Rebuild() end
         if key == "itemsPriority" and lists.itPrio then lists.itPrio.Rebuild() end
+        if key == "itemsPriority" and lists.itPrio2 then lists.itPrio2.Rebuild() end
         if key == "itemsPriority" and lists.itOwn then lists.itOwn.Rebuild() end
         if key == "itemsView" and lists.itSlots and bar.current == "items" then lists.itSlots.Rebuild() end
         local t = tabs[bar.current]
@@ -1392,6 +1333,7 @@ UI.AddPage("qol", L.PAGE_QOL, 55, function(content, page)
         if lists.need then ns.Debounce("qol-need-list", 0.5, lists.need.Rebuild) end
         if lists.itCat then ns.Debounce("qol-itcat-list", 0.5, lists.itCat.Rebuild) end
         if lists.itPrio then ns.Debounce("qol-itprio-list", 0.5, lists.itPrio.Rebuild) end
+        if lists.itPrio2 then ns.Debounce("qol-itprio2-list", 0.5, lists.itPrio2.Rebuild) end
     end)
     -- your trinkets follow the bags and what you wear (only while the tab is open)
     local function ownChanged()

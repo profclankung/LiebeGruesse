@@ -61,7 +61,7 @@ local GROUPS = {
           end },
         { cmd = "tests", desc = "Test suite: try every feature alone, see and stop running tests (officers)",
           run = function() if ns.CanTest() then ns.Window.Show("tests") else ns.Print(L.TESTS_OFFICERS_ONLY) end end },
-        { cmd = "guide", args = "[module]", desc = "Guide: how every module works",
+        { cmd = "guide", args = "[module]", desc = "Guide: what the addon does with your data – an overview, then one chapter per module",
           run = function(rest) ns.Guide.Open(rest) end },
         { cmd = "setup", desc = "Setup assistant: what is still open for this character (professions, main, role …)",
           run = function() ns.Setup.Show() end, aliases = { "assistant" } },

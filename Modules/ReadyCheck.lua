@@ -491,6 +491,14 @@ local function statusText(row)
     return dash()
 end
 
+-- no answer from the addon: "noreply" (it is known to have the addon) or "missing"
+function RC.AddonTag(row)
+    if RC.Installed(row) ~= false then return nil end
+    local m = ns.Database.Member(row.key)
+    local known = (m and m.v) or (ns.Versions and ns.Versions.heard and ns.Versions.heard[row.key])
+    return known and "noreply" or "missing"
+end
+
 local function nameText(row)
     local o, text = RC.Settings(), nil
     -- class colour (default) or one colour for every name
@@ -501,12 +509,9 @@ local function nameText(row)
         text = ns.ColorName(row.name or row.key, row.class)
     end
     if row.online == false then return text .. "  " .. Theme.HexColor("muted", L.RK_OFFLINE) end
-    local inst = RC.Installed(row)
-    if inst == false then
-        local m = ns.Database.Member(row.key)
-        local known = (m and m.v) or (ns.Versions and ns.Versions.heard and ns.Versions.heard[row.key])
-        text = text .. "  " .. Theme.HexColor("muted", known and L.RK_NO_REPLY or L.RK_NOT_INSTALLED)
-    end
+    -- no addon answer: a small icon (the name's tooltip says which)
+    local tag = RC.AddonTag(row)
+    if tag then text = text .. " " .. UI.Glyph(tag == "noreply" and "timer" or "power", "muted", 13) end
     return text
 end
 
@@ -552,6 +557,19 @@ local function enchantText(row)
     return UI.Glyph("x", "bad", 14) .. " " .. Theme.HexColor("bad", #e.missing)
 end
 
+local function buffIcons(row)
+    if not row.scanned then return nil end
+    local out = {}
+    for _, b in ipairs(RC.BUFFS) do
+        if not RC.Relevant(b, row.class) then
+            out[#out + 1] = { glyph = "minus", role = "borderDim" }
+        else
+            local have = row.buffs and row.buffs[b.key]
+            out[#out + 1] = { texture = have and (have.icon or spellIcon(b.icon)) or spellIcon(b.icon), dim = not have }
+        end
+    end
+    return out
+end
 local function buffsText(row)
     if not row.scanned then return dash() end
     local out = {}
@@ -619,6 +637,16 @@ end
 
 local SUMMARY = { key = "__summary", summary = true }
 
+local function summaryIcons(sum)
+    local out = {}
+    for _, b in ipairs(RC.BUFFS) do
+        local c = sum.buffs[b.key]
+        if c[1] == 0 then out[#out + 1] = { glyph = "minus", role = "borderDim" }
+        elseif #c[2] == 0 then out[#out + 1] = { glyph = "check", role = "good" }
+        else out[#out + 1] = { glyph = "x", role = "bad" } end
+    end
+    return out
+end
 local function summaryBuffs(sum)
     local out = {}
     for _, b in ipairs(RC.BUFFS) do
@@ -670,7 +698,10 @@ local function tipParts(row)
     local inst = RC.Installed(row)
     P.status = { line(L.COL_STATUS, L[STATUS_LABEL[row.status] or "RK_ST_NONE"]) }
     if inst == false then
-        table.insert(P.status, Theme.HexColor("muted", L.RK_NOT_INSTALLED))
+        local tag = RC.AddonTag(row)
+        table.insert(P.status, UI.Glyph(tag == "noreply" and "timer" or "power", "warn", 12) .. " "
+            .. Theme.HexColor("warn", tag == "noreply" and L.RK_NO_REPLY or L.RK_NOT_INSTALLED)
+            .. Theme.HexColor("muted", " – " .. (tag == "noreply" and L.RK_NO_REPLY_TIP or L.RK_NOT_INSTALLED_TIP)))
         table.insert(P.status, L.RK_TIP_ADDON)
     end
     if row.scanned then
@@ -748,7 +779,9 @@ local function makeList(parent)
               text = function(r) return r.summary and verdict(sum.weapon[1], #sum.weapon[2]) or weaponText(r) end },
             { key = "ench", title = L.RK_COL_ENCH, width = 52, optional = 2, tip = cellTip("ench"),
               text = function(r) return r.summary and verdict(sum.ench[1], #sum.ench[2]) or enchantText(r) end },
-            { key = "buffs", title = L.RK_COL_BUFFS, width = #RC.BUFFS * ICON + 12, tip = cellTip("buffs"),
+            { key = "buffs", title = L.RK_COL_BUFFS, width = #RC.BUFFS * (ICON + 1) + 12, tip = cellTip("buffs"),
+              iconRow = function(r) if r.summary then return sum and summaryIcons(sum) end return buffIcons(r) end,
+              iconRowSize = ICON, iconRowGap = 1,
               text = function(r) return r.summary and summaryBuffs(sum) or buffsText(r) end },
             { key = "dur", title = L.RK_COL_DUR, width = 52, optional = 1, align = "RIGHT", tip = cellTip("dur"),
               text = function(r) return r.summary and verdict(sum.dur[1], #sum.dur[2]) or durText(r) end },
@@ -942,16 +975,27 @@ local function nameWidth(rows)
         measure:Hide()
     end
     Theme.SetFont(measure, Theme.Font(false), Theme.FontSize(13), "")
-    local w = 0
+    -- the names without their tag, plus room for the widest tag right away: the tags
+    -- (offline, no reply, not installed) come seconds later and must not widen the window
+    local w, any = 0, false
     for _, r in ipairs(rows) do
         if not r.summary then
-            measure:SetText(nameText(r))
+            any = true
+            measure:SetText(Names.Display(r.name or r.key))
             w = math.max(w, measure:GetStringWidth() or 0)
         end
     end
+    if any then
+        local tag = 0
+        for _, s in ipairs({ L.RK_OFFLINE, "WWW" }) do
+            measure:SetText("  " .. tostring(s))
+            tag = math.max(tag, measure:GetStringWidth() or 0)
+        end
+        w = w + tag
+    end
     measure:SetText(ns.Upper(L.RK_EVERYONE))
     w = math.max(w, measure:GetStringWidth() or 0)
-    return math.max(110, math.min(260, math.ceil(w) + 14))
+    return math.max(130, math.min(300, math.ceil(w) + 14))   -- the name column wants 120 at least
 end
 function RC.FitSize(rows)
     local n = math.max(MIN_ROWS, #rows)

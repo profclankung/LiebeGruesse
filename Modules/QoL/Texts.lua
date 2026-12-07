@@ -25,9 +25,9 @@ T.DEFS = {
     { key = "mount", vars = "{item}", icon = 134010, color = { 1, 0.82, 0.2 }, cond = {}, sticky = true },
     { key = "shield", vars = "{item}", icon = 134955, color = { 1, 0.7, 0.25 }, sticky = true,
       cond = { place = "instance", roles = { DAMAGER = true }, classes = { WARRIOR = true, PALADIN = true, SHAMAN = true } } },
-    { key = "taunt", vars = "{name} {target} {spell}", icon = 136080, color = { 1, 0.35, 0.3 }, cond = {}, mobs = "elite", self = true, speak = true },
-    { key = "resist", vars = "{spell} {target}", icon = 132270, color = { 1, 0.2, 0.2 }, cond = {}, sound = "ping", speak = true },
-    { key = "tankdead", vars = "{name}", icon = 136133, color = { 1, 0.25, 0.25 }, cond = { group = "group" }, sound = "ping", speak = true },
+    { key = "taunt", vars = "{name} {target} {spell}", icon = 136080, color = { 1, 0.35, 0.3 }, cond = {}, mobs = "elite", self = true },
+    { key = "resist", vars = "{spell} {target}", icon = 132270, color = { 1, 0.2, 0.2 }, cond = {}, sound = "ping" },
+    { key = "tankdead", vars = "{name}", icon = 136133, color = { 1, 0.25, 0.25 }, cond = { group = "group" }, sound = "ping" },
     { key = "thorns", vars = "{list} {count}", icon = 136104, color = { 0.55, 0.9, 0.35 }, cond = { group = "group" }, sticky = true, class = "DRUID" },
     { key = "aggro", vars = "{percent} {target}", icon = 132333, color = { 1, 0.3, 0.3 }, cond = { combat = "yes" },
       value = 100, min = 70, max = 100, step = 5, pct = true },
@@ -79,6 +79,14 @@ function T.Settings()
             end
         end
     end
+    -- 1.3.2 beta: every text and its speech off again (the beta had several on) –
+    -- switch on what you want
+    if not s.v5 then
+        s.v5 = true
+        for _, x in pairs(type(s.t) == "table" and s.t or {}) do
+            if type(x) == "table" then x.on, x.speak = false, false end
+        end
+    end
     return s
 end
 
@@ -99,7 +107,7 @@ function T.Get(key)
     if t.value == nil then t.value = d.value end
     if t.mobs == nil then t.mobs = d.mobs end
     if t.self == nil and d.self then t.self = true end
-    if t.speak == nil then t.speak = d.speak or false end
+    if t.speak == nil then t.speak = false end   -- text to speech: off until you switch it on
     if t.stay == nil and d.sticky then t.stay = true end
     return t
 end
@@ -922,7 +930,8 @@ local function checkMasterLoot()
     local m = T.LootMethod()
     if not m or m == "master" then return end
     local g = METHOD_NAMES[m] and _G[METHOD_NAMES[m]]
-    T.Fire("masterloot", { method = type(g) == "string" and g or m }, { cd = 60 })
+    -- (once in a while: a boss pull or a ready check, not every trash pull)
+    T.Fire("masterloot", { method = type(g) == "string" and g or m }, { cd = 300 })
 end
 T.CheckMasterLoot = checkMasterLoot
 
@@ -944,10 +953,11 @@ for _, e in ipairs({ "PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA", "PLAYER_E
 end
 ns.On("PLAYER_REGEN_DISABLED", function()
     if not enabled() then return end
-    checkAspect(); checkMasterLoot()
+    checkAspect()
     hadAggro = false
 end)
 ns.On("ENCOUNTER_START", function() if enabled() then checkMasterLoot() end end)
+ns.On("READY_CHECK", function() if enabled() then checkMasterLoot() end end)
 ns.On("UNIT_THREAT_SITUATION_UPDATE", function(_, unit) if enabled() and (unit == nil or unit == "player") then checkAggro() end end)
 ns.On("UNIT_THREAT_LIST_UPDATE", function() if enabled() then checkAggro() end end)
 ns.On("UNIT_HEALTH", function(_, unit) if unit == "player" and enabled() then T.CheckHealth() end end)

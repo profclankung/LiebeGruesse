@@ -5,7 +5,8 @@
 -- /reload – and run as soon as they can; right-click on a waiting icon
 -- cancels it. Optional: one trinket menu-style menu for both trinkets and a
 -- trinket auto-queue from a priority list. Slots per character profile
--- (falling back to DEFAULT). Movable ("Move elements").
+-- Everything is per character (1.3.3; the effect catalogue is shared). Movable
+-- ("Move elements"); the optional cooldown bar has its own mover.
 --
 -- Easy to extend: IM.SLOTS (which items fit a slot) and IM.OPTIONS (settings
 -- with their defaults – the settings tab builds its rows from it) are plain
@@ -59,17 +60,17 @@ IM.OPTIONS = {
     { key = "tooltips", default = false, kind = "toggle", section = "basics", label = "QOL_IT_TOOLTIPS" },
     { key = "chat", default = false, kind = "toggle", section = "basics", label = "QOL_IT_CHAT" },
 
-    { key = "size", default = 36, kind = "slider", section = "look", label = "QOL_ICON_SIZE", min = 16, max = 64, step = 1 },
-    { key = "gap", default = 0, kind = "slider", section = "look", label = "QOL_GAP", min = 0, max = 16, step = 1 },
-    { key = "perRow", default = 6, kind = "slider", section = "look", label = "QOL_PER_LINE", min = 1, max = 19, step = 1 },
-    { key = "grow", default = "RIGHT", kind = "segment", section = "look", label = "QOL_IT_GROW",
+    { key = "size", default = 36, kind = "slider", section = "layout", label = "QOL_ICON_SIZE", min = 16, max = 64, step = 1 },
+    { key = "gap", default = 0, kind = "slider", section = "layout", label = "QOL_GAP", min = 0, max = 16, step = 1 },
+    { key = "perRow", default = 6, kind = "slider", section = "layout", label = "QOL_PER_LINE", min = 1, max = 19, step = 1 },
+    { key = "grow", default = "RIGHT", kind = "segment", section = "layout", label = "QOL_IT_GROW",
       items = { { "RIGHT", "QOL_POS_RIGHT" }, { "LEFT", "QOL_POS_LEFT" }, { "DOWN", "QOL_IT_DOWN" }, { "UP", "QOL_IT_UP" } } },
-    { key = "showEmpty", default = true, kind = "toggle", section = "look", label = "QOL_IT_EMPTY", tip = "QOL_IT_EMPTY_TIP" },
+    { key = "showEmpty", default = true, kind = "toggle", section = "layout", label = "QOL_IT_EMPTY", tip = "QOL_IT_EMPTY_TIP" },
     { key = "showTime", default = true, kind = "toggle", section = "look", label = "QOL_DB_TIME", text = "time" },
     { key = "readyFlash", default = true, kind = "toggle", section = "look", label = "QOL_IT_FLASH", tip = "QOL_IT_FLASH_TIP" },
-    { key = "fadeMouseover", default = false, kind = "toggle", section = "look", label = "QOL_IT_FADE_HOVER" },
-    { key = "fadeCombat", default = false, kind = "toggle", section = "look", label = "QOL_IT_FADE_COMBAT" },
-    { key = "fadeAlpha", default = 0.35, kind = "slider", section = "look", label = "QOL_IT_FADE_ALPHA", min = 0, max = 1, step = 0.05,
+    { key = "fadeMouseover", default = false, kind = "toggle", section = "fade", label = "QOL_IT_FADE_HOVER" },
+    { key = "fadeCombat", default = false, kind = "toggle", section = "fade", label = "QOL_IT_FADE_COMBAT" },
+    { key = "fadeAlpha", default = 0.35, kind = "slider", section = "fade", label = "QOL_IT_FADE_ALPHA", min = 0, max = 1, step = 0.05,
       fmt = "pct", show = function(s) return s.fadeMouseover or s.fadeCombat end },
 
     { key = "menuPos", default = "ABOVE", kind = "segment", section = "menu", label = "QOL_IT_MENU_POS",
@@ -83,40 +84,128 @@ IM.OPTIONS = {
     -- text alerts next to the bar (one entry in IM.ALERTS each)
     { key = "alertCooldown", default = true, kind = "toggle", section = "alerts", label = "QOL_IT_ALERT_CD", tip = "QOL_IT_ALERT_CD_TIP", text = "alert" },
 
-    { key = "autoQueue", default = false, kind = "toggle", section = "auto", label = "QOL_IT_AUTO", tip = "QOL_IT_AUTO_TIP" },
+    { key = "autoQueue", default = false, kind = "toggle", section = "autoMain", label = "QOL_IT_AUTO", tip = "QOL_IT_AUTO_TIP" },
     { key = "autoThreshold", default = 30, kind = "slider", section = "auto", label = "QOL_IT_THRESHOLD", min = 0, max = 300, step = 5,
       fmt = "secs", tip = "QOL_IT_THRESHOLD_TIP" },
+    { key = "autoMounted", default = true, kind = "toggle", section = "auto", label = "QOL_IT_AUTO_MOUNTED", tip = "QOL_IT_AUTO_MOUNTED_TIP" },
+
+    -- cooldown bar: the queued trinkets in the bags that are cooling down
+    { key = "cdBar", default = false, kind = "toggle", section = "cdbar", label = "QOL_IT_CDBAR", tip = "QOL_IT_CDBAR_TIP" },
+    { key = "cdReady", default = false, kind = "toggle", section = "cdbar", label = "QOL_IT_CDBAR_READY", tip = "QOL_IT_CDBAR_READY_TIP",
+      show = function(s) return s.cdBar end },
+    { key = "cdSize", default = 30, kind = "slider", section = "cdbar", label = "QOL_ICON_SIZE", min = 16, max = 64, step = 1,
+      show = function(s) return s.cdBar end },
+    { key = "cdGap", default = 2, kind = "slider", section = "cdbar", label = "QOL_GAP", min = 0, max = 16, step = 1,
+      show = function(s) return s.cdBar end },
+    { key = "cdPerRow", default = 2, kind = "slider", section = "cdbar", label = "QOL_PER_LINE", min = 1, max = 12, step = 1,
+      show = function(s) return s.cdBar end },
+    { key = "cdGrow", default = "LEFT", kind = "segment", section = "cdbar", label = "QOL_IT_GROW",
+      items = { { "LEFT", "QOL_POS_LEFT" }, { "RIGHT", "QOL_POS_RIGHT" } },
+      show = function(s) return s.cdBar end },
+    { key = "cdRows", default = "UP", kind = "segment", section = "cdbar", label = "QOL_IT_CD_ROWS",
+      items = { { "UP", "QOL_IT_UP" }, { "DOWN", "QOL_IT_DOWN" } },
+      show = function(s) return s.cdBar end },
+    { key = "cdTime", default = true, kind = "toggle", section = "cdbar", label = "QOL_DB_TIME", show = function(s) return s.cdBar end },
+    { key = "cdAlpha", default = 0.45, kind = "slider", section = "cdbar", label = "QOL_IT_CDBAR_ALPHA", min = 0.1, max = 1, step = 0.05,
+      fmt = "pct", show = function(s) return s.cdBar end },
 }
 
 local DEFAULTS = { enabled = false,
-    -- per character (name-realm) or DEFAULT: the ticked slots in order
-    profiles = { DEFAULT = { slots = { 13, 14 } } },
-    -- per character: [slot as text] = { id = item id, link = item link }
+    -- the slots on the bar, in order
+    slots = { 13, 14 },
+    -- waiting swaps: [slot as text] = { id = item id, link = item link }
     queue = {},
-    -- trinket auto-queue: item ids, top first
-    priority = {},
+    -- trinket auto-queue: item ids, top first; [id] = { keep, stop, slot } per trinket
+    priority = {}, prioOpts = {},
     timePos = "CENTER", timeSize = 0, timeX = 0, timeY = 0,
     alertPos = "ABOVE", alertSize = 14, alertX = 0, alertY = 6,
     -- the glow of the icons ("glow" is the spec, made by IM.GlowGet): while the effect runs, when ready, or both
     glowWhen = "effect" }
 for _, o in ipairs(IM.OPTIONS) do DEFAULTS[o.key] = o.default end
-function IM.Settings()
-    local s = Q.Settings("items", DEFAULTS)
+-- shared by every character: what an item does (the effect catalogue)
+local SHARED = { learned = true, customBuffs = true, hiddenBuffs = true, chars = true }
+local function deepCopy(v)
+    if type(v) ~= "table" then return v end
+    local o = {}
+    for k, x in pairs(v) do o[k] = deepCopy(x) end
+    return o
+end
+IM.DeepCopy = deepCopy
+-- the account part: the effect catalogue and every character's settings
+function IM.Shared()
+    local a = Q.Settings("items", {})
+    if type(a.learned) ~= "table" then a.learned = {} end
+    if type(a.customBuffs) ~= "table" then a.customBuffs = {} end
+    if type(a.hiddenBuffs) ~= "table" then a.hiddenBuffs = {} end
+    if type(a.chars) ~= "table" then a.chars = {} end
+    return a
+end
+-- 1.3.3: one set of settings per character. A character seen for the first
+-- time starts from what the account had before (its own slot profile, else
+-- the default one; its own waiting swaps).
+local function fromOld(a, key)
+    local s = {}
+    for k, v in pairs(a) do
+        if not SHARED[k] and k ~= "profiles" and k ~= "queue" then s[k] = deepCopy(v) end
+    end
+    local prof = type(a.profiles) == "table" and (a.profiles[key] or a.profiles.DEFAULT)
+    if type(prof) == "table" and type(prof.slots) == "table" then s.slots = deepCopy(prof.slots) end
+    local q = type(a.queue) == "table" and a.queue[key]
+    s.queue = type(q) == "table" and deepCopy(q) or {}
+    return s
+end
+local function fill(s)
+    for k, v in pairs(DEFAULTS) do if s[k] == nil then s[k] = deepCopy(v) end end
+    if type(s.slots) ~= "table" then s.slots = { 13, 14 } end
+    if type(s.queue) ~= "table" then s.queue = {} end
+    if type(s.priority) ~= "table" then s.priority = {} end
+    if type(s.prioOpts) ~= "table" then s.prioOpts = {} end
     -- the icons sit side by side without a gap by default (was 4)
     if not s.gapV2 then
         s.gapV2 = true
         if s.gap == 4 then s.gap = 0 end
+    end
+    -- cooldown bar: 2 per line, soonest in the corner, lines grow up (1.3.3 look)
+    if not s.cdV2 then
+        s.cdV2 = true
+        if s.cdPerRow == 4 then s.cdPerRow = 2 end
+        s.cdGrow = "LEFT"
     end
     -- the menu grows in columns (3 per column) by default
     if not s.menuV2 then
         s.menuV2 = true
         if s.menuPerRow == 5 then s.menuPerRow = 3 end
     end
-    s.learned = s.learned or {}
-    -- the effect catalogue: own entries ([item id] = { buffs = { spell ids } }) and built-in ones switched off
-    s.customBuffs = s.customBuffs or {}
-    s.hiddenBuffs = s.hiddenBuffs or {}
     return s
+end
+function IM.Settings()
+    local a = IM.Shared()
+    local key = IM.CharKey()
+    local s = a.chars[key]
+    if type(s) ~= "table" then
+        s = fromOld(a, key)
+        a.chars[key] = s
+    end
+    return fill(s)
+end
+function IM.DefaultOf(k) return DEFAULTS[k] end
+-- the other characters with settings (for "Copy from")
+function IM.OtherChars()
+    local out, me = {}, IM.CharKey()
+    for k, v in pairs(IM.Shared().chars) do if k ~= me and type(v) == "table" then out[#out + 1] = k end end
+    table.sort(out)
+    return out
+end
+-- takes over every setting of another character (not its waiting swaps)
+function IM.CopyFrom(key)
+    local a = IM.Shared()
+    local src = a.chars[key]
+    if type(src) ~= "table" or key == IM.CharKey() then return false end
+    local s = deepCopy(src)
+    s.queue = {}
+    a.chars[IM.CharKey()] = fill(s)
+    if IM.Update then IM.Update() end
+    return true
 end
 
 ---------------------------------------------------------------------------
@@ -153,38 +242,10 @@ function IM.CharKey()
     if type(realm) == "string" and realm ~= "" then return n .. "-" .. realm end
     return n
 end
-local function profiles()
-    local s = IM.Settings()
-    if type(s.profiles) ~= "table" then s.profiles = {} end
-    if type(s.profiles.DEFAULT) ~= "table" then s.profiles.DEFAULT = { slots = { 13, 14 } } end
-    return s.profiles
-end
--- the profile this character uses: its own, else DEFAULT
-function IM.ProfileKey()
-    local key = IM.CharKey()
-    return type(profiles()[key]) == "table" and key or "DEFAULT"
-end
-function IM.Profile(key)
-    local p = profiles()[key or IM.ProfileKey()] or profiles().DEFAULT
-    if type(p.slots) ~= "table" then p.slots = {} end
-    return p
-end
-function IM.HasCharProfile() return type(profiles()[IM.CharKey()]) == "table" end
--- a character profile starts as a copy of the default one
-function IM.CreateCharProfile()
-    local key = IM.CharKey()
-    if not IM.HasCharProfile() then
-        local slots = {}
-        for i, id in ipairs(IM.Profile("DEFAULT").slots) do slots[i] = id end
-        profiles()[key] = { slots = slots }
-    end
-    IM.Refresh()
-    return key
-end
-function IM.DeleteCharProfile()
-    profiles()[IM.CharKey()] = nil
-    IM.Refresh()
-end
+-- the slot list of this character (kept as "profile" for the callers)
+function IM.ProfileKey() return IM.CharKey() end
+function IM.Profile() return IM.Settings() end
+
 function IM.IsTicked(p, id)
     for _, x in ipairs(p.slots) do if x == id then return true end end
     return false
@@ -305,6 +366,7 @@ local function findInBags(id, link)
     if byIdHit then return byIdHit[1], byIdHit[2] end
 end
 
+local function fmtLeftOf(left) return IM.FormatLeft and IM.FormatLeft(left) or tostring(math.floor(left)) end
 -- seconds left of a plain cooldown (GCD and the like count as ready)
 local function leftOf(start, dur)
     if not ns.Num(start) or not ns.Num(dur) or start <= 0 or dur <= 1.5 then return 0 end
@@ -327,13 +389,7 @@ end
 ---------------------------------------------------------------------------
 -- Swaps and the queue
 ---------------------------------------------------------------------------
-local function queueOf()
-    local s = IM.Settings()
-    if type(s.queue) ~= "table" then s.queue = {} end
-    local key = IM.CharKey()
-    if type(s.queue[key]) ~= "table" then s.queue[key] = {} end
-    return s.queue[key]
-end
+local function queueOf() return IM.Settings().queue end
 function IM.Queued(slot) return queueOf()[tostring(slot)] end
 function IM.Queue() return queueOf() end
 
@@ -468,12 +524,51 @@ function IM.MovePriority(from, to)
     local v = table.remove(list, from)
     if v then table.insert(list, math.max(1, math.min(#list + 1, to)), v) end
 end
+-- the list of one trinket slot (13 / 14): the trinkets of the priority that go there, in order
+function IM.SlotPriority(slot)
+    local out = {}
+    for _, id in ipairs(IM.Settings().priority) do
+        if IM.PrioOpts(id).slot == slot then out[#out + 1] = id end
+    end
+    return out
+end
+-- writes a new order of one slot's list back: the other slot's trinkets keep their places
+local function writeSlot(slot, ids)
+    local list, k = IM.Settings().priority, 0
+    for i, id in ipairs(list) do
+        if IM.PrioOpts(id).slot == slot then k = k + 1; list[i] = ids[k] end
+    end
+    for j = k + 1, #ids do list[#list + 1] = ids[j] end
+end
+function IM.MovePriorityInSlot(slot, from, to)
+    local ids = IM.SlotPriority(slot)
+    local v = table.remove(ids, from)
+    if not v then return end
+    table.insert(ids, math.max(1, math.min(#ids + 1, to)), v)
+    writeSlot(slot, ids)
+end
+-- puts a trinket on a slot's list (at = place in that list, nil = the end); from the
+-- other list it moves over
+function IM.AddToSlot(id, slot, at)
+    if not id then return nil end
+    local list = IM.Settings().priority
+    local had = rank(id)
+    if had then table.remove(list, had) end
+    IM.PrioOpts(id).slot = slot
+    local ids = IM.SlotPriority(slot)
+    table.insert(ids, math.max(1, math.min(#ids + 1, at or #ids + 1)), id)
+    -- the new one needs a place in the whole list: at the end, then the slot's order is written
+    list[#list + 1] = id
+    writeSlot(slot, ids)
+    ns.Fire("LG_QOL", "itemsPriority")
+    return id
+end
 ---------------------------------------------------------------------------
 -- Effect catalogue: which buffs an item gives (built-in list in ItemBuffs.lua,
 -- own entries and switched-off built-in ones in the settings)
 ---------------------------------------------------------------------------
 function IM.BuffEntry(id)
-    local s = IM.Settings()
+    local s = IM.Shared()
     local own = s.customBuffs[id]
     if own then return own, "own" end
     if s.hiddenBuffs[id] then return nil end
@@ -493,18 +588,18 @@ function IM.AddBuffEntry(text)
     rest = rest:gsub("|Hspell:[^|]+|h%[.-%]|h", "")
     for n in rest:gmatch("%d+") do buffs[#buffs + 1] = tonumber(n) end
     if #buffs == 0 then return nil, "buffs" end
-    local s = IM.Settings()
+    local s = IM.Shared()
     s.customBuffs[id] = { buffs = buffs }
     s.hiddenBuffs[id] = nil
     return id, buffs
 end
 function IM.RemoveBuffEntry(id)
-    local s = IM.Settings()
+    local s = IM.Shared()
     if s.customBuffs[id] then s.customBuffs[id] = nil; s.learned[id] = nil; return true end
     if ns.ITEM_BUFFS and ns.ITEM_BUFFS[id] then s.hiddenBuffs[id] = true; return true end
     return false
 end
-function IM.RestoreBuiltin(id) IM.Settings().hiddenBuffs[id] = nil end
+function IM.RestoreBuiltin(id) IM.Shared().hiddenBuffs[id] = nil end
 -- the newest buff on you (the one a use just gave) becomes the entry of the item in a slot
 function IM.TakeNewestBuff(slot)
     local id = IM.EquippedID(slot)
@@ -524,7 +619,7 @@ function IM.TakeNewestBuff(slot)
     -- the buff must have come with the item's last use (its cooldown started then)
     local cs = GetInventoryItemCooldown and select(1, GetInventoryItemCooldown("player", slot))
     if not best or ns.IsSecret(cs) or not ns.Num(cs) or cs <= 0 or math.abs(bestAt - cs) > 3 then return nil, "buff" end
-    IM.Settings().customBuffs[id] = { buffs = { best } }
+    IM.Shared().customBuffs[id] = { buffs = { best } }
     return id, best
 end
 
@@ -532,7 +627,7 @@ end
 function IM.BuffIDs(id)
     local out, seen = {}, {}
     local function add(x) if x and not seen[x] then seen[x] = true; out[#out + 1] = x end end
-    local s = IM.Settings()
+    local s = IM.Shared()
     local own = s.customBuffs[id]
     for _, x in ipairs(own and (own.buffs or own) or {}) do add(x) end
     local b = not s.hiddenBuffs[id] and ns.ITEM_BUFFS and ns.ITEM_BUFFS[id]
@@ -546,7 +641,7 @@ function IM.BuffIDs(id)
     return out
 end
 function IM.DebuffIDs(id)
-    local s = IM.Settings()
+    local s = IM.Shared()
     local out = {}
     local own = s.customBuffs[id]
     for _, x in ipairs(own and own.debuffs or {}) do out[#out + 1] = x end
@@ -634,49 +729,203 @@ function IM.OwnTrinkets()
     return out
 end
 
-function IM.AutoCheck()
+-- the options of one trinket of the list: keep (not taken off while its
+-- effect runs, default on), stop (stays on once worn), slot (13 or 14: the
+-- queue puts it only there, a trinket never changes its slot)
+local function defaultSlot(id)
+    if IM.EquippedID(14) == id then return 14 end
+    if IM.EquippedID(13) == id then return 13 end
+    -- not worn: the slot with fewer trinkets in the list
+    local s, n = IM.Settings(), { [13] = 0, [14] = 0 }
+    for _, other in ipairs(s.priority) do
+        local e = other ~= id and s.prioOpts[other]
+        if type(e) == "table" and n[e.slot] then n[e.slot] = n[e.slot] + 1 end
+    end
+    return n[14] < n[13] and 14 or 13
+end
+function IM.PrioOpts(id)
+    local o = IM.Settings().prioOpts
+    local e = o[id]
+    if type(e) ~= "table" then e = { keep = true }; o[id] = e end
+    if e.slot ~= 13 and e.slot ~= 14 then e.slot = defaultSlot(id) end
+    return e
+end
+function IM.ItemLeft(id) return leftOf(itemCooldown(id)) end
+function IM.SlotLeft(slot)
+    local start, dur = invCooldown(slot)
+    if ns.IsSecret(start) or ns.IsSecret(dur) then return nil end
+    return leftOf(start, dur), dur
+end
+
+-- a trinket of the list: where it is (short line) and its state on the right
+-- -> sub, state text, colour role
+function IM.PrioState(id)
+    local worn = (IM.EquippedID(13) == id and 13) or (IM.EquippedID(14) == id and 14)
+    local left
+    if worn then
+        left = IM.SlotLeft(worn) or 0
+    else
+        local inBags = false
+        for _, it in ipairs(IM.BagItems(13)) do if it.id == id then inBags = true; break end end
+        if not inBags then return L.QOL_IT_PRIO_MISSING, nil end
+        left = IM.ItemLeft(id)
+    end
+    local sub = worn and (L.QOL_IT_WORN .. " · " .. IM.SlotName(worn)) or L.QOL_IT_IN_BAGS
+    if left > 0 then return sub, L.QOL_IT_PRIO_CD:format(IM.FormatLeft(left)), "warn" end
+    return sub, L.QOL_IT_PRIO_READY, "good"
+end
+-- the line under a trinket of the list: place, state and its options
+function IM.PrioSub(i, id)
+    local parts = { L.QOL_IT_IN_PRIO:format(i) }
+    local worn = (IM.EquippedID(13) == id and 13) or (IM.EquippedID(14) == id and 14)
+    if worn then
+        parts[#parts + 1] = L.QOL_IT_WORN .. " · " .. IM.SlotName(worn)
+    else
+        local inBags = false
+        for _, it in ipairs(IM.BagItems(13)) do if it.id == id then inBags = true; break end end
+        if not inBags then parts[#parts + 1] = L.QOL_IT_PRIO_MISSING
+        else
+            local left = IM.ItemLeft(id)
+            parts[#parts + 1] = left > 0 and L.QOL_IT_PRIO_CD:format(IM.FormatLeft(left)) or L.QOL_IT_PRIO_READY
+        end
+    end
+    local o = IM.PrioOpts(id)
+    if o.stop then parts[#parts + 1] = L.QOL_IT_PRIO_STOP end
+    parts[#parts + 1] = IM.SlotName(o.slot)
+    return table.concat(parts, " · ")
+end
+-- what the auto-queue would do now: { { slot, id, link, why } }, and per slot why it waits
+function IM.AutoPlan()
     local s = IM.Settings()
-    if not (s.enabled and s.autoQueue) or #s.priority == 0 then return end
+    local plan, waits = {}, {}
+    if #s.priority == 0 then return plan, waits end
+    if s.autoMounted and IsMounted and plain(ns.Call(IsMounted)) == true then waits.all = "mounted"; return plan, waits end
     local q = queueOf()
     local taken = {}
     for _, e in pairs(q) do if type(e) == "table" and e.id then taken[e.id] = true end end
-    local slots = {}
-    for _, d in ipairs(IM.SLOTS) do
-        if d.trinket then
-            slots[#slots + 1] = d.id
-            local cur = IM.EquippedID(d.id)
-            if cur then taken[cur] = true end
-        end
+    for _, slot in ipairs({ 13, 14 }) do
+        local cur = IM.EquippedID(slot)
+        if cur then taken[cur] = true end
     end
-    local ready
-    for _, slot in ipairs(slots) do
+    local bag
+    for _, slot in ipairs({ 13, 14 }) do
         if not q[tostring(slot)] then
             local cur = IM.EquippedID(slot)
-            local start, dur = invCooldown(slot)
-            if not (ns.IsSecret(start) or ns.IsSecret(dur)) then
-                local left = leftOf(start, dur)
+            local curRank = cur and rank(cur)
+            local opt = cur and curRank and IM.PrioOpts(cur)
+            local left, dur = IM.SlotLeft(slot)
+            if opt and opt.stop then
+                waits[slot] = "stop"
+            elseif opt and opt.keep ~= false and (IM.EffectLeft(slot, GetTime()) or 0) > 0 then
+                waits[slot] = "active"
+            elseif left then
                 -- the 30 s lock after equipping is no reason to swap
                 local busy = ns.Num(dur) and dur > 30 and left > (tonumber(s.autoThreshold) or 30)
-                local curRank = cur and rank(cur)
-                local better = cur ~= nil and curRank ~= nil and left <= 0
-                if busy or better then
-                    -- the bag trinkets in the priority order
-                    if not ready then
-                        ready = IM.BagItems(slot)
-                        table.sort(ready, function(a, b) return (rank(a.id) or 9999) < (rank(b.id) or 9999) end)
-                    end
-                    for _, it in ipairs(ready) do
-                        local r = rank(it.id)
-                        if r and not taken[it.id] and (busy or r < curRank) and leftOf(itemCooldown(it.id)) <= 0 then
-                            taken[it.id] = true
-                            IM.Swap(slot, it.id, it.link)
-                            break
-                        end
+                if not bag then
+                    bag = IM.BagItems(slot)
+                    table.sort(bag, function(a, b) return (rank(a.id) or 9999) < (rank(b.id) or 9999) end)
+                end
+                for _, it in ipairs(bag) do
+                    local r = rank(it.id)
+                    local o = r and IM.PrioOpts(it.id)
+                    local fits = o and o.slot == slot
+                    -- better: higher in the list (or the worn one is not in it at all and cooling down)
+                    if r and fits and not taken[it.id] and (busy or not cur or (curRank and r < curRank and left <= 0))
+                        and IM.ItemLeft(it.id) <= 0 then
+                        taken[it.id] = true
+                        plan[#plan + 1] = { slot = slot, id = it.id, link = it.link, why = busy and "cooldown" or "better" }
+                        break
                     end
                 end
             end
         end
     end
+    return plan, waits
+end
+
+function IM.AutoCheck()
+    local s = IM.Settings()
+    if not (s.enabled and s.autoQueue) then return end
+    local plan = IM.AutoPlan()
+    for _, p in ipairs(plan) do IM.Swap(p.slot, p.id, p.link) end
+end
+
+-- the "Now" card: one line per trinket slot (or one line when the queue is off,
+-- empty or mounted) -> { { slot = 13 | nil, text } }
+function IM.AutoStatusLines()
+    local s = IM.Settings()
+    if not s.autoQueue then return { { text = L.QOL_IT_STATUS_OFF } } end
+    if #s.priority == 0 then return { { text = L.QOL_IT_STATUS_EMPTY } } end
+    local _, waits = IM.AutoPlan()
+    if waits.all == "mounted" then return { { text = L.QOL_IT_STATUS_MOUNTED } } end
+    local q, out = queueOf(), {}
+    for _, slot in ipairs({ 13, 14 }) do
+        local name = IM.EquippedName(slot) or L.QOL_IT_EMPTY_SLOT
+        local e = q[tostring(slot)]
+        local text
+        if type(e) == "table" then
+            local info = ns.Items.Info(e.id)
+            text = L.QOL_IT_NOW_QUEUED:format(info and info.name or tostring(e.link or e.id))
+        elseif waits[slot] == "active" then
+            text = L.QOL_IT_STATUS_ACTIVE:format(name)
+        elseif waits[slot] == "stop" then
+            text = L.QOL_IT_STATUS_STOP:format(name)
+        else
+            -- the next trinket of this slot's list in the bags that is ready or cools down
+            local nextId, nextLeft
+            for _, id in ipairs(IM.SlotPriority(slot)) do
+                if IM.EquippedID(13) ~= id and IM.EquippedID(14) ~= id then
+                    local l = IM.ItemLeft(id)
+                    if not nextLeft or l < nextLeft then nextId, nextLeft = id, l end
+                    if l <= 0 then break end
+                end
+            end
+            local left = IM.SlotLeft(slot) or 0
+            local info = nextId and ns.Items.Info(nextId)
+            local nn = nextId and (info and info.name or ("#" .. nextId))
+            if left > 0 and nn then
+                text = nextLeft > 0 and L.QOL_IT_NOW_CD_WAIT:format(name, fmtLeftOf(left), nn, fmtLeftOf(nextLeft))
+                    or L.QOL_IT_NOW_CD_NEXT:format(name, fmtLeftOf(left), nn)
+            elseif left > 0 then
+                text = L.QOL_IT_NOW_CD:format(name, fmtLeftOf(left))
+            else
+                text = L.QOL_IT_NOW_READY:format(name)
+            end
+        end
+        out[#out + 1] = { slot = slot, text = text }
+    end
+    return out
+end
+
+-- one line for the settings: the waiting swaps, else what the queue waits for
+function IM.AutoStatus()
+    local s = IM.Settings()
+    if not s.autoQueue then return L.QOL_IT_STATUS_OFF end
+    if #s.priority == 0 then return L.QOL_IT_STATUS_EMPTY end
+    local parts = {}
+    for k, e in pairs(queueOf()) do
+        if type(e) == "table" then parts[#parts + 1] = L.QOL_IT_STATUS_QUEUED:format(tostring(e.link or e.id), IM.SlotName(tonumber(k))) end
+    end
+    if #parts > 0 then table.sort(parts); return table.concat(parts, "  ·  ") end
+    local _, waits = IM.AutoPlan()
+    if waits.all == "mounted" then return L.QOL_IT_STATUS_MOUNTED end
+    -- the next trinket of the list in the bags that cools down
+    local soon, soonLeft
+    for _, id in ipairs(s.priority) do
+        if IM.EquippedID(13) ~= id and IM.EquippedID(14) ~= id then
+            local l = IM.ItemLeft(id)
+            if l > 0 and (not soonLeft or l < soonLeft) then soon, soonLeft = id, l end
+        end
+    end
+    for _, slot in ipairs({ 13, 14 }) do
+        if waits[slot] == "active" then parts[#parts + 1] = L.QOL_IT_STATUS_ACTIVE:format(IM.EquippedName(slot) or IM.SlotName(slot)) end
+        if waits[slot] == "stop" then parts[#parts + 1] = L.QOL_IT_STATUS_STOP:format(IM.EquippedName(slot) or IM.SlotName(slot)) end
+    end
+    if soon then
+        local info = ns.Items.Info(soon)
+        parts[#parts + 1] = L.QOL_IT_STATUS_SOON:format(info and info.name or ("#" .. soon), fmtLeftOf(soonLeft))
+    end
+    return #parts > 0 and table.concat(parts, "  ·  ") or L.QOL_IT_STATUS_IDLE
 end
 
 ---------------------------------------------------------------------------
@@ -806,7 +1055,7 @@ function IM.EffectLeft(slot, now)
         end
     end
     local entry = IM.BuffEntry(id)
-    if not sp and not IM.Settings().learned[id] and not entry then return nil end
+    if not sp and not IM.Shared().learned[id] and not entry then return nil end
     sp = sp or {}
     -- the game's direct lookup for the player's own aura; while the game keeps
     -- aura times hidden: a duration object the cooldown widget draws by itself
@@ -842,7 +1091,7 @@ function IM.EffectLeft(slot, now)
         end
     end
     local list = scanBuffs(now)
-    local learned = IM.Settings().learned[id]
+    local learned = IM.Shared().learned[id]
     local exp = (learned and ((learned.id and list[learned.id]) or (learned.name and list[learned.name])))
         or (sp.id and list[sp.id]) or list[sp.name]
     local left = exp and exp - now
@@ -850,9 +1099,47 @@ function IM.EffectLeft(slot, now)
 end
 -- a use just happened (its cooldown started): the buff that appears in the next
 -- moment belongs to the item – remembered for next time (also after /reload)
+-- own spells cast a moment ago (Sprint, Evasion …): never the item's effect
+local ownCasts = {}
+ns.On("UNIT_SPELLCAST_SUCCEEDED", function(_, unit, _, spellID)
+    if unit == "player" and not ns.IsSecret(spellID) and ns.Num(spellID) then ownCasts[spellID] = GetTime() end
+end)
+local function itemSpell(id)
+    local fn = GetItemSpell or (C_Item and C_Item.GetItemSpell)
+    if not (fn and id) then return nil end
+    local ok, name, sid = pcall(fn, id)
+    if not ok then return nil end
+    return (not ns.IsSecret(name)) and name or nil, (not ns.IsSecret(sid)) and sid or nil
+end
+-- a spell of your own class (known to you): not an item effect
+local function ownSpell(sid)
+    if not ns.Num(sid) then return false end
+    if IsPlayerSpell and plain(ns.Call(IsPlayerSpell, sid)) == true then return true end
+    if IsSpellKnown and plain(ns.Call(IsSpellKnown, sid)) == true then return true end
+    return false
+end
+IM.OwnSpell = ownSpell
+-- learned by mistake: a buff of one of your own spells (e.g. Sprint) – forgotten
+-- (a few seconds after login, when the spellbook is there)
+function IM.ForgetOwnSpells()
+    local a = IM.Shared()
+    local n = 0
+    for item, l in pairs(a.learned) do
+        if type(l) == "table" and ownSpell(l.id) then
+            a.learned[item] = nil
+            local c = a.customBuffs[item]
+            if type(c) == "table" and c.learned then a.customBuffs[item] = nil end
+            n = n + 1
+        end
+    end
+    return n
+end
+ns.On("LG_READY", function() ns.After(5, function() IM.ForgetOwnSpells() end) end)
 function IM.LearnEffect(slot, useTime)
     local id = IM.EquippedID(slot)
     if not id then return end
+    -- a buff of an own spell (cast just now, or one you know) never counts
+    local useName, useId = itemSpell(id)
     local function look()
         local CU = C_UnitAuras
         if not (CU and CU.GetAuraDataByIndex) then return end
@@ -862,17 +1149,21 @@ function IM.LearnEffect(slot, useTime)
             local dur, exp = a.duration, a.expirationTime
             if not ns.IsSecret(dur) and not ns.IsSecret(exp) and ns.Num(dur) and ns.Num(exp) and dur > 0 and dur <= 120 then
                 local applied = exp - dur
-                if applied >= useTime - 0.6 and applied <= useTime + 1.6 and not ns.IsSecret(a.spellId) then
-                    IM.Settings().learned[id] = { id = a.spellId, name = not ns.IsSecret(a.name) and a.name or nil }
+                local sid = a.spellId
+                local same = (useId and sid == useId) or (useName and not ns.IsSecret(a.name) and a.name == useName)
+                local cast = ownCasts[sid]
+                local mine = not same and ((cast and math.abs(cast - useTime) < 2.5) or ownSpell(sid))
+                if applied >= useTime - 0.6 and applied <= useTime + 1.6 and not ns.IsSecret(sid) and not mine then
+                    IM.Shared().learned[id] = { id = a.spellId, name = not ns.IsSecret(a.name) and a.name or nil }
                     -- (into the catalogue as an own entry unless it already knows the item)
-                    if not IM.BuffEntry(id) then IM.Settings().customBuffs[id] = { buffs = { a.spellId }, learned = true } end
+                    if not IM.BuffEntry(id) then IM.Shared().customBuffs[id] = { buffs = { a.spellId }, learned = true } end
                     return true
                 end
             end
         end
     end
     for _, delay in ipairs({ 0.2, 0.6, 1.2 }) do
-        ns.After(delay, function() if not IM.Settings().learned[id] then look() end end)
+        ns.After(delay, function() if not IM.Shared().learned[id] then look() end end)
     end
 end
 
@@ -994,7 +1285,8 @@ function IM.SetCooldown(b, start, dur, enable)
         if b.cdEnd ~= stop then
             b.cd:SetCooldown(start, dur)
             -- just used (a bar icon): learn which buff it gives
-            if b.slot and not b.isMenu and math.abs(GetTime() - start) < 2 then IM.LearnEffect(b.slot, start) end
+            -- (the 30 s lock after equipping is no use)
+            if b.slot and not b.isMenu and dur > 31 and math.abs(GetTime() - start) < 2 then IM.LearnEffect(b.slot, start) end
         end
         b.cdEnd = stop
         IM.TickIcon(b, GetTime())
@@ -1182,6 +1474,25 @@ end
 ---------------------------------------------------------------------------
 -- Swap menu
 ---------------------------------------------------------------------------
+-- the tooltip of an icon beside the whole group (menu, cooldown bar), on the side
+-- with more room, so it never covers the other icons of the group
+local function tipBeside(owner, group)
+    local l, r, bt, tp = group and group.GetLeft and group:GetLeft(), group and group.GetRight and group:GetRight(),
+        group and group.GetBottom and group:GetBottom(), group and group.GetTop and group:GetTop()
+    if not (ns.Num(l) and ns.Num(r) and ns.Num(bt) and ns.Num(tp)) then ns.TipOwner(owner, "ANCHOR_RIGHT", true); return end
+    ns.TipOwner(owner, "ANCHOR_NONE", true)
+    local scale = group:GetEffectiveScale() / UIParent:GetEffectiveScale()
+    local w, h = UIParent:GetWidth(), UIParent:GetHeight()
+    local v = (bt + tp) / 2 * scale < h / 2 and "BOTTOM" or "TOP"
+    GameTooltip:ClearAllPoints()
+    if w - r * scale >= l * scale then
+        GameTooltip:SetPoint(v .. "LEFT", group, v .. "RIGHT", 4, 0)
+    else
+        GameTooltip:SetPoint(v .. "RIGHT", group, v .. "LEFT", -4, 0)
+    end
+end
+IM.TipBeside = tipBeside
+
 local function menuButton(i)
     menu.buttons = menu.buttons or {}
     local b = menu.buttons[i]
@@ -1197,7 +1508,7 @@ local function menuButton(i)
     b:SetScript("OnEnter", function(self)
         hovered = true
         if not IM.Settings().tooltips or not self.item then return end
-        ns.TipOwner(self, "ANCHOR_RIGHT", true)
+        tipBeside(self, menu)
         local it = self.item
         -- (the game reports a bad bag call as an error even inside pcall: only real bag places)
         if it.empty then
@@ -1546,6 +1857,7 @@ end
 function IM.Update()
     updateAuto()
     IM.Refresh()
+    if IM.PaintCooldownBar then IM.PaintCooldownBar() end
 end
 
 ns.On("PLAYER_EQUIPMENT_CHANGED", function()
@@ -1585,8 +1897,164 @@ ns.On("LG_READY", function()
     -- dragged with the padlock: stays on the screen
     if holder and holder.SetClampedToScreen then holder:SetClampedToScreen(true) end
     create()
+    -- the cooldown bar (its own mover); an error shows once in the chat
+    local ok, err = pcall(IM.SetupCooldownBar)
+    if not ok then ns.Print("Item manager: cooldown bar – " .. tostring(err)) end
     IM.Update()
 end)
+
+---------------------------------------------------------------------------
+-- Cooldown bar (optional, off by default): the trinkets of the auto-queue list
+-- that sit in the bags and cool down – grey with the time left, no menu.
+-- "Also ready ones" shows the ready ones in colour too. Own mover.
+---------------------------------------------------------------------------
+local cdFrame, cdHolder
+local cdIcons = {}
+function IM.CooldownIcons() return cdIcons end
+-- { id, link, icon, left } of the trinkets in your bags (worn ones never) that
+-- cool down – the ones of the auto-queue list first, in its order
+function IM.CooldownList()
+    local s = IM.Settings()
+    local out, seen = {}, {}
+    local w13, w14 = IM.EquippedID(13), IM.EquippedID(14)
+    local bag = IM.BagItems(13)
+    table.sort(bag, function(a, b)
+        local ra, rb = rank(a.id) or 9999, rank(b.id) or 9999
+        if ra ~= rb then return ra < rb end
+        return (a.id or 0) < (b.id or 0)
+    end)
+    for _, it in ipairs(bag) do
+        local id = it.id
+        if id and it.trinket and not seen[id] and id ~= w13 and id ~= w14 then
+            seen[id] = true
+            -- only a real cooldown: the 30 s lock of a trinket that was just
+            -- swapped (in and out again) is no cooldown
+            local _, dur = itemCooldown(id)
+            local left = (ns.Num(dur) and dur > 30) and IM.ItemLeft(id) or 0
+            if left > 0 or s.cdReady then
+                out[#out + 1] = { id = id, link = it.link, icon = it.icon or ns.Items.Icon(id), left = left }
+            end
+        end
+    end
+    return out
+end
+local function cdSampleList()
+    local out = {}
+    for i = 1, 3 do out[i] = { icon = SAMPLE_ICONS[i + 1], left = i == 3 and 0 or (i * 47) } end
+    return out
+end
+local function cdIcon(i)
+    local b = cdIcons[i]
+    if b then return b end
+    b = IM.NewIcon(cdFrame)
+    b:EnableMouse(true)
+    b:SetScript("OnEnter", function(self)
+        if not self.entry or not self.entry.id then return end
+        tipBeside(self, cdFrame)
+        if not pcall(GameTooltip.SetHyperlink, GameTooltip, "item:" .. self.entry.id) then GameTooltip:SetText("#" .. self.entry.id) end
+        GameTooltip:Show()
+    end)
+    b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    cdIcons[i] = b
+    return b
+end
+local paintCD
+local cdErr
+function IM.PaintCooldownBar()
+    if not cdFrame then return end
+    local ok, err = pcall(paintCD)
+    if not ok and not cdErr then
+        cdErr = true
+        ns.Print("Item manager: cooldown bar – " .. tostring(err))
+    end
+end
+paintCD = function()
+    local s = IM.Settings()
+    -- no placeholder in unlock mode while the bar is off
+    if ns.Movers.SetDisabled then ns.Movers.SetDisabled("qolItemsCD", not (s.enabled and s.cdBar)) end
+    -- unlock mode or "Preview": a sample when nothing cools down (so it can be placed)
+    local sample = Q.Sample("itemsCD") or Q.Sample("items") or (ns.Movers and ns.Movers.active == true)
+    local list = (s.enabled and s.cdBar) and IM.CooldownList() or {}
+    if #list == 0 and sample and s.cdBar then list = cdSampleList() end
+    if #list == 0 then cdFrame:Hide(); return end
+    -- the soonest one sits in the corner (the mover's spot); a line fills toward
+    -- cdGrow (left / right), further lines toward cdRows (up / down)
+    table.sort(list, function(a, b) return (a.left or 0) < (b.left or 0) end)
+    local size, gap, per = s.cdSize, s.cdGap, math.max(1, tonumber(s.cdPerRow) or 2)
+    local step = size + gap
+    local left, up = s.cdGrow == "LEFT", s.cdRows ~= "DOWN"
+    local corner = (up and "BOTTOM" or "TOP") .. (left and "RIGHT" or "LEFT")
+    for i, e in ipairs(list) do
+        local b = cdIcon(i)
+        IM.StyleIcon(b, size)
+        local c, r = (i - 1) % per, math.floor((i - 1) / per)
+        b:ClearAllPoints()
+        b:SetPoint(corner, cdFrame, corner, (left and -1 or 1) * c * step, (up and 1 or -1) * r * step)
+        b.entry = e
+        b.icon:SetTexture(e.icon)
+        local cooling = (e.left or 0) > 0
+        b.icon:SetDesaturated(cooling)
+        b.icon:SetAlpha(cooling and (tonumber(s.cdAlpha) or 0.45) or 1)
+        b.time:SetText((cooling and s.cdTime) and IM.FormatLeft(e.left) or "")
+        b.queued:Hide()
+        b:Show()
+    end
+    for i = #list + 1, #cdIcons do cdIcons[i]:Hide(); cdIcons[i].entry = nil end
+    -- the frame (and the mover) is the corner icon; the others reach out from it
+    cdFrame:SetSize(size, size)
+    if cdHolder then cdHolder:SetSize(size, size) end
+    cdFrame:Show()
+end
+local function createCooldownBar()
+    cdFrame = CreateFrame("Frame", "LiebeGruesseItemsCD", UIParent)
+    cdFrame:SetFrameStrata("MEDIUM")
+    cdFrame:SetSize(60, 30)
+    cdFrame:Hide()
+    local acc = 0
+    -- the times: a few times a second; the list itself once a second
+    ns.OnUpdate(cdFrame, "Items.lua: cooldown bar", function(_, elapsed)
+        acc = acc + (elapsed or 0)
+        if acc < 0.25 then return end
+        acc = 0
+        IM.PaintCooldownBar()
+    end)
+    if ns.Movers and ns.Movers.Attach then ns.Movers.Attach("qolItemsCD", cdFrame) end
+end
+local function cdWanted()
+    local s = IM.Settings()
+    return s.enabled and s.cdBar
+end
+-- (the bar paints itself while shown; out of sight it is looked at when bags and cooldowns change)
+for _, e in ipairs({ "BAG_UPDATE_COOLDOWN", "BAG_UPDATE_DELAYED", "PLAYER_EQUIPMENT_CHANGED", "SPELL_UPDATE_COOLDOWN" }) do
+    ns.On(e, function() if cdFrame and (cdWanted() or cdFrame:IsShown()) then ns.Debounce("qol-items-cdbar", 0.1, IM.PaintCooldownBar) end end)
+end
+ns.On("LG_MOVERS", function() if cdFrame then IM.PaintCooldownBar() end end)
+function IM.SetupCooldownBar()
+    if cdFrame then return end
+    local s = IM.Settings()
+    -- first time: hung on the right of the item manager bar (where you look anyway);
+    -- dragged away it keeps its own place
+    if not s.cdPlaced2 then
+        s.cdPlaced2 = true
+        local M = ns.Movers
+        local l = M.Links and M.Links()["qolItemsCD"]
+        local old = l and l.to == "a:qolItems" and l.side == "RIGHT" and l.x == 6 and l.y == 0
+        if M.Links and not (M.HasPosition and M.HasPosition("qolItemsCD")) and (not l or old) then
+            -- the corner icon left of the item bar's first icon, one line lower
+            M.Links()["qolItemsCD"] = { to = "a:qolItems", side = "BOTTOM", x = -(s.cdSize + 6), y = -10 }
+        end
+    end
+    cdHolder = ns.Movers.Anchor("qolItemsCD", L.QOL_IT_CDBAR_MOVER, { "CENTER", "CENTER", 0, -240 }, s.cdSize * 3 + s.cdGap * 2, s.cdSize, nil,
+        { icon = "timer", scalable = true,
+          settings = function() ns.Window.ShowSettings("qol", L.QOL_IT) end,
+          preview = function(kit)
+              local st = IM.Settings()
+              local sz = math.min(kit.h, st.cdSize)
+              for i = 0, 2 do kit:Rect(i * (sz + st.cdGap), 0, sz, sz, i == 2 and "accentDim" or "muted", 1) end
+          end })
+    createCooldownBar()
+    IM.PaintCooldownBar()
+end
 
 -- /lg test items: what the item manager knows about the equipped items and the
 -- player's buffs (for when the time of a running effect does not show)
@@ -1597,9 +2065,17 @@ function IM.Report()
         local getSpell = GetItemSpell or (C_Item and C_Item.GetItemSpell)
         local sn, sid
         if id and getSpell then local ok, a, b = pcall(getSpell, id); if ok then sn, sid = a, b end end
-        local l = id and IM.Settings().learned[id]
+        local l = id and IM.Shared().learned[id]
         ns.Print(("slot %d: item %s, item spell %s (%s), learned %s, effect left %s"):format(slot, tostring(id), tostring(sn),
             tostring(sid), l and (tostring(l.name) .. " " .. tostring(l.id)) or "-", tostring(IM.EffectLeft(slot, now))))
+    end
+    do
+        local s = IM.Settings()
+        local parts = {}
+        for _, e in ipairs(IM.CooldownList()) do parts[#parts + 1] = ("%s %.0fs"):format(tostring(e.id), e.left or 0) end
+        local l, tp = cdFrame and cdFrame:GetLeft(), cdFrame and cdFrame:GetTop()
+        ns.Print(("cooldown bar: on %s, list %s, frame %s at %s/%s"):format(tostring(s.cdBar),
+            #parts > 0 and table.concat(parts, ", ") or "empty", tostring(cdFrame and cdFrame:IsShown()), tostring(l and math.floor(l)), tostring(tp and math.floor(tp))))
     end
     local CU = C_UnitAuras
     ns.Print(("buff API: C_UnitAuras.GetAuraDataByIndex %s, GetPlayerAuraBySpellID %s, UnitBuff %s"):format(

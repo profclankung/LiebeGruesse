@@ -2,8 +2,9 @@
 -- when the bar reaches the mark – the
 -- tick then misses you. When the bar ends while you are still in the lava
 -- (swimming) or mid-jump, the next tick is predicted and the bar starts
--- again. Fire damage from debuffs that look like lava (Magma Splash …) is
--- ignored.
+-- again. Fire damage while a fire damage-over-time is on you (Immolate,
+-- Fireball, Pyroblast, Flamestrike, Magma Splash … and the IDs of the list) is
+-- ignored – by name, so every rank counts.
 -- Only lava counts (the client forbids the combat log, where lava has its own
 -- type): in a fight a fire hit starts the bar only in the lava's rhythm – a
 -- second fire hit one or two ticks after the last one (a single fire spell of
@@ -38,14 +39,40 @@ local frame, holder
 local running = nil   -- { start, dur, predicted, token }
 local token = 0
 
+-- fire damage over time that is not lava (any rank: matched by name)
+local FIRE_DOTS = { 348, 133, 11366, 2120, 23379 }   -- Immolate, Fireball, Pyroblast, Flamestrike, Magma Splash
+local function spellName(id)
+    local fn = (C_Spell and C_Spell.GetSpellName) or GetSpellInfo
+    local ok, n = pcall(fn, id)
+    return ok and type(n) == "string" and n or nil
+end
+local dotSeen = -math.huge
 local function fireDot()
-    local get = C_UnitAuras and C_UnitAuras.GetPlayerAuraBySpellID
-    if not get then return false end
-    for _, id in ipairs(Lava.Settings().ignore or {}) do
-        local ok, a = pcall(get, id)
-        if ok and a ~= nil then return true end
+    local ids, names = {}, {}
+    for _, id in ipairs(FIRE_DOTS) do ids[id] = true end
+    for _, id in ipairs(Lava.Settings().ignore or {}) do ids[id] = true end
+    for id in pairs(ids) do local n = spellName(id); if n then names[n] = true end end
+    local get = C_UnitAuras and C_UnitAuras.GetAuraDataByIndex
+    local found = false
+    for i = 1, 40 do
+        local name, spellId
+        if get then
+            local ok, a = pcall(get, "player", i, "HARMFUL")
+            if not ok or not a then break end
+            name, spellId = a.name, a.spellId
+        elseif UnitDebuff then
+            local r = { pcall(UnitDebuff, "player", i) }
+            if not r[1] or not r[2] then break end
+            name, spellId = r[2], r[11]
+        else
+            break
+        end
+        if not ns.IsSecret(name) and not ns.IsSecret(spellId) and ((spellId and ids[spellId]) or (name and names[name])) then found = true; break end
     end
-    return false
+    local now = GetTime()
+    if found then dotSeen = now; return true end
+    -- the last tick lands as the debuff runs out
+    return now - dotSeen < 1.5
 end
 
 local function swimming() return plain(ns.Call(IsSwimming)) == true end

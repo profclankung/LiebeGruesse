@@ -872,7 +872,8 @@ UI.AddPage("coguild", L.PAGE_COGUILD, 27, function(content, page)
         -- (results never open the friends window); not while the stress test
         -- opens pages by timer – the game blocks /who without a real click
         local stress = ns.Perf and ns.Perf.Running and ns.Perf.Running()
-        if Co.Settings().autoWho ~= false and not stress then Co.Query(false) end
+        -- (nor when the guide opens it: /who is blocked there)
+        if Co.Settings().autoWho ~= false and not stress and not (ns.Guide and ns.Guide.quiet) then Co.Query(false) end
     end
     ns.On("LG_COGUILD", function() if content:IsVisible() then render() end end)
 end, { section = "guild", icon = "users", module = "coguild" })

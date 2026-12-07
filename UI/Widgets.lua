@@ -3102,7 +3102,7 @@ function UI.Form(parent)
 
     function form:Section(title, opts)
         opts = opts or {}
-        local section = { rows = {}, collapsed = opts.collapsed or false, wide = opts.wide, grid = opts.grid,
+        local section = { rows = {}, collapsed = opts.collapsed or false, wide = opts.wide, grid = opts.grid, pair = opts.pair,
             show = opts.show, title = title or "", locked = opts.locked, lockTip = opts.lockTip }
         -- flat block under the heading; stripes and the column line are drawn in Layout
         section.card = CreateFrame("Frame", nil, body)
@@ -3436,7 +3436,9 @@ function UI.Form(parent)
     function form:Layout()
         local width = body:GetWidth() or 1000
         local y = 0
-        for _, section in ipairs(self.sections) do
+        -- two cards side by side (opts.pair on both: the first left, the next right)
+        local pairBottom, pairTop, pairLeft
+        for si, section in ipairs(self.sections) do
             -- rows that are shown, stacked inside the card
             local visibleRows = {}
             local filtering = self.query ~= nil
@@ -3453,7 +3455,24 @@ function UI.Form(parent)
             section.head:SetShown(not skip)
             if skip then section.skipped = true else section.skipped = nil end
             if not skip then
-                local w, top = width, y
+                local w, top, x0 = width, y, 0
+                if section.pair and width >= 600 then
+                    if pairLeft then
+                        -- the right one of a pair: next to the left one
+                        w, top, x0 = math.floor((width - CARD_GAP) / 2), pairTop, math.floor((width - CARD_GAP) / 2) + CARD_GAP
+                        w = width - x0
+                    else
+                        local nxt
+                        for k = si + 1, #self.sections do
+                            local o = self.sections[k]
+                            if not (o.show and not o.show()) then nxt = o; break end
+                        end
+                        if nxt and nxt.pair then
+                            pairLeft, pairTop = true, y
+                            w = math.floor((width - CARD_GAP) / 2)
+                        end
+                    end
+                end
                 local card = section.card
                 local blockTop = top + HEAD_H
                 local inner = 0
@@ -3486,7 +3505,7 @@ function UI.Form(parent)
                 end
                 local function put(r, x, rw)
                     r:ClearAllPoints()
-                    r:SetPoint("TOPLEFT", body, "TOPLEFT", x, -(blockTop + inner))
+                    r:SetPoint("TOPLEFT", body, "TOPLEFT", x0 + x, -(blockTop + inner))
                     r.layoutY = blockTop + inner
                     r:SetWidth(rw)
                     if r.Fit then r:Fit(rw) end
@@ -3523,12 +3542,12 @@ function UI.Form(parent)
                 for k = nStripe + 1, #card.stripes do card.stripes[k]:Hide() end
                 for k = nV + 1, #card.vlines do card.vlines[k]:Hide() end
                 card:ClearAllPoints()
-                card:SetPoint("TOPLEFT", body, "TOPLEFT", 0, -blockTop)
+                card:SetPoint("TOPLEFT", body, "TOPLEFT", x0, -blockTop)
                 card:SetSize(w, math.max(1, inner))
                 card:SetShown(inner > 0)
                 section.layoutY = top
                 section.head:ClearAllPoints()
-                section.head:SetPoint("TOPLEFT", body, "TOPLEFT", 0, -top)
+                section.head:SetPoint("TOPLEFT", body, "TOPLEFT", x0, -top)
                 section.head:SetWidth(w)
                 -- very long titles are clipped before the chevron
                 local ht = section.head.text
@@ -3536,6 +3555,13 @@ function UI.Form(parent)
                 if tw > w - 80 then ht:SetWidth(math.max(40, w - 80)); ht.clipped = true
                 elseif ht.clipped then ht:SetWidth(tw + 2) end
                 y = blockTop + inner + CARD_GAP
+                if x0 > 0 then
+                    -- right one done: below the taller of the two
+                    y = math.max(y, pairBottom or y)
+                    pairLeft, pairTop, pairBottom = nil, nil, nil
+                elseif pairLeft then
+                    pairBottom = y
+                end
             end
         end
         local shown = false

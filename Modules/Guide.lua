@@ -1,9 +1,9 @@
--- "Guide" page: how every module works. Index on the left (search, grouped
--- like the sidebar, on/off dot), one module on the right: what it is, who it
--- is for, how it works in 3–4 steps, where to find it, good to know, what is
--- shared, commands. Help & commands stays the command reference.
+-- Guide: an overlay window (like the setup assistant) that shows what the
+-- addon does with your own data – an overview of live cards, then one chapter
+-- per module: how it works, your data, "Show me" (the real page, marked) and a
+-- test to try it alone. Opened from the window footer and /lg guide.
 local _, ns = ...
-local UI, Theme, L = ns.UI, ns.Theme, ns.L
+local UI, Theme, L, Names = ns.UI, ns.Theme, ns.L, ns.Names
 
 local Guide = {}
 ns.Guide = Guide
@@ -429,7 +429,6 @@ end
 local byKey = {}
 for i, e in ipairs(Guide.LIST) do e.index = i; byKey[e.key] = e end
 Guide.byKey = byKey
-
 local function settings() return ns.Database.Settings() end
 
 -- "on" / "off" (switchable module) or "always"
@@ -439,10 +438,449 @@ function Guide.State(e)
     return ns.Database.ModuleOn(e.module) and "on" or "off"
 end
 
-local function pageOf(e) return e.page and ns.Window.Page and ns.Window.Page(e.page) end
-
 local function slash(rest)
     if SlashCmdList and SlashCmdList.LIEBEGRUESSE then SlashCmdList.LIEBEGRUESSE(rest) end
+end
+
+---------------------------------------------------------------------------
+-- What has been seen (account wide): a dot per chapter, "5 of 23 discovered"
+---------------------------------------------------------------------------
+local function seen()
+    local s = settings()
+    if type(s.guideSeen) ~= "table" then s.guideSeen = {} end
+    return s.guideSeen
+end
+function Guide.SeenCount()
+    local n, st = 0, seen()
+    for _, e in ipairs(Guide.LIST) do if st[e.key] then n = n + 1 end end
+    return n
+end
+
+---------------------------------------------------------------------------
+-- Live data: every chapter shows what the addon knows right now – your
+-- character, your guild. Nothing here is sent; a chapter without data
+-- falls back to where you find it.
+---------------------------------------------------------------------------
+local function count(t) local n = 0; for _ in pairs(type(t) == "table" and t or {}) do n = n + 1 end; return n end
+local function guild() return ns.Database.Guild() end
+local function me() return ns.Database.Member(Names.Me()) or {} end
+local function char() return ns.Database.Char() end
+local function num(n)
+    n = math.floor(tonumber(n) or 0)
+    local s = tostring(n)
+    while true do
+        local k
+        s, k = s:gsub("^(%d+)(%d%d%d)", "%1,%2")
+        if k == 0 then return s end
+    end
+end
+local function member(key)
+    local m = guild().members[key] or {}
+    return ns.ColorName(Names.Display(m.name or key), m.c)
+end
+local function ilvlOf(m)
+    local il = tonumber(m.il) or (type(m.insp) == "table" and tonumber(m.insp.il))
+    return il
+end
+local function specOf(m) return m.sp or (type(m.insp) == "table" and m.insp.sp ~= m.c and m.insp.sp) or "" end
+
+local TAG = { loot = "a335ee", lc = "a335ee", boss = "e7b94a", first = "e7b94a", lvl = "1fb68c", prof = "1fb68c", join = "6aa9ff", leave = "8a857e" }
+local TAG_TEXT = { loot = "LOOT", lc = "LOOT", boss = "BOSS", first = "FIRST", lvl = "LEVEL", prof = "PROF", join = "JOIN", leave = "LEAVE" }
+
+local LIVE = {}
+LIVE.start = function()
+    local withAddon = count(guild().members)
+    return { big = num(withAddon), unit = "members with the addon", line = "They share profiles, feed and raid data with you." }
+end
+LIVE.roster = function()
+    local list = {}
+    for key, m in pairs(guild().members) do
+        local il = ilvlOf(m)
+        if il then list[#list + 1] = { key = key, m = m, il = il } end
+    end
+    table.sort(list, function(a, b) return a.il > b.il end)
+    local rows, mine = {}, Names.Me()
+    local m0 = me()
+    if ilvlOf(m0) then rows[1] = { tag = "YOU", hex = "fff468", text = member(mine) .. "  " .. specOf(m0), right = ("iLvl %.1f"):format(ilvlOf(m0)) } end
+    for _, r in ipairs(list) do
+        if #rows >= 6 then break end
+        if r.key ~= mine then rows[#rows + 1] = { tag = "", text = member(r.key) .. "  " .. specOf(r.m), right = ("iLvl %.1f"):format(r.il) } end
+    end
+    local total = count(ns.Guild and ns.Guild.members)
+    return { big = num(count(guild().members)), unit = total > 0 and ("of %d members share their profile"):format(total) or "members share their profile",
+        line = "Gear, talents and professions of everyone – yours too.", rows = rows }
+end
+LIVE.feed = function()
+    local f = guild().feed or {}
+    local kinds = {}
+    for _, e in ipairs(f) do kinds[e.k] = (kinds[e.k] or 0) + 1 end
+    local rows = {}
+    for i = #f, 1, -1 do
+        if #rows >= 7 then break end
+        local e = f[i]
+        if ns.Feed and ns.Feed.Text then
+            local ok, text = pcall(ns.Feed.Text, e)
+            local ok2, sub = pcall(ns.Feed.Sub, e)
+            rows[#rows + 1] = { tag = TAG_TEXT[e.k] or "", hex = TAG[e.k], text = ok and text or e.k, right = ok2 and sub or "" }
+        end
+    end
+    local last
+    for i = #f, 1, -1 do if f[i].k == "loot" then last = f[i]; break end end
+    local line = "Loot, boss kills, level-ups and firsts – with a toast."
+    if last and ns.Feed then local ok, t = pcall(ns.Feed.Text, last); if ok then line = "Latest: " .. t end end
+    return { big = num(kinds.boss or 0), unit = ("boss kills · %d level-ups"):format(kinds.lvl or 0), line = line, rows = rows }
+end
+LIVE.attune = function()
+    local at = ns.Attune and ns.Attune.Parse(me().at) or {}
+    local names, n, rows = {}, 0, {}
+    for _, e in ipairs(ns.Attune and ns.Attune.LIST or {}) do
+        local has = at[e.key]
+        if has then n = n + 1; names[#names + 1] = e.short end
+        rows[#rows + 1] = { tag = has and "YES" or "–", hex = has and "1fb68c" or "8a857e", text = e.name, right = e.kind == "attune" and "raid" or "key" }
+    end
+    return { big = tostring(n), unit = "attunements & keys on you", line = #names > 0 and table.concat(names, " · ") or "None yet – the page shows how to get them.", rows = rows }
+end
+LIVE.professions = function()
+    local parts, rows = {}, {}
+    for _, p in pairs(me().pr or {}) do
+        if type(p) == "table" and p.n then
+            parts[#parts + 1] = ("%s %d"):format(p.n, p.s or 0)
+            rows[#rows + 1] = { tag = "YOU", hex = "1fb68c", text = p.n, right = ("%d / %d"):format(p.s or 0, p.m or 0) }
+        end
+    end
+    table.sort(parts)
+    return { big = num(count(ns.db and ns.db.recipes)), unit = "recipes in the guild book",
+        line = #parts > 0 and ("You: " .. table.concat(parts, " · ")) or "Open a profession once to share it.", rows = rows }
+end
+LIVE.stats = function()
+    local st = char().stats or {}
+    local gold = math.floor((tonumber(st.goldIn) or 0) / 10000)
+    local spent = math.floor((tonumber(st.goldOut) or 0) / 10000)
+    local rows = {
+        { tag = "", text = "Quests done", right = num(st.quests) },
+        { tag = "", text = "Deaths", right = num(st.deaths) },
+        { tag = "", text = "Gold earned", right = num(gold) .. " g" },
+        { tag = "", text = "Gold spent", right = num(spent) .. " g" },
+        { tag = "", text = "Epics looted", right = num(st.epicsLooted) },
+    }
+    return { big = num(st.quests), unit = ("quests · %s deaths"):format(num(st.deaths)),
+        line = ("%s g earned, %s g spent · %s epics looted"):format(num(gold), num(spent), num(st.epicsLooted)), rows = rows }
+end
+LIVE.achievements = function()
+    local a = char().achievements or {}
+    local keys = {}
+    for k in pairs(a) do keys[#keys + 1] = k end
+    table.sort(keys)
+    local shown = {}
+    for i = 1, math.min(4, #keys) do shown[i] = keys[i]:sub(1, 1):upper() .. keys[i]:sub(2) end
+    return { big = tostring(#keys), unit = "started, bronze to challenger", line = #shown > 0 and (table.concat(shown, ", ") .. " …") or "Your first one comes with your first run." }
+end
+LIVE.council = function()
+    local lc = guild().lc
+    if type(lc) ~= "table" then return nil end
+    local q = tonumber(lc.quality) or 4
+    local qName = (q >= 5 and "Legendary") or (q == 4 and "Epic") or (q == 3 and "Rare") or "Uncommon"
+    return { big = qName .. "+", unit = ("· %d s to answer"):format(tonumber(lc.timeout) or 0),
+        line = lc.by and ("Set up by %s – raiders answer in a popup."):format(member(lc.by)) or "Raiders answer in a popup, the council votes." }
+end
+LIVE.coguild = function()
+    local n = count(guild().coguild)
+    if n == 0 then return nil end
+    return { big = tostring(n), unit = "characters known", line = "Who is online over there and which twinks belong to whom." }
+end
+LIVE.community = function()
+    local c = guild().community or {}
+    return { big = tostring(count(c.posts)), unit = ("posts · %d raid night events"):format(count(c.events)), line = "Pin board, leaderboards and quote of the week." }
+end
+-- every quality of life helper with its switch (the same as on its page)
+local QOL_HELPERS = {
+    { "QoLItems", "QOL_TAB_IT", "QOL_SUB_IT" }, { "QoLNeed", "QOL_TAB_NEED", "QOL_SUB_NEED" },
+    { "QoLTTK", "QOL_TAB_TTK", "QOL_SUB_TTK" }, { "QoLMana", "QOL_TAB_MANA", "QOL_SUB_MANA" },
+    { "QoLDebuffs", "QOL_TAB_DB", "QOL_SUB_DB" }, { "Texts", "QOL_TAB_TX", "QOL_SUB_TX" },
+    { "RF", "QOL_TAB_RF", "QOL_SUB_RF" }, { "QoLLava", "QOL_TAB_LAVA", "QOL_SUB_LAVA" },
+}
+LIVE.qol = function()
+    local rows, on, names = {}, 0, {}
+    for _, h in ipairs(QOL_HELPERS) do
+        local mod = ns[h[1]]
+        if mod and mod.Settings then
+            local ok, s = pcall(mod.Settings)
+            local v = ok and type(s) == "table" and s.enabled
+            if v == nil and ok and ns.QoLKit and ns.QoLKit.DefaultOf then v = ns.QoLKit.DefaultOf(s, "enabled") end
+            if v then on = on + 1; names[#names + 1] = L[h[2]] end
+            rows[#rows + 1] = { tag = v and "ON" or "OFF", hex = v and "1fb68c" or "8a857e", text = L[h[2]], right = L[h[3]] or "" }
+        end
+    end
+    return { big = ("%d/%d"):format(on, #rows), unit = "helpers on",
+        line = #names > 0 and table.concat(names, " · ") or "Trinket bar, auto queue, lava jump, time to kill …", rows = rows }
+end
+LIVE.versions = function()
+    local same, all = 0, 0
+    for _, m in pairs(guild().members) do
+        if m.v then all = all + 1; if m.v == (ns.sharedVersion or ns.version) then same = same + 1 end end
+    end
+    return { big = ("%d/%d"):format(same, all), unit = "on your version", line = "You run " .. tostring(ns.sharedVersion or ns.version) .. "." }
+end
+
+function Guide.Live(e)
+    local fn = e and LIVE[e.key]
+    if not fn then return nil end
+    local ok, r = pcall(fn)
+    if ok then return r end
+end
+
+---------------------------------------------------------------------------
+-- Previews: the addon's own live previews, the same as on the pages – real
+-- toasts (sample content), the quick actions lines, the cooldown displays, the
+-- blessing bar, the item bar and every quality of life element. Several of
+-- them take turns. Chapters without an element of their own count up their
+-- numbers. Each preview repaints only while it shows (never the window itself).
+---------------------------------------------------------------------------
+-- quality of life: the elements of the helpers that are on (all when none is)
+local function qolPaints()
+    local P = ns.QoLKit and ns.QoLKit.Paints or {}
+    local map = { QoLItems = { P.items, false }, QoLTTK = { P.ttk, true }, QoLMana = { P.mana, false }, QoLDebuffs = { P.debuffs, true },
+        Texts = { P.texts, false }, RF = { P.rf, false }, QoLLava = { P.lava, true } }
+    local on, all = {}, {}
+    for _, h in ipairs(QOL_HELPERS) do
+        local m = map[h[1]]
+        local mod = ns[h[1]]
+        if m and m[1] and mod and mod.Settings then
+            local item = { title = L[h[2]], paint = m[1], smooth = m[2] }
+            all[#all + 1] = item
+            local ok, s = pcall(mod.Settings)
+            local v = ok and type(s) == "table" and s.enabled
+            if v == nil and ok and ns.QoLKit.DefaultOf then v = ns.QoLKit.DefaultOf(s, "enabled") end
+            if v then on[#on + 1] = item end
+        end
+    end
+    return #on > 0 and on or all
+end
+
+local PREVIEW = {}
+local function stack(kinds, o) return function() return { kind = "stack", kinds = kinds, o = o } end end
+PREVIEW.feed = stack({ "boss", "loot" }, { max = 2 })
+PREVIEW.council = stack({ "lc" })
+PREVIEW.achievements = stack({ "ach" })
+PREVIEW.runs = stack({ "runs" })
+PREVIEW.versions = stack({ "update" })
+PREVIEW.notify = stack({ "announce", "lvl" }, { max = 2 })
+PREVIEW.start = stack({ "first", "lvl" }, { max = 2 })
+PREVIEW.community = stack({ "awards" })
+PREVIEW.raidnight = stack({ "awards" })
+-- the quick actions lines of your own greetings list (as the bar shows them)
+PREVIEW.greet = function()
+    local QB, Greet = ns.QuickBar, ns.Greet
+    if not (QB and QB.PreviewRows and Greet and Greet.Line) then return nil end
+    local lines = {}
+    for _, g in ipairs(Greet.List() or {}) do
+        if #lines >= 3 then break end
+        if g.names and g.names[1] then lines[#lines + 1] = Greet.Line(g, Names.Display(g.names[1]), true) end
+    end
+    if #lines == 0 then lines[1] = Greet.Line({ id = "x", text = "hi", names = { "Salty Brown" } }, "Salty Brown", true) end
+    return { kind = "paint", list = { { title = L.QB_TITLE or "Quick actions", paint = function(stage)
+        local rows, w, h = QB.PreviewRows(stage, lines, stage.qbRows)
+        stage.qbRows = rows
+        return w, h
+    end } } }
+end
+PREVIEW.coguild = stack({ "join" })
+PREVIEW.professions = stack({ "prof" })
+PREVIEW.cooldowns = function()
+    local list = {}
+    local Bars = ns.CooldownBars
+    for _, key in ipairs({ "raid", "kick", "party" }) do
+        local d = Bars and Bars.Display and Bars.Display(key)
+        if d then list[#list + 1] = { title = d.name or key, paint = function(stage, now) return Bars.PaintPreview(stage, key, now) end, smooth = true } end
+    end
+    if ns.CooldownBuffs and ns.CooldownBuffs.PaintPreview then
+        list[#list + 1] = { title = L.CD_BUFFS or "Active buffs", paint = ns.CooldownBuffs.PaintPreview, smooth = true }
+    end
+    return { kind = "paint", list = list }
+end
+PREVIEW.blessings = function()
+    if not (ns.BlessingsBar and ns.BlessingsBar.PaintPreview) then return nil end
+    return { kind = "paint", list = { { title = L.PAGE_BLESSINGS or "Blessings", paint = ns.BlessingsBar.PaintPreview } } }
+end
+PREVIEW.qol = function() return { kind = "paint", list = qolPaints() } end
+PREVIEW.roster = function()
+    local n, sum, k = 0, 0, 0
+    for _, m in pairs(guild().members) do n = n + 1; local il = ilvlOf(m); if il then sum = sum + il; k = k + 1 end end
+    return { kind = "count", items = { { n = n, label = "with the addon" }, { n = k > 0 and sum / k or 0, label = "average iLvl", dec = 1 }, { n = ilvlOf(me()) or 0, label = "your iLvl", dec = 1 } } }
+end
+PREVIEW.stats = function()
+    local st = char().stats or {}
+    return { kind = "count", items = { { n = tonumber(st.quests) or 0, label = "quests" }, { n = tonumber(st.deaths) or 0, label = "deaths" },
+        { n = math.floor((tonumber(st.goldIn) or 0) / 10000), label = "gold earned" } } }
+end
+PREVIEW.attune = function()
+    local at = ns.Attune and ns.Attune.Parse(me().at) or {}
+    local a, k = 0, 0
+    for _, e in ipairs(ns.Attune and ns.Attune.LIST or {}) do if at[e.key] then if e.kind == "attune" then a = a + 1 else k = k + 1 end end end
+    return { kind = "count", items = { { n = a, label = "raids attuned" }, { n = k, label = "keys" } } }
+end
+
+function Guide.Preview(e)
+    local fn = e and PREVIEW[e.key]
+    if not fn then return nil end
+    local ok, r = pcall(fn)
+    if ok and r and (r.kind ~= "paint" or #r.list > 0) then return r end
+end
+
+local STAGE_H = 210
+local SWITCH = 4.5   -- seconds per element when several take turns
+
+local function buildStage(parent)
+    local st = UI.Panel(parent, "panel", "borderDim")
+    st:SetHeight(STAGE_H)
+    if st.SetClipsChildren then st:SetClipsChildren(true) end
+    st.cap = UI.Text(st, 10, "muted", "LEFT", nil, true)
+    st.cap:SetPoint("TOPLEFT", 14, -10)
+    st.which = UI.Text(st, 10, "accent", "RIGHT", nil, true)
+    st.which:SetPoint("TOPRIGHT", -14, -10)
+    st.lives = {}      -- one live preview per element (key: chapter/index)
+    st.counts = {}
+    for i = 1, 4 do
+        local c = CreateFrame("Frame", nil, st)
+        c:SetSize(120, 60)
+        c.big = UI.Text(c, 30, "text", "LEFT", nil, true)
+        c.big:SetPoint("TOPLEFT")
+        c.label = UI.Text(c, 11, "textDim", "LEFT")
+        c.label:SetPoint("TOPLEFT", c.big, "BOTTOMLEFT", 0, -2)
+        st.counts[i] = c
+    end
+
+    local function live(key, item)
+        local f = st.lives[key]
+        if not f then
+            f = UI.LivePreview(item.paint, { fixed = true, smooth = item.smooth })
+            f:SetParent(st)
+            f:ClearAllPoints()
+            f:SetPoint("TOPLEFT", 6, -26)
+            f:SetPoint("BOTTOMRIGHT", -6, 6)
+            f.line:Hide()
+            st.lives[key] = f
+        end
+        return f
+    end
+
+    function st:Show1(i)
+        local spec = self.spec
+        for _, f in pairs(self.lives) do f:Hide() end
+        if not (spec and spec.kind == "paint") then return end
+        local n = #spec.list
+        self.index = ((i - 1) % n) + 1
+        local item = spec.list[self.index]
+        local f = live(self.key .. ":" .. self.index, item)
+        f:Show()
+        f.Paint()
+        self.which:SetText(n > 1 and ("%s  ·  %d/%d"):format(ns.Upper(item.title or ""), self.index, n) or ns.Upper(item.title or ""))
+    end
+
+    function st:Set(spec, key)
+        self.spec, self.key = spec, key or "?"
+        self.clock, self.turn, self.fitted = 0, 0, nil
+        for _, f in pairs(self.lives) do f:Hide() end
+        for _, c in ipairs(self.counts) do c:Hide() end
+        if self.stack then self.stack:Hide() end
+        self.which:SetText("")
+        self.cap:SetText(ns.Upper(L.GUIDE_PREVIEW))
+        if not spec then return end
+        local w = self:GetWidth() or 400
+        if spec.kind == "paint" then
+            self:Show1(1)
+        elseif spec.kind == "stack" then
+            if not self.stack then
+                self.stack = UI.StackPreview(self)
+            end
+            -- a fixed size: one real toast at a time, scaled into it (several kinds take turns)
+            self.stack:ClearAllPoints()
+            self.stack:SetPoint("TOP", self, "TOP", 0, -26)
+            self.stack:SetSize(w - 16, STAGE_H - 32)
+            self.stack:Show()
+            self:Toast(1, true)
+        elseif spec.kind == "count" then
+            local n = math.min(4, #spec.items)
+            local cw = (w - 28) / n
+            for i = 1, n do
+                local c = self.counts[i]
+                c:ClearAllPoints()
+                c:SetPoint("TOPLEFT", 14 + (i - 1) * cw, -(STAGE_H / 2 - 30))
+                c:SetWidth(cw - 8)
+                c.label:SetText(spec.items[i].label)
+                c.data = spec.items[i]
+                c:Show()
+            end
+        end
+        self:Tick(0)
+    end
+
+    -- one toast of the chapter's kinds (i: which, replay: its entrance again)
+    function st:Toast(i, replay)
+        local spec = self.spec
+        local kinds = spec.kinds or {}
+        local o = spec.o or {}
+        if #kinds == 0 then
+            self.stack:Update({}, { max = 0, qbAlways = o.qbAlways, noToasts = true, qb = o.qbAlways and true or false })
+            return
+        end
+        self.tIndex = ((i - 1) % #kinds) + 1
+        self.stack:Update({ kinds[self.tIndex] }, { max = 1, qb = false, replay = replay })
+    end
+
+    function st:Tick(dt)
+        local spec = self.spec
+        if not spec then return end
+        self.clock = self.clock + dt
+        if spec.kind == "paint" and #spec.list > 1 then
+            local turn = math.floor(self.clock / SWITCH)
+            if turn ~= self.turn then self.turn = turn; self:Show1(self.index + 1) end
+        elseif spec.kind == "stack" then
+            -- once more a moment later (the toast knows its height only then), then
+            -- the next kind with its entrance every few seconds
+            if not self.fitted and self.clock > 0.1 then self.fitted = true; self:Toast(self.tIndex or 1, false) end
+            local turn = math.floor(self.clock / 6)
+            if turn ~= self.turn then
+                self.turn = turn
+                self:Toast((self.tIndex or 1) + 1, true)
+            end
+        elseif spec.kind == "count" then
+            local k = math.min(1, self.clock / 1.2)
+            k = 1 - (1 - k) * (1 - k)
+            for _, c in ipairs(self.counts) do
+                local d = c.data
+                if c:IsShown() and d then
+                    local v = (tonumber(d.n) or 0) * k
+                    c.big:SetText(d.dec and ("%.1f"):format(v) or num(v))
+                end
+            end
+        end
+    end
+    st:SetScript("OnUpdate", function(self, el)
+        self.acc = (self.acc or 0) + el
+        if self.acc < 0.05 then return end
+        local dt = self.acc
+        self.acc = 0
+        self:Tick(dt)
+    end)
+    return st
+end
+
+---------------------------------------------------------------------------
+-- The window: a dimmed screen, one centred window (like the setup assistant).
+-- It takes the room the screen has (1100 × 680 up to 1480 × 920).
+---------------------------------------------------------------------------
+local MIN_W, MIN_H, MAX_W, MAX_H = 1000, 640, 1300, 820
+local TOP_H, NAV_W, PAD = 52, 220, 24
+local frame, coach
+local HOME_CARDS = { "roster", "feed", "attune", "professions", "stats", "achievements", "council", "coguild", "qol" }
+
+local function hexText(hex, text) return "|cff" .. hex .. text .. "|r" end
+
+local function button(parent, text, w, primary, onClick)
+    local b = UI.Button(parent, text, w, 34, function() ns.Safe(onClick) end)
+    if primary then UI.AccentButton(b) end
+    return b
 end
 
 -- "/lg lc add all" -> runnable without input; "/lg announce <text>" -> chat only
@@ -452,536 +890,665 @@ local function toChat(cmd)
     if ChatFrame_OpenChat then ChatFrame_OpenChat(text .. ((text ~= cmd) and " " or "")) end
 end
 
-local function matches(e, q)
-    if q == "" then return true end
-    local parts = { e.name, e.sum, e.shared, table.concat(e.cmds, " "), table.concat(e.tips, " ") }
-    for _, s in ipairs(e.steps) do parts[#parts + 1] = s[1] .. " " .. s[2] end
-    return table.concat(parts, " "):lower():find(q, 1, true) ~= nil
-end
-
-function Guide.Open(key)
-    key = key and key:lower():gsub("^%s+", ""):gsub("%s+$", "") or ""
-    if key ~= "" then
-        local found = byKey[key]
-        if not found then
-            for _, e in ipairs(Guide.LIST) do if e.name:lower():find(key, 1, true) or (e.page == key) then found = e; break end end
-        end
-        if found then state.key = found.key end
+-- a command as a chip: click runs it (or puts it into the chat line when it needs input)
+local function cmdChip(parent)
+    local b = CreateFrame("Button", nil, parent, "BackdropTemplate")
+    b:SetHeight(24)
+    UI.Skin(b, "input", "borderDim")
+    b.text = UI.Text(b, 11, "accent", "LEFT", nil, true)
+    b.text:SetPoint("LEFT", 9, 0)
+    b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    function b:Set(cmd)
+        self.cmd = cmd
+        self.text:SetText(cmd)
+        self:SetWidth(math.max(40, (self.text:GetStringWidth() or (#cmd * 6)) + 18))
     end
-    ns.Window.Show("guide")
-    if Guide.Fill then Guide.Fill() end
+    b:SetScript("OnEnter", function(self)
+        self:SetBackdropBorderColor(Theme.Color("accent"))
+        UI.Tooltip(self, self.cmd, { runnable(self.cmd) and L.GUIDE_CHIP_RUN or L.GUIDE_CHIP_CHAT })
+    end)
+    b:SetScript("OnLeave", function(self) self:SetBackdropBorderColor(Theme.Color("borderDim")); GameTooltip:Hide() end)
+    b:SetScript("OnClick", function(self, btn)
+        if btn == "LeftButton" and runnable(self.cmd) then
+            if frame then frame:Hide() end
+            slash(self.cmd:sub(5))
+            Guide.ShowBack(byKey[frame and frame.key or ""], self.cmd)
+        else
+            if frame then frame:Hide() end
+            toChat(self.cmd)
+        end
+    end)
+    return b
 end
 
-function Guide.Select(key)
-    if not byKey[key] then return end
-    state.key = key
-    if Guide.Fill then Guide.Fill(true) end
-end
-
--- the header map follows the module
-local function setMap(e)
-    local page = ns.Window.Page and ns.Window.Page("guide")
-    if not page then return end
-    page.map = e.map or (e.page and ns.Window.PAGE_MAPS[e.page]) or "dalaran"
-    if ns.Window.UpdateMap then ns.Window.UpdateMap() end
-end
-
----------------------------------------------------------------------------
--- Widgets
----------------------------------------------------------------------------
-local function card(parent, title)
-    local c = UI.Panel(parent, "panel", "borderDim")
-    c.right = UI.Text(c, 10, "muted", "RIGHT")
-    c.right:SetPoint("TOPRIGHT", -12, -11)
-    c.title = UI.CardTitle(c, title, c.right)
+-- a card on the overview: caption, a big number, a line
+local function homeCard(parent)
+    local c = CreateFrame("Button", nil, parent, "BackdropTemplate")
+    UI.Skin(c, "panel", "borderDim")
+    c.cap = UI.Text(c, 10, "muted", "LEFT", nil, true)
+    c.cap:SetPoint("TOPLEFT", 14, -12)
+    c.big = UI.Text(c, 24, "text", "LEFT", nil, true)
+    c.big:SetPoint("TOPLEFT", c.cap, "BOTTOMLEFT", 0, -6)
+    c.unit = UI.Text(c, 11, "textDim", "LEFT")
+    c.unit:SetPoint("BOTTOMLEFT", c.big, "BOTTOMRIGHT", 6, 3)
+    c.line = UI.Text(c, 11, "textDim", "LEFT")
+    c.line:SetPoint("TOPLEFT", c.big, "BOTTOMLEFT", 0, -6)
+    c.line:SetWordWrap(true)
+    if c.line.SetMaxLines then c.line:SetMaxLines(3) end
+    c:SetScript("OnEnter", function(self) self:SetBackdropBorderColor(Theme.Color("accent")) end)
+    c:SetScript("OnLeave", function(self) self:SetBackdropBorderColor(Theme.Color("borderDim")) end)
+    c:SetScript("OnClick", function(self) if self.key then Guide.Select(self.key) end end)
     return c
 end
 
-local function diamond(parent, size, color)
-    local d = UI.Fill(parent, color or "bronze", "ARTWORK")
-    d:SetSize(size, size)
-    if d.SetRotation then d:SetRotation(math.rad(45)) end
-    return d
+-- a line of the live list: a coloured tag, the text (wraps), a note on the right
+local function liveRow(parent)
+    local r = CreateFrame("Frame", nil, parent)
+    r:SetHeight(30)
+    r.tag = UI.Text(r, 10, "muted", "LEFT", nil, true)
+    r.tag:SetPoint("TOPLEFT", 12, -9)
+    r.tag:SetWidth(92)
+    r.right = UI.Text(r, 11, "muted", "RIGHT")
+    r.right:SetPoint("TOPRIGHT", -12, -9)
+    r.text = UI.Text(r, 12, "text", "LEFT")
+    r.text:SetPoint("TOPLEFT", 108, -8)
+    r.text:SetWordWrap(true)
+    if r.text.SetMaxLines then r.text:SetMaxLines(3) end
+    r.line = UI.Fill(r, "borderDim", "ARTWORK")
+    r.line:SetHeight(1)
+    r.line:SetPoint("BOTTOMLEFT", 8, 0)
+    r.line:SetPoint("BOTTOMRIGHT", -8, 0)
+    return r
 end
 
--- a command as accent chip with run / into-chat buttons
-local function cmdChip(parent)
-    local f = CreateFrame("Frame", nil, parent, "BackdropTemplate")
-    f:SetHeight(24)
-    UI.Skin(f, "input", "borderDim")
-    f.text = UI.Text(f, 12, "accent", "LEFT")
-    f.text:SetPoint("LEFT", 8, 0)
-    f.chat = UI.IconButton(f, "message-circle", 22, function() toChat(f.cmd) end)
-    f.chat:SetPoint("RIGHT", -1, 0)
-    f.chat.tip = L.GUIDE_TO_CHAT
-    f.run = UI.IconButton(f, "chevron-right", 22, function() slash(f.cmd:sub(5)) end)
-    f.run:SetPoint("RIGHT", f.chat, "LEFT", 0, 0)
-    f.run.tip = L.GUIDE_RUN
-    function f:Set(cmd)
-        self.cmd = cmd
-        self.text:SetWidth(0)
-        self.text:SetText(cmd)
-        local tw = (self.text.GetUnboundedStringWidth and self.text:GetUnboundedStringWidth()) or self.text:GetStringWidth() or 40
-        tw = math.max(tw, #cmd * 6.4)
-        local canRun = runnable(cmd)
-        self.run:SetShown(canRun)
-        self.text:SetWidth(tw + 2)
-        self:SetWidth(8 + tw + 8 + (canRun and 44 or 22) + 1)
+local SEC = { start = "GUIDE_SEC_START", guild = "SECTION_GUILD", raid = "SECTION_RAID", forever = "SECTION_FOREVER", me = "SECTION_ME", every = "GUIDE_SEC_EVERY" }
+
+local function buildNav(nav)
+    local scroll, child = UI.ScrollArea(nav)
+    scroll:SetPoint("TOPLEFT", 8, -10)
+    scroll:SetPoint("BOTTOMRIGHT", -8, 10)
+    frame.navRows = {}
+    local y = 0
+    local function row(h, key, text)
+        local b = CreateFrame("Button", nil, child)
+        b:SetHeight(h)
+        b:SetPoint("TOPLEFT", 0, -y)
+        b:SetPoint("TOPRIGHT", child, "TOPRIGHT", 0, -y)
+        b.bg = UI.Fill(b, "accentDim")
+        b.bg:SetAllPoints()
+        b.text = UI.Text(b, 12, "text", "LEFT")
+        b.text:SetPoint("LEFT", key and 26 or 12, 0)
+        b.text:SetPoint("RIGHT", -4, 0)
+        b.text:SetText(text)
+        b.key = key or false
+        b:SetScript("OnClick", function() Guide.Select(key) end)
+        b:SetScript("OnEnter", function(self) self.hot = true; Guide.PaintNav() end)
+        b:SetScript("OnLeave", function(self) self.hot = nil; Guide.PaintNav() end)
+        frame.navRows[#frame.navRows + 1] = b
+        y = y + h
+        return b
     end
-    return f
+    row(26, nil, L.GUIDE_HOME)
+    y = y + 4
+    local last
+    for _, e in ipairs(Guide.LIST) do
+        if e.section ~= last then
+            last = e.section
+            local h = UI.Text(child, 10, "accent", "LEFT", nil, true)
+            h:SetPoint("TOPLEFT", 12, -(y + 8))
+            h:SetText(L[SEC[e.section]] or e.section)
+            y = y + 26
+        end
+        local b = row(24, e.key, e.name)
+        b.dot = UI.Fill(b, "accent", "ARTWORK")
+        b.dot:SetSize(6, 6)
+        b.dot:SetPoint("LEFT", 12, 0)
+    end
+    child:SetHeight(y + 6)
+    scroll.UpdateBar()
 end
 
----------------------------------------------------------------------------
--- Page
----------------------------------------------------------------------------
-UI.AddPage("guide", L.PAGE_GUIDE, 96, function(content, page)
-    -- index (left)
-    local index = CreateFrame("Frame", nil, content)
-    index:SetPoint("TOPLEFT")
-    index:SetPoint("BOTTOMLEFT")
-    -- the search sits in the page header
-    page.searchHint = L.GUIDE_SEARCH
-    page.searchRow = true
-    page.Search = function(text)
-        state.query = (text or ""):lower()
-        Guide.FillIndex()
-        -- jump to the first match, so the right side follows the search
-        if state.query ~= "" then
-            local cur = byKey[state.key]
-            if not (cur and matches(cur, state.query)) then
-                for _, sec in ipairs(SECTIONS) do
-                    for _, e in ipairs(Guide.LIST) do
-                        if e.section == sec.key and matches(e, state.query) then Guide.Select(e.key); return Guide.hits end
-                    end
-                end
-            end
+function Guide.PaintNav()
+    if not frame then return end
+    local st = seen()
+    for _, b in ipairs(frame.navRows) do
+        local sel = (b.key == false and frame.key == nil) or (b.key and b.key == frame.key)
+        b.bg:SetAlpha(sel and 0.55 or (b.hot and 0.25 or 0))
+        b.text:SetTextColor(Theme.Color(sel and "text" or "textDim"))
+        if b.dot then
+            if st[b.key] then b.dot:SetVertexColor(Theme.Color("accent")) else b.dot:SetVertexColor(1, 1, 1, 0.18) end
         end
-        return Guide.hits
     end
-    local legend = UI.Text(index, 10, "muted", "LEFT")
-    legend:SetPoint("BOTTOMLEFT", 2, 0)
-    legend:SetPoint("BOTTOMRIGHT", -2, 0)
-    legend:SetText(UI.Glyph("dot", "good", 8) .. " " .. L.GUIDE_ON .. "   " .. UI.Glyph("dot", "borderDim", 8) .. " " .. L.GUIDE_OFF
-        .. "   " .. UI.Glyph("ring", "muted", 8) .. " " .. L.GUIDE_ALWAYS)
-    local box = UI.Panel(index, "bg", "borderDim")
-    box:SetPoint("TOPLEFT", index, "TOPLEFT", 0, 0)
-    box:SetPoint("BOTTOMRIGHT", index, "BOTTOMRIGHT", 0, 18)
-    local iscroll, ibody = UI.ScrollArea(box)
-    iscroll:SetPoint("TOPLEFT", 0, -4)
-    iscroll:SetPoint("BOTTOMRIGHT", 0, 4)
-    local heads, rows = {}, {}
-    local function head(i)
-        if heads[i] then return heads[i] end
-        local h = CreateFrame("Frame", nil, ibody)
-        h:SetHeight(24)
-        h.d = diamond(h, 5)
-        h.d:SetPoint("LEFT", 13, -3)
-        h.text = UI.Text(h, 11, "bronze", "LEFT", nil, true)
-        h.text:SetPoint("LEFT", 24, -3)
-        h.rule = UI.Fill(h, "bronzeDim", "ARTWORK")
-        h.rule:SetHeight(1)
-        h.rule:SetPoint("LEFT", h.text, "RIGHT", 8, 0)
-        h.rule:SetPoint("RIGHT", h, "RIGHT", -10, -3)
-        heads[i] = h
-        return h
+    local n, total = Guide.SeenCount(), #Guide.LIST
+    frame.progress:SetText(L.GUIDE_DISCOVERED:format(n, total))
+    frame.barFill:SetWidth(math.max(1, 160 * n / math.max(1, total)))
+end
+
+local function buildHome(p)
+    p.kicker = UI.Text(p, 11, "accent", "LEFT", nil, true)
+    p.kicker:SetPoint("TOPLEFT", 0, 0)
+    p.kicker:SetText(ns.Upper(L.GUIDE_WELCOME))
+    p.title = UI.Text(p, 28, "text", "LEFT", nil, true)
+    p.title:SetPoint("TOPLEFT", p.kicker, "BOTTOMLEFT", 0, -6)
+    p.sub = UI.Text(p, 13, "textDim", "LEFT")
+    p.sub:SetPoint("TOPLEFT", p.title, "BOTTOMLEFT", 0, -8)
+    p.sub:SetWordWrap(true)
+    p.sub:SetText(L.GUIDE_HI_SUB)
+    -- your character, top right
+    local cc = UI.Panel(p, "panel", "borderDim")
+    cc:SetSize(280, 70)
+    cc:SetPoint("TOPRIGHT", 0, 0)
+    cc.level = UI.Text(cc, 20, "gold", "CENTER", nil, true)
+    cc.level:SetPoint("LEFT", 12, 0)
+    cc.level:SetWidth(38)
+    cc.name = UI.Text(cc, 14, "text", "LEFT", nil, true)
+    cc.name:SetPoint("TOPLEFT", 58, -11)
+    cc.name:SetPoint("RIGHT", cc, "RIGHT", -10, 0)
+    cc.l2 = UI.Text(cc, 11, "textDim", "LEFT")
+    cc.l2:SetPoint("TOPLEFT", cc.name, "BOTTOMLEFT", 0, -3)
+    cc.l2:SetPoint("RIGHT", cc, "RIGHT", -10, 0)
+    cc.l3 = UI.Text(cc, 11, "accent", "LEFT")
+    cc.l3:SetPoint("TOPLEFT", cc.l2, "BOTTOMLEFT", 0, -3)
+    cc.l3:SetPoint("RIGHT", cc, "RIGHT", -10, 0)
+    p.char = cc
+    p.cards = {}
+    for i = 1, #HOME_CARDS do p.cards[i] = homeCard(p) end
+    p.start = button(p, L.GUIDE_START_TOUR, 170, true, function()
+        local st = seen()
+        for _, e in ipairs(Guide.LIST) do if not st[e.key] then Guide.Select(e.key); return end end
+        Guide.Select(Guide.LIST[1].key)
+    end)
+    p.start:SetPoint("BOTTOMLEFT", 0, 0)
+    p.later = button(p, L.GUIDE_LATER, 110, false, function() frame:Hide() end)
+    p.later:SetPoint("LEFT", p.start, "RIGHT", 10, 0)
+    p.note = UI.Text(p, 11, "muted", "LEFT")
+    p.note:SetPoint("LEFT", p.later, "RIGHT", 14, 0)
+    p.note:SetText(L.GUIDE_HOME_NOTE)
+end
+
+-- the cards fill the room the window has
+local function layoutHome(p)
+    local aw, ah = frame.areaW, frame.areaH
+    p.sub:SetWidth(math.max(300, aw - 280 - 40))
+    local top = 128
+    local cw = (aw - 24) / 3
+    local ch = math.max(104, math.min(170, (ah - top - 60 - 24) / 3))
+    for i, c in ipairs(p.cards) do
+        local col, row = (i - 1) % 3, math.floor((i - 1) / 3)
+        c:SetSize(cw, ch)
+        c:ClearAllPoints()
+        c:SetPoint("TOPLEFT", p, "TOPLEFT", col * (cw + 12), -(top + row * (ch + 12)))
+        c.line:SetWidth(cw - 28)
     end
-    local function row(i)
-        if rows[i] then return rows[i] end
-        local r = CreateFrame("Button", nil, ibody)
-        r:SetHeight(27)
-        r.sel = UI.Fill(r, "selected")
-        r.sel:SetAllPoints()
-        r.bar = UI.Fill(r, "accent", "ARTWORK")
-        r.bar:SetPoint("TOPLEFT"); r.bar:SetPoint("BOTTOMLEFT"); r.bar:SetWidth(2)
-        r.hl = UI.Fill(r, "hover", "HIGHLIGHT")
-        r.hl:SetAllPoints()
-        r.icon = UI.Icon(r, "dot", 14, "muted")
-        r.icon:SetPoint("LEFT", 14, 0)
-        r.dot = UI.Icon(r, "dot", 8, "good")
-        r.dot:SetPoint("RIGHT", -10, 0)
-        r.text = UI.Text(r, 13, "textDim", "LEFT")
-        r.text:SetPoint("LEFT", r.icon, "RIGHT", 9, 0)
-        r:SetScript("OnClick", function(self) Guide.Select(self.key) end)
-        r:SetScript("OnEnter", function(self)
-            local e = byKey[self.key]
-            if e then UI.Tooltip(self, e.name, { e.sum }) end
-        end)
-        r:SetScript("OnLeave", function() GameTooltip:Hide() end)
-        rows[i] = r
-        return r
+end
+
+local function fillHome(p)
+    local m, key = me(), Names.Me()
+    p.title:SetText(L.GUIDE_HI:format(Names.Display(m.name or key or "")))
+    local class = m.c or select(2, ns.Call(UnitClass, "player"))
+    p.char.name:SetText(ns.ColorName(Names.Display(m.name or key or "?"), class))
+    p.char.level:SetText(tostring(m.l or ns.Call(UnitLevel, "player") or ""))
+    local l2 = {}
+    if m.r then l2[#l2 + 1] = m.r end
+    if m.sp then l2[#l2 + 1] = m.sp end
+    if m.tp then l2[#l2 + 1] = m.tp end
+    p.char.l2:SetText(table.concat(l2, " · "))
+    local l3 = {}
+    if ilvlOf(m) then l3[#l3 + 1] = ("iLvl %.1f"):format(ilvlOf(m)) end
+    if m.m and m.m ~= key then l3[#l3 + 1] = "main: " .. Names.Display(m.m) end
+    p.char.l3:SetText(table.concat(l3, " · "))
+    layoutHome(p)
+    for i, k in ipairs(HOME_CARDS) do
+        local c, e = p.cards[i], byKey[k]
+        local live = Guide.Live(e) or {}
+        c.key = k
+        c.cap:SetText(ns.Upper(e and e.name or k))
+        c.big:SetText(live.big or "–")
+        c.unit:SetText(live.unit or "")
+        c.line:SetText(live.line or (e and e.sum) or "")
     end
+end
 
-    function Guide.FillIndex()
-        local W = (iscroll:GetWidth() or 200)
-        local q = state.query
-        local y, nh, nr = 0, 0, 0
-        Guide.hits = 0
-        for _, sec in ipairs(SECTIONS) do
-            local list = {}
-            for _, e in ipairs(Guide.LIST) do if e.section == sec.key then list[#list + 1] = e end end
-            if #list > 0 then
-                nh = nh + 1
-                local h = head(nh)
-                h:ClearAllPoints(); h:SetPoint("TOPLEFT", 0, -y); h:SetWidth(W)
-                h.text:SetText(ns.Upper(L[sec.title]))
-                h:Show()
-                y = y + 24
-                for _, e in ipairs(list) do
-                    nr = nr + 1
-                    local r = row(nr)
-                    r.key = e.key
-                    r:ClearAllPoints(); r:SetPoint("TOPLEFT", 0, -y); r:SetWidth(W)
-                    local on = e.key == state.key
-                    r.sel:SetShown(on); r.bar:SetShown(on)
-                    Theme.SetIcon(r.icon, e.icon)
-                    r.icon:SetVertexColor(Theme.Color(on and "accent" or "muted"))
-                    r.text:SetTextColor(Theme.Color(on and "text" or "textDim"))
-                    r.text:SetWidth(math.max(40, W - 14 - 14 - 9 - 24))
-                    r.text:SetText(ns.Highlight(e.name, q))
-                    -- search hit: accent bar and tint (all topics stay listed)
-                    local hit = q ~= "" and matches(e, q)
-                    if not r.hitBg then
-                        r.hitBg = UI.Fill(r, "accent", "BORDER"); r.hitBg:SetAllPoints(); r.hitBg:SetAlpha(0.12)
-                        r.hitBar = UI.Fill(r, "accent", "OVERLAY"); r.hitBar:SetPoint("TOPRIGHT"); r.hitBar:SetPoint("BOTTOMRIGHT"); r.hitBar:SetWidth(3)
-                    end
-                    r.hitBg:SetShown(hit and not on); r.hitBar:SetShown(hit and true or false)
-                    if hit then Guide.hits = Guide.hits + 1 end
-                    local st = Guide.State(e)
-                    r.dot:SetShown(st ~= "info")
-                    Theme.SetIcon(r.dot, st == "always" and "ring" or "dot")
-                    r.dot:SetVertexColor(Theme.Color(st == "on" and "good" or st == "off" and "borderDim" or "muted"))
-                    r:Show()
-                    y = y + 27
-                end
-                y = y + 2
-            end
-        end
-        for i = nh + 1, #heads do heads[i]:Hide() end
-        for i = nr + 1, #rows do rows[i]:Hide() end
-        if not ibody.empty then
-            ibody.empty = UI.Empty(ibody, 180)
-            ibody.empty:SetPoint("TOP", 0, -16)
-        end
-        ibody.empty:SetTextWidth(math.max(80, W - 24))
-        ibody.empty:SetShown(nr == 0)
-        if nr == 0 then ibody.empty:Set("search", L.GUIDE_NOTHING) end
-        ibody:SetHeight(math.max(nr == 0 and 140 or 40, y + 4))
-        iscroll.UpdateBar()
-    end
-
-    -- detail (right)
-    local scroll, body = UI.ScrollArea(content)
-    scroll:SetPoint("TOPLEFT", index, "TOPRIGHT", 14, 0)
-    scroll:SetPoint("BOTTOMRIGHT", -8, 0)
-
-    -- hero card
-    local hero = UI.Panel(body, "panel", "borderDim")
-    UI.Corners(hero)
-    hero.badge = UI.Panel(hero, "input", "bronzeDim")
-    hero.badge:SetSize(56, 56)
-    hero.badge:SetPoint("TOPLEFT", 16, -16)
-    hero.icon = UI.Icon(hero.badge, "dot", 28, "bronze")
-    hero.icon:SetPoint("CENTER")
-    hero.kicker = UI.Text(hero, 11, "accent", "LEFT", nil, true)
-    hero.title = UI.Text(hero, 24, "text", "LEFT", nil, true)
-    hero.sum = UI.Text(hero, 13, "textDim", "LEFT")
-    hero.sum:SetWordWrap(true)
-    hero.sum:SetJustifyV("TOP")
-    hero.who = UI.Text(hero, 11, "textDim", "LEFT")
-    hero.open = UI.Button(hero, "", 150, 26, function()
-        local e = byKey[state.key]
-        if e and e.page then ns.Window.Show(e.page) end
-    end, "chevron-right")
-    hero.try = UI.Button(hero, L.GUIDE_TRY, 150, 26, function()
-        local e = byKey[state.key]
-        if e and e.test then slash(e.test) end
-    end, "sparkles")
-    hero.module = UI.Check(hero, L.GUIDE_MODULE, function()
-        local e = byKey[state.key]
-        return e and e.module and ns.Database.ModuleOn(e.module)
-    end, function(v)
-        local e = byKey[state.key]
-        if not e or not e.module then return end
-        ns.Database.SetModule(e.module, v)
-        Guide.Fill()
-    end, L.GUIDE_MODULE_TIP)
-
-    -- steps
-    local stepsCard = card(body, L.GUIDE_HOW)
-    stepsCard.steps = {}
+local function buildChapter(p)
+    p.kicker = UI.Text(p, 11, "accent", "LEFT", nil, true)
+    p.kicker:SetPoint("TOPLEFT", 0, 0)
+    p.title = UI.Text(p, 28, "text", "LEFT", nil, true)
+    p.title:SetPoint("TOPLEFT", p.kicker, "BOTTOMLEFT", 0, -6)
+    p.sum = UI.Text(p, 13, "textDim", "LEFT")
+    p.sum:SetPoint("TOPLEFT", p.title, "BOTTOMLEFT", 0, -8)
+    p.sum:SetWordWrap(true)
+    p.steps = {}
+    local prev = p.sum
     for i = 1, 4 do
-        local s = {}
-        s.d = diamond(stepsCard, 15)
-        s.num = UI.Text(stepsCard, 12, "bg", "CENTER", nil, true)
-        s.num:SetPoint("CENTER", s.d, "CENTER", 0, 0)
-        s.num:SetText(tostring(i))
-        s.title = UI.Text(stepsCard, 15, "text", "LEFT", nil, true)
-        s.title:SetWordWrap(true)
-        s.text = UI.Text(stepsCard, 12, "textDim", "LEFT")
-        s.text:SetWordWrap(true)
-        s.text:SetJustifyV("TOP")
-        s.sep = UI.Fill(stepsCard, "borderDim", "ARTWORK")
-        s.sep:SetWidth(1)
-        stepsCard.steps[i] = s
-    end
-
-    -- where / shared / tips / commands
-    local whereCard = card(body, L.GUIDE_WHERE)
-    whereCard.rows = {}
-    for i = 1, 4 do
-        local r = {}
-        r.icon = UI.Icon(whereCard, "dot", 14, "bronze")
-        r.k = UI.Text(whereCard, 12, "muted", "LEFT")
-        r.v = UI.Text(whereCard, 13, "text", "LEFT")
-        r.v:SetWordWrap(true)
-        r.v:SetJustifyV("TOP")
-        r.line = UI.Fill(whereCard, "borderDim", "ARTWORK")
-        r.line:SetHeight(1)
-        whereCard.rows[i] = r
-    end
-    local sharedCard = card(body, L.GUIDE_SHARED)
-    sharedCard.lock = UI.Panel(sharedCard, "input", "borderDim")
-    sharedCard.lock:SetSize(26, 26)
-    sharedCard.lockIcon = UI.Icon(sharedCard.lock, "link", 13, "lapis")
-    sharedCard.lockIcon:SetPoint("CENTER")
-    sharedCard.text = UI.Text(sharedCard, 12, "textDim", "LEFT")
-    sharedCard.text:SetWordWrap(true)
-    sharedCard.text:SetJustifyV("TOP")
-    local tipsCard = card(body, L.GUIDE_TIPS)
-    tipsCard.lines = {}
-    for i = 1, 4 do
-        local d = diamond(tipsCard, 4)
-        local t = UI.Text(tipsCard, 12, "textDim", "LEFT")
+        local t = UI.Text(p, 12, "text", "LEFT")
+        t:SetPoint("TOPLEFT", prev, "BOTTOMLEFT", i == 1 and 36 or 0, i == 1 and -18 or -12)
         t:SetWordWrap(true)
-        t:SetJustifyV("TOP")
-        tipsCard.lines[i] = { dot = d, text = t }
+        t.num = UI.Text(p, 15, "accent", "CENTER", nil, true)
+        t.num:SetPoint("TOPRIGHT", t, "TOPLEFT", -12, 2)
+        t.num:SetWidth(20)
+        t.num:SetText(tostring(i))
+        p.steps[i] = t
+        prev = t
     end
-    local cmdCard = card(body, L.GUIDE_CMDS)
-    cmdCard.right:SetText(L.GUIDE_CMDS_HINT)
-    cmdCard.chips = {}
+    -- your data (big number) and one thing good to know
+    local stat = UI.Panel(p, "panel", "borderDim")
+    stat:SetHeight(74)
+    stat.cap = UI.Text(stat, 10, "muted", "LEFT", nil, true)
+    stat.cap:SetPoint("TOPLEFT", 14, -10)
+    stat.cap:SetText(ns.Upper(L.GUIDE_YOUR_DATA))
+    stat.big = UI.Text(stat, 22, "text", "LEFT", nil, true)
+    stat.big:SetPoint("TOPLEFT", stat.cap, "BOTTOMLEFT", 0, -4)
+    stat.unit = UI.Text(stat, 11, "textDim", "LEFT")
+    stat.unit:SetPoint("BOTTOMLEFT", stat.big, "BOTTOMRIGHT", 6, 3)
+    stat.line = UI.Text(stat, 11, "textDim", "LEFT")
+    stat.line:SetPoint("TOPLEFT", stat.big, "BOTTOMLEFT", 0, -3)
+    stat.line:SetWordWrap(true)
+    if stat.line.SetMaxLines then stat.line:SetMaxLines(2) end
+    p.stat = stat
+    p.tip = UI.Text(p, 12, "textDim", "LEFT")
+    p.tip:SetWordWrap(true)
+    -- buttons
+    p.show = button(p, L.GUIDE_SHOW_ME, 110, true, function() if frame.key then Guide.ShowMe(byKey[frame.key]) end end)
+    p.show:SetPoint("BOTTOMLEFT", 0, 0)
+    p.try = button(p, L.GUIDE_TRY_IT, 110, false, function()
+        local e = byKey[frame.key or ""]
+        if e and e.test then
+            frame:Hide()
+            slash(e.test)
+            Guide.ShowBack(e, "/lg " .. e.test)
+        end
+    end)
+    p.next = button(p, "", 240, false, function()
+        local e = byKey[frame.key or ""]
+        local n = e and Guide.LIST[e.index + 1]
+        Guide.Select(n and n.key or nil)
+    end)
+    p.next:SetPoint("BOTTOMRIGHT", p, "BOTTOMRIGHT", 0, 0)
+    -- right: the animated preview, the live list, the commands
+    local right = CreateFrame("Frame", nil, p)
+    right:SetPoint("BOTTOMRIGHT", 0, 50)
+    right.stage = buildStage(right)
+    right.stage:SetPoint("TOPLEFT", 0, 0)
+    right.stage:SetPoint("TOPRIGHT", 0, 0)
+    right.cap = UI.Text(right, 10, "muted", "LEFT", nil, true)
+    local box = UI.Panel(right, "panel", "borderDim")
+    right.box = box
+    right.rows = {}
+    for i = 1, 13 do right.rows[i] = liveRow(box) end
+    right.cmdCap = UI.Text(right, 10, "muted", "LEFT", nil, true)
+    right.cmdCap:SetText(ns.Upper(L.GUIDE_CMDS))
+    right.chips = {}
+    p.right = right
+end
 
-    -- prev / next
-    local prev = UI.Button(body, "", 160, 26, function()
-        local e = byKey[state.key]; local n = #Guide.LIST
-        Guide.Select(Guide.LIST[((e.index - 2) % n) + 1].key)
-    end, "chevron-right")
-    if prev.icon then prev.icon:SetTexCoord(1, 0, 0, 1) end   -- mirrored: points left
-    local nextB = UI.Button(body, "", 160, 26, function()
-        local e = byKey[state.key]; local n = #Guide.LIST
-        Guide.Select(Guide.LIST[(e.index % n) + 1].key)
-    end, "chevron-right")
-    local pos = UI.Text(body, 11, "muted", "LEFT")
+local function fillChapter(p, e)
+    local aw = frame.areaW
+    -- title and summary over the whole width, below them two columns of the same width
+    local leftW = math.floor((aw - 32) / 2)
+    p.sum:SetWidth(aw)
+    p.sum:SetText(e.sum or "")
+    local headerH = 11 + 6 + 30 + 8 + math.ceil(p.sum:GetStringHeight() or 16)
+    p.tip:SetWidth(leftW)
+    p.stat:SetWidth(leftW)
+    p.stat.line:SetWidth(leftW - 28)
+    for _, t in ipairs(p.steps) do t:SetWidth(leftW - 36) end
+    local right = p.right
+    right:ClearAllPoints()
+    right:SetPoint("TOPLEFT", leftW + 32, -(headerH + 18))
+    right:SetPoint("BOTTOMRIGHT", 0, 50)
+    local rw = aw - leftW - 32
+    local rightH = frame.areaH - 50 - headerH - 18
 
-    local function textAt(fs, parent, x, y, w)
-        fs:ClearAllPoints(); fs:SetPoint("TOPLEFT", parent, "TOPLEFT", x, -y); fs:SetWidth(math.max(20, w))
-        return math.max(13, fs:GetStringHeight() or 14)
+    local live = Guide.Live(e)
+    local sec = L[SEC[e.section] or ""] or ""
+    p.kicker:SetText(ns.Upper(L.GUIDE_CHAPTER:format(e.index, sec:sub(1, 1) .. sec:sub(2):lower())))
+    p.title:SetText(e.name)
+    p.sum:SetText(e.sum or "")
+    for i, t in ipairs(p.steps) do
+        local s = e.steps[i]
+        t:SetShown(s ~= nil)
+        t.num:SetShown(s ~= nil)
+        if s then t:SetText(Theme.HexColor("text", s[1] .. ".") .. " " .. Theme.HexColor("textDim", s[2])) end
     end
-
-    function Guide.Fill(top)
-        local e = byKey[state.key] or Guide.LIST[1]
-        state.key = e.key
-        -- index width: narrower in small windows
-        local CW = content:GetWidth() or 1000
-        index:SetWidth(CW < 900 and 180 or 212)
-        Guide.FillIndex()
-        setMap(e)
-        local W = math.max(360, (scroll:GetWidth() or 760) - 4)
-        local st = Guide.State(e)
-
-        -- hero
-        local actW = W < 560 and 0 or 150
-        local tx = 16 + 56 + 16
-        local tw = W - tx - 16 - (actW > 0 and (actW + 16) or 0)
-        Theme.SetIcon(hero.icon, e.icon)
-        local sec
-        for _, s in ipairs(SECTIONS) do if s.key == e.section then sec = s end end
-        hero.kicker:SetText(ns.Upper(L[sec.title]) .. (e.key ~= "start" and (" · " .. L.GUIDE_KICKER_MODULE) or ""))
-        local hy = 16
-        hy = hy + textAt(hero.kicker, hero, tx, hy, tw) + 2
-        hy = hy + textAt(hero.title, hero, tx, hy, tw) + 4
-        hero.title:SetText(e.name)
-        hero.sum:SetText(e.sum)
-        hy = hy + textAt(hero.sum, hero, tx, hy, tw) + 8
-        local who = {}
-        for _, w in ipairs(e.who or {}) do who[#who + 1] = UI.Glyph("users", "muted", 11) .. " " .. w end
-        if st == "on" then who[#who + 1] = Theme.HexColor("good", L.GUIDE_MOD_ON)
-        elseif st == "off" then who[#who + 1] = Theme.HexColor("muted", L.GUIDE_MOD_OFF)
-        elseif st == "always" then who[#who + 1] = Theme.HexColor("lapis", L.GUIDE_MOD_ALWAYS) end
-        hero.who:SetText(table.concat(who, Theme.HexColor("borderDim", "   |   ")))
-        hy = hy + textAt(hero.who, hero, tx, hy, tw) + 14
-        -- actions: right column, or below the text when narrow
-        local p = e.page and ns.Window.Page and ns.Window.Page(e.page)
-        hero.open:SetShown(e.page ~= nil)
-        hero.open:SetText(L.GUIDE_OPEN:format(p and p.title or e.name))
-        local visible = p and ns.Window.PageVisible(p)
-        hero.open:SetEnabled(visible and true or false)
-        hero.open.tip = (not visible) and { L.GUIDE_OPEN_OFF } or nil
-        hero.try:SetShown(e.test ~= nil)
-        hero.try.tip = e.test and { L.GUIDE_TRY_TIP:format("/lg " .. e.test) } or nil
-        hero.module:SetShown(e.module ~= nil)
-        hero.module:Refresh()
-        local buttons = {}
-        if e.page then buttons[#buttons + 1] = hero.open end
-        if e.test then buttons[#buttons + 1] = hero.try end
-        if actW > 0 then
-            local by = 16
-            for _, b in ipairs(buttons) do
-                b:ClearAllPoints(); b:SetPoint("TOPRIGHT", hero, "TOPRIGHT", -16, -by); b:SetWidth(actW); by = by + 32
-            end
-            hero.module:ClearAllPoints(); hero.module:SetPoint("TOPRIGHT", hero, "TOPRIGHT", -16 - (actW - hero.module:GetWidth()), -by - 3)
-            if e.module then by = by + 26 end
-            hy = math.max(hy, by + 10, 16 + 56 + 16)
-        else
-            local bx = tx
-            for _, b in ipairs(buttons) do
-                b:ClearAllPoints(); b:SetPoint("TOPLEFT", hero, "TOPLEFT", bx, -hy); b:SetWidth(140); bx = bx + 146
-            end
-            hero.module:ClearAllPoints(); hero.module:SetPoint("TOPLEFT", hero, "TOPLEFT", tx, -(hy + ((#buttons > 0) and 32 or 0)) - 3)
-            hy = hy + ((#buttons > 0) and 32 or 0) + (e.module and 26 or 0) + 8
-            hy = math.max(hy, 16 + 56 + 16)
-        end
-        hero:ClearAllPoints(); hero:SetPoint("TOPLEFT", body, "TOPLEFT", 0, 0)
-        hero:SetSize(W, hy)
-        local y = hy + 12
-
-        -- steps: one row, 2×2 when narrow
-        local n = #e.steps
-        stepsCard.right:SetText(L.GUIDE_STEPS:format(n))
-        local perRow = (W >= 700) and n or 2
-        local inner = W - 28
-        local colW = math.floor((inner - (perRow - 1) * 28) / perRow)
-        local sy, rowH, rowTop = 40, 0, 40
-        for i = 1, 4 do
-            local s = stepsCard.steps[i]
-            local data = e.steps[i]
-            local show = data ~= nil
-            s.d:SetShown(show); s.num:SetShown(show); s.title:SetShown(show); s.text:SetShown(show); s.sep:Hide()
-            if show then
-                local col = (i - 1) % perRow
-                if col == 0 and i > 1 then rowTop = rowTop + rowH + 14; rowH = 0 end
-                local x = 14 + col * (colW + 28)
-                s.d:ClearAllPoints(); s.d:SetPoint("TOPLEFT", stepsCard, "TOPLEFT", x + 3, -(rowTop + 3))
-                s.title:SetText(data[1])
-                local th = textAt(s.title, stepsCard, x + 28, rowTop, colW - 28)
-                s.text:SetText(data[2])
-                local bh = textAt(s.text, stepsCard, x, rowTop + math.max(th, 20) + 6, colW)
-                rowH = math.max(rowH, math.max(th, 20) + 6 + bh)
-                if col > 0 then
-                    s.sep:ClearAllPoints()
-                    s.sep:SetPoint("TOPLEFT", stepsCard, "TOPLEFT", x - 14, -rowTop)
-                    s.sep.row = rowTop
-                    s.sep:Show()
-                end
-            end
-        end
-        for i = 1, n do
-            local s = stepsCard.steps[i]
-            if s.sep:IsShown() then s.sep:SetHeight(rowH) end
-        end
-        sy = rowTop + rowH + 14
-        stepsCard:ClearAllPoints(); stepsCard:SetPoint("TOPLEFT", body, "TOPLEFT", 0, -y)
-        stepsCard:SetSize(W, sy)
-        y = y + sy + 12
-
-        -- two columns (one when narrow)
-        local two = W >= 640
-        local lw = two and math.floor((W - 12) * 0.52) or W
-        local rw = two and (W - 12 - lw) or W
-        local ly, ry = y, two and y or 0
-        local function place(c, x, cy, w, h) c:ClearAllPoints(); c:SetPoint("TOPLEFT", body, "TOPLEFT", x, -cy); c:SetSize(w, h) end
-
-        -- where
-        local wy = 40
-        for i = 1, 4 do
-            local r, d = whereCard.rows[i], e.where[i]
-            local show = d ~= nil
-            r.icon:SetShown(show); r.k:SetShown(show); r.v:SetShown(show); r.line:SetShown(show and i > 1)
-            if show then
-                if i > 1 then
-                    r.line:ClearAllPoints(); r.line:SetPoint("TOPLEFT", whereCard, "TOPLEFT", 14, -(wy - 4))
-                    r.line:SetWidth(lw - 28)
-                    wy = wy + 4
-                end
-                Theme.SetIcon(r.icon, WHERE_ICON[d[1]] or "dot")
-                r.icon:ClearAllPoints(); r.icon:SetPoint("TOPLEFT", whereCard, "TOPLEFT", 14, -(wy + 1))
-                r.k:SetText(d[2]); textAt(r.k, whereCard, 36, wy + 1, 76)
-                r.v:SetText(d[3])
-                wy = wy + textAt(r.v, whereCard, 118, wy, lw - 118 - 14) + 8
-            end
-        end
-        place(whereCard, 0, ly, lw, wy + 4)
-        ly = ly + wy + 4 + 12
-
-        -- shared
-        sharedCard.text:SetText(e.shared)
-        sharedCard.lock:ClearAllPoints(); sharedCard.lock:SetPoint("TOPLEFT", 14, -40)
-        local shh = textAt(sharedCard.text, sharedCard, 50, 42, lw - 50 - 14)
-        place(sharedCard, 0, ly, lw, 40 + math.max(26, shh + 2) + 14)
-        ly = ly + 40 + math.max(26, shh + 2) + 14 + 12
-
-        -- tips
-        local rx = two and (lw + 12) or 0
-        if not two then ry = ly end
-        local ty = 40
-        for i = 1, 4 do
-            local l, t = tipsCard.lines[i], e.tips[i]
-            l.dot:SetShown(t ~= nil); l.text:SetShown(t ~= nil)
-            if t then
-                l.dot:ClearAllPoints(); l.dot:SetPoint("TOPLEFT", tipsCard, "TOPLEFT", 16, -(ty + 6))
-                l.text:SetText(t)
-                ty = ty + textAt(l.text, tipsCard, 28, ty, rw - 28 - 14) + 7
-            end
-        end
-        place(tipsCard, rx, ry, rw, ty + 7)
-        ry = ry + ty + 7 + 12
-
-        -- commands: chips wrap
-        local cx, cy = 14, 40
-        for i, cmd in ipairs(e.cmds) do
-            local chip = cmdCard.chips[i]
-            if not chip then chip = cmdChip(cmdCard); cmdCard.chips[i] = chip end
-            chip:Set(cmd)
-            local w = chip:GetWidth()
-            if cx > 14 and cx + w > rw - 14 then cx = 14; cy = cy + 30 end
-            chip:ClearAllPoints(); chip:SetPoint("TOPLEFT", cmdCard, "TOPLEFT", cx, -cy)
-            chip:Show()
-            cx = cx + w + 6
-        end
-        for i = #e.cmds + 1, #cmdCard.chips do cmdCard.chips[i]:Hide() end
-        place(cmdCard, rx, ry, rw, cy + 24 + 14)
-        ry = ry + cy + 24 + 14 + 12
-
-        -- prev / next
-        y = math.max(ly, ry) + 2
-        local n2 = #Guide.LIST
-        local pe, ne = Guide.LIST[((e.index - 2) % n2) + 1], Guide.LIST[(e.index % n2) + 1]
-        prev:SetText(pe.name); nextB:SetText(ne.name)
-        nextB:ClearAllPoints(); nextB:SetPoint("TOPRIGHT", body, "TOPLEFT", W, -y)
-        prev:ClearAllPoints(); prev:SetPoint("RIGHT", nextB, "LEFT", -8, 0)
-        pos:ClearAllPoints(); pos:SetPoint("TOPLEFT", body, "TOPLEFT", 2, -(y + 7))
-        pos:SetWidth(math.max(40, W - 340))
-        pos:SetText(L.GUIDE_POS:format(e.index, n2))
-        body:SetHeight(y + 26 + 8)
-        if top then scroll:SetVerticalScroll(0) end
-        scroll.UpdateBar()
+    local lastStep = p.steps[math.min(4, math.max(1, #e.steps))]
+    p.stat:ClearAllPoints()
+    p.stat:SetPoint("TOPLEFT", lastStep, "BOTTOMLEFT", -36, -18)
+    p.stat:SetShown(live ~= nil)
+    if live then
+        p.stat.big:SetText(live.big or "")
+        p.stat.unit:SetText(live.unit or "")
+        p.stat.line:SetText(live.line or "")
+        -- the card grows with its line (two lines at most)
+        p.stat:SetHeight(10 + 12 + 4 + 24 + 3 + math.ceil(p.stat.line:GetStringHeight() or 12) + 12)
     end
+    p.tip:ClearAllPoints()
+    if live then p.tip:SetPoint("TOPLEFT", p.stat, "BOTTOMLEFT", 0, -14) else p.tip:SetPoint("TOPLEFT", lastStep, "BOTTOMLEFT", -36, -18) end
+    local tips = {}
+    for i = 1, math.min(2, #(e.tips or {})) do tips[#tips + 1] = e.tips[i] end
+    p.tip:SetText(#tips > 0 and (Theme.HexColor("gold", L.GUIDE_GOOD) .. " " .. table.concat(tips, "\n\n")) or "")
+    -- buttons: Show me (a page to show), Try it (a test), Next
+    p.show:SetShown(e.page ~= nil)
+    p.try:ClearAllPoints()
+    if e.page then p.try:SetPoint("LEFT", p.show, "RIGHT", 8, 0) else p.try:SetPoint("BOTTOMLEFT", p, "BOTTOMLEFT", 0, 0) end
+    p.try:SetShown(e.test ~= nil)
+    if e.test then p.try.tip = { "/lg " .. e.test, L.GUIDE_TRY_TIP:format("/lg " .. e.test) } end
+    local n = Guide.LIST[e.index + 1]
+    p.next:SetText(n and L.GUIDE_NEXT:format(n.name) or (L.GUIDE_HOME .. " ›"))
 
-    scroll:HookScript("OnSizeChanged", function() ns.Debounce("guide-layout", 0.05, Guide.Fill) end)
-    page.OnShow = function()
-        -- the NEW badge in the sidebar goes away once the page was opened
-        if not settings().guideSeen then
-            settings().guideSeen = true
-            ns.Window.BuildNav()
-        end
-        Guide.Fill(true)
+    -- right: the preview (when the chapter has one)
+    local spec = Guide.Preview(e)
+    right.stage:SetWidth(rw)
+    right.stage:SetShown(spec ~= nil)
+    right.stage:Set(spec, e.key)
+    local y = spec and STAGE_H + 18 or 0
+    -- the live rows, else where you find it
+    local rows = live and live.rows
+    if rows and #rows > 0 then
+        right.cap:SetText(ns.Upper(L.GUIDE_LIVE))
+    else
+        right.cap:SetText(ns.Upper(L.GUIDE_WHERE))
+        rows = {}
+        for _, w in ipairs(e.where or {}) do rows[#rows + 1] = { tag = ns.Upper(w[2]), hex = "1fb68c", text = w[3], right = "" } end
     end
-end, { section = "settings", icon = "compass", badge = function()
-    return not ns.Database.Settings().guideSeen and L.GUIDE_NEW or nil
-end })
+    right.cap:ClearAllPoints()
+    right.cap:SetPoint("TOPLEFT", 0, -y)
+    y = y + 18
+    -- the room below: rows until it is used up (the commands need ~60)
+    local room = rightH - y - 70
+    local box = right.box
+    box:ClearAllPoints()
+    box:SetPoint("TOPLEFT", 0, -y)
+    box:SetWidth(rw)
+    local by, shown = 4, 0
+    for i, row in ipairs(right.rows) do
+        local d = rows[i]
+        row:Hide()
+        if d then
+            row.tag:SetText(d.hex and hexText(d.hex, d.tag or "") or (d.tag or ""))
+            row.right:SetText(d.right or "")
+            local rws = math.min(rw * 0.38, (row.right:GetStringWidth() or 0) + 4)
+            row.right:SetWidth(rws)
+            row.text:SetWidth(rw - 108 - rws - 24)
+            row.text:SetText(d.text or "")
+            local h = math.max(30, (row.text:GetStringHeight() or 14) + 16)
+            if by + h > room and shown > 0 then break end
+            row:ClearAllPoints()
+            row:SetPoint("TOPLEFT", box, "TOPLEFT", 0, -by)
+            row:SetPoint("TOPRIGHT", box, "TOPRIGHT", 0, -by)
+            row:SetHeight(h)
+            row.line:SetShown(true)
+            row:Show()
+            by = by + h
+            shown = i
+        end
+    end
+    if shown > 0 then right.rows[shown].line:Hide() end
+    box:SetHeight(by + 4)
+    box:SetShown(shown > 0)
+    right.cap:SetShown(shown > 0)
+    y = y + (shown > 0 and by + 4 + 16 or 0)
+    -- commands as chips, flowing over the width
+    right.cmdCap:ClearAllPoints()
+    right.cmdCap:SetPoint("TOPLEFT", 0, -y)
+    right.cmdCap:SetShown(#(e.cmds or {}) > 0)
+    y = y + 18
+    local x, line = 0, 0
+    for i, c in ipairs(right.chips) do c:Hide() end
+    for i, cmd in ipairs(e.cmds or {}) do
+        local chip = right.chips[i] or cmdChip(right)
+        right.chips[i] = chip
+        chip:Set(cmd)
+        local w = chip:GetWidth()
+        if x > 0 and x + w > rw then x = 0; line = line + 1 end
+        if y + line * 30 + 24 > rightH then break end
+        chip:ClearAllPoints()
+        chip:SetPoint("TOPLEFT", x, -(y + line * 30))
+        chip:Show()
+        x = x + w + 8
+    end
+end
 
-ns.On("LG_MODULES", function()
-    if Guide.Fill and ns.Window.IsShown and ns.Window.IsShown("guide") then Guide.Fill() end
+-- size of the window: as much as the screen allows, within limits
+local function layout()
+    local sw, sh = UIParent:GetWidth() or 0, UIParent:GetHeight() or 0
+    if sw <= 0 or sh <= 0 then sw, sh = MIN_W, MIN_H end
+    local w = math.floor(math.max(MIN_W, math.min(MAX_W, sw * 0.78)))
+    local h = math.floor(math.max(MIN_H, math.min(MAX_H, sh * 0.8)))
+    frame.popup:SetSize(w, h)
+    frame.popup:SetScale(math.min(1, sw * 0.96 / w, sh * 0.96 / h))
+    frame.areaW = w - NAV_W - 2 * (PAD + 6)
+    frame.areaH = h - TOP_H - 2 * PAD
+end
+
+local function create()
+    frame = CreateFrame("Frame", "LiebeGruesseGuide", UIParent)
+    frame:SetFrameStrata("DIALOG")
+    frame:SetAllPoints(UIParent)
+    frame:EnableMouse(true)
+    if frame.EnableMouseWheel then frame:EnableMouseWheel(true) end
+    frame:SetScript("OnMouseWheel", function() end)
+    local dim = frame:CreateTexture(nil, "BACKGROUND")
+    dim:SetAllPoints()
+    dim:SetColorTexture(0, 0, 0, 0.55)
+    tinsert(UISpecialFrames, "LiebeGruesseGuide")
+    frame:Hide()
+
+    local popup = CreateFrame("Frame", nil, frame)
+    popup:SetSize(MIN_W, MIN_H)
+    popup:SetPoint("CENTER")
+    popup:SetFrameLevel(frame:GetFrameLevel() + 10)
+    popup:EnableMouse(true)
+    UI.Round(popup, 6)
+    frame.popup = popup
+    local function paint()
+        local r, g, b = Theme.Color("bg")
+        popup:SetBackdropColor(r, g, b, 1)
+        popup:SetBackdropBorderColor(1, 1, 1, 0.15)
+    end
+    paint()
+    Theme.OnApply(paint)
+    layout()
+
+    -- top bar: title, progress, close
+    local top = CreateFrame("Frame", nil, popup)
+    top:SetPoint("TOPLEFT", 1, -1)
+    top:SetPoint("TOPRIGHT", -1, -1)
+    top:SetHeight(TOP_H)
+    local tbg = UI.Fill(top, "header")
+    tbg:SetAllPoints()
+    local edge = UI.Fill(top, "accent", "ARTWORK")
+    edge:SetHeight(1)
+    edge:SetPoint("BOTTOMLEFT")
+    edge:SetPoint("BOTTOMRIGHT")
+    local title = UI.Text(top, 20, "text", "LEFT", nil, true)
+    title:SetPoint("LEFT", 20, 0)
+    title:SetText("Liebe " .. Theme.HexColor("accent", "Grüße") .. " · " .. L.GUIDE_TITLE)
+    local close = UI.IconButton(top, "x", 28, function() frame:Hide() end, true)
+    close:SetPoint("RIGHT", -12, 0)
+    local barBg = UI.Fill(top, "borderDim", "ARTWORK")
+    barBg:SetSize(160, 5)
+    barBg:SetPoint("RIGHT", close, "LEFT", -18, 0)
+    frame.barFill = UI.Fill(top, "accent", "OVERLAY")
+    frame.barFill:SetHeight(5)
+    frame.barFill:SetPoint("LEFT", barBg, "LEFT")
+    frame.progress = UI.Text(top, 11, "textDim", "RIGHT")
+    frame.progress:SetPoint("RIGHT", barBg, "LEFT", -12, 0)
+
+    -- chapters (left)
+    local nav = CreateFrame("Frame", nil, popup)
+    nav:SetPoint("TOPLEFT", 1, -(TOP_H + 1))
+    nav:SetPoint("BOTTOMLEFT", 1, 1)
+    nav:SetWidth(NAV_W)
+    local nbg = UI.Fill(nav, "panel")
+    nbg:SetAllPoints()
+    local nedge = UI.Fill(nav, "borderDim", "ARTWORK")
+    nedge:SetWidth(1)
+    nedge:SetPoint("TOPRIGHT")
+    nedge:SetPoint("BOTTOMRIGHT")
+    buildNav(nav)
+
+    -- the pane: overview or one chapter
+    local area = CreateFrame("Frame", nil, popup)
+    area:SetPoint("TOPLEFT", nav, "TOPRIGHT", PAD + 6, -PAD)
+    area:SetPoint("BOTTOMRIGHT", popup, "BOTTOMRIGHT", -PAD - 6, PAD)
+    frame.home = CreateFrame("Frame", nil, area)
+    frame.home:SetAllPoints()
+    buildHome(frame.home)
+    frame.chapter = CreateFrame("Frame", nil, area)
+    frame.chapter:SetAllPoints()
+    buildChapter(frame.chapter)
+
+    frame:SetScript("OnShow", function()
+        layout()
+        if UI.Motion and UI.Motion.Open then UI.Motion.Open(popup) end
+    end)
+    frame:HookScript("OnHide", function() GameTooltip:Hide() end)
+end
+
+function Guide.Fill()
+    if not frame then return end
+    local e = frame.key and byKey[frame.key]
+    frame.home:SetShown(e == nil)
+    frame.chapter:SetShown(e ~= nil)
+    if e then
+        seen()[e.key] = true
+        fillChapter(frame.chapter, e)
+    else
+        fillHome(frame.home)
+    end
+    Guide.PaintNav()
+end
+
+-- one chapter (nil: the overview)
+function Guide.Select(key)
+    if not frame then create() end
+    frame.key = key and byKey[key] and key or nil
+    Guide.Fill()
+end
+
+-- /lg guide [module]: the overview, or the chapter of a module / page
+function Guide.Open(key)
+    if not frame then create() end
+    if Guide.HideCoach then Guide.HideCoach() end
+    key = key and key:lower():gsub("^%s+", ""):gsub("%s+$", "") or ""
+    local found
+    if key ~= "" then
+        found = byKey[key]
+        if not found then
+            for _, e in ipairs(Guide.LIST) do if e.name:lower():find(key, 1, true) or (e.page == key) then found = e; break end end
+        end
+    end
+    frame.key = found and found.key or nil
+    frame:Show()
+    layout()
+    Guide.Fill()
+end
+function Guide.IsShown() return frame and frame:IsShown() or false end
+function Guide.Key() return frame and frame.key end
+function Guide.Hide() if frame then frame:Hide() end end
+
+-- fires right before combat lockdown: out of the way in a fight
+ns.On("PLAYER_REGEN_DISABLED", function()
+    if frame and frame:IsShown() then frame:Hide() end
+    if coach and coach:IsShown() and not coach.test then coach:Hide() end
 end)
+ns.On("LG_MODULES", function() if frame and frame:IsShown() then Guide.Fill() end end)
+
+---------------------------------------------------------------------------
+-- "Show me": the real page opens, an accent frame marks it and a bubble
+-- says what you see. "Try it": the test runs and the same bubble (without
+-- the frame) leads back. "Back to guide" returns to the chapter.
+---------------------------------------------------------------------------
+local function createCoach()
+    coach = CreateFrame("Frame", "LiebeGruesseGuideCoach", UIParent)
+    coach:SetFrameStrata("DIALOG")
+    coach:SetSize(390, 150)
+    coach:Hide()
+    local ring = CreateFrame("Frame", nil, coach, "BackdropTemplate")
+    ring:SetBackdrop({ edgeFile = "Interface\\Buttons\\WHITE8x8", edgeSize = 2 })
+    coach.ring = ring
+    local bubble = CreateFrame("Frame", nil, coach)
+    bubble:SetAllPoints()
+    bubble:EnableMouse(true)
+    UI.Round(bubble, 6)
+    coach.bubble = bubble
+    local function paint()
+        local r, g, b = Theme.Color("accent")
+        ring:SetBackdropBorderColor(r, g, b, 0.9)
+        local br, bg, bb = Theme.Color("bg")
+        bubble:SetBackdropColor(br, bg, bb, 0.97)
+        bubble:SetBackdropBorderColor(r, g, b, 1)
+    end
+    paint()
+    Theme.OnApply(paint)
+    coach.kicker = UI.Text(bubble, 10, "accent", "LEFT", nil, true)
+    coach.kicker:SetPoint("TOPLEFT", 16, -14)
+    coach.title = UI.Text(bubble, 17, "text", "LEFT", nil, true)
+    coach.title:SetPoint("TOPLEFT", coach.kicker, "BOTTOMLEFT", 0, -4)
+    coach.title:SetPoint("RIGHT", bubble, "RIGHT", -16, 0)
+    coach.text = UI.Text(bubble, 12, "textDim", "LEFT")
+    coach.text:SetPoint("TOPLEFT", coach.title, "BOTTOMLEFT", 0, -6)
+    coach.text:SetWidth(358)
+    coach.text:SetWordWrap(true)
+    if coach.text.SetMaxLines then coach.text:SetMaxLines(3) end
+    coach.done = button(bubble, L.GUIDE_DONE, 90, true, function() Guide.HideCoach() end)
+    coach.done:SetPoint("BOTTOMRIGHT", -14, 12)
+    coach.back = button(bubble, L.GUIDE_BACK, 140, false, function()
+        local k = coach.key
+        Guide.HideCoach()
+        Guide.Open(k)
+    end)
+    coach.back:SetPoint("RIGHT", coach.done, "LEFT", -8, 0)
+end
+
+function Guide.HideCoach()
+    if coach then coach:Hide(); coach.key = nil end
+end
+
+function Guide.ShowMe(e)
+    if not (e and e.page) then return end
+    if frame then frame:Hide() end
+    -- (pages that ask the server on open – /who – stay quiet: no real click on them)
+    Guide.quiet = true
+    ns.Safe(ns.Window.Show, e.page)
+    Guide.quiet = nil
+    local win = ns.Window.Frame and ns.Window.Frame()
+    local content = win and win.content
+    if not content then return end
+    if not coach then createCoach() end
+    coach.key = e.key
+    coach.ring:ClearAllPoints()
+    coach.ring:SetPoint("TOPLEFT", content, "TOPLEFT", -4, 4)
+    coach.ring:SetPoint("BOTTOMRIGHT", content, "BOTTOMRIGHT", 4, -4)
+    coach.ring:Show()
+    coach:SetParent(UIParent)
+    coach:ClearAllPoints()
+    coach:SetPoint("BOTTOMRIGHT", content, "BOTTOMRIGHT", -16, 16)
+    coach:SetFrameLevel(win:GetFrameLevel() + 400)
+    coach.kicker:SetText(ns.Upper(L.GUIDE_SHOWME_KICK:format(e.name)))
+    local w = e.where and e.where[1]
+    coach.title:SetText(w and w[3] or e.name)
+    coach.text:SetText((e.steps[#e.steps] and e.steps[#e.steps][2]) or e.sum or "")
+    coach:Show()
+    if not coach.hooked then
+        coach.hooked = true
+        win:HookScript("OnHide", function() if coach.ring:IsShown() then Guide.HideCoach() end end)
+    end
+end
+
+-- after "Try it" or a command chip: the bubble at the top of the screen leads back
+function Guide.ShowBack(e, cmd)
+    if not coach then createCoach() end
+    coach.key = e and e.key
+    coach.ring:Hide()
+    coach:ClearAllPoints()
+    coach:SetPoint("TOP", UIParent, "TOP", 0, -120)
+    coach:SetFrameLevel(50)
+    coach.kicker:SetText(ns.Upper(L.GUIDE_TRYING:format(e and e.name or L.GUIDE_TITLE)))
+    coach.title:SetText(cmd or "")
+    coach.text:SetText(L.GUIDE_TRYING_TEXT)
+    coach:Show()
+end
 
 -- /lg test guide: every entry points to an existing page, test and command
 function Guide.Test()

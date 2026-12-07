@@ -441,7 +441,39 @@ function UI.List(parent, opts)
                     local hit = q and not col.noHighlight and ns.SearchAny(text, q)
                     if hit then text = ns.Highlight(text, q) end
                     cell.hit:SetShown(hit and true or false)
+                    -- col.iconRow(row) -> { { texture, dim } | { glyph, role } }: a row of real
+                    -- textures (inline |T icons get cut to a raw "|T…" when the cell is too narrow)
+                    local icons = col.iconRow and col.iconRow(row)
+                    if icons then text = "" end
                     cell.text:SetText(text)
+                    if col.iconRow then
+                        cell.row = cell.row or {}
+                        local size, gap = col.iconRowSize or 18, col.iconRowGap or 1
+                        for k, e in ipairs(icons or {}) do
+                            local tx = cell.row[k]
+                            if not tx then
+                                tx = cell:CreateTexture(nil, "ARTWORK")
+                                cell.row[k] = tx
+                            end
+                            tx:ClearAllPoints()
+                            tx:SetSize(size, size)
+                            tx:SetPoint("LEFT", cell, "LEFT", (k - 1) * (size + gap), 0)
+                            if e.glyph then
+                                tx:SetTexture(Theme.Icon(e.glyph, size))
+                                tx:SetTexCoord(0, 1, 0, 1)
+                                tx:SetDesaturated(false)
+                                tx:SetVertexColor(Theme.Color(e.role or "textDim"))
+                            else
+                                tx:SetTexture(e.texture)
+                                tx:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+                                tx:SetDesaturated(e.dim and true or false)
+                                local v = e.dim and 0.45 or 1
+                                tx:SetVertexColor(v, v, v)
+                            end
+                            tx:Show()
+                        end
+                        for k = #(icons or {}) + 1, #cell.row do cell.row[k]:Hide() end
+                    end
                     if cell.toggle then cell.toggle:Refresh() end
                     if cell.icon then
                         local shown

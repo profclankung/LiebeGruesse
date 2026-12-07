@@ -51,6 +51,7 @@ function UI.AddPage(key, title, order, builder, opts)
 end
 
 function Window.Page(key) return pages[key] end
+function Window.Frame() return frame end
 -- keys of the pages a player can open, in sidebar order (performance test)
 function Window.PageKeys()
     local out = {}
@@ -701,24 +702,66 @@ local function create()
     local idea = UI.Button(footer, L.FEAT_FOOTER, 170, 34, function() if ns.Features then ns.Features.ShowDialog() end end, "sparkles")
     idea:SetPoint("LEFT", reload, "RIGHT", 8, 0)
     idea.tip = { L.FEAT_FOOTER_TIP }
-    local hint = UI.Text(footer, 11, "muted", "CENTER")
-    hint:SetPoint("RIGHT", closeBtn, "LEFT", -16, 0)
-    hint:SetText(L.FOOTER_HINT)
-    -- the hint gives way first when the footer gets narrow, then the idea button
+    -- the links (Guide · Commands · What's new) right of the hint, centred together
+    local links = CreateFrame("Frame", nil, footer)
+    links:SetHeight(20)
+    local linkDefs = {
+        { L.FOOT_GUIDE, function() if ns.Guide then ns.Guide.Open() end end },
+        { L.FOOT_COMMANDS, function() Window.Show("help") end },
+        { L.FOOT_NEWS, function() Window.Show("patchnotes") end },
+    }
+    local lx = 0
+    for i, d in ipairs(linkDefs) do
+        if i > 1 then
+            local dot = UI.Text(links, 11, "muted", "LEFT")
+            dot:SetPoint("LEFT", lx, 0)
+            dot:SetText("·")
+            lx = lx + 12
+        end
+        local b = CreateFrame("Button", nil, links)
+        b.text = UI.Text(b, 11, "accent", "LEFT", nil, true)
+        b.text:SetPoint("LEFT")
+        b.text:SetText(d[1])
+        local w = math.max(30, (b.text:GetStringWidth() or 40) + 2)
+        b:SetSize(w, 20)
+        b:SetPoint("LEFT", lx, 0)
+        b:SetScript("OnEnter", function(self) self.text:SetTextColor(Theme.Color("text")) end)
+        b:SetScript("OnLeave", function(self) self.text:SetTextColor(Theme.Color("accent")) end)
+        b:SetScript("OnClick", function() ns.Safe(d[2]) end)
+        lx = lx + w + 12
+    end
+    links:SetWidth(lx - 12)
+    local hint = UI.Text(footer, 11, "muted", "RIGHT")
+    hint:SetText(L.FOOTER_HINT .. "  ·")
+    -- the hint gives way first when the footer gets narrow, then the idea button; the links stay
     local function fitFooter()
         local w = footer:GetWidth() or 0
-        local showIdea = ns.Features and ns.Features.On() and w >= 24 + 170 + 8 + 170 + 16 + 160 + 24
+        local lw = links:GetWidth() or 160
+        local showIdea = ns.Features and ns.Features.On() and w >= 24 + 170 + 8 + 170 + 16 + lw + 16 + 160 + 24
         idea:SetShown(showIdea and true or false)
-        hint:ClearAllPoints()
-        hint:SetPoint("LEFT", showIdea and idea or reload, "RIGHT", 16, 0)
-        hint:SetPoint("RIGHT", closeBtn, "LEFT", -16, 0)
+        local left = showIdea and idea or reload
         local room = w - 24 - 170 - (showIdea and 178 or 0) - 32 - 160 - 24
-        hint:SetShown(room >= 120)
+        local hw = (hint:GetStringWidth() or 180) + 8
+        local withHint = room >= lw + hw + 20
+        hint:SetShown(withHint)
+        links:ClearAllPoints()
+        if withHint then
+            -- centred as one line between the buttons
+            local x = (room - lw - hw) / 2
+            hint:ClearAllPoints()
+            hint:SetPoint("LEFT", left, "RIGHT", 16 + x, 0)
+            hint:SetWidth(hw)
+            links:SetPoint("LEFT", hint, "RIGHT", 4, 0)
+        else
+            links:SetPoint("LEFT", left, "RIGHT", 16 + math.max(0, (room - lw) / 2), 0)
+        end
     end
     -- hooked, not set: the light edge above listens to the size as well
     footer:HookScript("OnSizeChanged", fitFooter)
     footer:HookScript("OnShow", fitFooter)
     ns.On("LG_MODULES", fitFooter)
+    fitFooter()
+    frame.FitFooter = fitFooter
     frame.footer = footer
     frame.footerIdea = idea
 
@@ -1834,6 +1877,7 @@ function Window.Show(key)
     Window.UpdateNav()
     Window.Responsive()
     Window.UpdatePageSearch()
+    if frame.FitFooter then frame.FitFooter() end
     if frame:IsShown() then
         if page.OnShow then ns.Safe(page.OnShow, page) end
     else

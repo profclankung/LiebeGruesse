@@ -2,6 +2,18 @@
 
 All notable changes to Liebe Grüße – Guild Tools. Newest first.
 
+## [1.3.3] – 2026-12-07
+
+- change(guide): New guide window instead of the Guide page – an overview of live cards with your own data, then one chapter per module (steps, your data, the latest real entries, the real previews of the addon (toasts, quick actions, cooldown displays, blessing bar, quality of life elements taking turns), commands as chips, "Show me" marks the real page, "Try it" runs the test and leads back); as big as the screen allows; opened from the window footer (Guide · Commands · What's new) or /lg guide
+- change(qol): Item manager per character – slots, lists, queue and look belong to each character (no shared default any more; "Copy from" takes over another character's setup); settings page rebuilt as cards in four views: Bars (slots, size, look, fading, messages, cooldown bar) · Auto queue · Swap menu (how it works, menu, waiting swaps) · Effects
+- feat(qol): Smarter trinket auto-queue – one list per trinket slot (a trinket never moves to the other slot; drag a line into the other list to change it); "Now" says per slot what happens next; each line shows the trinket's state (worn, ready, cooldown) and the switches "Keep active" and "Stop here"; your other trinkets go in with T1 / T2 or by drag; no swaps while mounted
+- feat(qol): Bag trinkets on cooldown (off by default) – a small bar with only the trinkets in your bags on a real cooldown (the 30 s swap lock does not count), grey with the time left, the soonest in the corner, 2 per line and new lines upward by default (left of the item bar); size, spacing, icons per line, directions, time and grey strength; ready ones with a switch; own mover
+- change(qol): Texts – "No Master Loot" only at a boss pull or ready check; text to speech starts off too
+- fix(qol): Item manager no longer takes one of your own spells (e.g. Sprint right after a swap) for a trinket's effect – such mix-ups are forgotten
+- fix(qol): Item manager tooltips beside the swap menu and the cooldown bar – on the side with more room, no longer over the other icons
+- fix(ready check): Buff icons drawn as real icons – no raw "|T…" text when the column is narrow; "Not installed" / "No reply" are now a small icon after the name (hover for which) – the window keeps its width
+- fix(qol): Lava jump ignores fire damage over time – Immolate, Fireball, Pyroblast, Flamestrike, Magma Splash and your list, every rank
+
 ## [1.3.2] – 2026-12-07
 
 - change(blessings): Assignment window redesigned – same handling as before (players under their class, single blessings in the cells), new look: class colours, paladin cards, actions in the header, sync state in the footer
