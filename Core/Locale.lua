@@ -791,7 +791,7 @@ local enUS10 = {
     UPDATE_MUTED_TIP = "You get a notice again when an even newer version appears.",
     UPDATE_MUTED = "No more login notice for %s.",
     UPDATE_CHIP_TIP = "%s is out – you have %s. Click for how to update.",
-    NOTIFY_UPDATE = "Addon update available", NOTIFY_UPDATE_TIP = "Once per login, when an officer or at least two members already run a newer version.",
+    NOTIFY_UPDATE = "Addon update available", NOTIFY_UPDATE_TIP = "Off by default. Once per login, when an officer or at least two members already run a newer version; also the officers' reminders.",
 }
 for k, v in pairs(enUS6) do enUS[k] = v end
 for k, v in pairs(enUS7) do enUS[k] = v end

@@ -62,13 +62,15 @@ function Notify.Settings()
     local n = s.notify
     local defaults = { level = true, levelMin = 10, levelStep = 10, loot = true, lootQuality = 4, boss = true, dungeonBoss = false,
         prof = true, first = true, join = true, leave = false, lc = false, sound = true, chat = false, gratz = true,
-        announce = true, annSound = true, update = true,
+        announce = true, annSound = true, update = false,
         -- 1.0.97: layout and behaviour of the toasts
         max = 3, grow = "down", spacing = 6, width = 360, pause = true, combat = "hold", instance = "show",
         group = true, fx = true, chatFmt = "tag", editKind = "lvl", previewOpen = true,
         -- 1.0.98: portraits square unless switched to round
         roundIcons = false }
     for k, v in pairs(defaults) do if n[k] == nil then n[k] = v end end
+    -- 1.3.2: update notices off for everyone (once) – switch them on under Notifications
+    if not n.updateOff132 then n.updateOff132 = true; n.update = false end
     if n.grow ~= "up" then n.grow = "down" end
     n.stack = n.stack or {}
     if n.stack.docked == nil then n.stack.docked = true end

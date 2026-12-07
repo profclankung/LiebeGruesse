@@ -12,6 +12,7 @@ All notable changes to Liebe Grüße – Guild Tools. Newest first.
 - feat(qol): Texts – short lines on screen: durability low, riding gear and shield on (they stay while it lasts), taunts (yours and the group's, also sent between addon users), your taunt resisted, tank died, no Thorns on a tank (Balance/Restoration druids, tanks shared out between them), aggro, health low, wrong hunter aspect, no Master Loot; each with own text, colour, sound, text to speech, chat line and conditions (combat, group, place, role, class) – one tile per text, right-click for its settings; all off at first, pick them in /lg setup (new step "Screen texts")
 - feat(professions): Shopping list tooltips – hover a recipe for the item it makes and its materials, a material for its item (also before the game knows it)
 - feat(professions): Slot bar & best first – a row of slots (Neck, Chest, Wrist …) filters gear and enchants; recipes are sorted strongest first (item level, materials, Major > Superior > Greater)
+- change(notify): Addon update notices are off by default (also for everyone who had them) – switch them on under Notifications › Addon update available
 - fix(ui): Menus and the hover strip over the bell and the blessing button open toward the side with room – never off screen
 
 ## [1.3.1] – 2026-12-06
