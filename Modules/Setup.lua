@@ -809,7 +809,7 @@ STEPS = {
           end
           checkCards(p, {
               { title = L.SETUP_TX_GEAR, rows = list({ "dura", "mount", "shield" }) },
-              { title = L.SETUP_TX_TANK, rows = list({ "taunt", "aoetaunt", "resist", "tankdead" }) },
+              { title = L.SETUP_TX_TANK, rows = list({ "taunt", "resist", "tankdead", "thorns" }) },
               { title = L.SETUP_TX_FIGHT, rows = list({ "aggro", "hp", "aspect", "masterloot" }) },
           })
       end,

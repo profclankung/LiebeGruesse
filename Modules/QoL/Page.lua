@@ -637,12 +637,32 @@ UI.AddPage("qol", L.PAGE_QOL, 55, function(content, page)
         look:Toggle(L.QOL_RF_SPEAK_OPT, get(RF.Settings, "speak"), set(RF.Settings, "speak"), { tip = L.QOL_RF_SPEAK_TIP })
     end)
 
-    -- Texts: the general look, which texts, then one text at a time
+    -- Texts: the texts first (right-click a tile for its settings), then the look and speech
     tabs.texts = UI.SettingsPane(holder, function(form)
         local txUp = function() TX.ShowSamples() end
         local sel = TX.DEFS[1].key
         local live = livePreview(form, function(stage) return paintTexts(stage, sel) end)
         sticky(form, live, "texts")
+        -- every text as a tile: click on / off, right-click its settings (a popover)
+        local all = form:Section(L.QOL_TX_ALL)
+        all:Note(L.QOL_TX_TILES_TIP, { height = 16 })
+        local tiles
+        local editTile
+        tiles = listFrame(form, function()
+            local out = {}
+            for _, d in ipairs(TX.DEFS) do
+                local key = d.key
+                out[#out + 1] = { icon = d.icon, title = TX.Title(key), sub = TX.CondText(key),
+                    get = function() return TX.Get(key).on end,
+                    set = function(v) TX.Get(key).on = v and true or false; txUp(); TX.RefreshSticky() end,
+                    tip = function() return { L["QOL_TX_" .. key:upper() .. "_HINT"] } end,
+                    edit = function(tile) editTile(tile, key) end }
+            end
+            return out
+        end)
+        lists.texts = tiles
+        all:Custom(tiles, 100)
+
         local basics = form:Section(L.QOL_TX_GENERAL)
         basics:Toggle(L.QOL_ON, get(TX.Settings, "enabled"), set(TX.Settings, "enabled", txUp), { tip = L.QOL_TX_NOTE })
         basics:Slider(L.QOL_TEXT_SIZE, 12, 48, 1, get(TX.Settings, "size"), set(TX.Settings, "size", txUp),
@@ -670,91 +690,12 @@ UI.AddPage("qol", L.PAGE_QOL, 55, function(content, page)
         speech:Slider(L.QOL_TX_VOLUME, 0, 100, 5, get(TX.Settings, "ttsVolume"), set(TX.Settings, "ttsVolume"), { fmt = pct100 })
         speech:Buttons({ { L.QOL_TX_SPEECH_TEST, function() TX.Speak(L.QOL_TX_SPEECH_SAMPLE) end, width = 150, icon = "message-circle" } })
 
-        -- every text as a tile: click on / off, right-click its settings (a popover)
-        local all = form:Section(L.QOL_TX_ALL)
-        all:Note(L.QOL_TX_TILES_TIP, { height = 16 })
-        local tiles
-        local editTile
-        tiles = listFrame(form, function()
-            local out = {}
-            for _, d in ipairs(TX.DEFS) do
-                local key = d.key
-                out[#out + 1] = { icon = d.icon, title = TX.Title(key), sub = TX.CondText(key),
-                    get = function() return TX.Get(key).on end,
-                    set = function(v) TX.Get(key).on = v and true or false; txUp(); TX.RefreshSticky() end,
-                    tip = function() return { L["QOL_TX_" .. key:upper() .. "_HINT"] } end,
-                    edit = function(tile) editTile(tile, key) end }
-            end
-            return out
-        end)
-        lists.texts = tiles
-        all:Custom(tiles, 100)
 
-        -- one text: picked in the first row
-        local one = form:Section(L.QOL_TX_ONE:format(TX.Title(sel)))
-        local function cur() return TX.Get(sel) end
-        local items = {}
-        for _, d in ipairs(TX.DEFS) do items[#items + 1] = { value = d.key, text = TX.Title(d.key) } end
-        one:Dropdown(L.QOL_TX_EDIT, items, function() return sel end, function(v)
-            sel = v
-            one.head.text:SetText(ns.Upper(L.QOL_TX_ONE:format(TX.Title(sel))))
-            if live.Paint then live.Paint() end
-        end, { tip = L.QOL_TX_EDIT_TIP })
-        for _, d in ipairs(TX.DEFS) do
-            local key = d.key
-            local K = "QOL_TX_" .. key:upper()
-            local only = function() return sel == key end
-            one:Note(L[K .. "_HINT"], { show = only, height = 28 })
-            one:Edit(L.QOL_TX_TEXT, function() return TX.Get(key).text or "" end,
-                function(v) TX.Get(key).text = v ~= "" and v or nil; txUp(); if live.Paint then live.Paint() end end,
-                { show = only, placeholder = L[K .. "_TEXT"], tip = L.QOL_TX_TEXT_TIP:format(d.vars or "") })
-            if d.value then
-                one:Slider(L[K .. "_VALUE"] or L.QOL_TX_DURA_VALUE, d.min, d.max, d.step,
-                    function() return TX.Get(key).value end, function(v) TX.Get(key).value = v end,
-                    { show = only, fmt = d.pct and pct100 or nil })
-            end
-            if d.mobs then
-                one:Segment(L.QOL_TX_MOBS, { { value = "boss", text = L.QOL_TX_MOBS_BOSS }, { value = "elite", text = L.QOL_TX_MOBS_ELITE },
-                    { value = "all", text = L.QOL_TX_MOBS_ALL } }, function() return TX.Get(key).mobs end,
-                    function(v) TX.Get(key).mobs = v end, { show = only, width = 240 })
-                one:Toggle(L.QOL_TX_SELF, function() return TX.Get(key).self and true or false end,
-                    function(v) TX.Get(key).self = v and true or nil end, { show = only })
-            end
-        end
-        for _, d in ipairs(TX.DEFS) do
-            if d.sticky then
-                local key = d.key
-                one:Toggle(L.QOL_TX_STAY, function() return TX.Get(key).stay ~= false end,
-                    function(v) TX.Get(key).stay = v and true or false; TX.Remove(key); TX.RefreshSticky() end,
-                    { show = function() return sel == key end, tip = L.QOL_TX_STAY_TIP })
-            end
-        end
-        one:Toggle(L.QOL_ON, function() return cur().on end, function(v) cur().on = v and true or false; txUp() end)
-        one:Color(L.QOL_COLOR, function() return TX.Color(sel) end,
-            function(r, g, b) cur().color = { r, g, b }; txUp(); if live.Paint then live.Paint() end end, { plain = true })
-        one:Dropdown(L.QOL_SOUND, TX.SoundItems, function() return cur().sound end, function(v) cur().sound = v; TX.PlaySound(v) end)
-        one:Toggle(L.QOL_TX_SPEAK, function() return cur().speak and true or false end, function(v) cur().speak = v and true or false end,
-            { tip = L.QOL_TX_SPEAK_TIP })
-        one:Edit(L.QOL_TX_SAY, function() return cur().say or "" end, function(v) cur().say = v ~= "" and v or nil end,
-            { placeholder = L.QOL_TX_SAY_PH, tip = L.QOL_TX_SAY_TIP, show = function() return cur().speak and true or false end })
-        one:Dropdown(L.QOL_TX_CHAT, { { value = "none", text = L.QOL_TX_CHAT_NONE }, { value = "self", text = L.QOL_TX_CHAT_SELF },
-            { value = "group", text = L.QOL_TX_CHAT_GROUP }, { value = "say", text = L.QOL_TX_CHAT_SAY } },
-            function() return cur().chat end, function(v) cur().chat = v end, { tip = L.QOL_TX_CHAT_TIP })
-        -- conditions: when the text counts (all must hold; nothing ticked = every one)
-        local function cond() return cur().cond end
-        one:Segment(L.QOL_TX_C_COMBAT, { { value = "any", text = L.QOL_TX_C_ANY }, { value = "yes", text = L.QOL_TX_C_IN_COMBAT },
-            { value = "no", text = L.QOL_TX_C_NO_COMBAT } }, function() return cond().combat or "any" end,
-            function(v) cond().combat = v ~= "any" and v or nil; TX.RefreshSticky() end, { width = 300 })
-        one:Segment(L.QOL_TX_C_GROUP, { { value = "any", text = L.QOL_TX_C_ANY }, { value = "solo", text = L.QOL_TX_C_SOLO },
-            { value = "group", text = L.QOL_TX_C_IN_GROUP }, { value = "raid", text = L.QOL_TX_C_RAID } }, function() return cond().group or "any" end,
-            function(v) cond().group = v ~= "any" and v or nil; TX.RefreshSticky() end, { width = 300 })
-        one:Segment(L.QOL_TX_C_PLACE, { { value = "any", text = L.QOL_TX_C_ANYWHERE }, { value = "instance", text = L.QOL_TX_C_INSTANCE },
-            { value = "outside", text = L.QOL_TX_C_OUTSIDE } }, function() return cond().place or "any" end,
-            function(v) cond().place = v ~= "any" and v or nil; TX.RefreshSticky() end, { width = 300 })
-        -- several roles / classes: an empty choice means every one
-        local function multi(field, list, names)
+        -- several roles / classes of one text: an empty choice means every one
+        local function multi(key, field, list, names)
             local items = {}
             for _, k in ipairs(list) do items[#items + 1] = { value = k, text = names(k) } end
+            local function cond() return TX.Get(key).cond end
             return items, function(v)
                 local set = cond()[field]
                 if type(set) ~= "table" or not next(set) then return true end
@@ -769,25 +710,16 @@ UI.AddPage("qol", L.PAGE_QOL, 55, function(content, page)
                 local all = true
                 for _, k in ipairs(list) do if not set[k] then all = false end end
                 cond()[field] = (not all and next(set)) and set or nil
-                TX.RefreshSticky()
             end
         end
-        local rItems, rGet, rSet = multi("roles", TX.ROLES, function(k) return L["QOL_TX_R_" .. k] end)
-        one:Multi(L.QOL_TX_C_ROLES, rItems, rGet, rSet, { tip = L.QOL_TX_C_ROLES_TIP })
-        local cItems, cGet, cSet = multi("classes", TX.CLASSES, function(k)
+        local function className(k)
             return (LOCALIZED_CLASS_NAMES_MALE and LOCALIZED_CLASS_NAMES_MALE[k]) or (k:sub(1, 1) .. k:sub(2):lower())
-        end)
-        one:Multi(L.QOL_TX_C_CLASSES, cItems, cGet, cSet)
-        one:Buttons({
-            { L.QOL_TX_TEST, function() TX.Test(sel) end, width = 120, icon = "eye" },
-            { L.QOL_TX_C_RESET, function() TX.ResetCond(sel); form:Refresh(); TX.RefreshSticky() end, width = 170, icon = "rotate-ccw" },
-            { L.QOL_TX_RESET, function() cur().text = nil; cur().color = nil; form:Refresh(); txUp() end, width = 140, icon = "rotate-ccw" },
-        })
+        end
 
         -- right-click on a tile: the text's settings in a popover (and it is the one below as well)
         editTile = function(tile, key)
             sel = key
-            one.head.text:SetText(ns.Upper(L.QOL_TX_ONE:format(TX.Title(sel))))
+            if live.Paint then live.Paint() end
             local d = TX.BY_KEY[key]
             local K = "QOL_TX_" .. key:upper()
             local function t() return TX.Get(key) end
@@ -806,7 +738,13 @@ UI.AddPage("qol", L.PAGE_QOL, 55, function(content, page)
                 pop:Color(L.QOL_COLOR, function() return TX.Color(key) end, function(r, g, b) t().color = { r, g, b } end, nil,
                     function() t().color = nil end)
                 pop:Dropdown(L.QOL_SOUND, TX.SoundItems(), function() return t().sound end, function(v) t().sound = v; TX.PlaySound(v) end)
+                if d.mobs then
+                    pop:Dropdown(L.QOL_TX_MOBS, { { value = "boss", text = L.QOL_TX_MOBS_BOSS }, { value = "elite", text = L.QOL_TX_MOBS_ELITE },
+                        { value = "all", text = L.QOL_TX_MOBS_ALL } }, function() return t().mobs end, function(v) t().mobs = v end)
+                    pop:Toggle(L.QOL_TX_SELF, function() return t().self and true or false end, function(v) t().self = v and true or nil end)
+                end
                 pop:Toggle(L.QOL_TX_SPEAK, function() return t().speak and true or false end, function(v) t().speak = v and true or false end)
+                pop:Edit(L.QOL_TX_SAY, function() return t().say or "" end, function(v) t().say = v ~= "" and v or nil end, L.QOL_TX_SAY_PH)
                 pop:Dropdown(L.QOL_TX_CHAT, { { value = "none", text = L.QOL_TX_CHAT_NONE }, { value = "self", text = L.QOL_TX_CHAT_SELF },
                     { value = "group", text = L.QOL_TX_CHAT_GROUP }, { value = "say", text = L.QOL_TX_CHAT_SAY } },
                     function() return t().chat end, function(v) t().chat = v end)
@@ -820,7 +758,13 @@ UI.AddPage("qol", L.PAGE_QOL, 55, function(content, page)
                 pop:Dropdown(L.QOL_TX_C_PLACE, { { value = "any", text = L.QOL_TX_C_ANYWHERE }, { value = "instance", text = L.QOL_TX_C_INSTANCE },
                     { value = "outside", text = L.QOL_TX_C_OUTSIDE } }, function() return c().place or "any" end,
                     function(v) c().place = v ~= "any" and v or nil end)
+                local rItems, rGet, rSet = multi(key, "roles", TX.ROLES, function(k) return L["QOL_TX_R_" .. k] end)
+                pop:Multi(L.QOL_TX_C_ROLES, rItems, rGet, rSet)
+                local cItems, cGet, cSet = multi(key, "classes", TX.CLASSES, className)
+                pop:Multi(L.QOL_TX_C_CLASSES, cItems, cGet, cSet)
                 pop:Button(L.QOL_TX_TEST, L.QOL_TX_TEST, function() TX.Test(key) end, "eye")
+                pop:Button("", L.QOL_TX_C_RESET, function() TX.ResetCond(key) end, "rotate-ccw")
+                pop:Button("", L.QOL_TX_RESET, function() t().text = nil; t().color = nil; t().say = nil end, "rotate-ccw")
             end, function()
                 txUp(); TX.RefreshSticky()
                 if live.Paint then live.Paint() end

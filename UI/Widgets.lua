@@ -4266,6 +4266,29 @@ function UI.Popover(anchor, title, build, onChange)
         r.heading = true
         return r
     end
+    -- several picks in one menu (stays open while ticking); none = "none" text
+    function api:Multi(label, items, get, set, none)
+        local r = row(label)
+        local d = UI.Dropdown(r, 180, items, function() return nil end, function() end)
+        d:SetPoint("RIGHT", -12, 0)
+        function d:Refresh()
+            local names = {}
+            for _, it in ipairs(items) do if get(it.value) then names[#names + 1] = it.text end end
+            self.label:SetText(#names == 0 and (none or "–") or table.concat(names, ", "))
+        end
+        local function open(self)
+            local entries = {}
+            for _, it in ipairs(items) do entries[#entries + 1] = { value = it.value, text = it.text, checked = get(it.value) and true or false } end
+            UI.OpenMenu(self, entries, function(value)
+                ns.Safe(set, value, not get(value))
+                changed()
+                open(self)
+            end, self.menuWidth)
+        end
+        d:SetScript("OnClick", open)
+        controls[#controls + 1] = d
+        return d
+    end
     function api:Toggle(label, get, set)
         local r = row(label)
         local t = UI.Toggle(r, get, function(v) ns.Safe(set, v); changed() end)

@@ -25,10 +25,10 @@ T.DEFS = {
     { key = "mount", vars = "{item}", icon = 134010, color = { 1, 0.82, 0.2 }, cond = {}, sticky = true },
     { key = "shield", vars = "{item}", icon = 134955, color = { 1, 0.7, 0.25 }, sticky = true,
       cond = { place = "instance", roles = { DAMAGER = true }, classes = { WARRIOR = true, PALADIN = true, SHAMAN = true } } },
-    { key = "taunt", vars = "{name} {target} {spell}", icon = 136080, color = { 1, 0.35, 0.3 }, cond = { group = "group" }, mobs = "boss", speak = true },
-    { key = "aoetaunt", vars = "{name} {target} {spell}", icon = 132091, color = { 1, 0.5, 0.2 }, cond = { group = "group" }, mobs = "all" },
+    { key = "taunt", vars = "{name} {target} {spell}", icon = 136080, color = { 1, 0.35, 0.3 }, cond = {}, mobs = "elite", self = true, speak = true },
     { key = "resist", vars = "{spell} {target}", icon = 132270, color = { 1, 0.2, 0.2 }, cond = {}, sound = "ping", speak = true },
     { key = "tankdead", vars = "{name}", icon = 136133, color = { 1, 0.25, 0.25 }, cond = { group = "group" }, sound = "ping", speak = true },
+    { key = "thorns", vars = "{list} {count}", icon = 136104, color = { 0.55, 0.9, 0.35 }, cond = { group = "group" }, sticky = true, class = "DRUID" },
     { key = "aggro", vars = "{percent} {target}", icon = 132333, color = { 1, 0.3, 0.3 }, cond = { combat = "yes" },
       value = 100, min = 70, max = 100, step = 5, pct = true },
     { key = "hp", vars = "{percent}", icon = 135953, color = { 1, 0.3, 0.3 }, cond = { combat = "yes" }, value = 30, min = 5, max = 80, step = 5, pct = true },
@@ -66,6 +66,19 @@ function T.Settings()
             end
         end
     end
+    -- 1.3.2 beta: taunts were hard to see (bosses only, group only, not your own)
+    if not s.v4 then
+        s.v4 = true
+        if type(s.t) == "table" then s.t.aoetaunt = nil end
+        for _, k in ipairs({ "taunt" }) do
+            local x = type(s.t) == "table" and s.t[k]
+            if type(x) == "table" then
+                x.cond, x.where = nil, nil
+                if x.mobs == "boss" then x.mobs = "elite" end
+                if x.self == nil then x.self = true end
+            end
+        end
+    end
     return s
 end
 
@@ -85,6 +98,7 @@ function T.Get(key)
     if t.chat == nil then t.chat = "none" end
     if t.value == nil then t.value = d.value end
     if t.mobs == nil then t.mobs = d.mobs end
+    if t.self == nil and d.self then t.self = true end
     if t.speak == nil then t.speak = d.speak or false end
     if t.stay == nil and d.sticky then t.stay = true end
     return t
@@ -436,11 +450,11 @@ function T.SampleVars(key)
     return ({
         dura = { percent = 24 },
         taunt = { name = "Thorgar", target = "Ragnaros", spell = Q.SpellName(355) or "Taunt" },
-        aoetaunt = { name = "Thorgar", target = "Ragnaros", spell = Q.SpellName(1161) or "Challenging Shout" },
         resist = { spell = Q.SpellName(355) or "Taunt", target = "Ragnaros" },
         tankdead = { name = "Thorgar" }, aggro = { percent = 104, target = "Ragnaros" },
         hp = { percent = 27 }, mana = { percent = 18 },
         aspect = { spell = Q.SpellName(13159) or "Aspect of the Pack" },
+        thorns = { list = "Thorgar", count = 1 },
         masterloot = { method = LOOT_GROUP_LOOT or "Group Loot" },
     })[key] or { name = me }
 end
@@ -557,11 +571,137 @@ local function checkShield()
 end
 T.CheckShield = checkShield
 
-function T.RefreshSticky() checkDura(); checkMount(); checkShield() end
+-- druids: a tank of the group without Thorns (in a fight the game may hide
+-- others' buffs – then the last known state stays)
+local THORNS_IDS = { [467] = true, [782] = true, [1075] = true, [8914] = true, [9756] = true, [9910] = true }
+local THORNS_WORDS = { "thorns", "dornen" }
+local thornsKnown = {}
+function T.HasThorns(unit)
+    local list = ns.RaidCheck and ns.RaidCheck.Auras and ns.RaidCheck.Auras(unit) or {}
+    for _, a in ipairs(list) do
+        if (a.id and THORNS_IDS[a.id]) or (type(a.name) == "string" and (a.name:lower() == "thorns" or a.name:lower() == "dornen")) then return true end
+    end
+    if #list == 0 and Q.InCombat() then return nil end   -- nothing readable: unknown
+    return false
+end
+function T.NoThorns()
+    local out = {}
+    for unit in ns.GroupUnits() do
+        if T.IsTankUnit and T.IsTankUnit(unit) and plain(ns.Call(UnitIsDeadOrGhost, unit)) ~= true
+            and plain(ns.Call(UnitIsConnected, unit)) ~= false then
+            local n = plain(ns.Call(UnitName, unit))
+            if n then
+                local has = T.HasThorns(unit)
+                if has == nil then has = thornsKnown[n] end
+                if has ~= nil then thornsKnown[n] = has end
+                if has == false then out[#out + 1] = n end
+            end
+        end
+    end
+    table.sort(out)
+    return out
+end
+-- Thorns is for Balance and Restoration druids (Improved Thorns); with
+-- several of them the tanks are shared out: tanks and druids sorted by name,
+-- tank 1 → druid 1, tank 2 → druid 2 … (round robin). Each druid only sees its
+-- own tanks. Druids are known by their addon message (spec sent along) or the
+-- guild record; a druid of unknown spec is left out.
+local THORNS_TREES = { [1] = true, [3] = true }   -- Balance, Restoration
+local mySpecTree, mySpecAt
+function T.MyTree()
+    if T.TestTree then return T.TestTree end
+    local now = GetTime()
+    if mySpecTree == nil or not mySpecAt or now - mySpecAt > 30 then
+        local _, tp = nil, nil
+        if ns.Profile and ns.Profile.ReadTalents then _, tp = ns.Profile.ReadTalents(false) end
+        mySpecTree = ns.SpecTree(tp) or false
+        mySpecAt = now
+    end
+    return mySpecTree or nil
+end
+function T.ThornsSpec() return THORNS_TREES[T.MyTree() or 0] == true end
+local thornsDruids = {}   -- name key -> { tree, at } from addon messages
+function T.DruidTree(unit)
+    local n = ns.Names.Unit(unit)
+    local key = n and ns.Names.Key(n)
+    if not key then return nil end
+    local h = thornsDruids[key]
+    if h and GetTime() - h.at < 600 then return h.tree end
+    local m = ns.Database and ns.Database.Member and ns.Database.Member(key)
+    return m and ns.SpecTree(ns.SpecPoints(m)) or nil
+end
+-- the thorns druids of the group (you included), sorted by name key
+function T.ThornsDruids()
+    local out, seen = {}, {}
+    local me = ns.Names.Key(ns.Names.Unit("player") or "")
+    if T.ThornsSpec() and me then out[1] = me; seen[me] = true end
+    for unit in ns.GroupUnits() do
+        local _, c = ns.Call(UnitClass, unit)
+        if plain(c) == "DRUID" and plain(ns.Call(UnitIsUnit, unit, "player")) ~= true
+            and plain(ns.Call(UnitIsConnected, unit)) ~= false and plain(ns.Call(UnitIsDeadOrGhost, unit)) ~= true then
+            local key = ns.Names.Key(ns.Names.Unit(unit) or "")
+            if key and not seen[key] and THORNS_TREES[T.DruidTree(unit) or 0] then out[#out + 1] = key; seen[key] = true end
+        end
+    end
+    table.sort(out)
+    return out
+end
+-- tank name -> the druid key that buffs it
+function T.ThornsAssign(tanks, druids)
+    local sorted = {}
+    for _, n in ipairs(tanks) do sorted[#sorted + 1] = n end
+    table.sort(sorted, function(a, b) return (ns.Names.Key(a) or a) < (ns.Names.Key(b) or b) end)
+    local map = {}
+    if #druids == 0 then return map end
+    for i, n in ipairs(sorted) do map[n] = druids[(i - 1) % #druids + 1] end
+    return map
+end
+local lastSpecSent = 0
+local function sendSpec()
+    if not ns.Comm or not IsInGroup() then return end
+    local _, c = ns.Call(UnitClass, "player")
+    if plain(c) ~= "DRUID" then return end
+    if GetTime() - lastSpecSent < 20 then return end
+    lastSpecSent = GetTime()
+    ns.Comm.Send("THD", { t = T.MyTree() or 0 }, "GROUP")
+end
+function T.OnSpecMessage(data, key)
+    if type(data) ~= "table" or type(data.t) ~= "number" or not key then return end
+    thornsDruids[key] = { tree = data.t > 0 and data.t or nil, at = GetTime() }
+    if T.On("thorns") then ns.Debounce("texts-sticky", 0.3, T.RefreshSticky) end
+end
+if ns.Comm then ns.Comm.Register("THD", function(data, key) T.OnSpecMessage(data, key) end) end
+for _, e in ipairs({ "GROUP_ROSTER_UPDATE", "PLAYER_ENTERING_WORLD", "PLAYER_TALENT_UPDATE", "CHARACTER_POINTS_CHANGED", "TRAIT_CONFIG_UPDATED" }) do
+    ns.On(e, function()
+        if e ~= "GROUP_ROSTER_UPDATE" and e ~= "PLAYER_ENTERING_WORLD" then mySpecTree = nil; lastSpecSent = 0 end
+        ns.Debounce("texts-thd", 2, sendSpec)
+    end)
+end
+
+local function checkThorns()
+    local list = {}
+    if T.Allowed("thorns") and T.ThornsSpec() then
+        local missing = T.NoThorns()
+        if #missing > 0 then
+            local tanks = {}
+            for unit in ns.GroupUnits() do
+                if T.IsTankUnit(unit) then tanks[#tanks + 1] = plain(ns.Call(UnitName, unit)) end
+            end
+            local map = T.ThornsAssign(tanks, T.ThornsDruids())
+            local me = ns.Names.Key(ns.Names.Unit("player") or "")
+            for _, n in ipairs(missing) do
+                if map[n] == nil or map[n] == me then list[#list + 1] = n end
+            end
+        end
+    end
+    sticky("thorns", #list > 0, { list = table.concat(list, ", "), count = #list })
+end
+T.CheckThorns = checkThorns
+
+function T.RefreshSticky() checkDura(); checkMount(); checkShield(); checkThorns() end
 
 -- 3/4 taunts (spell ids of every rank, names as a fallback)
 local TAUNT_IDS = { [355] = true, [6795] = true, [694] = true, [7400] = true, [7402] = true, [20559] = true, [20560] = true }
-local MOCKING = { [694] = true, [7400] = true, [7402] = true, [20559] = true, [20560] = true }
 local AOE_IDS = { [1161] = true, [5209] = true }
 local TAUNT_WORDS = { "taunt", "spott", "growl", "knurren", "mocking blow", "spöttischer schlag" }
 local AOE_WORDS = { "challenging shout", "herausforderungsruf", "challenging roar", "herausforderndes gebrüll" }
@@ -583,12 +723,20 @@ function T.TauntKind(spellID)
     return nil
 end
 -- boss | elite | normal | nil
+local encounter = false
+ns.On("ENCOUNTER_START", function() encounter = true end)
+ns.On("ENCOUNTER_END", function() encounter = false end)
+ns.On("PLAYER_REGEN_ENABLED", function() encounter = false end)
 function T.MobKind(unit)
     if not plain(ns.Call(UnitExists, unit)) then return nil end
     local c = plain(ns.Call(UnitClassification, unit))
     local lvl = plain(ns.Call(UnitLevel, unit))
     if c == "worldboss" or lvl == -1 then return "boss" end
-    if c == "elite" or c == "rareelite" then return "elite" end
+    -- dungeon bosses are elites: the boss frames know them, or a boss fight runs
+    for i = 1, 5 do
+        if plain(ns.Call(UnitIsUnit, unit, "boss" .. i)) == true then return "boss" end
+    end
+    if c == "elite" or c == "rareelite" then return encounter and "boss" or "elite" end
     return "normal"
 end
 local function mobOk(filter, kind)
@@ -617,29 +765,32 @@ end
 
 local recent = {}
 local resistPending
+-- a taunt line once per player and spell (the cast event and the addon message may both bring it)
+local function showTaunt(who, target, spellID, mobKind, self)
+    local t = T.Get("taunt")
+    if self and not t.self then return end
+    if not mobOk(t.mobs, mobKind) then return end
+    local id = (ns.Names.Key(who) or who) .. ":" .. tostring(spellID)
+    local now = GetTime()
+    if recent[id] and now - recent[id] < 1.5 then return end
+    recent[id] = now
+    T.Fire("taunt", { name = who, target = target or "", spell = Q.SpellName(spellID) or "" },
+        { id = "taunt:" .. who, icon = Q.SpellIcon(spellID), cd = 1 })
+end
+
 local function onCast(unit, spellID)
     if type(unit) ~= "string" then return end
-    local kind = T.TauntKind(spellID)
-    if not kind then return end
+    if T.TauntKind(spellID) ~= "single" then return end
     local self = plain(ns.Call(UnitIsUnit, unit, "player")) == true
     local who = plain(ns.Call(UnitName, unit))
     if not who then return end
-    -- raid1 and player fire for the same cast
-    local id = who .. ":" .. tostring(plain(spellID))
-    local now = GetTime()
-    if recent[id] and now - recent[id] < 0.5 then return end
-    recent[id] = now
     local targetUnit = self and "target" or (unit .. "target")
     local target = plain(ns.Call(UnitName, targetUnit))
-    local spell = Q.SpellName(plain(spellID)) or ""
-    local icon = Q.SpellIcon(plain(spellID))
-    local key = kind == "aoe" and "aoetaunt" or "taunt"
-    local t = T.Get(key)
-    if (not self or t.self) and mobOk(t.mobs, T.MobKind(targetUnit)) then
-        T.Fire(key, { name = who, target = target or "", spell = spell }, { id = key .. ":" .. who, icon = icon, cd = 1 })
-    end
-    -- your own single taunt: did it take? (you hold the target right after it)
-    if self and kind == "single" and T.On("resist") then
+    local spell = Q.SpellName(spellID) or ""
+    local icon = Q.SpellIcon(spellID)
+    if T.On("taunt") then showTaunt(who, target, spellID, T.MobKind(targetUnit), self) end
+    -- your own taunt: did it take? (you hold the target right after it)
+    if self and T.On("resist") then
         local guid = plain(ns.Call(UnitGUID, "target"))
         resistPending = guid
         ns.After(0.4, function()
@@ -659,13 +810,39 @@ local function onCast(unit, spellID)
     end
 end
 T.OnCast = onCast
-ns.On("UNIT_SPELLCAST_SUCCEEDED", function(_, unit, _, spellID)
+-- the spell of a cast: its id, or (hidden) the id inside the cast GUID "Cast-3-…-<spell>-…"
+function T.CastSpell(castGUID, spellID)
+    local id = plain(spellID)
+    if type(id) == "number" then return id end
+    local g = plain(castGUID)
+    if type(g) == "string" then return tonumber(g:match("^Cast%-%d+%-%d+%-%d+%-%d+%-(%d+)")) end
+end
+-- your own taunt goes to the group as an addon message: the game may hide
+-- other players' casts, the message reaches everyone with the addon
+local lastSent = 0
+local function announce(spellID)
+    if not IsInGroup() or not ns.Comm then return end
+    local now = GetTime()
+    if now - lastSent < 0.3 then return end
+    lastSent = now
+    ns.Comm.Send("TT", { s = spellID, t = plain(ns.Call(UnitName, "target")), b = T.MobKind("target") }, "GROUP", { priority = "alert" })
+end
+ns.On("UNIT_SPELLCAST_SUCCEEDED", function(_, unit, castGUID, spellID)
+    if type(unit) ~= "string" or not (unit == "player" or unit:find("^party%d") or unit:find("^raid%d")) then return end
+    spellID = T.CastSpell(castGUID, spellID)
+    if unit == "player" and T.TauntKind(spellID) == "single" then announce(spellID) end
     local s = T.Settings()
     if not s.enabled then return end
-    if not (T.Get("taunt").on or T.Get("aoetaunt").on or T.Get("resist").on) then return end
-    if type(unit) ~= "string" or not (unit == "player" or unit:find("^party%d") or unit:find("^raid%d")) then return end
+    if not (T.Get("taunt").on or T.Get("resist").on) then return end
     onCast(unit, spellID)
 end)
+function T.OnTauntMessage(data, key, channel, sender)
+        if not T.On("taunt") or type(data.s) ~= "number" then return end
+        if ns.Names.IsMe(sender or key) then return end
+        if T.TauntKind(data.s) ~= "single" then return end
+        showTaunt(ns.Names.Display(sender or key) or key, data.t, data.s, data.b, false)
+end
+if ns.Comm then ns.Comm.Register("TT", function(...) T.OnTauntMessage(...) end) end
 
 -- 5 a tank died
 ns.On("LG_DEATH", function(_, key, unit)
@@ -757,6 +934,9 @@ local function enabled() return T.Settings().enabled end
 
 -- the lines that stay follow what you wear, the zone, the group, fights and stances
 local function refreshSoon() if enabled() or next(stickyText) then ns.Debounce("texts-sticky", 0.3, T.RefreshSticky) end end
+ns.On("UNIT_AURA", function(_, unit)
+    if type(unit) == "string" and (unit:find("^party%d") or unit:find("^raid%d") or unit == "player") and T.On("thorns") then refreshSoon() end
+end)
 for _, e in ipairs({ "PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA", "PLAYER_EQUIPMENT_CHANGED", "UPDATE_INVENTORY_DURABILITY",
     "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED", "GROUP_ROSTER_UPDATE", "PLAYER_ROLES_ASSIGNED", "UPDATE_SHAPESHIFT_FORM",
     "PLAYER_UNGHOST", "PLAYER_ALIVE", "READY_CHECK" }) do

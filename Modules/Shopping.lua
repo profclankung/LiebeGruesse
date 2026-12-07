@@ -292,6 +292,24 @@ end
 -- −/+ and remove) on the left, all materials with price on the right,
 -- actions on top (Auctionator, TSM, copy, empty).
 ---------------------------------------------------------------------------
+-- hover on a recipe: the item it makes (else the recipe) and what it needs
+function Shop.RecipeTooltip(owner, id)
+    ns.TipOwner(owner, "ANCHOR_RIGHT")
+    local meta = ns.Crafts.Meta and ns.Crafts.Meta(id)
+    local ok = meta and meta.o and pcall(GameTooltip.SetHyperlink, GameTooltip, "item:" .. meta.o)
+    if not ok and not pcall(GameTooltip.SetHyperlink, GameTooltip, "spell:" .. id) then
+        GameTooltip:SetText(ns.Crafts.Name(id) or ("#" .. id))
+    end
+    local reagents = Shop.Reagents(id)
+    if reagents and next(reagents) then
+        GameTooltip:AddLine(" ")
+        for item, qty in pairs(reagents) do
+            GameTooltip:AddLine(qty .. "× " .. (itemName(item) or ("item " .. item)), 0.8, 0.8, 0.8)
+        end
+    end
+    GameTooltip:Show()
+end
+
 function Shop.Build(parent)
     local UI, Theme = ns.UI, ns.Theme
     local P = ns.Professions
@@ -314,6 +332,7 @@ function Shop.Build(parent)
     -- recipes in the cart
     local recipes = UI.List(f, {
         sortKey = "name", rowHeight = 26,
+        onEnter = function(frame, r) Shop.RecipeTooltip(frame, r.id) end,
         columns = {
             { key = "name", title = L.RECIPE, flex = true, minWidth = 120,
               icon = function(r) return ns.Crafts.Icon(r.id) end,

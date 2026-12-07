@@ -761,7 +761,12 @@ function Items.ShowTooltip(owner, item, anchor)
     if not item then return end
     ns.TipOwner(owner, anchor)
     local link = Items.Link(item)
-    if type(link) == "string" and link:find("item:", 1, true) then
+    -- not in the item cache yet: the bare id still shows (the game loads it)
+    if type(link) ~= "string" or not link:find("item:", 1, true) then
+        local id = tonumber(item) or (type(item) == "string" and tonumber(item:match("item:(%d+)")))
+        link = id and ("item:" .. id) or nil
+    end
+    if link then
         local ok = pcall(GameTooltip.SetHyperlink, GameTooltip, link:match("|H(item:[^|]+)|h") or link)
         if not ok then GameTooltip:SetText(tostring(item)) end
     end
