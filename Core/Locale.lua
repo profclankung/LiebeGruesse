@@ -891,6 +891,8 @@ local enUS13 = {
     SETUP_GO = "Change", SETUP_LEVEL = "Level %d",
     SETUP_STEP_MODULES = "Pick your modules", SETUP_HEAD_MODULES = "Everything starts on. Turn off what you do not need – the menu only shows what is on.",
     SETUP_STEP_MOTION = "Pick your motion", SETUP_HEAD_MOTION = "How windows, tabs and lists move. Each card plays its pace.",
+    SETUP_STEP_TEXTS = "Screen texts", SETUP_HEAD_TEXTS = "Short lines on your screen when something needs you – tick the ones you want. Right-click them later on Quality of life › Texts to change text, sound, speech and when they show.",
+    SETUP_TX_GEAR = "Your gear", SETUP_TX_TANK = "Taunts & tanks", SETUP_TX_FIGHT = "In the fight",
     SETUP_STEP_HELPERS = "Raid helpers", SETUP_HEAD_HELPERS = "Small helpers on your screen for raids and dungeons. Hover a line to see what it does.",
     SETUP_CHECK_ALL = "Check all", SETUP_UNCHECK_ALL = "Uncheck all", SETUP_MOD_EXTRAS = "Extras", SETUP_REM_ICONS = "Missing buff icons",
     SETUP_STEP_LOOK = "Welcome & look", SETUP_STEP_CHARS = "Your characters", SETUP_STEP_PROFS = "Professions & !lg",

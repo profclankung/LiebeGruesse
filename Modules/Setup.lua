@@ -758,6 +758,7 @@ STEPS = {
           if ns.QoLTTK then qol[#qol + 1] = row(L.QOL_TAB_TTK, L.QOL_TTK_NOTE, ns.QoLTTK.Settings, "enabled", ns.QoLTTK.Update) end
           qol[#qol + 1] = row(L.QOL_TAB_NEED, L.QOL_NEED_NOTE, Need.Settings, "enabled")
           qol[#qol + 1] = row(L.QOL_TAB_IT, L.QOL_IT_NOTE, IM.Settings, "enabled", IM.Update)
+          if ns.Texts then qol[#qol + 1] = row(L.QOL_TAB_TX, L.QOL_TX_NOTE, ns.Texts.Settings, "enabled", ns.Texts.ShowSamples) end
           local groups = { { title = L.PAGE_QOL, rows = qol } }
           local Rem = ns.Reminders
           if Rem and modOn("reminders") then
@@ -776,6 +777,41 @@ STEPS = {
               } }
           end
           checkCards(p, groups)
+      end,
+      refresh = function(p) p.paintChecks() end },
+
+    -- the screen texts (all off at first): pick the ones you want – the helper switches on with the first
+    { key = "texts", title = "SETUP_STEP_TEXTS", head = "SETUP_HEAD_TEXTS", more = { "qol" }, full = true,
+      build = function(p)
+          local TX = ns.Texts
+          local _, class = ns.Call(UnitClass, "player")
+          local function row(key)
+              return { name = TX.Title(key), tip = L["QOL_TX_" .. key:upper() .. "_HINT"],
+                  get = function() return TX.Settings().enabled and TX.Get(key).on end,
+                  set = function(v)
+                      TX.Get(key).on = v and true or false
+                      -- the helper is on while one text is
+                      local any = false
+                      for _, d in ipairs(TX.DEFS) do if TX.Get(d.key).on then any = true end end
+                      TX.Settings().enabled = any
+                      TX.ShowSamples(); TX.RefreshSticky()
+                  end }
+          end
+          local function list(keys)
+              local out = {}
+              for _, k in ipairs(keys) do
+                  local d = TX.BY_KEY[k]
+                  local fits = not d.class or d.class == class
+                  if k == "shield" then fits = class == "WARRIOR" or class == "PALADIN" or class == "SHAMAN" end
+                  if fits then out[#out + 1] = row(k) end
+              end
+              return out
+          end
+          checkCards(p, {
+              { title = L.SETUP_TX_GEAR, rows = list({ "dura", "mount", "shield" }) },
+              { title = L.SETUP_TX_TANK, rows = list({ "taunt", "aoetaunt", "resist", "tankdead" }) },
+              { title = L.SETUP_TX_FIGHT, rows = list({ "aggro", "hp", "aspect", "masterloot" }) },
+          })
       end,
       refresh = function(p) p.paintChecks() end },
 
