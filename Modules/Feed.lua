@@ -12,7 +12,7 @@ local MAX_LEVEL = 60
 
 -- line icons of the feed page and its filter chips (own icon set, tinted per kind)
 local GLYPHS = {
-    lvl = { "circle-arrow-up", "good" }, join = { "users", "lapis" }, leave = { "users", "muted" },
+    lvl = { "circle-arrow-up", "good" }, join = { "user-plus", "lapis" }, leave = { "users", "muted" },
     boss = { "swords", "tier3" }, loot = { "gem", "tier7" }, prof = { "hammer", "tier1" },
     first = { "trophy", "tier3" }, lc = { "scale", "accent" },
 }
@@ -765,6 +765,51 @@ end
 ---------------------------------------------------------------------------
 local filter = "all"
 local KINDS = { "all", "lvl", "boss", "loot", "prof", "first", "join", "lc" }
+local HIGHLIGHT_AGE = 7 * 86400
+
+-- the entry worth a card on top: legendary loot, then guild firsts and raid
+-- bosses, then epic loot and council awards – the newest of the best kind,
+-- at most a week old
+local function rankOf(e)
+    if e.k == "loot" then return ((e.d and e.d.q or 0) >= 5) and 3 or 1 end
+    if e.k == "first" then return 2 end
+    if e.k == "boss" and not Feed.IsDungeonBoss(e) then return 2 end
+    if e.k == "lc" then return 1 end
+end
+function Feed.Highlight(list, now)
+    local best, bestRank, bestT
+    for _, e in ipairs(list) do
+        local r = (now - (e.t or 0) <= HIGHLIGHT_AGE) and rankOf(e)
+        if r and (not best or r > bestRank or (r == bestRank and e.t > bestT)) then best, bestRank, bestT = e, r, e.t end
+    end
+    return best
+end
+
+
+-- day of an entry as a label: Today, Yesterday, else weekday and date
+function Feed.DayLabel(t, now)
+    local d, n = date("%Y%m%d", t), date("%Y%m%d", now)
+    if d == n then return L.FEED_TODAY end
+    if d == date("%Y%m%d", now - 86400) then return L.FEED_YESTERDAY end
+    return date(L.FEED_DAY_FMT, t)
+end
+
+-- newest first, a header row in front of every day
+function Feed.GroupByDay(entries, now)
+    table.sort(entries, function(a, b) return (a.t or 0) > (b.t or 0) end)
+    local out, day, head = {}, nil, nil
+    for _, e in ipairs(entries) do
+        local d = date("%Y%m%d", e.t)
+        if d ~= day then
+            day = d
+            head = { key = "day:" .. d, day = Feed.DayLabel(e.t, now), n = 0 }
+            out[#out + 1] = head
+        end
+        head.n = head.n + 1
+        out[#out + 1] = e
+    end
+    return out
+end
 
 UI.AddPage("feed", L.PAGE_FEED, 20, function(root, page)
     -- tabs: the feed and its settings
@@ -775,27 +820,110 @@ UI.AddPage("feed", L.PAGE_FEED, 20, function(root, page)
         s:Buttons({ { L.PAGE_NOTIFY, function() ns.Window.Show("notifications") end, width = 170, icon = "newspaper" } })
     end)
     local list
-    -- filter chips (one kind at a time); they end before the page search in the top right corner
+
+    -- top: the kinds of events as chips, each with how many there are
     local items = {}
     for _, k in ipairs(KINDS) do
-        items[#items + 1] = { value = k, text = L["FEED_CHIP_" .. k], icon = k == "all" and "newspaper" or GLYPHS[k][1], tip = L["FEED_KIND_" .. k] }
+        items[#items + 1] = { value = k, text = L["FEED_KIND_" .. k], icon = k == "all" and "layers" or GLYPHS[k][1],
+            color = k == "all" and "accent" or GLYPHS[k][2] }
     end
-    local chips = UI.FilterChips(content, items, function() return filter end, function(v)
-        filter = v
+    local chips = UI.FilterChips(content, items, function() return filter end, function(k)
+        filter = k
+        if not list then return end
         page.OnShow()
         if page.query and page.query ~= "" then list:ShowFirstHit(page.query) end
-    end)
-    chips:SetPoint("TOPLEFT")
-    chips:SetPoint("TOPRIGHT", content, "TOPRIGHT", 0, 0)
+    end, { pill = true })
+    chips:SetPoint("TOPLEFT", 0, -4)
+    chips:SetPoint("TOPRIGHT", 0, -4)
     page.feedChips = chips
+
+    -- highlight card: icon tile in the quality colour, caption, the line, small tags
+    local card = CreateFrame("Button", nil, content)
+    UI.Round(card, 6)
+    UI.Skin(card, "panel", "borderDim")
+    card:SetHeight(84)
+    card.glow = UI.Gradient(card, "tier3", 0.10, "BORDER")
+    card.glow:SetPoint("TOPLEFT", 1, -1); card.glow:SetPoint("BOTTOMLEFT", 1, 1); card.glow:SetWidth(360)
+    card.tile = CreateFrame("Frame", nil, card)
+    UI.Round(card.tile, 6)
+    card.tile:SetSize(48, 48)
+    card.tile:SetPoint("LEFT", 16, 0)
+    card.icon = card.tile:CreateTexture(nil, "ARTWORK")
+    card.icon:SetSize(26, 26)
+    card.icon:SetPoint("CENTER")
+    -- loot: the item itself fills the tile
+    card.item = card.tile:CreateTexture(nil, "ARTWORK")
+    card.item:SetPoint("TOPLEFT", 2, -2); card.item:SetPoint("BOTTOMRIGHT", -2, 2)
+    card.item:Hide()
+    local function line(size, color, y, head)
+        local fs = UI.Text(card, size, color, "LEFT", nil, head)
+        fs:SetPoint("TOPLEFT", card, "TOPLEFT", 80, y)
+        fs:SetPoint("TOPRIGHT", card, "TOPRIGHT", -16, y)
+        return fs
+    end
+    card.cap = line(10, "tier3", -14, true)
+    card.text = line(16, "text", -30)
+    card.tags = {}
+    for i = 1, 3 do
+        local t = CreateFrame("Frame", nil, card)
+        UI.Round(t, 8, true)
+        t:SetBackdropColor(1, 1, 1, 0.07)
+        t:SetHeight(17)
+        t.text = UI.Text(t, 10, "textDim", "CENTER")
+        t.text:SetPoint("CENTER", 0, 0)
+        if i == 1 then t:SetPoint("TOPLEFT", card, "TOPLEFT", 80, -56)
+        else t:SetPoint("LEFT", card.tags[i - 1], "RIGHT", 6, 0) end
+        card.tags[i] = t
+    end
+    card:SetScript("OnEnter", function(self) if self.e then Feed.ShowTooltip(self, self.e) end end)
+    card:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    card:SetScript("OnClick", function(self) if self.e and Feed.CanDelete() then Feed.Menu(self.e) end end)
+    page.feedCard = card
+
+    local function setTags(e)
+        local d, parts = e.d or {}, {}
+        local sub = Feed.Sub(e)
+        for p in (sub .. " · "):gmatch("(.-) · ") do if p ~= "" then parts[#parts + 1] = { p } end end
+        local q = e.k == "loot" and tonumber(d.q)
+        if q and q >= 4 then
+            local qc = ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[q]
+            parts[#parts + 1] = { _G["ITEM_QUALITY" .. q .. "_DESC"] or "", qc }
+        end
+        for i, t in ipairs(card.tags) do
+            local p = parts[i]
+            t:SetShown(p ~= nil and p[1] ~= "")
+            if p then
+                t.text:SetText(p[1])
+                if p[2] then t.text:SetTextColor(p[2].r, p[2].g, p[2].b) else t.text:SetTextColor(Theme.Color("textDim")) end
+                t:SetWidth(math.ceil((t.text:GetStringWidth() or 40) + 18))
+            end
+        end
+    end
+    -- the card takes the colour of what it shows (legendary orange, epic purple, else gold)
+    local function tint(e)
+        local q = e.k == "loot" and e.d and tonumber(e.d.q)
+        local qc = q and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[q]
+        local r, g, b
+        if qc then r, g, b = qc.r, qc.g, qc.b else r, g, b = Theme.Color("tier3") end
+        -- a faint tint of that colour over the panel, the edge in it
+        local pr, pg, pb = Theme.Color("panel")
+        card:SetBackdropColor(pr + (r - pr) * 0.06, pg + (g - pg) * 0.06, pb + (b - pb) * 0.06, 1)
+        card:SetBackdropBorderColor(r, g, b, 0.45)
+        card.tile:SetBackdropColor(r, g, b, 0.10)
+        card.tile:SetBackdropBorderColor(r, g, b, 0.9)
+        if card.glow.SetGradient and CreateColor then
+            card.glow:SetGradient("HORIZONTAL", CreateColor(r, g, b, 0.10), CreateColor(r, g, b, 0))
+        end
+    end
 
     -- search text per entry, built once: the page search went through every
     -- entry's full text (item links, roster lookups) on each keystroke
     local searchCache = setmetatable({}, { __mode = "k" })
     page.ForgetSearchText = function() wipe(searchCache) end
     list = UI.List(content, {
-        rowHeight = 24, sortKey = "t", sortDesc = true,
+        rowHeight = 32, noSort = true, noHeader = true, card = true, plainRows = true,
         searchText = function(r)
+            if r.day then return "" end
             local t = searchCache[r]
             if not t then
                 t = Feed.Text(r) .. " " .. Feed.Sub(r)
@@ -803,22 +931,57 @@ UI.AddPage("feed", L.PAGE_FEED, 20, function(root, page)
             end
             return t
         end,
+        -- a day starts with its own row: name of the day, how many entries, a rule to the right
+        decorate = function(line, r)
+            if not line.dayRule then
+                line.dayRule = line:CreateTexture(nil, "ARTWORK")
+                line.dayRule:SetColorTexture(1, 1, 1, 0.06)
+                line.dayRule:SetHeight(1)
+            end
+            line.dayRule:SetShown(r.day ~= nil)
+            if line.div then line.div:SetShown(not r.day) end
+            if r.day then
+                local cell = line.cells[1]
+                local w = cell.text:GetStringWidth() or 120
+                line.dayRule:ClearAllPoints()
+                line.dayRule:SetPoint("LEFT", cell.text, "LEFT", w + 12, 0)
+                line.dayRule:SetPoint("RIGHT", line, "RIGHT", -14, 0)
+            end
+        end,
         columns = {
-            -- kind icon in front of the line, the time on the right (Ben: clearer feed)
-            { key = "text", title = L.COL_EVENT, flex = true, minWidth = 220, iconSize = 16,
-              iconSet = function(tex, r) return Feed.SetKindIcon(tex, r) end,
-              text = function(r) return Feed.Text(r) end },
-            { key = "where", title = L.COL_DETAILS, width = 220, optional = 1,
-              text = function(r) return Theme.HexColor("muted", Feed.Sub(r)) end },
-            { key = "t", title = L.COL_WHEN, width = 96, align = "RIGHT", text = function(r) return Theme.HexColor("muted", ns.Ago(r.t)) end,
-              sort = function(r) return r.t end, defaultDesc = true },
+            -- the kind's icon in its colour (loot: the item quality) in front of the line, the time on the right
+            { key = "text", title = L.COL_EVENT, flex = true, minWidth = 200, iconSize = 14,
+              iconSet = function(tex, r)
+                  if r.day then return false end
+                  return Feed.SetKindIcon(tex, r)
+              end,
+              text = function(r)
+                  if r.day then return Theme.HexColor("textDim", ns.Upper(r.day)) .. Theme.HexColor("muted", "   " .. tostring(r.n)) end
+                  return Feed.Text(r)
+              end },
+            { key = "where", title = L.COL_DETAILS, width = 170, optional = 1,
+              text = function(r) return r.day and "" or Theme.HexColor("muted", Feed.Sub(r)) end },
+            { key = "t", title = L.COL_WHEN, width = 70, align = "RIGHT",
+              text = function(r) return r.day and "" or Theme.HexColor("muted", ns.Ago(r.t)) end },
         },
-        onEnter = function(frame, row) frame.feedRow = true; Feed.ShowTooltip(frame, row) end,
-        onClick = function(row) if Feed.CanDelete() then Feed.Menu(row) end end,
+        onEnter = function(frame, row) if row.day then return end frame.feedRow = true; Feed.ShowTooltip(frame, row) end,
+        onClick = function(row) if not row.day and Feed.CanDelete() then Feed.Menu(row) end end,
     })
-    list:SetPoint("TOPLEFT", 0, -32)
-    list:SetPoint("BOTTOMRIGHT")
     list:SetEmptyText(L.FEED_EMPTY)
+
+    -- the card only on "All" with something worth it, and only when the page is high enough
+    local function layout()
+        local show = card.e ~= nil and (content:GetHeight() or 0) >= 260
+        card:SetShown(show)
+        card:ClearAllPoints()
+        card:SetPoint("TOPLEFT", chips, "BOTTOMLEFT", 0, -14)
+        card:SetPoint("TOPRIGHT", chips, "BOTTOMRIGHT", 0, -14)
+        list:ClearAllPoints()
+        if show then list:SetPoint("TOPLEFT", card, "BOTTOMLEFT", 0, -14)
+        else list:SetPoint("TOPLEFT", chips, "BOTTOMLEFT", 0, -14) end
+        list:SetPoint("BOTTOMRIGHT")
+    end
+    content:HookScript("OnSizeChanged", layout)
 
     -- header search: player, item, boss, zone …
     page.Search = function(text) page.query = text; page.OnShow(); return list:ShowFirstHit(text) end
@@ -826,24 +989,41 @@ UI.AddPage("feed", L.PAGE_FEED, 20, function(root, page)
     page.OnShow = function()
         ns.Database.Char().feedSeen = ns.Now()
         ns.Window.UpdateStatus()
-        local rows, counts = {}, { all = 0 }
+        local now = ns.Now()
+        local rows, counts, all = {}, { all = 0 }, {}
         for _, e in ipairs(feed()) do
             if not Feed.IsDungeonBoss(e) then
                 local k = e.k == "leave" and "join" or e.k
                 counts[k] = (counts[k] or 0) + 1
                 counts.all = counts.all + 1
-                local keep = filter == "all" or e.k == filter or (filter == "join" and e.k == "leave")
-                if keep then
+                all[#all + 1] = e
+                if filter == "all" or e.k == filter or (filter == "join" and e.k == "leave") then
                     e.key = e.id
                     rows[#rows + 1] = e
                 end
             end
         end
-        list:SetRows(rows)
+        list:SetRows(Feed.GroupByDay(rows, now))
         for _, k in ipairs(KINDS) do chips:SetCount(k, counts[k] or 0) end
         chips:Refresh()
         list:SetEmptyText(filter == "all" and L.FEED_EMPTY or L.FEED_EMPTY_KIND:format(L["FEED_KIND_" .. filter]))
+        -- highlight
+        local h = filter == "all" and Feed.Highlight(all, now) or nil
+        card.e = h
+        if h then
+            Feed.SetKindIcon(card.icon, h)
+            local itemTex = (h.k == "loot" or h.k == "lc") and type(h.d) == "table" and h.d.i and Items.Icon(h.d.i)
+            card.item:SetShown(itemTex ~= nil and itemTex ~= false)
+            if itemTex then card.item:SetTexture(itemTex); Theme.Crop(card.item) end
+            card.icon:SetShown(not card.item:IsShown())
+            card.cap:SetText(ns.Upper(L.FEED_HIGHLIGHT) .. "  ·  " .. ns.Ago(h.t))
+            card.text:SetText(Feed.Text(h))
+            setTags(h)
+            tint(h)
+        end
+        layout()
     end
+    page.OnShow()
     tabs.Finish()
 end, { section = "guild", icon = "newspaper", module = "feed" })
 

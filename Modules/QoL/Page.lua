@@ -497,7 +497,7 @@ local function paintTexts(stage, sel)
         Q.Font(r.text, s, "", size)
         r.text:SetTextColor(TX.Color(key))
         r.text:SetText(TX.Fill(TX.Template(key), TX.SampleVarsFull(key)))
-        local iconOn = s.icons ~= false
+        local iconOn = TX.IconOn(key)
         r.icon:SetShown(iconOn)
         r.icon:SetTexture(TX.BY_KEY[key].icon)
         r.icon:SetSize(isz, isz)
@@ -881,6 +881,8 @@ UI.AddPage("qol", L.PAGE_QOL, 55, function(content, page)
                 end
                 pop:Color(L.QOL_COLOR, function() return TX.Color(key) end, function(r, g, b) t().color = { r, g, b } end, nil,
                     function() t().color = nil end)
+                pop:Toggle(L.QOL_TX_ICON, function() return t().icon ~= false end,
+                    function(v) t().icon = (not v) and false or nil; TX.Remove(key) end)
                 pop:Dropdown(L.QOL_SOUND, TX.SoundItems(), function() return t().sound end, function(v) t().sound = v; TX.PlaySound(v) end)
                 if d.mobs then
                     pop:Dropdown(L.QOL_TX_MOBS, { { value = "boss", text = L.QOL_TX_MOBS_BOSS }, { value = "elite", text = L.QOL_TX_MOBS_ELITE },

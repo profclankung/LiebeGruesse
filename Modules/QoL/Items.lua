@@ -1622,6 +1622,7 @@ function IM.OpenMenu(owner)
 end
 function IM.Menu() return menu end
 
+local lockBtn   -- the padlock (built in IM.ShowLock)
 local function stillOver()
     if menu and menu:IsShown() and menu:IsMouseOver() then return true end
     if menu and menu.owner and menu.owner:IsMouseOver() then return true end
@@ -1630,6 +1631,8 @@ local function stillOver()
 end
 function IM.CheckMenu()
     if stillOver() or (lockBtn and lockBtn:IsShown() and lockBtn:IsMouseOver()) then return end
+    local ab = IM.AutoButton and IM.AutoButton()
+    if ab and ab:IsShown() and ab:IsMouseOver() then return end
     hovered = false
     if menu then menu:Hide() end
     IM.ShowLock(false)
@@ -1637,7 +1640,6 @@ function IM.CheckMenu()
 end
 
 -- the padlock in the corner of the bar: open = drag the bar (snaps to other elements)
-local lockBtn
 local function moveBorder(on)
     if not frame then return end
     -- the shared look (every element with a padlock): sparkles, else running dashes
@@ -1685,7 +1687,55 @@ function IM.ShowLock(on)
     end
     paintLock()
     lockBtn:SetShown(on or IM.Settings().unlocked)
+    IM.ShowAutoButton(on)
 end
+
+-- the auto-queue switch in the opposite corner (same round look as the
+-- padlock): pause the auto queue to swap by hand, without the settings.
+-- Only on hover and only when the bar has a trinket slot.
+local autoBtn
+local function paintAuto()
+    if not autoBtn then return end
+    local on = IM.Settings().autoQueue and true or false
+    autoBtn.icon:SetTexture(Theme.Icon("arrow-left-right", 11))
+    local r, g, b = Theme.Color(on and "good" or "bad")
+    autoBtn.icon:SetVertexColor(r, g, b, on and 1 or 0.8)
+    autoBtn.ring:SetVertexColor(r, g, b, 0.55)
+end
+function IM.ToggleAuto()
+    local s = IM.Settings()
+    s.autoQueue = not s.autoQueue
+    IM.Update()
+    paintAuto()
+    ns.Print(s.autoQueue and L.QOL_IT_AUTO_ON or L.QOL_IT_AUTO_OFF)
+    ns.Fire("LG_QOL", "itemsAuto")   -- an open settings page follows
+end
+function IM.ShowAutoButton(on)
+    if not frame then return end
+    local trinket = buttons[13] and buttons[13]:IsShown() or buttons[14] and buttons[14]:IsShown()
+    if not autoBtn then
+        if not (on and trinket) then return end
+        autoBtn = CreateFrame("Button", nil, frame)
+        ns.Movers.PadlockLook(autoBtn)
+        autoBtn:SetPoint("CENTER", frame, "BOTTOMLEFT", 0, 0)
+        autoBtn:SetFrameStrata("HIGH")
+        autoBtn:SetToplevel(true)
+        autoBtn:EnableMouse(true)
+        autoBtn:RegisterForClicks("LeftButtonUp")
+        autoBtn:SetScript("OnClick", function(self)
+            IM.ToggleAuto()
+            if self:IsMouseOver() then self:GetScript("OnEnter")(self) end
+        end)
+        autoBtn:SetScript("OnEnter", function(self)
+            hovered = true
+            UI.Tooltip(self, L.QOL_IT_AUTO_HEAD, { IM.Settings().autoQueue and L.QOL_IT_AUTO_BTN_ON or L.QOL_IT_AUTO_BTN_OFF })
+        end)
+        autoBtn:SetScript("OnLeave", function() GameTooltip:Hide(); ns.After(0.2, IM.CheckMenu) end)
+    end
+    paintAuto()
+    autoBtn:SetShown(on and trinket and true or false)
+end
+IM.AutoButton = function() return autoBtn end
 
 onEnter = function(self)
     hovered = true

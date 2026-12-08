@@ -176,14 +176,14 @@ Guide.LIST = {
 
     { key = "attune", section = "raid", icon = "shield", name = "Attunements", page = "attune",
       who = { "Everyone", "Raid lead" }, test = "test attune",
-      sum = "Who is attuned for Molten Core, Onyxia, Blackwing Lair and Naxxramas – and who carries which dungeon keys.",
+      sum = "Who is attuned for Molten Core, Onyxia, Blackwing Lair and Naxxramas, how far everyone got in the quest chain – and who carries which dungeon keys.",
       steps = {
-          { "Read automatically", "From your quest log and bags, including the bank." },
+          { "Read automatically", "From your quest log, level, reputation and bags, including the bank." },
           { "Shared with your profile", "No extra step – it travels with the roster data." },
-          { "Filter", "Search a name, show only level 60, or only members who have both." },
+          { "Pick a raid", "On the left: who is attuned, who is how far and what their next step is. Overview shows everything as a table." },
       },
       where = { { "page", "Page", "Raid tools › Attunements" }, { "users", "Armory", "Attunements card" } },
-      tips = { "Open your bank once so keys stored there count.", "Members without the addon show no attunements." },
+      tips = { "Open your bank once so keys stored there count.", "Members without the addon show no attunements – unless they use another attunement addon you have too." },
       shared = "Your attunements and keys, as part of your profile.",
       cmds = { "/lg attune", "/lg test attune" } },
 

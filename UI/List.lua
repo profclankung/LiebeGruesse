@@ -6,9 +6,12 @@ local UI, Theme = ns.UI, ns.Theme
   columns = { { key=, title=, width= (or flex=true), align=, text=fn(row)->string,
                 sort=fn(row)->value, icon=fn(row)->texture } }
   column extras: onClick=fn(row, button, cell) makes the cell its own button,
+                 pill=fn(row) -> r, g, b (text on a rounded tag), pillMin = min width,
+                 meter=fn(row) -> 0..1 (short bar before the text), meterWidth,
                  tip=fn(row) -> title, lines   (tooltip for clickable cells)
   rowHeight, onClick(row, button, frame), onEnter(frame, row), isSelected(row), noHeader
   rowMark(row) -> role [, alpha, noBar]
+  card (rounded panel-coloured frame), plainRows (no stripes, a faint line per row), decorate(line, row)
   sortKey, sortDesc, noSort (rows keep their order, e.g. grouped lists; column.noSort for one column)
 ]]
 function UI.List(parent, opts)
@@ -27,13 +30,16 @@ function UI.List(parent, opts)
     if framed == nil then framed = not (parent.GetBackdrop and parent:GetBackdrop()) end
     local inset = framed and 1 or 0
     local pad = framed and 12 or 4
-    if framed then UI.Skin(list, "bg", "borderDim") end
+    -- opts.card: the list is a rounded card in the panel colour
+    if framed and opts.card then UI.Round(list, 6); UI.Skin(list, "panel", "borderDim")
+    elseif framed then UI.Skin(list, "bg", "borderDim") end
 
     list.header = CreateFrame("Frame", nil, list)
     list.header:SetPoint("TOPLEFT", inset, -inset)
     list.header:SetPoint("TOPRIGHT", -10 - inset, -inset)
     list.header:SetHeight(headerHeight)
     list.header.cells = {}
+    if headerHeight == 0 then list.header:Hide() end
     if headerHeight > 0 then
         local hl = list.header:CreateTexture(nil, "ARTWORK")
         hl:SetTexture(Theme.WHITE); hl:SetVertexColor(1, 1, 1, 0.06)
@@ -198,6 +204,14 @@ function UI.List(parent, opts)
         line.bg:SetTexture(Theme.WHITE)
         line.bg:SetVertexColor(0, 0, 0, (i % 2 == 0) and 0.20 or 0.10)
         line.bg:SetAllPoints()
+        -- opts.plainRows: no stripes, a faint line under each row (lists inside a card)
+        if opts.plainRows then
+            line.bg:SetVertexColor(0, 0, 0, 0)
+            line.div = line:CreateTexture(nil, "BORDER")
+            line.div:SetColorTexture(1, 1, 1, 0.035)
+            line.div:SetPoint("BOTTOMLEFT", 12, 0); line.div:SetPoint("BOTTOMRIGHT", -12, 0)
+            line.div:SetHeight(1)
+        end
         line.sel = UI.Fill(line, "selected", "BORDER")
         line.sel:SetAllPoints()
         line.selBar = UI.Fill(line, "accent", "ARTWORK")
@@ -446,6 +460,39 @@ function UI.List(parent, opts)
                     local icons = col.iconRow and col.iconRow(row)
                     if icons then text = "" end
                     cell.text:SetText(text)
+                    -- col.pill(row) -> r, g, b: the text on a small rounded tag in that colour
+                    if col.pill then
+                        if not cell.pill then
+                            cell.pill = UI.RoundFill(cell, 3)
+                            cell.pill:SetHeight(18)
+                            cell.pill:SetPoint("LEFT", 0, 0)
+                            cell.pill.text = UI.Text(cell.pill, 10, "text", "CENTER", nil, true)
+                            cell.pill.text:SetPoint("CENTER", 0, 0)
+                        end
+                        local pr, pg, pb = col.pill(row)
+                        cell.pill:SetShown(pr ~= nil)
+                        if pr then
+                            cell.pill:SetBackdropColor(pr, pg, pb, 0.16)
+                            cell.pill.text:SetText(text)
+                            cell.pill.text:SetTextColor(pr, pg, pb)
+                            cell.pill:SetWidth(math.max(col.pillMin or 0, math.ceil((cell.pill.text:GetStringWidth() or 40) + 16)))
+                            cell.text:SetText("")
+                        end
+                    end
+                    -- col.meter(row) -> 0..1: a short bar in front of the text
+                    if col.meter then
+                        if not cell.meter then
+                            cell.meter = UI.Meter(cell, 5, "accent")
+                            cell.meter:SetPoint("LEFT", 0, 0)
+                            cell.meter:SetWidth(col.meterWidth or 60)
+                            cell.text:ClearAllPoints()
+                            cell.text:SetPoint("LEFT", cell.meter, "RIGHT", 8, 0)
+                            cell.text:SetPoint("RIGHT", cell, "RIGHT", 0, 0)
+                        end
+                        local v = col.meter(row)
+                        cell.meter:SetShown(v ~= nil)
+                        if v then cell.meter:SetValue(v) end
+                    end
                     if col.iconRow then
                         cell.row = cell.row or {}
                         local size, gap = col.iconRowSize or 18, col.iconRowGap or 1
@@ -514,6 +561,8 @@ function UI.List(parent, opts)
                 local pinned = self.pinKey ~= nil and row.key == self.pinKey
                 if pinned or line.searchPin then UI.Pin(line):SetShown(pinned) end
                 line:Show()
+                -- opts.decorate(line, row): extra drawing of a page (rules, marks)
+                if opts.decorate then ns.Safe(opts.decorate, line, row) end
             else
                 line:Hide()
             end

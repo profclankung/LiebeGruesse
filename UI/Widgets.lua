@@ -8,7 +8,8 @@ local WHITE = Theme.WHITE
 local BACKDROP = { bgFile = WHITE, edgeFile = WHITE, edgeSize = 1 }
 
 function UI.Skin(frame, bg, border)
-    if not frame.SetBackdrop then Mixin(frame, BackdropTemplateMixin) end
+    -- (a rounded frame paints its own textures: the backdrop mixin would replace its colour functions)
+    if not frame.SetBackdrop and not frame.lgRound then Mixin(frame, BackdropTemplateMixin) end
     if not frame.lgRound then frame:SetBackdrop(BACKDROP) end
     frame:SetBackdropColor(Theme.Color(bg or "panel"))
     frame:SetBackdropBorderColor(Theme.Color(border or "borderDim"))
@@ -82,6 +83,13 @@ end
 -- circles – so it stays sharp at every size (a stretched texture got blurry).
 -- The frame's SetBackdropColor / SetBackdropBorderColor colour fill and edge
 -- (code and the theme that paint the old square backdrop keep working).
+-- the sharp corner ring drawn for a radius (1 px at that radius; the nearest one made)
+local RINGS = { 2, 3, 4, 5, 6, 8, 10, 12, 16 }
+local function ringFor(r)
+    local best = RINGS[1]
+    for _, x in ipairs(RINGS) do if math.abs(x - r) < math.abs(best - r) then best = x end end
+    return best
+end
 local QUAD = { { "TOPLEFT", 0, 0.5, 0, 0.5 }, { "TOPRIGHT", 0.5, 1, 0, 0.5 },
     { "BOTTOMLEFT", 0, 0.5, 0.5, 1 }, { "BOTTOMRIGHT", 0.5, 1, 0.5, 1 } }
 function UI.Round(frame, r, noEdge)
@@ -104,7 +112,7 @@ function UI.Round(frame, r, noEdge)
     bottom:SetPoint("BOTTOMLEFT", r, 0); bottom:SetPoint("BOTTOMRIGHT", -r, 0); bottom:SetHeight(r)
     for _, q in ipairs(QUAD) do
         local t = frame:CreateTexture(nil, "BACKGROUND", nil, -6)
-        t:SetTexture(SHAPES .. "corner-fill")
+        t:SetTexture(SHAPES .. "corner-fill-hd")
         t:SetTexCoord(q[2], q[3], q[4], q[5])
         t:SetSize(r, r)
         t:SetPoint(q[1])
@@ -117,7 +125,7 @@ function UI.Round(frame, r, noEdge)
         local e4 = plain(edge, "BORDER", 6); e4:SetPoint("TOPRIGHT", 0, -r); e4:SetPoint("BOTTOMRIGHT", 0, r); e4:SetWidth(1)
         for _, q in ipairs(QUAD) do
             local t = frame:CreateTexture(nil, "BORDER", nil, 6)
-            t:SetTexture(SHAPES .. "corner-edge")
+            t:SetTexture(SHAPES .. "corner-edge-" .. ringFor(r))
             t:SetTexCoord(q[2], q[3], q[4], q[5])
             t:SetSize(r, r)
             t:SetPoint(q[1])
@@ -141,6 +149,43 @@ function UI.Round(frame, r, noEdge)
     frame.GetBackdropBorderColor = function() return er, eg, eb, ea end
     return frame
 end
+-- a card: rounded box in the panel colour with a faint edge (theme colours)
+function UI.Card(parent, r, bg, border)
+    local f = CreateFrame("Frame", nil, parent)
+    UI.Round(f, r or 6)
+    UI.Skin(f, bg or "panel", border or "borderDim")
+    return f
+end
+
+-- a thin bar: faint track, fill from the left.  m:SetValue(0..1)  m:SetRole(role)
+function UI.Meter(parent, h, role)
+    local m = CreateFrame("Frame", nil, parent)
+    m:SetHeight(h or 4)
+    m.track = m:CreateTexture(nil, "BACKGROUND")
+    m.track:SetColorTexture(1, 1, 1, 0.07)
+    m.track:SetAllPoints()
+    m.fill = UI.Fill(m, role or "accent", "ARTWORK")
+    m.fill:SetPoint("TOPLEFT"); m.fill:SetPoint("BOTTOMLEFT")
+    m.role, m.value = role or "accent", 0
+    local function apply()
+        local w = m:GetWidth() or 0
+        m.fill:SetShown(m.value > 0 and w > 0)
+        m.fill:SetWidth(math.max(1, w * m.value))
+    end
+    function m:SetValue(v)
+        self.value = math.max(0, math.min(1, tonumber(v) or 0))
+        apply()
+    end
+    function m:SetRole(r)
+        if r == self.role then return end
+        self.role = r
+        self.fill:SetVertexColor(Theme.Color(r))
+        Theme.RegisterFill(self.fill, r)
+    end
+    m:SetScript("OnSizeChanged", apply)
+    return m
+end
+
 -- a rounded box of its own (no edge) inside a parent: colour with :SetBackdropColor
 function UI.RoundFill(parent, r)
     local f = CreateFrame("Frame", nil, parent)
@@ -611,14 +656,15 @@ end
 --   local t = UI.StatTile(parent, icon, label)   t.value:SetText("12")   t.cmp (right, optional text)
 function UI.StatTile(parent, icon, label)
     local t = CreateFrame("Frame", nil, parent, "BackdropTemplate")
-    t:SetBackdrop(BACKDROP)
+    UI.Round(t, 6)
     t:SetBackdropColor(0, 0, 0, 0.18)
     t:SetBackdropBorderColor(1, 1, 1, 0.08)
     t.icon = UI.Icon(t, icon or "star", 15, "accent")
     t.icon:SetPoint("TOPLEFT", 14, -12)
     t.label = UI.Text(t, 11, "muted", nil, nil, true)
-    t.label:SetPoint("LEFT", t.icon, "RIGHT", 8, 0)
-    t.label:SetPoint("RIGHT", t, "RIGHT", -10, 0)
+    -- one line beside the icon (both anchors on the same height)
+    t.label:SetPoint("TOPLEFT", t, "TOPLEFT", 37, -13)
+    t.label:SetPoint("TOPRIGHT", t, "TOPRIGHT", -10, -13)
     t.label:SetText(ns.Upper(label or ""))
     t.value = Motion.CountingText(UI.Text(t, 24, "text", nil, nil, true))   -- numbers count (Motion)
     t.value:SetPoint("BOTTOMLEFT", 14, 10)
@@ -1564,14 +1610,17 @@ end
 
 ---------------------------------------------------------------------------
 -- Filter chips: a row of small toggle buttons (icon, label, count), one active.
---   UI.FilterChips(parent, items { {value, text, icon = name or texture id, tip} }, get, set)
+--   UI.FilterChips(parent, items { {value, text, icon = name or texture id, color = role (icon in that colour), dot = colour role, tip} }, get, set [, opts])
+--   opts.pill: fully round chips (28 high)
 -- Too narrow: chips shrink to the icon (label + count move into the tooltip).
 ---------------------------------------------------------------------------
-function UI.FilterChips(parent, items, get, set)
+function UI.FilterChips(parent, items, get, set, opts)
+    opts = opts or {}
+    local H = opts.pill and 28 or 24
     local bar = CreateFrame("Frame", nil, parent)
-    bar:SetHeight(24)
+    bar:SetHeight(H)
     bar.chips = {}
-    local GAP = 6
+    local GAP = opts.pill and 8 or 6
     -- the UI addon look: rounded chips; the picked one with an accent edge and a
     -- faint accent fill, the others grey with a white edge
     local function paint(c)
@@ -1586,16 +1635,31 @@ function UI.FilterChips(parent, items, get, set)
         end
         whiteAt(c.label, on and 1 or (c.hot and 0.75 or 0.55))
         whiteAt(c.count, on and 0.9 or 0.5)
-        if c.iconRole then c.icon:SetVertexColor(Theme.Color(on and "accent" or (c.hot and "textDim" or "muted"))) end
-        c.icon:SetDesaturated(not on and not c.hot and not c.iconRole)
+        if c.dotRole or c.tintRole then c.icon:SetVertexColor(Theme.Color(c.dotRole or c.tintRole))
+        elseif c.iconRole then c.icon:SetVertexColor(Theme.Color(on and "accent" or (c.hot and "textDim" or "muted"))) end
+        if not (c.dotRole or c.tintRole) then c.icon:SetDesaturated(not on and not c.hot and not c.iconRole) end
         c.icon:SetAlpha((on or c.hot) and 1 or 0.75)
     end
     for i, item in ipairs(items) do
         local c = CreateFrame("Button", nil, bar, "BackdropTemplate")
-        UI.Round(c)
-        c:SetHeight(24)
+        UI.Round(c, opts.pill and 12 or nil)
+        c:SetHeight(H)
         c.value, c.text = item.value, item.text
-        if type(item.icon) == "string" then
+        if item.icon == false then
+            -- text only
+            c.icon = c:CreateTexture(nil, "ARTWORK")
+            c.icon:SetSize(1, 1)
+            c.icon:Hide()
+            c.noIcon = true
+        elseif item.dot then
+            c.icon = UI.Shape(c:CreateTexture(nil, "ARTWORK"), "circle")
+            c.icon:SetSize(8, 8)
+            c.dotRole = item.dot
+        elseif type(item.icon) == "string" and item.color then
+            -- an icon in its own colour (item.color = role), like a dot
+            c.icon = UI.Icon(c, item.icon, 13)
+            c.tintRole = item.color
+        elseif type(item.icon) == "string" then
             c.icon = UI.Icon(c, item.icon, 13, "muted")
             c.iconRole = true
         else
@@ -1604,9 +1668,9 @@ function UI.FilterChips(parent, items, get, set)
             c.icon:SetTexture(item.icon or 134400)
             ns.Theme.Crop(c.icon)
         end
-        c.label = UI.Text(c, 11, "muted", "LEFT")
+        c.label = UI.Text(c, opts.pill and 12 or 11, "muted", "LEFT")
         c.label:SetText(item.text)
-        c.count = UI.Text(c, 10, "muted", "LEFT", nil, true)
+        c.count = UI.Text(c, opts.pill and 11 or 10, "muted", "LEFT", nil, true)
         c:SetScript("OnClick", function(self)
             if get() == self.value then return end
             UI.FadeSwitch(parent, set, self.value)
@@ -1637,7 +1701,8 @@ function UI.FilterChips(parent, items, get, set)
         if tw <= 0 then tw = #c.text * 6 end
         local show = withCount and hasCount(c)
         local cw = show and ((c.count:GetStringWidth() or 0) > 0 and c.count:GetStringWidth() or #tostring(c.n) * 6) or 0
-        return math.ceil(8 + 14 + 5 + tw + (show and (5 + cw) or 0) + 9)
+        local pad = opts.pill and 12 or 8
+        return math.ceil(pad + (c.noIcon and 0 or ((c.dotRole and 8 or 14) + (opts.pill and 7 or 5))) + tw + (show and (7 + cw) or 0) + pad + 1)
     end
     -- wide: icon, label and count; narrower: without counts; narrow: icons only
     function bar:Fit()
@@ -1652,6 +1717,7 @@ function UI.FilterChips(parent, items, get, set)
         local small = not withCount and total(false) > avail
         local x = 0
         for _, c in ipairs(self.chips) do
+            local small = small and not c.noIcon
             c.small = small
             c.label:SetShown(not small); c.count:SetShown(not small and withCount and hasCount(c))
             c.icon:ClearAllPoints()
@@ -1660,9 +1726,11 @@ function UI.FilterChips(parent, items, get, set)
                 c.icon:SetPoint("CENTER")
                 w = 28
             else
-                c.icon:SetPoint("LEFT", 8, 0)
-                c.label:ClearAllPoints(); c.label:SetPoint("LEFT", c.icon, "RIGHT", 5, 0)
-                c.count:ClearAllPoints(); c.count:SetPoint("LEFT", c.label, "RIGHT", 5, 0)
+                c.icon:SetPoint("LEFT", opts.pill and 12 or 8, 0)
+                c.label:ClearAllPoints()
+                if c.noIcon then c.label:SetPoint("LEFT", opts.pill and 12 or 8, 0)
+                else c.label:SetPoint("LEFT", c.icon, "RIGHT", opts.pill and 7 or 5, 0) end
+                c.count:ClearAllPoints(); c.count:SetPoint("LEFT", c.label, "RIGHT", 7, 0)
                 w = fullWidth(c, withCount)
             end
             c:SetWidth(w)
@@ -2510,6 +2578,10 @@ function UI.SubTabs(parent, tabs, onSelect)
         b.text = UI.Text(b, 15, "textDim", "CENTER", nil, true)
         b.text:SetPoint("CENTER", 0, 1)
         b.text:SetText(tab.iconOnly and "" or tab.title)
+        -- a small muted note right of the title (e.g. "4 / 9"), see bar:SetNote
+        b.note = UI.Text(b, 12, "muted", "LEFT", nil, false)
+        b.note:SetPoint("LEFT", b.text, "RIGHT", 5, 0)
+        b.note:Hide()
         local w = math.max(60, (b.text:GetStringWidth() or 0) + 28, #tab.title * 6.5 + 28)
         -- icon-only tab (little room): the title shows in the tooltip
         if tab.iconOnly and tab.icon then
@@ -2564,6 +2636,40 @@ function UI.SubTabs(parent, tabs, onSelect)
         b.hits:Hide()
         bar.buttons[i] = b
     end
+    -- the note right of a tab title (nil or "" removes it); the tab grows to fit
+    local function noteW(b) return (b.noteText and b.noteText ~= "") and ((b.note:GetStringWidth() or 0) > 0 and b.note:GetStringWidth() or #b.noteText * 6) + 5 or 0 end
+    local function measure(b)
+        local def = b.def
+        if def.iconOnly then return end
+        local shown = b.text:GetText()
+        b.text:SetText(def.title)
+        local tw = b.text:GetStringWidth() or 0
+        local nw = noteW(b)
+        b.natural = math.max(60, tw + nw + 28, tw == 0 and #def.title * 6.5 * UI.FontGrow() + nw + 28 or 0)
+        b.compact = math.max(48, math.min(b.natural, tw + nw + 14))
+        b.text:SetText(shown)
+        b.text:ClearAllPoints()
+        b.text:SetPoint("CENTER", -math.floor(nw / 2), 1)
+    end
+    function bar:SetNote(key, s)
+        for _, b in ipairs(self.buttons) do
+            if b.key == key and b.noteText ~= s then
+                b.noteText = s
+                b.note:SetText(s or "")
+                b.note:SetShown(s ~= nil and s ~= "" and b.text:GetText() ~= "")
+                measure(b)
+                if self.lastMax then self:Fit(self.lastMax)
+                else
+                    local x = 0
+                    for _, o in ipairs(self.buttons) do
+                        o:SetWidth(o.def.iconOnly and o:GetWidth() or o.natural)
+                        o:ClearAllPoints(); o:SetPoint("LEFT", x, 0)
+                        x = x + o:GetWidth() + 6
+                    end
+                end
+            end
+        end
+    end
     -- n = number of search hits in that tab (nil hides it)
     function bar:SetHits(key, n)
         for _, b in ipairs(self.buttons) do
@@ -2606,11 +2712,13 @@ function UI.SubTabs(parent, tabs, onSelect)
                     if not b.icon then b.icon = UI.Icon(b, def.icon, 14, "muted"); b.icon:SetPoint("CENTER", 0, 1) end
                     b.icon:Show()
                     b.text:SetText("")
+                    b.note:Hide()
                     b.tipTitle = def.title
                     w = 40
                 else
                     if b.icon then b.icon:Hide() end
                     b.text:SetText(def.title)
+                    b.note:SetShown(b.noteText ~= nil and b.noteText ~= "")
                     b.tipTitle = nil
                     w = (mode == "natural") and b.natural or b.compact
                 end
@@ -2671,14 +2779,7 @@ function UI.SubTabs(parent, tabs, onSelect)
         local x = 0
         for _, b in ipairs(bar.buttons) do
             local def = b.def
-            if not def.iconOnly then
-                local shown = b.text:GetText()
-                b.text:SetText(def.title)
-                local tw = b.text:GetStringWidth() or 0
-                b.natural = math.max(60, tw + 28, tw == 0 and #def.title * 6.5 * UI.FontGrow() + 28 or 0)
-                b.compact = math.max(48, math.min(b.natural, tw + 14))
-                b.text:SetText(shown)
-            end
+            measure(b)
             if not bar.lastMax then
                 b:SetWidth(b.natural)
                 b:ClearAllPoints()
@@ -2766,8 +2867,13 @@ function UI.SideTabs(parent, tabs, onSelect)
         b:SetScript("OnClick", function() bar:Select(tab.key) end)
         b:SetScript("OnEnter", function(self)
             if bar.current ~= self.key then self.title:SetTextColor(Theme.Color("text")) end
+            -- icons only: the name moves into the tooltip
+            if bar.compact then
+                local sub = self.sub:GetText()
+                UI.Tooltip(self, tab.title, sub and sub ~= "" and { sub } or nil)
+            end
         end)
-        b:SetScript("OnLeave", function(self) paint(self) end)
+        b:SetScript("OnLeave", function(self) paint(self); if bar.compact then GameTooltip:Hide() end end)
         b.tint = function(self) paint(self) end
         bar.buttons[i] = b
     end
@@ -2780,6 +2886,26 @@ function UI.SideTabs(parent, tabs, onSelect)
                 b.hits:SetShown(n ~= nil and n > 0)
                 b.hits:SetText(n and n > 0 and tostring(n) or "")
             end
+        end
+    end
+    -- narrow pages: only the icon tiles (name and short line in the tooltip)
+    function bar:SetCompact(on)
+        on = on and true or false
+        if self.compact == on then return end
+        self.compact = on
+        for _, b in ipairs(self.buttons) do
+            b.title:SetShown(not on)
+            b.sub:SetShown(not on)
+            if on then b.hits:Hide() end
+            if b.toggle then b.toggle:SetShown(not on) end
+            b.tile:ClearAllPoints()
+            if on then b.tile:SetPoint("CENTER") else b.tile:SetPoint("LEFT", 10, 0) end
+        end
+    end
+    -- the short line under a title (e.g. a count that changes)
+    function bar:SetSub(key, text)
+        for _, b in ipairs(self.buttons) do
+            if b.key == key and b.sub:GetText() ~= text then b.sub:SetText(text or "") end
         end
     end
     function bar:Fit() return self:GetWidth() end
@@ -2832,6 +2958,8 @@ function UI.Toolbar(parent, buttons)
             if b.icon then small[i] = true; total = total - b.fullW + 34 end
         end
         local x = 0
+        -- bar.right: the buttons sit at the right end
+        if self.right and avail < 1e9 then x = math.max(0, avail - (total - 8)) end
         for i, b in ipairs(self.buttons) do
             if b.label and not b.fullText then b.fullText = b.label:GetText() end
             local s = small[i]

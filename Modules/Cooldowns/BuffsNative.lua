@@ -1,8 +1,13 @@
--- Active buffs while the game hides auras: the game's own aura lists find the
--- chosen buffs on each group member and draw icon, time and swipe – target
--- and time are right even though the addon cannot read them. One list per
--- group member, each after the previous one (they grow with their buffs).
--- The member's name goes below the icon; the caster stays unknown.
+-- Active buffs drawn by the game's own aura lists: they find the chosen buffs
+-- on the group members and draw icon, time, swipe and the caster's name by
+-- themselves – in boss fights too, where the addon cannot read auras.
+-- In a group they draw everything (source "game", the default), else only
+-- while the game hides auras. One list per place in the row and member: the
+-- tank cooldowns of the first tank, of the second, then Sacrifice / Contingency
+-- Plan on each tank, Power Infusion, ... (Buffs.SLOT, the order of the list).
+-- Each list hangs from the end of the one before (an empty list is one pixel
+-- long), so the row closes up by itself, in combat too. The member's name goes
+-- below the icon, the caster's above (filled by the game).
 -- Buffs only seen from casts (AoE taunts on the enemies) keep the own icons.
 local _, ns = ...
 local Theme = ns.Theme
@@ -37,9 +42,14 @@ function Native.Secret()
     return false
 end
 
+-- in a group the game's lists draw every buff (not only while auras are hidden)
+function Native.GameMode()
+    return Buffs.Settings().source ~= "mixed" and IsInGroup() == true
+end
+
 -- native lists draw the buffs now
 function Native.On()
-    return available() and Native.failed == nil and Native.Secret()
+    return available() and Native.failed == nil and (Native.Secret() or Native.GameMode())
 end
 
 -- the buff ids the game's lists look for: the watched spells plus the buff ids
@@ -64,6 +74,7 @@ function Native.FilterChanged()
     for _, l in ipairs(lists) do l.filterKey = nil end
 end
 
+-- (a new button is styled when the game makes it, see build)
 local function cellHeight(s) local _, h = Buffs.CellSize(s); return h end
 local function cellWidth(s) return (Buffs.CellSize(s)) end
 
@@ -102,6 +113,24 @@ local function style(l, e)
     end
     e.name:SetShown(s.names)
     e.spell:SetShown(s.spellName)
+    -- the caster above the icon: the game writes it (its text and shown state
+    -- are the game's then)
+    local above = e.name.above
+    if above and e.button.SetCasterName then
+        local want = s.names and s.nameSide == "SPLIT" and s.nameFormat ~= "target"
+        local key = want and tostring(s.classColors) or "off"
+        if e.casterKey ~= key then
+            e.casterKey = key
+            if want then
+                above.gameText = true
+                pcall(e.button.SetCasterName, e.button, above, { useClassColors = s.classColors ~= false, showRealmName = false })
+            else
+                if e.button.ClearCasterName then pcall(e.button.ClearCasterName, e.button) end
+                above.gameText = nil
+                pcall(above.SetText, above, "")
+            end
+        end
+    end
     -- the member's name (may be hidden: the game writes it)
     local name = memberName(l.unit, s.nameShort)
     if name ~= nil then pcall(e.name.SetText, e.name, name) end
@@ -149,8 +178,9 @@ local function layout(l)
     local vertical = s.orient == "V"
     if not AnchorUtil then return end
     pcall(c.SetFlowLayoutAxis, c, vertical and AnchorUtil.FlowLayoutAxis.Vertical or AnchorUtil.FlowLayoutAxis.Horizontal)
-    pcall(c.SetFlowLayoutAnchorPoint, c, "TOPLEFT")
-    pcall(c.SetFlowLayoutGrowthDirection, c, AnchorUtil.FlowDirection.Right, AnchorUtil.FlowDirection.Down)
+    local left = Buffs.Leftward and Buffs.Leftward(s)
+    pcall(c.SetFlowLayoutAnchorPoint, c, left and "TOPRIGHT" or "TOPLEFT")
+    pcall(c.SetFlowLayoutGrowthDirection, c, left and AnchorUtil.FlowDirection.Left or AnchorUtil.FlowDirection.Right, AnchorUtil.FlowDirection.Down)
     -- compact: the list is exactly as long as its buffs (an empty list is one
     -- pixel long – the next one starts one pixel back)
     pcall(c.SetAuraGroupLayout, c, "B", {
@@ -206,36 +236,32 @@ end
 
 -- does a list of the game draw this member's buffs now? A member without one
 -- (it could not be made during the fight) or with a locked one keeps the own icons.
+local function sameUnit(u, unit)
+    return u == unit or (u and unit == "player" and ns.Call(UnitIsUnit, u, "player") == true)
+end
 function Native.Covers(unit)
     if type(unit) ~= "string" or not Native.On() then return false end
-    for i, u in ipairs(units()) do
-        if u == unit or (unit == "player" and ns.Call(UnitIsUnit, u, "player") == true) then
-            return lists[i] ~= nil and not locked(lists[i].container)
-        end
+    for _, l in ipairs(lists) do
+        if l.on and sameUnit(l.unit, unit) and not locked(l.container) then return true end
     end
     return false
 end
 
--- does the game's list of this member show an icon right now? Its lists do
--- not always find a buff that was read out of combat (Blessing of Freedom
--- vanished when the fight began): then the own icon stays. Unknown (the game
--- hides it) counts as shown.
--- Native.Shown(unit): how many icons the member's list shows (0 = none or no
--- list; nil = the game hides it, taken as "all of them")
+-- how many icons the member's lists show (0 = none or no list; nil = the game
+-- hides it, taken as "all of them")
 function Native.Shown(unit)
     if not Native.Covers(unit) then return 0 end
-    for i, u in ipairs(units()) do
-        if u == unit or (unit == "player" and ns.Call(UnitIsUnit, u, "player") == true) then
-            local n = 0
-            for _, e in ipairs(lists[i] and lists[i].buttons or {}) do
+    local n = 0
+    for _, l in ipairs(lists) do
+        if l.on and sameUnit(l.unit, unit) then
+            for _, e in ipairs(l.buttons) do
                 local ok, shown = pcall(e.button.IsVisible, e.button)
                 if not ok or ns.IsSecret(shown) then return nil end
                 if shown == true then n = n + 1 end
             end
-            return n
         end
     end
-    return 0
+    return n
 end
 function Native.Draws(unit)
     local n = Native.Shown(unit)
@@ -244,7 +270,7 @@ end
 Native.Units = units
 -- how many icons each member's list shows (the own icons follow when it changes)
 function Native.DrawSignature()
-    if not Native.On() then return "" end
+    if not Native.On() or Native.GameMode() then return "" end   -- (game mode: the own icons do not depend on it)
     local out = {}
     for _, u in ipairs(units()) do out[#out + 1] = tostring(Native.Shown(u) or "?") end
     return table.concat(out, ",")
@@ -252,7 +278,79 @@ end
 
 local function off(l)
     if l.on then l.on = false; pcall(l.container.SetEnabled, l.container, false) end
-    pcall(l.container.Hide, l.container)
+    if l.shown ~= false then pcall(l.container.Hide, l.container); l.shown = false end
+end
+
+-- what the look of the lists depends on: the settings (plain values) and the
+-- font. Layout runs on every cooldown message; the game's lists are only
+-- touched when this (or the member, or the place) changed – every call into
+-- them costs, most of all when a fight ends and all of them wake up.
+local function lookKey(s)
+    local keys = {}
+    for k, v in pairs(s) do
+        local t = type(v)
+        if t == "number" or t == "string" or t == "boolean" then keys[#keys + 1] = k end
+    end
+    table.sort(keys)
+    local out = { tostring(Theme.Font and Theme.Font() or "") }
+    for _, k in ipairs(keys) do out[#out + 1] = k .. "=" .. tostring(s[k]) end
+    return table.concat(out, ";")
+end
+Native.LookKey = lookKey
+
+-- the places of the row: { key, ids = { [raw id] = watched id } } in the
+-- order of the list (Buffs.SLOT puts several buffs in one place)
+local function slots(map)
+    local out, byKey = {}, {}
+    local aliases = Buffs.Settings().aliases or {}
+    for _, b in ipairs(Buffs.List()) do
+        if map[b.id] then
+            local k = (Buffs.SLOT and Buffs.SLOT[b.id]) or b.id
+            local sl = byKey[k]
+            if not sl then sl = { key = k, ids = {} }; byKey[k] = sl; out[#out + 1] = sl end
+            sl.ids[b.id] = b.id
+        end
+    end
+    -- the other ids of each buff (ranks, Forever versions, learned ones)
+    for raw in pairs(map) do
+        local id = (Buffs.builtinAlias and Buffs.builtinAlias[raw]) or aliases[raw] or raw
+        local k = (Buffs.SLOT and Buffs.SLOT[id]) or id
+        if byKey[k] and raw ~= id then byKey[k].ids[raw] = id end
+    end
+    return out
+end
+Native.Slots = slots
+
+-- what one list looks for on one member: { raw ids }, its key (nil: nothing)
+local function filterFor(sl, unit, known)
+    local tank = not Buffs.IsTankUnit or Buffs.IsTankUnit(unit)
+    local own, ids = {}, {}
+    for raw, id in pairs(sl.ids) do
+        if not known[id] and (tank or not Buffs.TankOnly(id)) then own[raw] = true; ids[#ids + 1] = raw end
+    end
+    if #ids == 0 then return nil end
+    table.sort(ids)
+    return own, table.concat(ids, ",")
+end
+
+-- hangs a list from the one before (or the corner of the frame / the last own icon)
+local function place(l, c, prev, after, s, look)
+    local mode = look .. (prev == after and "|a" or "|l")
+    local to = prev or Buffs.frame
+    if l.anchorTo == to and l.anchorMode == mode then return end
+    l.anchorTo, l.anchorMode = to, mode
+    pcall(c.ClearAllPoints, c)
+    local left = Buffs.Leftward and Buffs.Leftward(s)
+    if not prev then
+        if left then pcall(c.SetPoint, c, "TOPRIGHT", Buffs.frame, "TOPRIGHT", 0, 0)
+        else pcall(c.SetPoint, c, "TOPLEFT", Buffs.frame, "TOPLEFT", 0, 0) end
+    elseif s.orient == "V" then
+        pcall(c.SetPoint, c, "TOPLEFT", prev, "BOTTOMLEFT", 0, prev == after and -s.gap or 1)
+    elseif left then
+        pcall(c.SetPoint, c, "TOPRIGHT", prev, "TOPLEFT", prev == after and -s.gap or 1, 0)
+    else
+        pcall(c.SetPoint, c, "TOPLEFT", prev, "TOPRIGHT", prev == after and s.gap or -1, 0)
+    end
 end
 
 -- lays the lists out after "after" (the last own icon, or nil = the corner)
@@ -261,69 +359,59 @@ function Native.Layout(after, count)
     local s = Buffs.Settings()
     local map, any = wantedMap()
     if not any then Native.Hide(); return false end
-    local key = {}
-    for id in pairs(map) do key[#key + 1] = id end
-    table.sort(key)
-    key = table.concat(key, ",")
+    local game = Native.GameMode()
     local us = units()
     local prev = after
-    local shown = 0
-    local aliases = Buffs.Settings().aliases or {}
-    for i, unit in ipairs(us) do
-        local l = list(i)
-        if not l then break end
-        -- the buffs the addon knows on this member keep its own icons: his
-        -- list leaves them out (no icon twice)
-        local known = Buffs.KnownOn and Buffs.KnownOn(unit) or {}
-        local own, ownKey = map, key
-        if next(known) then
-            own = {}
-            local ids = {}
-            for raw in pairs(map) do
-                local id = (Buffs.builtinAlias and Buffs.builtinAlias[raw]) or aliases[raw] or raw
-                if not known[id] then own[raw] = true; ids[#ids + 1] = raw end
+    local look = lookKey(s)
+    local shown, n = 0, 0
+    for _, sl in ipairs(slots(map)) do
+        for _, unit in ipairs(us) do
+            -- (the buffs the addon knows on a member keep their own icons while
+            -- it reads them itself: no icon twice)
+            local known = (not game and Buffs.KnownOn) and Buffs.KnownOn(unit) or {}
+            local own, key = filterFor(sl, unit, known)
+            if own then
+                n = n + 1
+                local l = list(n)
+                if not l then n = n - 1; break end
+                local c = l.container
+                -- a locked list is left as it is (each change would be refused and
+                -- stop the whole layout); the next list hangs from it all the same
+                if not locked(c) then
+                    if l.filterKey ~= key then
+                        l.filterKey = key
+                        pcall(c.SetAuraGroupCandidateFilters, c, "B", { includeSpellIDs = own })
+                    end
+                    local restyle = l.look ~= look
+                    if restyle then layout(l) end
+                    place(l, c, prev, after, s, look)
+                    if l.shown ~= true then pcall(c.Show, c); l.shown = true end
+                    local member = l.unit
+                    if l.unit ~= unit or not l.on then
+                        l.unit = unit
+                        pcall(c.SetEnabled, c, false)
+                        pcall(c.SetUnit, c, unit)
+                        l.on = true
+                        pcall(c.SetEnabled, c, true)
+                        pcall(c.UpdateAllAuras, c)
+                        l.roster = roster
+                    elseif l.roster ~= roster then
+                        -- same token, maybe another member since the group changed
+                        l.roster = roster
+                        pcall(c.UpdateAllAuras, c)
+                        restyle = true   -- name and class colour of the member
+                    end
+                    if restyle or member ~= unit then
+                        for _, e in ipairs(l.buttons) do pcall(style, l, e) end
+                        l.look = look
+                    end
+                end
+                prev = c
+                shown = shown + 1
             end
-            table.sort(ids)
-            ownKey = table.concat(ids, ",")
-            -- (an empty filter could mean "everything": one id no buff has)
-            if not next(own) then own = { [1] = true } end
         end
-        if l.filterKey ~= ownKey then
-            l.filterKey = ownKey
-            pcall(l.container.SetAuraGroupCandidateFilters, l.container, "B", { includeSpellIDs = own })
-        end
-        local c = l.container
-        -- a locked list is left as it is (each change would be refused and
-        -- stop the whole layout); the next list hangs from the previous one
-        if not locked(c) then
-            layout(l)
-            pcall(c.ClearAllPoints, c)
-            if prev then
-                if s.orient == "V" then pcall(c.SetPoint, c, "TOPLEFT", prev, "BOTTOMLEFT", 0, prev == after and -s.gap or 1)
-                else pcall(c.SetPoint, c, "TOPLEFT", prev, "TOPRIGHT", prev == after and s.gap or -1, 0) end
-            else
-                pcall(c.SetPoint, c, "TOPLEFT", Buffs.frame, "TOPLEFT", 0, 0)
-            end
-            prev = c
-            pcall(c.Show, c)
-            if l.unit ~= unit or not l.on then
-                l.unit = unit
-                pcall(c.SetEnabled, c, false)
-                pcall(c.SetUnit, c, unit)
-                l.on = true
-                pcall(c.SetEnabled, c, true)
-                pcall(c.UpdateAllAuras, c)
-                l.roster = roster
-            elseif l.roster ~= roster then
-                -- same token, maybe another member since the group changed
-                l.roster = roster
-                pcall(c.UpdateAllAuras, c)
-            end
-            for _, e in ipairs(l.buttons) do pcall(style, l, e) end
-        end
-        shown = shown + 1
     end
-    for i = shown + 1, #lists do off(lists[i]) end
+    for i = n + 1, #lists do off(lists[i]) end
     return shown > 0
 end
 
@@ -338,12 +426,20 @@ function Native.Prepare()
     if not Buffs.Settings().enabled or not IsInGroup() then return end
     local _, any = wantedMap()
     if not any then return end
-    for i = 1, #units() do
+    local map = wantedMap()
+    local need = 0
+    for _, sl in ipairs(slots(map)) do
+        for _, unit in ipairs(units()) do
+            if filterFor(sl, unit, {}) then need = need + 1 end
+        end
+    end
+    for i = 1, need do
         local fresh = lists[i] == nil
         local l = list(i)
         if not l then break end
         if fresh then off(l) end
     end
+    if Native.On() then Buffs.Refresh() end
 end
 
 -- what /lg test auras adds to its report

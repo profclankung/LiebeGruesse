@@ -22,34 +22,42 @@ local Buffs = {}
 ns.CooldownBuffs = Buffs
 
 -- { spell id, only on the caster himself, seconds until a real duration was
---   read from a buff, shown by default }
+--   read from a buff, shown by default, only seen from the cast (AoE taunts),
+--   watched only on tanks by default }
 -- The seconds are only a start (Classic values, not checked on Forever): the
 -- first buff read from the game replaces them.
+-- The order is the order of the row (sort "As listed", the first one at the
+-- start of the row) and of the game's lists: tank cooldowns, then what is put
+-- on the tank, then the rest. By default everything is watched on tanks only.
 local LIST = {
     -- tanks
-    { 871, true, 10, true },        -- Shield Wall
-    { 12975, true, 20, true },      -- Last Stand
-    { 22812, true, 15, true },      -- Barkskin
-    { 22842, true, 10, true },      -- Frenzied Regeneration
-    { 1311015, true, nil, true },   -- Templar's Bulwark
-    -- AoE taunts sit on the enemies: only seen from the cast (caster's name)
-    { 1161, true, 6, true, true },  -- Challenging Shout
-    { 5209, true, 6, true, true },  -- Challenging Roar
-    { 498, true, 8, true },         -- Divine Protection
+    { 871, true, 10, true, nil, true },        -- Shield Wall
+    { 12975, true, 20, true, nil, true },      -- Last Stand
+    { 22812, true, 15, true, nil, true },      -- Barkskin
+    { 22842, true, 10, true, nil, true },      -- Frenzied Regeneration
+    { 1311015, true, nil, true, nil, true },   -- Templar's Bulwark
+    -- put on the tank
+    { 6940, false, 30, true, nil, true },      -- Blessing of Sacrifice
+    { 1277462, false, nil, true, nil, true, "external" },   -- Contingency Plan (priest, WoW: Forever)
+    { 10060, false, 15, true, nil, true },     -- Power Infusion
     -- immunities and blessings
-    { 642, true, 12, true },        -- Divine Shield
-    { 11958, true, 10, true },      -- Ice Block
-    { 1022, false, 10, true },      -- Blessing of Protection
-    { 1044, false, 10, true },      -- Blessing of Freedom
-    { 6940, false, 30, true },      -- Blessing of Sacrifice
-    -- externals
-    { 29166, false, 20, true },     -- Innervate
-    { 10060, false, 15, true },     -- Power Infusion
+    { 642, true, 12, true, nil, true },        -- Divine Shield
+    { 11958, true, 10, true, nil, true },      -- Ice Block
+    { 29166, false, 20, true, nil, true },     -- Innervate
+    { 1022, false, 10, true, nil, true },      -- Blessing of Protection
+    { 1044, false, 10, true, nil, true },      -- Blessing of Freedom
+    -- other: Aspect of the Pack on a tank dazes him (no end: it runs until switched)
+    { 13159, false, nil, true, nil, true, "util" },   -- Aspect of the Pack (no cooldown: not in the cooldown list)
+    -- off by default (switch on in the list)
+    -- AoE taunts sit on the enemies: only seen from the cast (caster's name)
+    { 1161, true, 6, false, true },  -- Challenging Shout
+    { 5209, true, 6, false, true },  -- Challenging Roar
+    { 498, true, 8, false },         -- Divine Protection
     -- personal
-    { 5277, true, 15, true },       -- Evasion
-    { 19263, true, 10, true },      -- Deterrence
-    { 20230, true, 15, true },      -- Retaliation
-    -- offensive (off by default)
+    { 5277, true, 15, false },       -- Evasion
+    { 19263, true, 10, false },      -- Deterrence
+    { 20230, true, 15, false },      -- Retaliation
+    -- offensive
     { 1719, true, 15, false },      -- Recklessness
     { 12328, true, 30, false },     -- Death Wish
     { 13750, true, 15, false },     -- Adrenaline Rush
@@ -57,6 +65,10 @@ local LIST = {
     { 3045, true, 15, false },      -- Rapid Fire
     { 2983, true, 15, false },      -- Sprint
 }
+-- buffs that share one place in the row of the game's lists (one list per
+-- tank holds them all, like the tank cooldowns of one tank)
+Buffs.SLOT = { [871] = "tank", [12975] = "tank", [22812] = "tank", [22842] = "tank", [1311015] = "tank",
+    [6940] = "ext", [1277462] = "ext" }
 -- Every other id the game has for these buffs (higher ranks, WoW: Forever
 -- versions), read from the client with /lg test spellids (1.60.1, enUS). The
 -- game's aura lists in combat find a buff only by its exact id.
@@ -70,6 +82,7 @@ Buffs.FOREVER_IDS = {
     [11958] = { 27619 },                                              -- Ice Block
     [1022] = { 5599, 10278, 442948 },                                 -- Blessing of Protection
     [6940] = { 20729 },                                               -- Blessing of Sacrifice
+    [1277462] = { 1277634, 1277638, 1277639, 1277640 },               -- Contingency Plan (ranks 20-60)
     [29166] = { 456195 },                                             -- Innervate
     [5277] = { 4086, 15087 },                                         -- Evasion
     [20230] = { 20240, 22857, 22858 },                                -- Retaliation
@@ -85,7 +98,7 @@ Buffs.builtinAlias = builtinAlias
 
 -- built-in buffs plus the player's own (settings: custom[id] = { name })
 local byId, customNames = {}, {}
-for i, b in ipairs(LIST) do byId[b[1]] = { id = b[1], onSelf = b[2], dur = b[3], on = b[4], enemy = b[5], order = i } end
+for i, b in ipairs(LIST) do byId[b[1]] = { id = b[1], onSelf = b[2], dur = b[3], on = b[4], enemy = b[5], tank = b[6] or false, cat = b[7], order = i } end
 Buffs.byId = byId
 
 -- defaults filled once per table (hot path: every UNIT_AURA of the raid asks)
@@ -98,7 +111,7 @@ local function settings()
     if s.enabled == nil then s.enabled = false end   -- a window: off until switched on
     s.spells = s.spells or {}
     s.dur = s.dur or {}
-    s.size = s.size or 44
+    s.size = s.size or 42
     s.max = s.max or 8
     -- one under the other by default (the first version had them side by side)
     if not s.v2 then s.v2 = true; s.orient = "V" end
@@ -106,34 +119,56 @@ local function settings()
     if s.names == nil then s.names = true end
     if s.solo == nil then s.solo = false end
     -- look
-    s.gap = s.gap or 6
+    s.gap = s.gap or 2
     s.perLine = s.perLine or 8
     s.sort = s.sort or "time"
     s.nameFormat = s.nameFormat or "both"
     if s.classColors == nil then s.classColors = true end
-    s.nameSize = s.nameSize or 11
+    s.nameSize = s.nameSize or 12
     s.nameWidth = s.nameWidth or 90
     if s.spellName == nil then s.spellName = false end
     -- the name texts (outline, colour and offset in their "⋮": nameOutline,
     -- nameColor, nameX, nameY; spellSize, spellOutline, spellColor)
-    s.nameSide = s.nameSide or "BELOW"
+    s.nameSide = s.nameSide or "SPLIT"
     s.nameSep = s.nameSep or "gt"
     if s.nameSepDim == nil then s.nameSepDim = false end
     s.nameLines = s.nameLines or 2
-    if s.nameShort == nil then s.nameShort = false end
+    if s.nameShort == nil then s.nameShort = true end
     s.nameX, s.nameY = s.nameX or 0, s.nameY or 0
     s.spellSize = s.spellSize or 0
     if s.showTime == nil then s.showTime = true end
     s.timeSize = s.timeSize or 0
+    -- 1.3.4: the new default look once for everyone – a row of 42 px icons,
+    -- the caster above, the target below, first names, time 14
+    if not s.v3 then
+        s.v3 = true
+        s.size, s.gap, s.orient, s.nameSize, s.nameSide, s.nameShort = 42, 2, "H", 12, "SPLIT", true
+        s.nameFormat, s.timeSize = "both", 14
+    end
     s.timePos = s.timePos or "CENTER"
     s.timeX, s.timeY = s.timeX or 0, s.timeY or 0
     if s.swipe == nil then s.swipe = true end
     if s.border == nil then s.border = true end
     s.alpha = s.alpha or 1
     s.custom = s.custom or {}
+    -- who a buff is watched on: [id] = "tank" or "all" (nil: the list's default)
+    s.roles = s.roles or {}
     -- buff ids seen on the members that differ from the watched spell id (raw id = watched id),
     -- the same spell by rank or name: the game's own lists in combat only find a buff by its exact id
     s.aliases = s.aliases or {}
+    -- grow: "LEFT" (the row starts at the right edge of its place) or "RIGHT"
+    s.grow = s.grow or "LEFT"
+    -- source: "game" – in a group the game's own aura lists draw the buffs, in
+    -- and out of combat; "mixed" – the addon reads them where it may (1.3.3)
+    s.source = s.source or "game"
+    -- 1.3.4: once for everyone the defaults of the compact spell tracker – a row
+    -- growing left in the fixed order, watched on tanks only, the game's lists
+    if not s.v4 then
+        s.v4 = true
+        s.sort, s.grow, s.source, s.orient, s.max = "list", "LEFT", "game", "H", 8
+        wipe(s.roles)
+        for id in pairs(s.spells) do if byId[id] then s.spells[id] = nil end end
+    end
     -- left over from the guessing of 1.1.4 (see Buffs.CheckAliases)
     s.nativeFound, s.sameId = nil, nil
     filled = s
@@ -148,11 +183,14 @@ local function gameName(id)
     if type(name) == "string" and name ~= "" then return name end
 end
 
+-- English names of buffs that are not in the cooldown list (the game's name comes first)
+local FALLBACK_NAMES = { [13159] = "Aspect of the Pack", [1277462] = "Contingency Plan" }
+
 function Buffs.Name(id)
     local spell = Spells.byId[id]
     if spell and not (byId[id] and byId[id].custom) then return Spells.Name(spell) end
     local c = ns.db and settings().custom[id]
-    return gameName(id) or (c and c.name) or ("#" .. tostring(id))
+    return gameName(id) or (c and c.name) or FALLBACK_NAMES[id] or ("#" .. tostring(id))
 end
 
 function Buffs.Icon(id)
@@ -222,7 +260,7 @@ end
 function Buffs.List()
     local out = {}
     for _, b in ipairs(LIST) do
-        if Spells.byId[b[1]] then out[#out + 1] = byId[b[1]] end
+        if Spells.byId[b[1]] or b[7] then out[#out + 1] = byId[b[1]] end
     end
     local own = {}
     for _, b in pairs(byId) do if b.custom then own[#own + 1] = b end end
@@ -422,15 +460,82 @@ end
 -- namesFresh: the names were read after the last group change (then a unit
 -- token still names the member read last, even while the game hides names)
 local namesFresh = false
+local readTanks   -- (below: the tanks are read with the names)
 local function remember()
     local old = {}
     for k, v in pairs(seenName) do old[k] = v end
     wipe(seenName)
     local any = false
     for u in ns.GroupUnits() do if who(u) then any = true end end
+    readTanks()
     if not any then for k, v in pairs(old) do seenName[k] = v end end
     namesFresh = any
 end
+
+---------------------------------------------------------------------------
+-- Tanks: a buff can be watched on tanks only (Shield Wall, Aspect of the
+-- Pack …). A tank is a member with the tank role or the main tank
+-- assignment, read out of combat and kept (the game may hide them in a
+-- fight). Nobody marked as tank: every member counts (else nothing shows).
+---------------------------------------------------------------------------
+local tankNames, tankUnits, anyTank = {}, {}, false
+function readTanks()
+    local names, units, any = {}, {}, false
+    for u in ns.GroupUnits() do
+        local role = ns.Call(UnitGroupRolesAssigned or function() end, u)
+        local main = GetPartyAssignment and ns.Call(GetPartyAssignment, "MAINTANK", u)
+        if ns.IsSecret(role) or ns.IsSecret(main) then return false end
+        if role == "TANK" or main == true then
+            any = true
+            units[u] = true
+            local name = full(Names.Unit(u))
+            if name then names[Names.Key(name)] = true end
+        end
+    end
+    local changed = any ~= anyTank
+    if not changed then
+        for k in pairs(names) do if not tankNames[k] then changed = true end end
+        for k in pairs(tankNames) do if not names[k] then changed = true end end
+    end
+    tankNames, tankUnits, anyTank = names, units, any
+    return changed
+end
+Buffs.ReadTanks = readTanks
+
+-- watched on tanks only (the player's choice, else the list's default)
+function Buffs.TankOnly(id)
+    local b = byId[id]
+    if not b or b.enemy then return false end
+    local v = ns.db and settings().roles[id]
+    if v == nil then return b.tank == true end
+    return v == "tank"
+end
+function Buffs.SetTankOnly(id, on)
+    local b = byId[id]
+    if not b then return end
+    if on == (b.tank == true) then settings().roles[id] = nil   -- the default: nothing stored
+    else settings().roles[id] = on and "tank" or "all" end
+    if Buffs.ProbeIdsChanged then Buffs.ProbeIdsChanged() end
+    if Buffs.Native and Buffs.Native.FilterChanged then Buffs.Native.FilterChanged() end
+    Buffs.Refresh()
+end
+-- does this member count as a tank? (nobody marked: everybody does)
+function Buffs.IsTankName(name)
+    if not anyTank then return true end
+    if not name then return true end
+    local key = Names.Key(name)
+    if tankNames[key] then return true end
+    for k in pairs(tankNames) do if Names.Same(k, key) then return true end end
+    return false
+end
+function Buffs.IsTankUnit(unit)
+    if not anyTank then return true end
+    for _, v in pairs(seenName) do
+        if v.unit == unit then return Buffs.IsTankName(v.name) end
+    end
+    return tankUnits[unit] == true
+end
+function Buffs.AnyTank() return anyTank end
 -- the member on a unit token as read last (only while namesFresh)
 local function rememberedOn(unit)
     if not namesFresh then return nil end
@@ -521,12 +626,22 @@ end
 -- can this buff be on this member at all? A buff only on its caster: only
 -- on a member of its class; one given to others: only while someone of its
 -- class is in the group. Unknown classes leave nothing out.
-local function probeWanted(p, unitClass, classes)
+local function probeWanted(p, unitClass, classes, isTank)
+    if isTank == false and Buffs.TankOnly(p[2]) then return false end
     local class, onSelf = p[3], p[4]
     if not class then return true end
     if onSelf then return unitClass == nil or unitClass == class end
     return classes == nil or classes[class] == true
 end
+
+-- members whose buffs were all secret when last asked (the list and each id):
+-- [unit] = when. While the game hides them, every UNIT_AURA would ask each
+-- watched id again for nothing (a raid in a boss fight: many times a second);
+-- such a member is asked again after BLIND_RETRY at the earliest. The game's
+-- own lists keep drawing meanwhile. Fight over, group changed or the game lets
+-- addons read again: everybody is read at once.
+local blind, BLIND_RETRY = {}, 5
+Buffs.blind = blind
 
 -- While the game hides the list of a member's buffs, each watched buff id is
 -- asked for by itself (C_UnitAuras.GetUnitAuraBySpellID; as ForeverAuras
@@ -538,13 +653,16 @@ local function readBySpellId(unit, tName, tClass)
     local get = C_UnitAuras and C_UnitAuras.GetUnitAuraBySpellID
     if not get then count("probeNoApi"); return nil end
     local found, unknown, readable, seenInst = {}, {}, {}, {}
+    local answered = false   -- the game said something plain (a buff, or "not there")
     local unitClass = tClass or classOn(unit)
     local classes = groupClasses()
+    local isTank = Buffs.IsTankUnit(unit)
     for _, p in ipairs(probeList()) do
         local raw, id = p[1], p[2]
-        local ok, a
-        if probeWanted(p, unitClass, classes) then
+        local ok, a, probed
+        if probeWanted(p, unitClass, classes, isTank) then
             ok, a = pcall(get, unit, raw)
+            probed = true
             count("probeAsked")
         else
             ok = true; count("probeSkipped")
@@ -553,8 +671,11 @@ local function readBySpellId(unit, tName, tClass)
             count("probeErrors"); unknown[id] = true
         elseif ns.IsSecret(a) then
             count("probeSecret"); unknown[id] = true
+        elseif a == nil then
+            if probed then answered = true end
         elseif type(a) == "table" then
             count("probeReadable")
+            answered = true
             readable[id] = true
             local inst = plain(a.auraInstanceID) and a.auraInstanceID or nil
             if not (inst and seenInst[inst]) then
@@ -577,7 +698,7 @@ local function readBySpellId(unit, tName, tClass)
     -- an id found under one of its buff ids is known, even if another one was secret
     for id in pairs(readable) do unknown[id] = nil end
     count("probeUsed")
-    return found, unknown
+    return found, unknown, answered
 end
 
 -- Reads the buffs of one unit. Returns false when the game hides them,
@@ -596,8 +717,9 @@ local function scanUnit(unit)
         if ns.IsSecret(a) then
             count("secretAura")
             -- the list is hidden: each watched buff asked for by itself
-            local byId_, unknownIds = readBySpellId(unit, tName, tClass)
+            local byId_, unknownIds, anyReadable = readBySpellId(unit, tName, tClass)
             if not byId_ then return false end
+            blind[unit] = (not anyReadable) and GetTime() or nil
             found, unknown = byId_, unknownIds
             break
         end
@@ -631,7 +753,7 @@ local function scanUnit(unit)
             end
         end
     end
-    if not unknown then count("readable") end
+    if not unknown then count("readable"); blind[unit] = nil end
     -- what this unit has now replaces what was read before; a caster that
     -- came from a cast or a report stays with the same buff (its instance id).
     -- A buff the game kept secret when asked by its id stays as it was read.
@@ -679,15 +801,28 @@ end
 local dirty, scanPending = {}, false
 local function flush()
     scanPending = false
-    local any = false
+    local any, wait = false, nil
+    local now = GetTime()
     for unit in pairs(dirty) do
-        dirty[unit] = nil
-        -- hidden auras (false) or nothing new: no layout (the game's own
-        -- aura containers update by themselves, Modules/Cooldowns/BuffsNative.lua)
-        local _, changed = scanUnit(unit)
-        if changed then any = true end
+        local b = not diag and blind[unit]
+        if b and now - b < BLIND_RETRY then
+            -- all secret a moment ago: stays dirty, asked when the pause is over
+            count("blindWait")
+            local left = BLIND_RETRY - (now - b)
+            wait = wait and math.min(wait, left) or left
+        else
+            dirty[unit] = nil
+            -- hidden auras (false) or nothing new: no layout (the game's own
+            -- aura containers update by themselves, Modules/Cooldowns/BuffsNative.lua)
+            local _, changed = scanUnit(unit)
+            if changed then any = true end
+        end
     end
     if any then Buffs.Refresh() end
+    if wait and not scanPending then
+        scanPending = true
+        ns.After(wait + 0.05, flush)
+    end
 end
 
 -- unit: one unit, nil: everybody in the group
@@ -883,6 +1018,7 @@ ns.On("GROUP_ROSTER_UPDATE", function()
     ns.Debounce("cdbuffs-roster", 0.3, function()
         -- units move around: read everybody again (entries are kept by name);
         -- whoever left takes his buffs along
+        wipe(blind)
         remember()
         local here = {}
         for _, v in pairs(seenName) do here[#here + 1] = v.name end
@@ -893,18 +1029,30 @@ ns.On("GROUP_ROSTER_UPDATE", function()
                 if not stays then active[k] = nil end
             end
         end
+        Buffs.Refresh()
         Buffs.ScanSoon(nil, 0.2)
     end)
 end)
+-- roles set or changed: the tank-only buffs follow (out of combat; in a fight
+-- the roles read before stay)
+ns.On("PLAYER_ROLES_ASSIGNED", function()
+    if ns.InCombat() then return end
+    if readTanks() then
+        Buffs.ScanSoon(nil, 0.2)
+        Buffs.Refresh()
+    end
+end)
 ns.On("PLAYER_ENTERING_WORLD", function()
     wipe(active)
+    wipe(blind)
     if running() then Buffs.ScanSoon(nil, 2) end
 end)
 -- the game lets addons read buffs again (fight over): everybody is read anew –
 -- buffs given during the fight, and those that ended early go
-local function readAgain() if running() and IsInGroup() then Buffs.ScanSoon(nil, 0.5) end end
+local function readAgain() wipe(blind); if running() and IsInGroup() then Buffs.ScanSoon(nil, 0.5) end end
 ns.On("PLAYER_REGEN_ENABLED", readAgain)
 ns.On("ENCOUNTER_END", function() ns.After(1, readAgain) end)
+ns.On("ENCOUNTER_START", function() wipe(blind) end)
 ns.On("ADDON_RESTRICTION_STATE_CHANGED", function() ns.After(0.5, readAgain) end)
 
 ---------------------------------------------------------------------------
@@ -1007,7 +1155,16 @@ end
 -- before the fight, Evasion) and whether they show anything cannot be read.
 local function drawnByGame(e, drawn)
     if not drawn or not drawn[e.id] then return false end
+    if Buffs.Native and Buffs.Native.GameMode and Buffs.Native.GameMode() then return true end
     return not e.target or not unitOf(e)
+end
+
+-- a buff watched on tanks only: shown when its target is a tank (a buff on
+-- oneself: the caster); target unknown: shown
+local function onTank(e)
+    if not Buffs.TankOnly(e.id) then return true end
+    local b = byId[e.id]
+    return Buffs.IsTankName(e.target or (b and b.onSelf and e.caster) or nil)
 end
 
 -- the watched buffs the addon knows on a member now (its list leaves them out)
@@ -1039,7 +1196,7 @@ local function entries()
         for k, e in pairs(active) do
             if e.expires and e.expires <= now then
                 active[k] = nil
-            elseif Buffs.Wanted(e.id) and not drawnByGame(e, drawn) then
+            elseif Buffs.Wanted(e.id) and not drawnByGame(e, drawn) and onTank(e) then
                 e.key = k
                 list[#list + 1] = e
             end
@@ -1104,7 +1261,17 @@ local function cut(fs)
     return w > 0 and full > w * math.max(1, lines) * 0.92
 end
 function Buffs.SetLabel(fs, e, s)
+    if fs.above then fs.above:SetText("") end
     if not s.names then fs:SetText(""); return end
+    if s.nameSide == "SPLIT" then
+        local short = s.nameShort
+        fs:SetText(e.target and Buffs.Label(e, "target", s.classColors, short) or "")
+        local caster = e.caster and Buffs.Label({ caster = e.caster, casterClass = e.casterClass }, "caster", s.classColors, short) or ""
+        if s.nameFormat == "target" then caster = "" end
+        if s.nameFormat == "caster" then fs:SetText(caster); caster = "" end
+        if fs.above then fs.above:SetText(caster) end
+        return
+    end
     fs:SetText(Buffs.Label(e, s.nameFormat, s.classColors))
     if not s.nameShort and cut(fs) then fs:SetText(Buffs.Label(e, s.nameFormat, s.classColors, true)) end
 end
@@ -1123,7 +1290,8 @@ end
 -- height of the texts (names, spell name)
 local function textHeight(s)
     local h = 0
-    if s.names then h = h + s.nameSize * nameLines(s) + 4 end
+    if s.names and s.nameSide == "SPLIT" then h = h + 2 * (s.nameSize + 3)
+    elseif s.names then h = h + s.nameSize * nameLines(s) + 4 end
     if s.spellName then h = h + spellSize(s) + 3 end
     return h
 end
@@ -1135,6 +1303,8 @@ local function cellSize(s)
     if s.nameSide == "RIGHT" then
         return size + (tw > 0 and tw + 6 or 0), math.max(size, th)
     end
+    -- caster above, target below: as wide as the icon, the names cut off at the neighbour
+    if s.nameSide == "SPLIT" then return size, size + th end
     return math.max(size, tw), size + th
 end
 Buffs.CellSize = cellSize
@@ -1159,6 +1329,30 @@ function Buffs.PlaceParts(cell, bg, name, spell, s, cw)
     bg:ClearAllPoints(); name:ClearAllPoints(); spell:ClearAllPoints()
     bg:SetSize(s.size, s.size)
     Buffs.TextFont(name, s, "name", s.nameSize)
+    -- the caster's name above the icon ("SPLIT"); made once per buff
+    if not name.above then
+        name.above = (name:GetParent() or cell):CreateFontString(nil, "OVERLAY")
+        name.above:SetJustifyH("CENTER"); name.above:SetJustifyV("BOTTOM"); name.above:SetWordWrap(false)
+    end
+    local above = name.above
+    above:ClearAllPoints()
+    if not above.gameText then above:SetShown(s.names and s.nameSide == "SPLIT") end   -- (the game shows its own text)
+    if s.nameSide == "SPLIT" then
+        Buffs.TextFont(above, s, "name", s.nameSize)
+        local tw = cw + s.gap
+        name:SetWordWrap(false)
+        if name.SetMaxLines then name:SetMaxLines(1) end
+        name:SetHeight(s.nameSize + 2); spell:SetHeight(spellSize(s) + 2)
+        above:SetHeight(s.nameSize + 2)
+        bg:SetPoint("TOP", cell, "TOP", 0, s.names and -(s.nameSize + 3) or 0)
+        name:SetJustifyH("CENTER"); spell:SetJustifyH("CENTER"); name:SetJustifyV("TOP")
+        name:SetWidth(tw); above:SetWidth(tw); spell:SetWidth(math.max(tw, s.nameWidth))
+        above:SetPoint("BOTTOM", bg, "TOP", x, 1 - y)
+        name:SetPoint("TOP", bg, "BOTTOM", x, -1 + y)
+        if s.names then spell:SetPoint("TOP", name, "BOTTOM", -x, -1)
+        else spell:SetPoint("TOP", bg, "BOTTOM", 0, -3) end
+        return
+    end
     local mr, mg, mb = Theme.Color("muted")
     Buffs.TextFont(spell, s, "spell", spellSize(s), mr, mg, mb)
     name:SetWordWrap(lines > 1)
@@ -1280,14 +1474,20 @@ local function spot(i, s, cw, ch)
     return pos * (cw + s.gap), line * (ch + s.gap)
 end
 
+-- the row grows to the left: it starts at the right edge of its place
+local function leftward(s) return s.grow == "LEFT" and s.orient ~= "V" end
+Buffs.Leftward = leftward
+
 -- the placeholder in unlock mode: as big as a few buffs, not wider
-local function sizeHolder(s)
-    if not Buffs.holder then return end
+local function holderSize(s)
     local cw, ch = cellSize(s)
     local n = math.min(3, s.max, math.max(1, s.perLine))
-    local w, h
-    if s.orient == "V" then w, h = cw, n * ch + (n - 1) * s.gap
-    else w, h = n * cw + (n - 1) * s.gap, ch end
+    if s.orient == "V" then return cw, n * ch + (n - 1) * s.gap end
+    return n * cw + (n - 1) * s.gap, ch
+end
+local function sizeHolder(s)
+    if not Buffs.holder then return end
+    local w, h = holderSize(s)
     local scale = ns.Movers and ns.Movers.Scale and ns.Movers.Scale("cdBuffs") or 1
     Buffs.holder:SetSize(math.max(24, w * scale), math.max(24, h * scale))
 end
@@ -1309,7 +1509,7 @@ function Buffs.Layout()
         local e = list[i]
         local b = icons[i] or newIcon()
         icons[i] = b
-        local x, y = Buffs.FillIcon(b, e, s, i, cw, ch, timeSize)
+        local x, y = Buffs.FillIcon(b, e, s, i, cw, ch, timeSize, n, true)
         maxX, maxY = math.max(maxX, x + cw), math.max(maxY, y + ch)
     end
     for i = n + 1, #icons do icons[i]:Hide(); icons[i].entry = nil end
@@ -1318,17 +1518,35 @@ function Buffs.Layout()
         if previewing() then Buffs.Native.Hide() else nativeShown = Buffs.Native.Layout(n > 0 and icons[n] or nil) end
     end
     if n == 0 and not nativeShown then frame:Hide(); return end
-    frame:SetSize(math.max(cw, maxX), math.max(ch, maxY))
+    -- growing left: the frame keeps the placeholder's width, the row hangs
+    -- from its right edge (it may reach out to the left)
+    if leftward(s) then frame:SetSize((holderSize(s)), math.max(ch, maxY))
+    else frame:SetSize(math.max(cw, maxX), math.max(ch, maxY)) end
     frame:Show()
 end
 
 -- one buff icon with its look (on screen and in the page's live preview)
-function Buffs.FillIcon(b, e, s, i, cw, ch, timeSize)
+function Buffs.Icons() return icons end   -- (tests)
+
+-- n: how many are shown; fromRight: placed from the right edge of the parent
+-- (on screen; the preview mirrors the row instead)
+function Buffs.FillIcon(b, e, s, i, cw, ch, timeSize, n, fromRight)
         b.entry = e
         b:SetSize(cw, ch)
         local x, y = spot(i - 1, s, cw, ch)
         b:ClearAllPoints()
-        b:SetPoint("TOPLEFT", x, -y)
+        if leftward(s) and fromRight then
+            b:SetPoint("TOPRIGHT", -x, -y)
+        elseif leftward(s) then
+            -- the preview: the first one at the right end of its line
+            local per = math.max(1, s.perLine)
+            local line, pos = math.floor((i - 1) / per), (i - 1) % per
+            local inLine = math.min(per, (n or i) - line * per)
+            x = (inLine - 1 - pos) * (cw + s.gap)
+            b:SetPoint("TOPLEFT", x, -y)
+        else
+            b:SetPoint("TOPLEFT", x, -y)
+        end
         Buffs.PlaceParts(b, b.bg, b.name, b.spell, s, cw)
         b.bg:SetShown(s.border)
         local inset = s.border and Theme.IconBorder(1) or 0
@@ -1373,7 +1591,7 @@ function Buffs.PaintPreview(stage, now)
             expires = now + left, duration = x[6] }
         local b = stage.buffIcons[i] or newIcon(stage)
         stage.buffIcons[i] = b
-        local bx, by = Buffs.FillIcon(b, e, s, i, cw, ch, timeSize)
+        local bx, by = Buffs.FillIcon(b, e, s, i, cw, ch, timeSize, n)
         maxX, maxY = math.max(maxX, bx + cw), math.max(maxY, by + ch)
     end
     for i = n + 1, #stage.buffIcons do stage.buffIcons[i]:Hide() end
@@ -1401,8 +1619,10 @@ ns.On("LG_READY", function()
                   for i = 0, 2 do
                       local x, y = spot(i, s, cw, ch)
                       if x + cw > kit.w + 1 or y + ch > kit.h + 1 then break end
-                      kit:Rect(x + (cw - s.size) / 2, y, s.size, s.size, "accentDim", 1)
-                      if s.names then kit:Rect(x + 4, y + s.size + 4, math.max(4, cw - 8), 4, "text", 0.7) end
+                      local top = (s.names and s.nameSide == "SPLIT") and s.nameSize + 3 or 0
+                      kit:Rect(x + (cw - s.size) / 2, y + top, s.size, s.size, "accentDim", 1)
+                      if s.names then kit:Rect(x + 4, y + top + s.size + 4, math.max(4, cw - 8), 4, "text", 0.7) end
+                      if top > 0 then kit:Rect(x + 4, y + 4, math.max(4, cw - 8), 4, "text", 0.7) end
                   end
               end })
     end

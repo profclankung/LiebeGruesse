@@ -293,7 +293,8 @@ local function buildDisplayForm(parent, page)
     form.scroll:SetPoint("TOPLEFT")
     form.scroll:SetPoint("BOTTOMRIGHT", -8, 0)
 
-    local function sel() return Bars().Display(state.display) end
+    -- (the active buffs shown: the form still answers the search, for the raid display)
+    local function sel() return Bars().Display(state.display) or Bars().Display("raid") or Bars().Display(Bars().Keys()[1]) end
     local function def(field) return function() return Bars().DefaultOf and Bars().DefaultOf(state.display, field) end end
     local function get(field) return UI.WithDefault(function() return sel()[field] end, def(field)) end
     local function set(field) return function(v) sel()[field] = v; relayout() end end
@@ -495,7 +496,7 @@ end
 ---------------------------------------------------------------------------
 local BUFF_GROUPS = {
     { "tank", "CD_BUFFS_TANK" }, { "immune", "CD_BUFFS_IMMUNE" }, { "external", "CD_BUFFS_EXTERNAL" },
-    { "defensive", "CD_BUFFS_PERSONAL" }, { "offensive", "CD_BUFFS_OFFENSIVE" }, { "own", "CD_BUFFS_OWN" },
+    { "defensive", "CD_BUFFS_PERSONAL" }, { "offensive", "CD_BUFFS_OFFENSIVE" }, { "util", "CD_BUFFS_OTHER" }, { "own", "CD_BUFFS_OWN" },
 }
 local function buildBuffsPane(parent)
     local B = ns.CooldownBuffs
@@ -516,9 +517,13 @@ local function buildBuffsPane(parent)
     basics:Toggle(L.CD_BUFFS_SOLO, get("solo"), set("solo"), { tip = L.CD_BUFFS_SOLO_TIP })
     basics:Segment(L.CD_BUFFS_SORT, opts({ { "time", L.CD_BUFFS_SORT_TIME }, { "longest", L.CD_BUFFS_SORT_LONGEST }, { "list", L.CD_BUFFS_SORT_LIST } }),
         get("sort"), set("sort"), { tip = L.CD_BUFFS_SORT_TIP })
+    basics:Toggle(L.CD_BUFFS_SOURCE_GAME, function() return s().source ~= "mixed" end,
+        function(v) s().source = v and "game" or "mixed"; B.Layout() end, { tip = L.CD_BUFFS_SOURCE_GAME_TIP })
 
     local size = form:Section(L.CD_SECTION_SIZE)
     size:Segment(L.CD_ORIENT, opts({ { "H", L.CD_ORIENT_H }, { "V", L.CD_ORIENT_V } }), get("orient"), set("orient"), { width = 160, tip = L.CD_BUFFS_ORIENT_TIP })
+    size:Segment(L.CD_BUFFS_GROW, opts({ { "LEFT", L.CD_BUFFS_GROW_LEFT }, { "RIGHT", L.CD_BUFFS_GROW_RIGHT } }), get("grow"), set("grow"),
+        { width = 160, tip = L.CD_BUFFS_GROW_TIP, show = function() return s().orient ~= "V" end })
     size:Slider(L.CD_BUFFS_SIZE, 16, 96, 1, get("size"), set("size"))
     size:Slider(L.CD_BUFFS_GAP, 0, 40, 1, get("gap"), set("gap"))
     size:Slider(L.CD_BUFFS_PER_LINE, 1, 12, 1, get("perLine"), set("perLine"), { tip = L.CD_BUFFS_PER_LINE_TIP })
@@ -536,8 +541,8 @@ local function buildBuffsPane(parent)
             pop:Toggle(L.CD_BUFFS_CLASS_COLORS, get("classColors"), set("classColors"))
             nameText(pop)
         end, moreTitle = L.CD_BUFFS_NAMES })
-    names:Segment(L.CD_BUFFS_NAME_SIDE, opts({ { "BELOW", L.CD_BUFFS_SIDE_BELOW }, { "ABOVE", L.CD_BUFFS_SIDE_ABOVE }, { "RIGHT", L.CD_BUFFS_SIDE_RIGHT } }),
-        get("nameSide"), set("nameSide"), { width = 240, tip = L.CD_BUFFS_NAME_SIDE_TIP })
+    names:Segment(L.CD_BUFFS_NAME_SIDE, opts({ { "SPLIT", L.CD_BUFFS_SIDE_SPLIT }, { "BELOW", L.CD_BUFFS_SIDE_BELOW }, { "ABOVE", L.CD_BUFFS_SIDE_ABOVE }, { "RIGHT", L.CD_BUFFS_SIDE_RIGHT } }),
+        get("nameSide"), set("nameSide"), { width = 320, tip = L.CD_BUFFS_NAME_SIDE_TIP })
     names:Dropdown(L.CD_BUFFS_NAME_SEP, function() return opts({ { "gt", L.CD_BUFFS_SEP_GT }, { "arrow", L.CD_BUFFS_SEP_ARROW }, { "dash", L.CD_BUFFS_SEP_DASH },
         { "slash", L.CD_BUFFS_SEP_SLASH }, { "line", L.CD_BUFFS_SEP_LINE } }) end, get("nameSep"), set("nameSep"),
         { tip = L.CD_BUFFS_NAME_SEP_TIP })
@@ -595,8 +600,27 @@ local function buildBuffsBoard(parent, page)
         ns.Theme.Crop(c.icon)
         c.name = UI.Text(c, 12, "text")
         c.name:SetPoint("LEFT", c.icon, "RIGHT", 8, 0)
-        c.name:SetPoint("RIGHT", -8, 0)
+        c.name:SetPoint("RIGHT", -70, 0)
         c.name:SetWordWrap(false)
+        -- who the buff is watched on: tanks only or everybody (a click switches)
+        local role = CreateFrame("Button", nil, c)
+        role:SetSize(58, 20)
+        role:SetPoint("RIGHT", -6, 0)
+        UI.Round(role, 4)
+        role.icon = UI.Icon(role, "shield", 11)
+        role.icon:SetPoint("LEFT", 6, 0)
+        role.text = UI.Text(role, 10, "muted", "LEFT", nil, true)
+        role.text:SetPoint("LEFT", role.icon, "RIGHT", 4, 0)
+        role:SetScript("OnClick", function()
+            local id = c.buff.id
+            B.SetTankOnly(id, not B.TankOnly(id))
+            board.Refresh()
+        end)
+        role:SetScript("OnEnter", function(self)
+            UI.Tooltip(self, B.TankOnly(c.buff.id) and L.CD_BUFFS_ROLE_TANK or L.CD_BUFFS_ROLE_ALL, { L.CD_BUFFS_ROLE_TIP })
+        end)
+        role:SetScript("OnLeave", function() GameTooltip:Hide() end)
+        c.role = role
         c:SetScript("OnClick", function(self, button)
             if button == "RightButton" then
                 if self.buff.custom then GameTooltip:Hide(); B.RemoveCustom(self.buff.id); board.Refresh() end
@@ -620,7 +644,7 @@ local function buildBuffsBoard(parent, page)
     function board.Refresh()
         local byCat = {}
         for _, b in ipairs(B.List()) do
-            local cat = b.custom and "own" or Spells.byId[b.id].cat
+            local cat = b.custom and "own" or b.cat or Spells.byId[b.id].cat
             byCat[cat] = byCat[cat] or {}
             table.insert(byCat[cat], b)
         end
@@ -660,6 +684,16 @@ local function buildBuffsBoard(parent, page)
                         or Theme.HexColor("muted", B.Name(b.id) .. "  (" .. L.CD_HIDDEN .. ")"))
                     c:SetBackdropColor(Theme.Color("panel"))
                     c:SetBackdropBorderColor(Theme.Color("borderDim"))
+                    -- tanks only / everybody (AoE taunts sit on the enemies: no choice)
+                    c.role:SetShown(not b.enemy)
+                    local tankOnly = B.TankOnly(b.id)
+                    local rr, rg, rb = Theme.Color(tankOnly and "accent" or "muted")
+                    c.role:SetBackdropColor(rr, rg, rb, tankOnly and 0.16 or 0.06)
+                    c.role:SetBackdropBorderColor(rr, rg, rb, tankOnly and 0.55 or 0.25)
+                    c.role.text:SetText(tankOnly and L.CD_BUFFS_ROLE_TANK_SHORT or L.CD_BUFFS_ROLE_ALL_SHORT)
+                    c.role.text:SetTextColor(rr, rg, rb)
+                    c.role.icon:SetVertexColor(rr, rg, rb)
+                    c.name:SetPoint("RIGHT", b.enemy and -8 or -70, 0)
                     c:Show()
                     cy = cy + 34
                 end
@@ -687,6 +721,7 @@ local function buildBuffsBoard(parent, page)
     board:Hide()
     return board
 end
+
 
 -- Right panel for the active buffs: add spells – type to search, Enter adds
 -- a spell ID or name; a click on a listed spell adds it
@@ -1457,9 +1492,10 @@ UI.AddPage("cooldowns", L.PAGE_COOLDOWNS, 50, function(content, page)
     local function tabList()
         local t = {}
         for _, key in ipairs(Bars().Keys()) do t[#t + 1] = { key = key, title = Bars().Display(key).name or key } end
-        t[#t + 1] = { key = BUFFS_KEY, title = L.CD_BUFFS }
-        t[#t + 1] = { key = GENERAL_KEY, title = L.CD_TRACKER_SETTINGS }
-        t[#t + 1] = { key = NEW_KEY, title = "+ " .. L.CD_ADD_DISPLAY }
+        -- (icons: a narrow window shows these tabs as their icon only)
+        t[#t + 1] = { key = BUFFS_KEY, title = L.CD_BUFFS, icon = "shield" }
+        t[#t + 1] = { key = GENERAL_KEY, title = L.CD_TRACKER_SETTINGS, icon = "settings" }
+        t[#t + 1] = { key = NEW_KEY, title = L.CD_ADD_DISPLAY, icon = "plus" }
         return t
     end
     local function signature()

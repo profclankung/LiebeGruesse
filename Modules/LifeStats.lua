@@ -111,6 +111,28 @@ function Life.Value(sheet, key)
     return sheet.x and sheet.x[f.index]
 end
 
+-- highest value per line in the guild and whose it is, built once per sheet shown
+-- (members × lines, only when a sheet is opened – not on every resize)
+local bestCache, bestSheets
+function Life.GuildBest(key)
+    if not bestCache then
+        bestCache, bestSheets = {}, 0
+        for who, sheet in pairs(store()) do
+            if type(sheet) == "table" and type(sheet.v) == "table" then
+                bestSheets = bestSheets + 1
+                for k, f in pairs(BY_KEY) do
+                    local v = sheet.v[f.index]
+                    if type(v) == "number" and v > 0 and (not bestCache[k] or v > bestCache[k].v) then
+                        bestCache[k] = { v = v, who = sheet.n or who, c = sheet.c }
+                    end
+                end
+            end
+        end
+    end
+    return bestCache[key], bestSheets
+end
+function Life.ForgetBest() bestCache = nil end
+
 function Life.BossesKilled(sheet)
     local n, total = 0, 0
     for _, f in ipairs(FIELDS) do
@@ -445,6 +467,7 @@ local SKILL = { alchemy = 1, blacksmithing = 1, enchanting = 1, engineering = 1,
 -- Sheet view (used for yourself and for guild members)
 ---------------------------------------------------------------------------
 local ROW = 22
+local BAR_W = 80
 
 local function mineColor(text)
     if not text or text == "" then return "" end
@@ -467,6 +490,13 @@ function Life.BuildSheet(parent)
     for i, def in ipairs(TILES) do
         local t = UI.StatTile(view, def[2], def[1] == "__bosses" and L.LIFE_BOSSES or BY_KEY[def[1]].label)
         t.key = def[1]
+        -- label, big number, a thin bar (share of the guild's best) – no icon
+        t.icon:Hide()
+        t.label:ClearAllPoints()
+        t.label:SetPoint("TOPLEFT", t, "TOPLEFT", 14, -12); t.label:SetPoint("TOPRIGHT", t, "TOPRIGHT", -10, -12)
+        t.value:ClearAllPoints(); t.value:SetPoint("TOPLEFT", 14, -28)
+        t.meter = UI.Meter(t, 3, "accent")
+        t.meter:SetPoint("BOTTOMLEFT", 14, 11); t.meter:SetPoint("BOTTOMRIGHT", -14, 11)
         tiles[i] = t
     end
 
@@ -474,16 +504,24 @@ function Life.BuildSheet(parent)
     scroll:SetPoint("TOPLEFT", 0, -128)
     scroll:SetPoint("BOTTOMRIGHT", -8, 0)
     view.cards = {}
+    -- what the bars mean (only with bars)
+    local legend = CreateFrame("Frame", nil, view)
+    legend:SetHeight(16)
+    legend.text = UI.Text(legend, 11, "muted", "RIGHT")
+    legend.text:SetPoint("RIGHT", 0, 0)
+    legend.text:SetText(L.LIFE_BAR_LEGEND)
+    legend.rule = UI.Fill(legend, "borderDim", "ARTWORK")
+    legend.rule:SetHeight(1)
+    legend.rule:SetPoint("LEFT", 0, 0); legend.rule:SetPoint("RIGHT", legend.text, "LEFT", -10, 0)
 
     local function card(i)
         local c = view.cards[i]
         if c then return c end
-        c = UI.Panel(body, "panel", "borderDim")
-        UI.Corners(c)
-        c.icon = UI.Icon(c, "sparkles", 14, "accent"); c.icon:SetPoint("TOPLEFT", 12, -10)
-        c.title = UI.Text(c, 12, "muted", nil, nil, true); c.title:SetPoint("LEFT", c.icon, "RIGHT", 8, 0)
+        c = UI.Card(body, 6)
+        c.icon = UI.Icon(c, "sparkles", 14, "accent"); c.icon:Hide()
+        c.title = UI.Text(c, 11, "text", nil, nil, true); c.title:SetPoint("TOPLEFT", c, "TOPLEFT", 18, -12)
         c.rule = UI.Fill(c, "borderDim", "ARTWORK"); c.rule:SetHeight(1)
-        c.rule:SetPoint("LEFT", c.title, "RIGHT", 10, 0); c.rule:SetPoint("RIGHT", c, "TOPRIGHT", -12, -17)
+        c.rule:SetPoint("LEFT", c.title, "RIGHT", 10, 0); c.rule:SetPoint("RIGHT", c, "TOPRIGHT", -18, -18)
         c.rows = {}
         view.cards[i] = c
         return c
@@ -493,18 +531,27 @@ function Life.BuildSheet(parent)
         if r then return r end
         r = CreateFrame("Frame", nil, c)
         r:SetHeight(ROW)
-        -- dark stripe, lighter and darker by turns
+        -- a faint line under each row
         r.stripe = r:CreateTexture(nil, "BACKGROUND", nil, -1)
-        r.stripe:SetTexture(Theme.WHITE)
-        r.stripe:SetVertexColor(0, 0, 0, (j % 2 == 0) and 0.20 or 0.10)
-        r.stripe:SetPoint("TOPLEFT", 1, 0); r.stripe:SetPoint("BOTTOMRIGHT", -1, 0)
+        r.stripe:SetColorTexture(1, 1, 1, 0.04)
+        r.stripe:SetPoint("BOTTOMLEFT", 18, 0); r.stripe:SetPoint("BOTTOMRIGHT", -18, 0); r.stripe:SetHeight(1)
         r.label = UI.Text(r, 12, "textDim")
-        r.label:SetPoint("LEFT", 12, 0)
-        r.value = UI.Text(r, 12, "text", "RIGHT")
-        r.value:SetPoint("RIGHT", -12, 0)
+        r.label:SetPoint("LEFT", 18, 0)
+        r.value = UI.Text(r, 12, "text", "RIGHT", nil, true)
+        r.value:SetPoint("RIGHT", -18, 0)
+        r.value:SetWidth(76)   -- values in one column, the bars line up left of them
         r.cmp = UI.Text(r, 11, "accent", "RIGHT")
         r.cmp:SetPoint("RIGHT", r.value, "LEFT", -10, 0)
-        r.label:SetPoint("RIGHT", r.cmp, "LEFT", -6, 0)
+        -- share of the guild's best: a thin bar left of the values
+        r.track = UI.Fill(r, "input", "ARTWORK")
+        r.track:SetSize(BAR_W, 3)
+        r.track:SetPoint("RIGHT", r.cmp, "LEFT", -10, 0)
+        r.fill = UI.Fill(r, "accent", "OVERLAY")
+        Theme.RegisterFill(r.fill, nil)   -- coloured on every redraw (gold for the best)
+        r.fill:SetHeight(3)
+        r.fill:SetAlpha(0.7)
+        r.fill:SetPoint("LEFT", r.track, "LEFT", 0, 0)
+        r.label:SetPoint("RIGHT", r.track, "LEFT", -6, 0)
         -- page search hit
         r.hit = UI.Fill(r, "accent", "BACKGROUND")
         r.hit:SetPoint("TOPLEFT", 4, -1); r.hit:SetPoint("BOTTOMRIGHT", -4, 1)
@@ -520,6 +567,10 @@ function Life.BuildSheet(parent)
             if view.compare then
                 GameTooltip:AddDoubleLine(L.LIFE_ME, mineColor(Life.Format(self.tipKey, Life.Value(view.compare, self.tipKey))), 0.7, 0.7, 0.7, 1, 1, 1)
             end
+            local best, sheets = Life.GuildBest(self.tipKey)
+            if best and sheets > 1 then
+                GameTooltip:AddDoubleLine(L.LIFE_GUILD_BEST, Life.Format(self.tipKey, best.v) .. "  " .. ns.ColorName(Names.Display(best.who), best.c), 0.7, 0.7, 0.7, 1, 1, 1)
+            end
             GameTooltip:Show()
         end)
         r:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -527,33 +578,58 @@ function Life.BuildSheet(parent)
         return r
     end
 
-    function view:Show_(sheet, compare)
+    -- p = share of the guild's best (0..1), nil: no bar
+    local function setBar(r, p)
+        r.track:SetShown(p ~= nil)
+        r.fill:SetShown(p ~= nil and p > 0)
+        if p then
+            r.fill:SetWidth(math.max(0.01, BAR_W * math.min(1, p)))
+            -- the guild's best itself in gold
+            r.fill:SetVertexColor(Theme.Color(p >= 1 and "tier3" or "accent"))
+        end
+    end
+
+    -- keepBest: same data, only a new size (no new pass over the guild)
+    function view:Show_(sheet, compare, keepBest)
         self.sheet, self.compare = sheet, compare
+        if not keepBest then Life.ForgetBest() end
         local w = (scroll:GetWidth() or 800)
         if not sheet then
             self.name:SetText(L.LIFE_NONE)
             self.info:SetText(Life.Available() and L.LIFE_NONE_HINT or L.LIFE_NO_API)
             for _, t in ipairs(tiles) do t:Hide() end
             for _, c in ipairs(self.cards) do c:Hide() end
+            legend:Hide()
             return
         end
         self.name:SetText(ns.ColorName(Names.Display(sheet.n or "?"), sheet.c))
         self.info:SetText(("%s %s  ·  %s"):format("Level", sheet.l or "?", L.LIFE_UPDATED:format(ns.Ago(sheet.t))))
         self.compareText:SetText(compare and mineColor(L.LIFE_COMPARE_LEGEND) or "")
+        -- bars only with someone to compare with
+        local _, sheets = Life.GuildBest("kills")
+        local guildBars = sheets > 1
         -- tiles
-        local tw = (w - 5 * 8) / 6
+        local tw = (w - 5 * 10) / 6
         for i, t in ipairs(tiles) do
             t:ClearAllPoints()
-            t:SetPoint("TOPLEFT", (i - 1) * (tw + 8), -52)
-            t:SetSize(tw, 66)
-            local v, cv
+            t:SetPoint("TOPLEFT", (i - 1) * (tw + 10), -52)
+            t:SetSize(tw, 70)
+            local v, cv, p
             if t.key == "__bosses" then
                 local n, total = Life.BossesKilled(sheet)
                 v = ("%d / %d"):format(n, total)
+                p = total > 0 and n / total or nil
                 if compare then cv = tostring((Life.BossesKilled(compare))) end
             else
                 v = Life.Compact(t.key, Life.Value(sheet, t.key), compare ~= nil)
                 if compare then cv = Life.Compact(t.key, Life.Value(compare, t.key), true) end
+                local best, own = guildBars and Life.GuildBest(t.key), Life.Value(sheet, t.key)
+                p = best and type(own) == "number" and best.v > 0 and own / best.v or nil
+            end
+            t.meter:SetShown(guildBars and p ~= nil)
+            if p then
+                t.meter:SetValue(p)
+                t.meter:SetRole(p >= 1 and "tier3" or "accent")
             end
             t.value:SetText(v)
             t.cmp:SetText(mineColor(cv))
@@ -562,6 +638,12 @@ function Life.BuildSheet(parent)
         -- section cards in two columns
         local cols = w > 620 and 2 or 1
         local cw = (w - (cols - 1) * 10) / cols
+        -- bars only with someone to compare with and room for them
+        local bars = guildBars and cw >= 300
+        legend:ClearAllPoints()
+        legend:SetPoint("TOPLEFT", 0, -132); legend:SetPoint("TOPRIGHT", -8, -132)
+        legend:SetShown(guildBars)
+        scroll:SetPoint("TOPLEFT", 0, guildBars and -156 or -134)
         local colY = { 0, 0 }
         local n = 0
         local function place(c, height)
@@ -599,6 +681,9 @@ function Life.BuildSheet(parent)
                     if hit then self.hits = self.hits + 1 end
                     r.value:SetText(Life.Compact(key, Life.Value(sheet, key), compare ~= nil))
                     r.cmp:SetText(compare and mineColor(Life.Compact(key, Life.Value(compare, key), true)) or "")
+                    r.cmp:SetWidth(compare and 70 or 1)
+                    local best, v = bars and Life.GuildBest(key), Life.Value(sheet, key)
+                    setBar(r, best and type(v) == "number" and v / best.v or nil)
                     r.tipKey = key
                     r:Show()
                 end
@@ -628,6 +713,7 @@ function Life.BuildSheet(parent)
                 h.cmp:SetText(compare and mineColor(L.LIFE_ME) or "")
                 h.tipKey = nil
                 h.hit:Hide()
+                setBar(h, nil)
                 h:Show()
                 for _, d in ipairs(g.list) do
                     j = j + 1
@@ -650,6 +736,7 @@ function Life.BuildSheet(parent)
                         r.cmp:SetText(compare and mineColor(m and m > 0 and grouped(m) or "–") or "")
                     end
                     r.tipKey = d[2] and d[2][1] or nil
+                    setBar(r, nil)
                     r:Show()
                 end
             end
@@ -665,7 +752,8 @@ function Life.BuildSheet(parent)
         body:SetHeight(top + (j > 0 and (38 + j * ROW) or 0) + 10)
         scroll.UpdateBar()
     end
-    view:SetScript("OnSizeChanged", function(self) if self.sheet then self:Show_(self.sheet, self.compare) end end)
+    view.tiles, view.legend = tiles, legend
+    view:SetScript("OnSizeChanged", function(self) if self.sheet then self:Show_(self.sheet, self.compare, true) end end)
     return view
 end
 

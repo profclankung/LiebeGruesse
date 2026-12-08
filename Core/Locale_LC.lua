@@ -7,6 +7,8 @@ local strings = {
     -- page: views, search, filters, numbers
     LCS_TAB_LOOT = "Loot",
     LCS_VIEW_SESSION = "Session", LCS_VIEW_LOOTED = "Looted",
+    LCS_KPI_ITEMS = "Items this raid", LCS_KPI_MAIN = "BiS · Upgrade", LCS_KPI_OFF = "Offspec", LCS_KPI_OTHER = "Greed · other",
+    LCS_CHANGE_EVENING = "change evening", LCS_EXPORT_RANGE = "Range", LCS_EXPORT_TIP = "Pick the range, then a format – the export opens right away.",
     LCS_SEARCH = "Item or character",
     LCS_LAST_RAID = "Last raid", LCS_ALL = "All",
     LCS_SCOPE_TIP = "Last raid: the newest raid evening (until 6 in the morning). All: every evening.",

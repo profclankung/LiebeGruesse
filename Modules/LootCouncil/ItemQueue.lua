@@ -3,7 +3,8 @@
 --   * "Add all": every tradeable loot in your bags (trade timer, like "/rc add all")
 --     plus recently looted epics; BoE items optionally
 --   * the loot window button / automatic queueing when you loot as loot master
---   * Alt-click an item in your bags or a chat link
+--   * modifier-click (default Ctrl, configurable) an item in your bags or a chat
+--     link – only as master looter; Alt stays free for other loot tools
 --   * drag an item onto the council window
 local _, ns = ...
 local L, Items, Council = ns.L, ns.Items, ns.Council
@@ -14,7 +15,10 @@ local function opts()
     local s = ns.Database.Settings()
     s.lcItems = s.lcItems or {}
     local o = s.lcItems
-    if o.altClick == nil then o.altClick = true end
+    -- click modifier: "ctrl" (default), "alt", "ctrlalt" or "off". The old
+    -- on/off "altClick" switch only survives as "off"; Alt is left to other tools.
+    if o.clickMod == nil then o.clickMod = (o.altClick == false) and "off" or "ctrl" end
+    o.altClick = nil
     if o.autoAdd == nil then o.autoAdd = false end
     if o.boe == nil then o.boe = false end
     return o
@@ -213,7 +217,7 @@ end
 Council.AddRecent = Queue.AddAll
 
 ---------------------------------------------------------------------------
--- Drag & drop and Alt-click
+-- Drag & drop and modifier-click
 ---------------------------------------------------------------------------
 function Queue.DropCursor()
     local kind, _, link = ns.Call(GetCursorInfo)
@@ -224,18 +228,55 @@ function Queue.DropCursor()
     return true
 end
 
+-- only the real master looter queues by click (and gets the window for it)
 local function mayQueue()
-    return not IsInGroup() or Council.IAmLootMaster()
+    return Council.IsMasterLooter()
+end
+Queue.MayQueue = mayQueue
+
+Queue.MODS = { "ctrl", "alt", "ctrlalt", "off" }
+local function modDown(mod)
+    local ctrl, alt = IsControlKeyDown(), IsAltKeyDown()
+    if IsShiftKeyDown() then return false end   -- Shift = chat link
+    if mod == "ctrl" then return ctrl and not alt end
+    if mod == "alt" then return alt and not ctrl end
+    if mod == "ctrlalt" then return ctrl and alt end
+    return false
+end
+Queue.ModDown = modDown
+
+-- Ctrl-click also opens the dressing room (DRESSUP). When that click queued the
+-- item, a dressing room opened by the same click is closed again.
+local dressShown = {}
+local function hookDressUp()
+    for _, name in ipairs({ "DressUpFrame", "SideDressUpFrame" }) do
+        local f = _G[name]
+        if f and f.HookScript then f:HookScript("OnShow", function() dressShown[name] = GetTime() end) end
+    end
+end
+local function closeDressUp()
+    local now = GetTime()
+    for name, t in pairs(dressShown) do
+        local f = _G[name]
+        if t == now and f and f:IsShown() then
+            if HideUIPanel then HideUIPanel(f) else f:Hide() end
+        end
+    end
 end
 
 ns.On("LG_READY", function()
     if not hooksecurefunc or not HandleModifiedItemClick then return end
+    hookDressUp()
     hooksecurefunc("HandleModifiedItemClick", function(link)
-        if not opts().altClick or ns.IsSecret(link) or type(link) ~= "string" then return end
-        if not (IsAltKeyDown() and not IsShiftKeyDown() and not IsControlKeyDown()) then return end
+        if ns.IsSecret(link) or type(link) ~= "string" then return end
+        local mod = opts().clickMod
+        if mod == "off" or not modDown(mod) then return end
+        local button = GetMouseButtonClicked and GetMouseButtonClicked()
+        if button and button ~= "LeftButton" then return end
         if not link:find("|Hitem:") or not mayQueue() then return end
         if ns.Database.Settings().modules.council == false then return end
         Queue.Add(link)
+        if mod ~= "alt" then closeDressUp() end
         if ns.CouncilWindow then ns.CouncilWindow.ShowQueue() end
     end)
 end)
@@ -245,7 +286,7 @@ end)
 ---------------------------------------------------------------------------
 ns.On("CHAT_MSG_LOOT", function(_, text)
     if ns.IsSecret(text) or type(text) ~= "string" or not opts().autoAdd then return end
-    if not IsInRaid() or not Council.IAmLootMaster() or ns.FromMail() then return end
+    if not IsInRaid() or not Council.IsMasterLooter() or ns.FromMail() then return end
     local link = text:match("|H(item:[^|]+)|h")
     local self = LOOT_ITEM_SELF and LOOT_ITEM_SELF:match("^(.-)%%s")
     if not link or not self or not text:find(self, 1, true) then return end

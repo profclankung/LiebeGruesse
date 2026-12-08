@@ -105,7 +105,7 @@ local function makeSlot(parent, mirrored)
         if level and slotId ~= 4 and slotId ~= 19 then parts[#parts + 1] = L.ARM_ILVL:format(level) end
         if Items.Enchant(item) then
             parts[#parts + 1] = Theme.HexColor("good", Items.EnchantText(item) or L.ENCHANTED)
-        elseif Items.ShouldEnchant(slotId, item) then
+        elseif Items.ShouldEnchant(slotId, item, state.class) then
             parts[#parts + 1] = Theme.HexColor("bad", L.ENCHANT_MISSING)
         end
         self.sub:SetText(table.concat(parts, Theme.HexColor("muted", " · ")))
@@ -631,6 +631,7 @@ function Armory.Fill()
     local g = ns.Guild.Find(key) or {}
     local m = (ns.Roster and ns.Roster.MemberAny(key)) or ns.Database.Member(key) or {}
     local class = g.class or m.c
+    state.class = class   -- the slot rows read it (ranged enchant only for hunters)
     local gear, ilvl, source, gearT = ns.Inspect.Gear(m)
 
     -- top bar
@@ -720,7 +721,7 @@ function Armory.Fill()
     end
     local gearBottom = yL + 8 + pitch
     if gear then
-        local e = Items.EnchantStatus(gear)
+        local e = Items.EnchantStatus(gear, class)
         view.enchants:SetText(e.needed > 0 and (L.COL_ENCHANTS_LONG .. ": " .. Theme.HexColor(#e.missing == 0 and "good" or "bad", e.done .. "/" .. e.needed)) or "")
     else
         view.enchants:SetText(Theme.HexColor("muted", L.ARM_NO_GEAR))
@@ -791,11 +792,14 @@ function Armory.Fill()
     place(view.profs, profs)
 
     -- attunements and keys as one line each
-    local at = ns.Attune and ns.Attune.Parse(m.at)
+    local at, prog = nil, nil
+    if ns.Attune then at, prog = ns.Attune.Parse(m.at) end
     if at then
         local raids, keys = {}, {}
         for _, e in ipairs(ns.Attune.LIST) do
+            local p = prog[e.key]
             local t = (at[e.key] and UI.Glyph("badge-check", "good", 11) .. " " or "") .. Theme.HexColor(at[e.key] and "good" or "muted", e.short)
+                .. (p and p.n > 0 and Theme.HexColor("textDim", (" %d%%"):format(math.floor(100 * p.h / p.n))) or "")
             if e.kind == "attune" then raids[#raids + 1] = t elseif at[e.key] then keys[#keys + 1] = Theme.HexColor("text", e.short) end
         end
         -- raids on the first line, keys below with their own label

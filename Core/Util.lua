@@ -572,10 +572,13 @@ local OFFHAND_ENCHANTABLE = { INVTYPE_SHIELD = true, INVTYPE_WEAPON = true, INVT
 local RANGED_ENCHANTABLE = { INVTYPE_RANGED = true, INVTYPE_RANGEDRIGHT = true }
 
 -- Can the item in this slot carry an enchant (per the guild's slot list)?
-function Items.ShouldEnchant(slot, itemString)
+-- The ranged slot only counts for hunters (class file name "HUNTER"); for
+-- everyone else a bow/gun/crossbow there is only a stat stick.
+function Items.ShouldEnchant(slot, itemString, class)
     if not itemString then return false end
     local slots = ns.db and ns.db.settings.enchantSlots or {}
     if not slots[slot] then return false end
+    if slot == 18 and class ~= "HUNTER" then return false end
     if slot == 17 or slot == 18 then
         local info = Items.Info(itemString)
         if not info then return true end
@@ -590,12 +593,12 @@ function Items.ShouldEnchant(slot, itemString)
 end
 
 -- { done = n, needed = n, missing = { slotId, ... } }
-function Items.EnchantStatus(gear)
+function Items.EnchantStatus(gear, class)
     local status = { done = 0, needed = 0, missing = {} }
     if not gear then return status end
     for _, slot in ipairs(Items.SLOTS) do
         local item = gear[slot.id]
-        if Items.ShouldEnchant(slot.id, item) then
+        if Items.ShouldEnchant(slot.id, item, class) then
             status.needed = status.needed + 1
             if Items.Enchant(item) then status.done = status.done + 1
             else status.missing[#status.missing + 1] = slot.id end

@@ -106,7 +106,7 @@ function Roster.OtherRows(guild)
         }
         row.profs = {}
         for _, pr in ipairs(m.pr or {}) do row.profs[#row.profs + 1] = pr end
-        row.enchants = gear and Items.EnchantStatus(gear) or nil
+        row.enchants = gear and Items.EnchantStatus(gear, row.class) or nil
         if keepRow(row, search, { key, (row.zone or ""):lower(), (row.spec or ""):lower() }) then rows[#rows + 1] = row end
     end
     -- /who results and channel presence
@@ -137,7 +137,7 @@ function Roster.Rows()
         local profs = {}
         for _, p in ipairs(m.pr or {}) do profs[#profs + 1] = p end
         row.profs = profs
-        row.enchants = gear and Items.EnchantStatus(gear) or nil
+        row.enchants = gear and Items.EnchantStatus(gear, row.class) or nil
         local keep = passFilter(row)
         if state.missing and not (row.enchants and #row.enchants.missing > 0) then keep = false end
         if state.online and not g.online then keep = false end

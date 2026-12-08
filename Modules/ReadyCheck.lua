@@ -469,7 +469,7 @@ local function enchantStatus(row)
     local m = ns.Database.Member(row.key)
     local gear = m and ns.Inspect and ns.Inspect.Gear(m)
     if not gear then return nil end
-    local e = ns.Items.EnchantStatus(gear)
+    local e = ns.Items.EnchantStatus(gear, m.c or row.class)
     if e.needed == 0 then return nil end
     return e
 end

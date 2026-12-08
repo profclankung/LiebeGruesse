@@ -140,7 +140,7 @@ local function gearSide(parent, mirrored)
     f.name:SetPoint("BOTTOM" .. just, f.icon, mirrored and "LEFT" or "RIGHT", mirrored and -8 or 8, 1)
     f.sub = UI.Text(f, 11, "muted", just)
     f.sub:SetPoint("TOP" .. just, f.icon, mirrored and "LEFT" or "RIGHT", mirrored and -8 or 8, -2)
-    function f:Set(slotId, item, better, width)
+    function f:Set(slotId, item, better, width, class)
         self.icon:SetItem(item)
         self.empty:SetShown(item == nil)
         self.name:SetWidth(math.max(40, width - 58))
@@ -159,7 +159,7 @@ local function gearSide(parent, mirrored)
         local level = Items.Level(item)
         if level then parts[#parts + 1] = "iLvl " .. Theme.HexColor(better and "good" or "textDim", tostring(level)) end
         if Items.Enchant(item) then parts[#parts + 1] = Theme.HexColor("good", L.CMP_ENCH)
-        elseif Items.ShouldEnchant(slotId, item) then parts[#parts + 1] = Theme.HexColor("bad", L.CMP_NO_ENCH) end
+        elseif Items.ShouldEnchant(slotId, item, class) then parts[#parts + 1] = Theme.HexColor("bad", L.CMP_NO_ENCH) end
         self.sub:SetText(table.concat(parts, Theme.HexColor("muted", " · ")))
     end
     return f
@@ -436,8 +436,8 @@ function Compare.Fill()
             r:SetWidth(tableW - 2)
             r.left:ClearAllPoints(); r.left:SetPoint("LEFT"); r.left:SetWidth(half)
             r.right:ClearAllPoints(); r.right:SetPoint("RIGHT"); r.right:SetWidth(half)
-            r.left:Set(s.id, ia2, la > lb, half)
-            r.right:Set(s.id, ib2, lb > la, half)
+            r.left:Set(s.id, ia2, la > lb, half, ca)
+            r.right:Set(s.id, ib2, lb > la, half, cb)
             r.slot:SetText(ns.Upper(L["SLOT_" .. s.key] or s.key))
             local dd = la - lb
             local nameA, nameB = Names.Display(ga.name or state.a), Names.Display(gb.name or state.b)
@@ -474,8 +474,8 @@ function Compare.Fill()
                 num(sa[i] and sa[i][2]), num(sb[i] and sb[i][2]) }
         end
     end
-    local ea = Items.EnchantStatus(gearA) or { done = 0, needed = 0 }
-    local eb = Items.EnchantStatus(gearB) or { done = 0, needed = 0 }
+    local ea = Items.EnchantStatus(gearA, ca) or { done = 0, needed = 0 }
+    local eb = Items.EnchantStatus(gearB, cb) or { done = 0, needed = 0 }
     rows[#rows + 1] = { L.CMP_ENCHANTS, ea.done .. "/" .. ea.needed, eb.done .. "/" .. eb.needed, ea.done, eb.done }
     local function fillMirror(c, list)
         local y = -38
@@ -522,12 +522,15 @@ function Compare.Fill()
         return #parts > 0 and table.concat(parts, "   ") or Theme.HexColor("muted", "–")
     end
     local function attLine(m)
-        local at = ns.Attune and ns.Attune.Parse(m.at)
+        local at, prog = nil, nil
+        if ns.Attune then at, prog = ns.Attune.Parse(m.at) end
         if not at then return Theme.HexColor("muted", L.ATT_NO_ADDON) end
         local out = {}
         for _, e in ipairs(ns.Attune.LIST) do
             if e.kind == "attune" then
+                local p = prog[e.key]
                 out[#out + 1] = (at[e.key] and UI.Glyph("badge-check", "good", 11) .. " " .. Theme.HexColor("good", e.short))
+                    or (p and p.n > 0 and Theme.HexColor("textDim", ("%s %d%%"):format(e.short, math.floor(100 * p.h / p.n))))
                     or Theme.HexColor("muted", "× " .. e.short)
             end
         end

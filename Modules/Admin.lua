@@ -413,26 +413,113 @@ UI.AddPage("admin", L.PAGE_ADMIN, 32, function(root, page)
     local form = UI.Form(content)
     page.SearchEnter = function() form:JumpFirst() end
     page.head = L.HEAD_ADMIN
-    form.scroll:SetPoint("TOPLEFT")
-    form.scroll:SetPoint("BOTTOMRIGHT", -8, 0)
     local function cfg() return ns.Council.Config() end
     local function rules() return Admin.Rules() end
 
-    -- you: role, rank, what you may change
-    local you = form:Section(L.ADM_YOU)
-    you:Info(L.ADM_YOUR_ROLE, function() return Admin.RoleText(me()) end)
-    you:Info(L.ADM_YOUR_RANK, function()
+    -- top: you as a card (role, rank, what you may change), then four numbers as cards
+    local HERO_H, KPI_H = 84, 66
+    local hero = UI.Card(content, 6)
+    hero:SetPoint("TOPLEFT", 0, 0); hero:SetPoint("TOPRIGHT", -8, 0)
+    hero:SetHeight(HERO_H)
+    local function tintHero()
+        local r, g, b = Theme.Color("accent")
+        local pr, pg, pb = Theme.Color("panel")
+        hero:SetBackdropColor(pr + (r - pr) * 0.05, pg + (g - pg) * 0.05, pb + (b - pb) * 0.05, 1)
+        hero:SetBackdropBorderColor(r, g, b, 0.3)
+        if hero.tile then hero.tile:SetBackdropColor(r, g, b, 0.12); hero.tile:SetBackdropBorderColor(r, g, b, 0.6) end
+    end
+    hero.tile = CreateFrame("Frame", nil, hero)
+    UI.Round(hero.tile, 6)
+    hero.tile:SetSize(48, 48)
+    hero.tile:SetPoint("LEFT", 18, 0)
+    hero.icon = UI.Icon(hero.tile, "shield", 24, "accent")
+    hero.icon:SetPoint("CENTER")
+    tintHero()
+    Theme.OnApply(tintHero)
+    hero.cap = UI.Text(hero, 10, "accent", "LEFT", nil, true)
+    hero.cap:SetPoint("TOPLEFT", 82, -14)
+    hero.cap:SetText(ns.Upper(L.ADM_YOU))
+    hero.name = UI.Text(hero, 17, "text", "LEFT", nil, true)
+    hero.name:SetPoint("TOPLEFT", 82, -29)
+    hero.role = UI.Text(hero, 12, "accent", "LEFT")
+    hero.role:SetPoint("LEFT", hero.name, "RIGHT", 12, 0)
+    hero.can = UI.Text(hero, 11, "muted", "LEFT")
+    hero.can:SetPoint("TOPLEFT", 82, -54)
+    hero.can:SetPoint("RIGHT", hero, "RIGHT", -170, 0)
+    hero.rankCap = UI.Text(hero, 10, "muted", "RIGHT", nil, true)
+    hero.rankCap:SetPoint("TOPRIGHT", -20, -20)
+    hero.rankCap:SetWidth(140)
+    hero.rankCap:SetText(ns.Upper(L.ADM_YOUR_RANK))
+    hero.rank = UI.Text(hero, 16, "text", "RIGHT", nil, true)
+    hero.rank:SetPoint("TOPRIGHT", hero.rankCap, "BOTTOMRIGHT", 0, -4)
+    hero:EnableMouse(true)
+    hero:SetScript("OnEnter", function(self) UI.Tooltip(self, L.ADM_YOU, { L.ADM_YOU_HINT }) end)
+    hero:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    -- the numbers: officer ranks, council, craft prefix, inbox
+    local KPIS = { { "ranks", "crown", "tier3" }, { "council", "scale", "accent" }, { "prefix", "hammer", "tier1" }, { "inbox", "bug", "bad" } }
+    local kpis = {}
+    for i, k in ipairs(KPIS) do
+        local c = UI.Card(content, 6)
+        c:SetHeight(KPI_H)
+        c.icon = UI.Icon(c, k[2], 20, k[3])
+        c.icon:SetPoint("RIGHT", -16, 0)
+        c.cap = UI.Text(c, 10, "muted", "LEFT", nil, true)
+        c.cap:SetPoint("TOPLEFT", 16, -12); c.cap:SetPoint("RIGHT", c.icon, "LEFT", -8, 0)
+        c.cap:SetText(ns.Upper(L["ADM_KPI_" .. k[1]:upper()]))
+        c.value = UI.Text(c, 20, "text", "LEFT", nil, true)
+        c.value:SetPoint("TOPLEFT", 16, -28)
+        c.sub = UI.Text(c, 10, "muted", "LEFT")
+        c.sub:SetPoint("LEFT", c.value, "RIGHT", 8, -2); c.sub:SetPoint("RIGHT", c.icon, "LEFT", -8, 0)
+        c:EnableMouse(true)
+        c:SetScript("OnLeave", function() GameTooltip:Hide() end)
+        kpis[k[1]] = c
+        kpis[i] = c
+    end
+    local function layoutTop()
+        local w = hero:GetWidth() or 0
+        if w <= 0 then w = (content:GetWidth() or 800) - 8 end
+        local kw = (w - 3 * 12) / 4
+        for i, c in ipairs(kpis) do
+            c:ClearAllPoints()
+            c:SetPoint("TOPLEFT", (i - 1) * (kw + 12), -(HERO_H + 12))
+            c:SetWidth(kw)
+        end
+    end
+    hero:HookScript("OnSizeChanged", layoutTop)
+    layoutTop()
+    local function fillTop()
+        local g = ns.Guild.Find and ns.Guild.Find(me())
+        hero.name:SetText(ns.ColorName(Names.Display(me()) or me(), g and g.class or select(2, UnitClass("player"))))
+        hero.role:SetText(Admin.RoleText(me()))
         local i = ns.Guild.MyRankIndex()
-        return (i and Admin.RankName(i)) or Theme.HexColor("muted", "–")
-    end)
-    you:Info(L.ADM_YOU_CAN, function()
+        hero.rank:SetText((i and Admin.RankName(i)) or "–")
         local can = {}
         if Admin.CanEditRanks() then can[#can + 1] = L.ADM_RANKS end
         if Admin.CanEditPrefix() then can[#can + 1] = L.ADM_PREFIX end
         if Admin.CanEditLC() then can[#can + 1] = L.ADM_LC_SHORT end
-        return #can > 0 and table.concat(can, ", ") or Theme.HexColor("muted", L.ADM_NOTHING)
-    end)
-    you:Note(L.ADM_YOU_HINT, { height = 30 })
+        hero.can:SetText(L.ADM_YOU_CAN .. ":  " .. (#can > 0 and Theme.HexColor("textDim", table.concat(can, ", ")) or L.ADM_NOTHING))
+        local nRanks = 0
+        for r = 0, MAX_RANK do if ns.Guild.IsOfficerRank(r) and Admin.RankName(r) then nRanks = nRanks + 1 end end
+        kpis.ranks.value:SetText(tostring(nRanks))
+        kpis.ranks.sub:SetText(Admin.OfficerRanksText())
+        kpis.ranks.tipLines = { Admin.OfficerRanksText() }
+        kpis.council.value:SetText(tostring(#Admin.CouncilMembers()))
+        kpis.council.sub:SetText(L.ADM_KPI_MEMBERS)
+        kpis.council.tipLines = { membersText() }
+        kpis.prefix.value:SetText(Admin.CraftPrefix())
+        kpis.prefix.sub:SetText("")
+        kpis.prefix.tipLines = { L.ADM_PREFIX_TIP }
+        local bugs = ns.BugInbox and ns.Bugs.IsReceiver() and ns.BugInbox.Count("new") or 0
+        local feats = ns.FeatureInbox and ns.Features.IsReceiver() and ns.Features.On() and ns.FeatureInbox.Count("new") or 0
+        kpis.inbox.value:SetText(tostring(bugs + feats))
+        kpis.inbox.sub:SetText(L.ADM_KPI_INBOX_SUB:format(bugs, feats))
+        kpis.inbox.tipLines = { L.ADM_KPI_INBOX_SUB:format(bugs, feats) }
+        for _, c in ipairs(kpis) do
+            c:SetScript("OnEnter", function(self) UI.Tooltip(self, self.cap:GetText() or "", self.tipLines or {}) end)
+        end
+    end
+    form.scroll:SetPoint("TOPLEFT", 0, -(HERO_H + 12 + KPI_H + 14))
+    form.scroll:SetPoint("BOTTOMRIGHT", -8, 0)
 
     -- officer ranks (guild master)
     local ranks = form:Section(L.ADM_RANKS_SECTION, { locked = function() return not Admin.CanEditRanks() end,
@@ -509,7 +596,7 @@ UI.AddPage("admin", L.PAGE_ADMIN, 32, function(root, page)
     announce:SetPoint("TOPLEFT", 0, -4)
     announce:SetPoint("BOTTOMRIGHT", -8, 0)
     local tabs = { overview = content, bugs = inbox, features = ideas, announce = announce }
-    content.Refresh = function() form:Refresh() end
+    content.Refresh = function() fillTop(); form:Refresh() end
     content.SearchHits = function(q) return form:Filter(q) end
     content.SearchApply = function(q) form:Filter(q) end
     inbox.SearchHits = function(q) inbox.Refresh(); return inbox.list:SearchHits(q) end
@@ -518,11 +605,11 @@ UI.AddPage("admin", L.PAGE_ADMIN, 32, function(root, page)
     ideas.SearchApply = function(q) ideas.list:ShowFirstHit(q) end
     local function bugTitle()
         local n = ns.BugInbox.Count("new")
-        return n > 0 and L.BUG_TAB_N:format(n) or L.BUG_TAB
+        return L.BUG_TAB, n
     end
     local function featureTitle()
         local n = ns.FeatureInbox.Count("new")
-        return n > 0 and L.FEAT_TAB_N:format(n) or L.FEAT_TAB
+        return L.FEAT_TAB, n
     end
     local function tabAllowed(key)
         if key == "bugs" then return ns.Bugs.IsReceiver() end
@@ -531,8 +618,8 @@ UI.AddPage("admin", L.PAGE_ADMIN, 32, function(root, page)
         return true
     end
     local bar = UI.SubTabs(root, { { key = "overview", title = L.ADM_TAB_OVERVIEW },
-        { key = "announce", title = L.ANNOUNCE_TAB, icon = "megaphone" }, { key = "bugs", title = L.BUG_TAB_N:format(99) },
-        { key = "features", title = L.FEAT_TAB_N:format(99) } }, function(key)
+        { key = "announce", title = L.ANNOUNCE_TAB, icon = "megaphone" }, { key = "bugs", title = L.BUG_TAB, icon = "bug" },
+        { key = "features", title = L.FEAT_TAB, icon = "sparkles" } }, function(key)
         if not tabAllowed(key) then key = "overview" end
         content:SetShown(key == "overview")
         inbox:SetShown(key == "bugs")
@@ -545,10 +632,12 @@ UI.AddPage("admin", L.PAGE_ADMIN, 32, function(root, page)
     local function titles()
         for _, b in ipairs(bar.buttons) do
             if b.key == "bugs" then
-                b.text:SetText(bugTitle())
+                local _, n = bugTitle()
+                bar:SetNote("bugs", n > 0 and tostring(n) or nil)
                 b:SetShown(ns.Bugs.IsReceiver())
             elseif b.key == "features" then
-                b.text:SetText(featureTitle())
+                local _, n = featureTitle()
+                bar:SetNote("features", n > 0 and tostring(n) or nil)
                 b:SetShown(tabAllowed("features"))
             elseif b.key == "announce" then
                 b:SetShown(tabAllowed("announce"))

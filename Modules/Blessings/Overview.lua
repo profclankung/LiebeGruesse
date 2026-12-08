@@ -50,6 +50,9 @@ function Ov.ShouldShow()
     if B.test and Ov.testing then return true end
     if palIcon() then return true end
     if palBar() or not IsInGroup() then return false end
+    -- without a paladin in the group there is nothing to plan
+    local pals = B.classUnits.PALADIN
+    if not pals or #pals == 0 then return false end
     local mode = Ov.Mode()
     if mode == "always" then return true end
     if mode == "lead" then return isLead() end

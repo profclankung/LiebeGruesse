@@ -326,7 +326,8 @@ local function create()
     name2:SetText("Grüße")
     local ver = UI.Text(brand, 11, "muted")
     ver:SetPoint("TOPLEFT", name2, "BOTTOMLEFT", 0, 0)
-    ver:SetText("v" .. ns.version)
+    -- the dev build shows when it was copied into the game (which code runs)
+    ver:SetText("v" .. ns.version .. (ns.devBuild and ns.devStamp and ("  ·  dev " .. ns.devStamp) or ""))
     -- the addon's CPU time under the version (the game's own profiler: the recent
     -- average per frame and its share of the frame time); read every 5 s, only
     -- while the window is open; not shown where the game has no profiler

@@ -147,6 +147,8 @@ end
 function T.WantsDeaths() return T.On("tankdead") end
 
 local function fill(tpl, vars)
+    -- an unknown value takes the arrow in front of it along ("Thorgar → {target}" -> "Thorgar")
+    tpl = tpl:gsub("%s*→%s*{(%w+)}", function(k) local v = vars and vars[k]; if v == nil or v == "" then return "" end end)
     return (tpl:gsub("{(%w+)}", function(k) local v = vars and vars[k]; return v ~= nil and tostring(v) or "" end))
 end
 T.Fill = fill
@@ -432,6 +434,11 @@ end
 
 -- a text fires: placeholders filled, line, sound, speech, chat (cd: seconds before the same id again)
 local last = {}
+-- the icon in front of a text: on for all texts ("Icons") and for this one
+function T.IconOn(key)
+    local s = T.Settings()
+    return s.icons ~= false and T.Get(key).icon ~= false
+end
 function T.Fire(key, vars, o)
     o = o or {}
     if not o.test and not T.Allowed(key) then return false end
@@ -442,7 +449,7 @@ function T.Fire(key, vars, o)
     local t = T.Get(key)
     local text = fill(T.Template(key), vars)
     local r, g, b = T.Color(key)
-    T.Push(id, text, o.icon or BY_KEY[key].icon, r, g, b, o.life)
+    T.Push(id, text, T.IconOn(key) and (o.icon or BY_KEY[key].icon) or nil, r, g, b, o.life)
     T.PlaySound(t.sound)
     if t.speak then speak((type(t.say) == "string" and t.say ~= "") and fill(t.say, vars) or text) end
     if not o.test then chat(t, text) end
@@ -491,7 +498,7 @@ local function showSamples()
     for i = #list, 1, -1 do
         local d = list[i]
         local r, g, b = T.Color(d.key)
-        local e = T.Push("sample:" .. d.key, fill(T.Template(d.key), sampleVars(d.key)), d.icon, r, g, b, false, size)
+        local e = T.Push("sample:" .. d.key, fill(T.Template(d.key), sampleVars(d.key)), T.IconOn(d.key) and d.icon or nil, r, g, b, false, size)
         e.sample = true
     end
 end
@@ -719,11 +726,57 @@ local function nameIs(name, words)
     for _, w in ipairs(words) do if name == w then return true end end
     return false
 end
+-- Paladins (Forever): the Judgement of Seal of Fury taunts. The seal's ranks
+-- (rank 7 = 20423, named in the client's language); a Judgement with the seal
+-- on counts as a taunt and goes around as spell 20423.
+local FURY_ID = 20423
+local FURY_IDS = { [1311649] = true, [1311656] = true, [20163] = true, [20419] = true, [20421] = true, [20422] = true, [20423] = true }
+local JUDGEMENT_IDS = { [20271] = true, [1310994] = true }   -- Judgement, Swift Judgement
+local JUDGEMENT_WORDS = { "judgement", "richturteil" }
+T.FURY_ID = FURY_ID
+local function sameSpellName(a, b)
+    return type(a) == "string" and type(b) == "string" and a:lower() == b:lower()
+end
+function T.IsFurySeal(spellID)
+    spellID = plain(spellID)
+    if not spellID then return false end
+    return FURY_IDS[spellID] == true or sameSpellName(Q.SpellName(spellID), Q.SpellName(FURY_ID))
+end
+-- another seal: the first word of the seal's name ("Seal", "Siegel")
+function T.IsSeal(spellID)
+    local n, f = Q.SpellName(plain(spellID)), Q.SpellName(FURY_ID)
+    if type(n) ~= "string" or type(f) ~= "string" then return false end
+    local word = f:match("^(%S+)")
+    return word ~= nil and n:sub(1, #word):lower() == word:lower()
+end
+function T.IsJudgement(spellID)
+    spellID = plain(spellID)
+    if not spellID then return false end
+    if JUDGEMENT_IDS[spellID] then return true end
+    local n = Q.SpellName(spellID)
+    return nameIs(n, JUDGEMENT_WORDS) or sameSpellName(n, Q.SpellName(20271))
+end
+
+-- the icon of a taunt line: the spell's own, else the icon of its kind
+-- (Taunt, Growl, Mocking Blow, Seal of Fury)
+local KIND_ICON = { { ids = { 355 }, id = 355 }, { ids = { 6795 }, id = 6795 },
+    { ids = { 694, 7400, 7402, 20559, 20560 }, id = 694 }, { ids = { FURY_ID }, id = FURY_ID } }
+function T.TauntIcon(spellID)
+    local icon = Q.SpellIcon(plain(spellID))
+    if icon then return icon end
+    for _, k in ipairs(KIND_ICON) do
+        for _, id in ipairs(k.ids) do
+            if id == spellID then return Q.SpellIcon(k.id) end
+        end
+    end
+    return nil
+end
+
 -- "single" | "aoe" | nil
 function T.TauntKind(spellID)
     spellID = plain(spellID)
     if not spellID then return nil end
-    if TAUNT_IDS[spellID] then return "single" end
+    if TAUNT_IDS[spellID] or spellID == FURY_ID then return "single" end
     if AOE_IDS[spellID] then return "aoe" end
     local n = Q.SpellName(spellID)
     if nameIs(n, AOE_WORDS) then return "aoe" end
@@ -773,17 +826,87 @@ end
 
 local recent = {}
 local resistPending
--- a taunt line once per player and spell (the cast event and the addon message may both bring it)
+-- a taunt line once per player and spell (the cast event and the addon message
+-- may both bring it). When the first one came without the target (the game
+-- hid it) and the second knows it, the shown line gets the target – no new
+-- line, no second sound.
 local function showTaunt(who, target, spellID, mobKind, self)
     local t = T.Get("taunt")
     if self and not t.self then return end
-    if not mobOk(t.mobs, mobKind) then return end
+    if target == "" then target = nil end
     local id = (ns.Names.Key(who) or who) .. ":" .. tostring(spellID)
     local now = GetTime()
-    if recent[id] and now - recent[id] < 1.5 then return end
-    recent[id] = now
-    T.Fire("taunt", { name = who, target = target or "", spell = Q.SpellName(spellID) or "" },
-        { id = "taunt:" .. who, icon = Q.SpellIcon(spellID), cd = 1 })
+    local r = recent[id]
+    local vars = { name = who, target = target, spell = Q.SpellName(spellID) or "" }
+    if r and now - r.t < 1.5 then
+        if target and not r.target and r.shown then
+            r.target = target
+            T.SetText("taunt:" .. who, fill(T.Template("taunt"), vars))
+        elseif target and not r.target and mobOk(t.mobs, mobKind) then
+            r.target = target   -- the first one did not pass the mob filter: this one does
+            r.shown = T.Fire("taunt", vars, { id = "taunt:" .. who, icon = T.TauntIcon(spellID), cd = 0 })
+        end
+        return
+    end
+    r = { t = now, target = target }
+    recent[id] = r
+    if not mobOk(t.mobs, mobKind) then return end
+    r.shown = T.Fire("taunt", vars, { id = "taunt:" .. who, icon = T.TauntIcon(spellID), cd = 1 })
+end
+
+-- name (and a readable unit) of the mob a group member's taunt went to. The
+-- game may hide names behind "party1target"/"raid3target"; the same mob is
+-- often readable as your target, focus, a boss frame or a nameplate.
+local OTHER_UNITS = { "target", "focus", "mouseover", "boss1", "boss2", "boss3", "boss4", "boss5" }
+for i = 1, 40 do OTHER_UNITS[#OTHER_UNITS + 1] = "nameplate" .. i end
+function T.TauntTarget(targetUnit)
+    local name = plain(ns.Call(UnitName, targetUnit))
+    if name then return name, targetUnit end
+    if not plain(ns.Call(UnitExists, targetUnit)) then return nil, targetUnit end
+    for _, u in ipairs(OTHER_UNITS) do
+        if u ~= targetUnit and plain(ns.Call(UnitIsUnit, targetUnit, u)) == true then
+            local n = plain(ns.Call(UnitName, u))
+            if n then return n, u end
+        end
+    end
+    return nil, targetUnit
+end
+
+-- your own casts: the target the game names when you cast (UNIT_SPELLCAST_SENT),
+-- right also for mouseover / focus macros – like the cooldown tracker does
+local sent = { name = nil, at = 0 }
+ns.On("UNIT_SPELLCAST_SENT", function(_, unit, target)
+    if unit ~= "player" then return end
+    target = plain(target)
+    if type(target) == "string" and target ~= "" then sent.name, sent.at = target, GetTime()
+    else sent.name = nil end
+end)
+-- the mobs that attack `unit` now (readable ones: target, focus, boss frames, nameplates)
+function T.MobsOn(unit)
+    local set = {}
+    for _, u in ipairs(OTHER_UNITS) do
+        if plain(ns.Call(UnitExists, u)) == true and plain(ns.Call(UnitCanAttack, "player", u)) == true
+            and plain(ns.Call(UnitIsUnit, u .. "target", unit)) == true then
+            local n = plain(ns.Call(UnitName, u))
+            if n then set[u] = n end
+        end
+    end
+    return set
+end
+-- the taunted mob when the game hides it: a taunt makes the mob attack the
+-- taunter – the one that attacks him now but did not before the cast
+function T.TauntedMob(unit, before)
+    local only, n = nil, 0
+    for u, name in pairs(T.MobsOn(unit)) do
+        if not (before and before[u]) then return name, u end
+        only, n = u, n + 1
+    end
+    if n == 1 then return before[only], only end
+end
+
+function T.OwnTarget()
+    if sent.name and GetTime() - sent.at < 2 then return sent.name end
+    return (T.TauntTarget("target"))
 end
 
 local function onCast(unit, spellID)
@@ -793,10 +916,20 @@ local function onCast(unit, spellID)
     local who = plain(ns.Call(UnitName, unit))
     if not who then return end
     local targetUnit = self and "target" or (unit .. "target")
-    local target = plain(ns.Call(UnitName, targetUnit))
+    local target, readable = T.TauntTarget(targetUnit)
+    if self then target = T.OwnTarget() end
     local spell = Q.SpellName(spellID) or ""
-    local icon = Q.SpellIcon(spellID)
-    if T.On("taunt") then showTaunt(who, target, spellID, T.MobKind(targetUnit), self) end
+    local icon = T.TauntIcon(spellID)
+    if T.On("taunt") then showTaunt(who, target, spellID, T.MobKind(targetUnit) or T.MobKind(readable), self) end
+    -- name hidden: look again once the mob turned to the taunter
+    if not target and T.On("taunt") then
+        local taunter = self and "player" or unit
+        local before = T.MobsOn(taunter)
+        ns.After(0.35, function()
+            local name, u = T.TauntedMob(taunter, before)
+            if name then showTaunt(who, name, spellID, T.MobKind(u), self) end
+        end)
+    end
     -- your own taunt: did it take? (you hold the target right after it)
     if self and T.On("resist") then
         local guid = plain(ns.Call(UnitGUID, "target"))
@@ -833,11 +966,31 @@ local function announce(spellID)
     local now = GetTime()
     if now - lastSent < 0.3 then return end
     lastSent = now
-    ns.Comm.Send("TT", { s = spellID, t = plain(ns.Call(UnitName, "target")), b = T.MobKind("target") }, "GROUP", { priority = "alert" })
+    ns.Comm.Send("TT", { s = spellID, t = T.OwnTarget(), b = T.MobKind("target") }, "GROUP", { priority = "alert" })
 end
+-- paladins: which one has Seal of Fury on (set when cast, gone with another
+-- seal or its Judgement; a seal lasts 30 s)
+local fury = {}
+local function paladinCast(unit, spellID)
+    local _, class = ns.Call(UnitClass, unit)
+    -- 20423 stands for the paladin taunt only in addon messages
+    if plain(class) ~= "PALADIN" then return spellID ~= FURY_ID and spellID or nil end
+    local who = plain(ns.Call(UnitName, unit))
+    if not who then return spellID end
+    if T.IsFurySeal(spellID) then fury[who] = GetTime(); return nil end
+    if T.IsSeal(spellID) then fury[who] = nil; return nil end
+    if T.IsJudgement(spellID) then
+        local on = fury[who] and GetTime() - fury[who] < 30
+        fury[who] = nil
+        return on and FURY_ID or nil
+    end
+    return spellID
+end
+T.PaladinCast = paladinCast
 ns.On("UNIT_SPELLCAST_SUCCEEDED", function(_, unit, castGUID, spellID)
     if type(unit) ~= "string" or not (unit == "player" or unit:find("^party%d") or unit:find("^raid%d")) then return end
-    spellID = T.CastSpell(castGUID, spellID)
+    spellID = paladinCast(unit, T.CastSpell(castGUID, spellID))
+    if not spellID then return end
     if unit == "player" and T.TauntKind(spellID) == "single" then announce(spellID) end
     local s = T.Settings()
     if not s.enabled then return end

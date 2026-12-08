@@ -553,9 +553,8 @@ local function takePresence(p, sender)
         Co.presence[key] = { name = p.n, guild = p.g, class = p.c, level = tonumber(p.l), zone = p.z, il = tonumber(p.il),
             sp = p.sp, main = p.m, v = p.v, pr = p.pr, t = now }
     end
-    -- remember everyone from the other guilds for the partner list
-    local own = IsInGuild() and ns.Call(GetGuildInfo, "player")
-    if type(p.g) == "string" and not (type(own) == "string" and own:lower() == p.g:lower()) then
+    -- remember the members of the partner guilds (not anyone else on the channel)
+    if Co.IsPartnerGuild(p.g) then
         local db = store()
         local e = db[key] or { first = now }
         e.name, e.guild, e.level, e.class, e.zone, e.seen = p.n, p.g, tonumber(p.l) or e.level, p.c or e.class, p.z or e.zone, now
@@ -617,12 +616,38 @@ ns.On("CHANNEL_UI_UPDATE", function() ns.Debounce("bund-order", 2, moveToEnd) en
 ns.On("PLAYER_GUILD_UPDATE", function() ns.Debounce("bund-announce", 5, function() Co.Announce(true) end) end)
 ns.On("ZONE_CHANGED_NEW_AREA", function() ns.Debounce("bund-zone", 20, function() Co.Announce(true) end) end)
 
+-- a guild name that is one of the partner guilds (never the own one)
+function Co.IsPartnerGuild(g)
+    if type(g) ~= "string" or g == "" then return false end
+    for _, name in ipairs(Co.Guilds()) do if name:lower() == g:lower() then return true end end
+    return false
+end
+-- an entry that belongs in the list: still in a partner guild and not one of ours
+function Co.Valid(key, e)
+    if type(e) ~= "table" or e.test then return type(e) == "table" end
+    if not Co.IsPartnerGuild(e.guild) then return false end
+    if ns.Guild and ns.Guild.members and ns.Guild.members[key] then return false end
+    local l = tonumber(e.level)
+    if l and (l < 1 or l > 60) then return false end
+    return true
+end
+-- drops what can not be (other guilds, left the partner guild, now in ours, bad levels)
+function Co.Prune()
+    local db, n = store(), 0
+    for key, e in pairs(db) do
+        if not Co.Valid(key, e) then db[key] = nil; n = n + 1 end
+    end
+    return n
+end
+-- once per session, when the roster is known
+ns.On("LG_READY", function() ns.After(30, function() if IsInGuild() then Co.Prune() end end) end)
+
 function Co.Rows()
     local rows = {}
     local o = Co.Settings()
     for key, e in pairs(store()) do
-        local online = Co.IsOnline(key)
-        if online or not o.onlineOnly then
+        local online = Co.Valid(key, e) and Co.IsOnline(key)
+        if Co.Valid(key, e) and (online or not o.onlineOnly) then
             rows[#rows + 1] = { key = key, e = e, online = online, note = o.notes[key] }
         end
     end

@@ -8,7 +8,7 @@ local strings = {
     BLESS_OV_SECTION = "Overview for raid leaders",
     BLESS_OV_NOTE = "For raid leaders and players who are no paladin: one line per class with the blessings the paladins planned and how many have them. Paladins always get the icon (click: quick assign) and the full list while their bar is switched off. Off by default.",
     BLESS_OV_MODE = "Show the overview", BLESS_OV_MODE_OFF = "Off", BLESS_OV_MODE_LEAD = "As lead/assist", BLESS_OV_MODE_ALWAYS = "In a group",
-    BLESS_OV_MODE_TIP = "As lead/assist: only while you lead the group or are an assistant. In a group: in every group.",
+    BLESS_OV_MODE_TIP = "As lead/assist: only while you lead the group or are an assistant. In a group: in every group. Only shown when a paladin is in the group.",
     BLESS_OV_MIN = "Show as an icon (like the bell)", BLESS_OV_MIN_TIP = "A small icon like the notification bell: green sparkles when every planned blessing is up, otherwise a red badge with the number of missing blessings. Click: quick assign, right-click: the full overview; it moves in unlock mode.",
     BLESS_OV_TRY = "Try it", BLESS_OV_MINIMIZE = "Minimise to the icon",
     BLESS_OV_ALL_UP = "Every planned blessing is up", BLESS_OV_ALL_UP_SHORT = "All up",

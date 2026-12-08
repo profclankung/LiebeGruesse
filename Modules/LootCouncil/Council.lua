@@ -1016,7 +1016,7 @@ Council.LootItems = lootItems
 
 ns.On("LOOT_OPENED", function()
     if ns.Database.Settings().modules.council == false then return end
-    if not IsInGroup() or not Council.IAmLootMaster() then return end
+    if not Council.IsMasterLooter() then return end
     ns.Safe(Council.AutoAssign)
     local items = lootItems()
     if #items == 0 then return end

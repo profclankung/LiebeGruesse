@@ -205,6 +205,7 @@ UI.AddPage("stats", L.PAGE_STATS, 70, function(root, page)
     lifeTab:SetAllPoints()
     local lifeView = Life.BuildSheet(lifeTab)
     lifeView:SetPoint("TOPLEFT")
+    page.lifeView = lifeView
     lifeView:SetPoint("BOTTOMRIGHT")
     local refresh = UI.Button(lifeTab, L.LIFE_REFRESH, 130, 24, function()
         if not Life.Capture(true) then ns.Print(L.LIFE_CANNOT_READ) end

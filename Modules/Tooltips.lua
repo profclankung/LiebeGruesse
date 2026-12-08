@@ -48,7 +48,7 @@ function Tips.Lines(m, key, g, o)
     if o.ilvl and ilvl then
         if compact then first[#first + 1] = L.TIP_ILVL:format(ilvl) else labeled(L.COL_ILVL, ("%.1f"):format(ilvl), gold) end
     end
-    local e = gear and ns.Items.EnchantStatus(gear)
+    local e = gear and ns.Items.EnchantStatus(gear, (g and g.class) or m.c)
     if o.enchants and e and e.needed > 0 then
         local text = Theme.HexColor(#e.missing == 0 and "good" or "bad", ("%d/%d"):format(e.done, e.needed))
         if compact then first[#first + 1] = Theme.HexColor(#e.missing == 0 and "good" or "bad", L.TIP_ENCHANTS:format(e.done, e.needed))

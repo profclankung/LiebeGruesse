@@ -672,7 +672,7 @@ end
 UI.AddPage("community", L.PAGE_COMMUNITY, 25, function(content, page)
     local tabs = {}
     local holder = CreateFrame("Frame", nil, content)
-    holder:SetPoint("TOPLEFT", 0, -38)
+    holder:SetPoint("TOPLEFT", 0, -(ns.Window.TAB_ROW_H + 8))
     holder:SetPoint("BOTTOMRIGHT")
 
     -- leaderboards
@@ -680,28 +680,46 @@ UI.AddPage("community", L.PAGE_COMMUNITY, 25, function(content, page)
     boards:SetAllPoints()
     local periodSeg = UI.Segmented(boards, 300, { { value = 7, text = L.PERIOD_WEEK }, { value = 30, text = L.PERIOD_MONTH },
         { value = 0, text = L.PERIOD_ALL } }, function() return period end, function(v) period = v; boards.Refresh() end)
-    periodSeg:SetPoint("TOPLEFT")
-    local mispullBtn = UI.Button(boards, L.MP_REPORT, 170, 24, function(self)
+    -- in the top row, right before the page search
+    periodSeg:SetWidth(240)
+    periodSeg:SetHeight(26)
+    periodSeg:SetPoint("TOPRIGHT", content, "TOPRIGHT", -(ns.Window.SearchReserve() + 12), -7)
+    -- (a toolbar: too narrow, the button shrinks to its icon)
+    local mispullBar = UI.Toolbar(boards, { { text = L.MP_REPORT, width = 160, icon = "move", tip = L.MP_REPORT_TIP, onClick = function(self)
         local items = {}
         for _, key, name in ns.GroupUnits() do items[#items + 1] = { value = key, text = Names.Display(name) } end
         if #items == 0 then ns.Print(L.NOT_IN_GROUP); return end
         UI.OpenMenu(self, items, function(key) Community.ReportMispull(key) end, 200)
-    end, "move")
-    mispullBtn:SetPoint("TOPRIGHT")
-    mispullBtn.tip = { L.MP_REPORT_TIP }
-    -- quote of the week: one line above the boards
-    local qotw = UI.Panel(boards, "panel", "borderDim")
-    qotw:SetPoint("TOPLEFT", 0, -32)
-    qotw:SetPoint("TOPRIGHT", 0, -32)
-    qotw:SetHeight(34)
-    qotw.bar = UI.Fill(qotw, "bronze", "ARTWORK")
-    qotw.bar:SetPoint("TOPLEFT"); qotw.bar:SetPoint("BOTTOMLEFT"); qotw.bar:SetWidth(2)
-    qotw.icon = UI.Icon(qotw, "newspaper", 14, "bronze")
-    qotw.icon:SetPoint("LEFT", 12, 0)
-    qotw.label = UI.Text(qotw, 11, "bronze", nil, nil, true)
-    qotw.label:SetPoint("LEFT", qotw.icon, "RIGHT", 8, 0)
-    qotw.text = UI.Text(qotw, 12, "text")
-    qotw.text:SetPoint("LEFT", qotw.label, "RIGHT", 12, 0)
+    end } })
+    mispullBar.right = true
+    mispullBar:SetPoint("TOPLEFT", content, "TOPLEFT", 330, -7)
+    mispullBar:SetPoint("TOPRIGHT", periodSeg, "TOPLEFT", -8, 0)
+    mispullBar:Fit()
+    -- quote of the week: a card above the boards – quote on the left, who said it and the likes on the right
+    local QOTW_H = 72
+    local qotw = UI.Card(boards, 6)
+    qotw:SetPoint("TOPLEFT", 0, 0)
+    qotw:SetPoint("TOPRIGHT", 0, 0)
+    qotw:SetHeight(QOTW_H)
+    local function tintQotw()
+        local r, g, b = Theme.Color("accent")
+        local pr, pg, pb = Theme.Color("panel")
+        qotw:SetBackdropColor(pr + (r - pr) * 0.05, pg + (g - pg) * 0.05, pb + (b - pb) * 0.05, 1)
+        qotw:SetBackdropBorderColor(r, g, b, 0.3)
+    end
+    tintQotw()
+    Theme.OnApply(tintQotw)
+    qotw.icon = UI.Icon(qotw, "quote", 28, "accent")
+    qotw.icon:SetPoint("LEFT", 20, 0)
+    qotw.who = UI.Text(qotw, 13, "text", "RIGHT", nil, true)
+    qotw.who:SetPoint("TOPRIGHT", qotw, "TOPRIGHT", -20, -20)
+    qotw.likes = UI.Text(qotw, 11, "muted", "RIGHT")
+    qotw.likes:SetPoint("TOPRIGHT", qotw.who, "BOTTOMRIGHT", 0, -4)
+    qotw.label = UI.Text(qotw, 10, "accent", nil, nil, true)
+    qotw.label:SetPoint("TOPLEFT", qotw, "TOPLEFT", 66, -16)
+    qotw.text = UI.Text(qotw, 17, "text")
+    qotw.text:SetPoint("TOPLEFT", qotw, "TOPLEFT", 66, -32)
+    qotw.text:SetPoint("RIGHT", qotw, "RIGHT", -200, 0)
     qotw.text:SetWordWrap(false)
     qotw:EnableMouse(true)
     qotw:SetScript("OnEnter", function(self)
@@ -715,22 +733,32 @@ UI.AddPage("community", L.PAGE_COMMUNITY, 25, function(content, page)
 
     -- leaderboard cards in as many columns as fit, scrolling when needed
     local scroll, body = UI.ScrollArea(boards)
-    scroll:SetPoint("TOPLEFT", 0, -74)
+    scroll:SetPoint("TOPLEFT", 0, -(QOTW_H + 14))
     scroll:SetPoint("BOTTOMRIGHT")
     local cards = {}
-    local CARD_H, GAP, MIN_W, LINES = 128, 8, 250, 5
+    -- a board: a podium (2 · 1 · 3) under its title, the first with the value in gold, then 2 and 3;
+    -- the top five in the tooltip
+    local CARD_H, GAP, MIN_W, LINES, SHOW, POD_H = 178, 14, 270, 5, 3, 92
+    local TINTS = { { 0.9, 0.3, 0.25 }, { 0.95, 0.75, 0.3 }, { 0.3, 0.85, 0.6 }, { 0.45, 0.6, 0.95 }, { 0.75, 0.45, 0.95 } }
     local function card(i)
         local c = cards[i]
         if c then return c end
-        c = UI.Panel(body, "panel", "borderDim")
-        UI.Corners(c)
-        c.icon = UI.Icon(c, "sparkles", 14, "accent"); c.icon:SetPoint("TOPLEFT", 12, -11)
-        c.title = UI.Text(c, 13, "text"); c.title:SetPoint("LEFT", c.icon, "RIGHT", 7, 0)
+        c = UI.Card(body, 6)
+        c:EnableMouse(true)
+        -- the podium area: a faint tint of its own colour
+        c.pod = c:CreateTexture(nil, "BORDER")
+        c.pod:SetPoint("TOPLEFT", 1, -1); c.pod:SetPoint("TOPRIGHT", -1, -1); c.pod:SetHeight(POD_H)
+        c.podLine = UI.Fill(c, "borderDim", "ARTWORK")
+        c.podLine:SetHeight(1)
+        c.podLine:SetPoint("TOPLEFT", 1, -POD_H); c.podLine:SetPoint("TOPRIGHT", -1, -POD_H)
+        c.icon = UI.Icon(c, "sparkles", 14, "accent"); c.icon:SetPoint("TOPLEFT", 14, -13)
+        c.title = UI.Text(c, 14, "text", "LEFT", nil, true); c.title:SetPoint("LEFT", c.icon, "RIGHT", 7, 0)
         -- "?" with how the board is counted
-        c.help = CreateFrame("Button", nil, c, "BackdropTemplate")
-        c.help:SetSize(16, 16)
-        c.help:SetPoint("TOPRIGHT", -10, -10)
-        UI.Skin(c.help, "button", "borderDim")
+        c.help = CreateFrame("Button", nil, c)
+        UI.Round(c.help, 8)
+        UI.Skin(c.help, "input", "borderDim")
+        c.help:SetSize(18, 18)
+        c.help:SetPoint("TOPRIGHT", -12, -11)
         c.help.text = UI.Text(c.help, 11, "muted", "CENTER", nil, true)
         c.help.text:SetPoint("CENTER", 0, 0)
         c.help.text:SetText("?")
@@ -741,17 +769,35 @@ UI.AddPage("community", L.PAGE_COMMUNITY, 25, function(content, page)
         c.help:SetScript("OnLeave", function(self)
             self:SetBackdropBorderColor(Theme.Color("borderDim")); self.text:SetTextColor(Theme.Color("muted")); GameTooltip:Hide()
         end)
-        c.rule = UI.Fill(c, "borderDim", "ARTWORK"); c.rule:SetHeight(1)
-        c.rule:SetPoint("LEFT", c.title, "RIGHT", 10, 0); c.rule:SetPoint("RIGHT", c.help, "LEFT", -8, 0)
+        -- the steps: 2 left, 1 in the middle (highest, gold), 3 right
+        c.steps = {}
+        for k, h in ipairs({ 46, 30, 22 }) do
+            local s = CreateFrame("Frame", nil, c)
+            UI.Round(s, 3, true)
+            s:SetSize(62, h)
+            if k == 1 then s:SetBackdropColor(0.91, 0.76, 0.48, 0.16) else s:SetBackdropColor(1, 1, 1, 0.07) end
+            s.text = UI.Text(s, k == 1 and 13 or 11, k == 1 and "tier3" or "textDim", "CENTER", nil, true)
+            s.text:SetPoint("CENTER", 0, 0)
+            s.text:SetText(tostring(k))
+            c.steps[k] = s
+        end
+        c.steps[1]:SetPoint("BOTTOM", c, "TOP", 0, -POD_H)
+        c.steps[2]:SetPoint("BOTTOMRIGHT", c.steps[1], "BOTTOMLEFT", -6, 0)
+        c.steps[3]:SetPoint("BOTTOMLEFT", c.steps[1], "BOTTOMRIGHT", 6, 0)
         c.lines, c.values = {}, {}
-        for k = 1, LINES do
-            local line = UI.Text(c, 12, "textDim")
-            line:SetPoint("TOPLEFT", 14, -34 - (k - 1) * 18)
+        for k = 1, SHOW do
+            local y = k == 1 and -(POD_H + 12) or -(POD_H + 38 + (k - 2) * 19)
+            local line = UI.Text(c, k == 1 and 15 or 12, k == 1 and "text" or "textDim", "LEFT", nil, k == 1)
+            line:SetPoint("TOPLEFT", 14, y)
             line:SetWordWrap(false)
-            local value = UI.Text(c, 12, "muted", "RIGHT")
-            value:SetPoint("TOPRIGHT", -14, -34 - (k - 1) * 18)
+            local value = UI.Text(c, k == 1 and 13 or 12, k == 1 and "tier3" or "textDim", "RIGHT", nil, k == 1)
+            value:SetPoint("TOPRIGHT", -14, y - (k == 1 and 2 or 0))
             c.lines[k], c.values[k] = line, value
         end
+        c:SetScript("OnEnter", function(self)
+            if self.top5 then UI.Tooltip(self, self.title:GetText() or "", self.top5) end
+        end)
+        c:SetScript("OnLeave", function() GameTooltip:Hide() end)
         cards[i] = c
         return c
     end
@@ -783,7 +829,11 @@ UI.AddPage("community", L.PAGE_COMMUNITY, 25, function(content, page)
     awards.post.tip = { L.AWARDS_POST_TIP }
     awards.tiles = {}
     local AWARD_H = 96
+    local emptyNote = UI.Text(body, 11, "muted")
+    emptyNote.text = ""
+    boards.emptyNote = emptyNote
     local shown, list = 0, {}
+    function boards.Shown() return list end
     local function layoutCards()
         local w = scroll:GetWidth() or 900
         if w < 50 then w = boards:GetWidth() or 900 end
@@ -831,15 +881,26 @@ UI.AddPage("community", L.PAGE_COMMUNITY, 25, function(content, page)
             c:ClearAllPoints()
             c:SetPoint("TOPLEFT", col * (cw + GAP), -y)
             c:SetSize(cw, CARD_H)
-            for k = 1, LINES do
-                c.values[k]:SetWidth(90)
-                c.lines[k]:SetWidth(math.max(40, cw - 28 - 96))
+            for k = 1, SHOW do
+                c.values[k]:SetWidth(100)
+                c.lines[k]:SetWidth(math.max(40, cw - 28 - 106))
             end
             c:Show()
             col = col + 1
             if col >= cols then col = 0; y = y + CARD_H + GAP end
         end
         if col > 0 then y = y + CARD_H + GAP end
+        -- boards without entries: one line with their names, no empty cards
+        if emptyNote.text ~= "" then
+            emptyNote:ClearAllPoints()
+            emptyNote:SetPoint("TOPLEFT", 2, -(y + 4))
+            emptyNote:SetWidth(w - 4)
+            emptyNote:SetText(emptyNote.text)
+            emptyNote:Show()
+            y = y + 24
+        else
+            emptyNote:Hide()
+        end
         for i = hi + 1, #heads do heads[i]:Hide() end
         for i = shown + 1, #cards do cards[i]:Hide() end
         body:SetSize(w, math.max(1, y))
@@ -880,10 +941,21 @@ UI.AddPage("community", L.PAGE_COMMUNITY, 25, function(content, page)
         periodSeg:Refresh()
         local p, n = Community.QuoteOfWeek()
         qotw.label:SetText(ns.Upper(L.QOTW_TITLE))
-        qotw.text:SetText(p and Community.QuoteText(p, n) or Theme.HexColor("muted", L.QOTW_NONE))
-        qotw.text:SetWidth(math.max(60, (boards:GetWidth() or 900) - 60 - (qotw.label:GetStringWidth() or 120)))
+        if p then
+            qotw.text:SetText("“" .. p.text .. "”")
+            qotw.who:SetText(display(p.a))
+            qotw.likes:SetText(L.QOTW_LIKES:format(n))
+        else
+            qotw.text:SetText(Theme.HexColor("muted", L.QOTW_NONE))
+            qotw.who:SetText(""); qotw.likes:SetText("")
+        end
         fillAwards()
-        list = Community.Boards(period > 0 and period or nil)
+        list = {}
+        local empty = {}
+        for _, b in ipairs(Community.Boards(period > 0 and period or nil)) do
+            if #b.list > 0 then list[#list + 1] = b else empty[#empty + 1] = b.title end
+        end
+        emptyNote.text = #empty > 0 and L.BOARD_EMPTY_FOLD:format(table.concat(empty, " · ")) or ""
         shown = #list
         for i, b in ipairs(list) do
             local c = card(i)
@@ -896,17 +968,28 @@ UI.AddPage("community", L.PAGE_COMMUNITY, 25, function(content, page)
             c.tip = b.tip
             c.help:SetShown(b.tip ~= nil)
             Theme.SetIcon(c.icon, b.icon)
+            local tint = TINTS[(i - 1) % #TINTS + 1]
+            c.pod:SetColorTexture(tint[1], tint[2], tint[3], 0.045)
+            for k = 1, SHOW do
+                local entry = b.list[k]
+                local name = entry and ns.Highlight(display(entry.key), page.query or "") or nil
+                if k == 1 then c.lines[k]:SetText(name or Theme.HexColor("muted", L.BOARD_EMPTY))
+                else c.lines[k]:SetText(name and (Theme.HexColor("muted", k .. "  ·  ") .. name) or "") end
+                c.values[k]:SetText(entry and (entry.text or tostring(entry.n)) or "")
+                c.steps[k]:SetAlpha(entry and 1 or 0.35)
+            end
+            -- the top five in the tooltip
+            local top5 = {}
             for k = 1, LINES do
                 local entry = b.list[k]
-                local medal = k == 1 and Theme.HexColor("gold", "1.") or Theme.HexColor("muted", k .. ".")
-                c.lines[k]:SetText(entry and ("%s  %s"):format(medal, ns.Highlight(display(entry.key), page.query or ""))
-                    or (k == 1 and Theme.HexColor("muted", L.BOARD_EMPTY) or ""))
-                c.values[k]:SetText(entry and (entry.text or tostring(entry.n)) or "")
+                if entry then top5[#top5 + 1] = ("%s  %s   %s"):format(Theme.HexColor("muted", k .. "."), display(entry.key), Theme.HexColor("muted", entry.text or tostring(entry.n))) end
             end
+            c.top5 = top5
         end
         layoutCards()
     end
     tabs.boards = boards
+    page.boards = boards
 
     -- pin board
     local pins = CreateFrame("Frame", nil, holder)
@@ -1032,7 +1115,7 @@ UI.AddPage("community", L.PAGE_COMMUNITY, 25, function(content, page)
         tabs[key].Refresh()
     end)
     bar:SetPoint("TOPLEFT")
-    bar:SetPoint("TOPRIGHT")
+    bar:SetPoint("TOPRIGHT", content, "TOPRIGHT", -(ns.Window.SearchReserve() + 12 + 240 + 8 + 160 + 12), 0)
     bar:Select("boards")
     page.searchHint = L.COMM_SEARCH
     -- every tab is searched (boards, badges, posts, history); the tab with hits opens

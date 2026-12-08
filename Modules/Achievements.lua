@@ -92,7 +92,7 @@ end)
 ---------------------------------------------------------------------------
 -- Cards
 ---------------------------------------------------------------------------
-local CARD_H, GAP, MIN_W = 96, 10, 290
+local CARD_H, GAP, MIN_W = 88, 12, 290
 local NEW_DAYS = 3
 
 local function progressOf(def, tier, v)
@@ -105,30 +105,30 @@ local function progressOf(def, tier, v)
 end
 
 local function buildCard(parent)
-    -- flat card: dark fill, faint edge (unlocked: edge in the accent)
-    local c = UI.Panel(parent, "panel", "borderDim")
-    c.tile = UI.Panel(c, "input", "borderDim")
-    c.tile:SetSize(44, 44)
-    c.tile:SetPoint("TOPLEFT", 12, -12)
-    c.icon = UI.Icon(c.tile, "star", 22, "muted"); c.icon:SetPoint("CENTER")
-    c.name = UI.Text(c, 13, "text", nil, nil, true); c.name:SetPoint("TOPLEFT", 68, -11); c.name:SetWordWrap(false)
-    c.tier = UI.Text(c, 10, "bronze", nil, nil, true); c.tier:SetPoint("LEFT", c.name, "RIGHT", 6, 0)
-    c.tag = UI.Text(c, 10, "accent", "RIGHT", nil, true); c.tag:SetPoint("TOPRIGHT", -10, -11)
-    c.desc = UI.Text(c, 11, "muted"); c.desc:SetPoint("TOPLEFT", 68, -28); c.desc:SetWordWrap(false)
-    c.track = UI.Panel(c, "input", "borderDim"); c.track:SetHeight(6); c.track:SetPoint("TOPLEFT", 68, -46)
-    c.fill = UI.Fill(c.track, "accent", "ARTWORK"); c.fill:SetPoint("TOPLEFT", 1, -1); c.fill:SetPoint("BOTTOMLEFT", 1, 1)
-    c.count = UI.Text(c, 11, "muted"); c.count:SetPoint("TOPLEFT", 68, -57); c.count:SetWordWrap(false)
-    c.pips = {}
-    for i = 1, Badges.MAX_TIER do
-        local p = UI.Fill(c, "borderDim", "ARTWORK"); p:SetSize(7, 7)
-        if p.SetRotation then p:SetRotation(math.rad(45)) end
-        c.pips[i] = p
-    end
-    c.date = UI.Text(c, 11, "muted"); c.date:SetPoint("TOPLEFT", 68, -73); c.date:SetWordWrap(false)
+    -- rounded card: icon tile in the tier colour, name and tier, one line of
+    -- description, eight steps (one per tier) and the progress below
+    local c = UI.Card(parent, 6)
+    c.tile = UI.Card(c, 6, "input", "borderDim")
+    c.tile:SetSize(40, 40)
+    c.tile:SetPoint("TOPLEFT", 14, -12)
+    c.icon = UI.Icon(c.tile, "star", 20, "muted"); c.icon:SetPoint("CENTER")
+    c.name = UI.Text(c, 14, "text", nil, nil, true)
+    c.tier = UI.Text(c, 11, "muted", "RIGHT", nil, true)
+    c.tier:SetPoint("TOPRIGHT", c, "TOPRIGHT", -14, -14)
+    c.name:SetPoint("TOPLEFT", c, "TOPLEFT", 66, -12)
+    c.name:SetPoint("RIGHT", c.tier, "LEFT", -8, 0)
+    c.desc = UI.Text(c, 11, "muted")
+    c.desc:SetPoint("TOPLEFT", c, "TOPLEFT", 66, -31); c.desc:SetPoint("TOPRIGHT", c, "TOPRIGHT", -14, -31)
+    c.steps = {}
+    for i = 1, Badges.MAX_TIER do c.steps[i] = UI.Fill(c, "borderDim", "ARTWORK") end
+    c.count = UI.Text(c, 11, "textDim")
+    c.count:SetPoint("TOPLEFT", c, "TOPLEFT", 66, -62); c.count:SetPoint("TOPRIGHT", c, "TOPRIGHT", -14, -62)
     c:EnableMouse(true)
     c:SetScript("OnEnter", function(self)
         if not self.b then return end
-        UI.Tooltip(self, Badges.Name(self.b.def), Badges.TipLines(self.b.def, self.b.tier, self.b.value))
+        local lines = Badges.TipLines(self.b.def, self.b.tier, self.b.value)
+        if self.unlocked then lines[#lines + 1] = self.unlocked end
+        UI.Tooltip(self, Badges.Name(self.b.def), lines)
     end)
     c:SetScript("OnLeave", function() GameTooltip:Hide() end)
     return c
@@ -142,76 +142,117 @@ local function fillCard(c, b, w)
     c.icon:SetVertexColor(Theme.Color(color))
     c.tile:SetBackdropBorderColor(Theme.Color(tier > 0 and color or "borderDim"))
     c:SetBackdropBorderColor(Theme.Color(tier > 0 and "bronzeDim" or "borderDim"))
-    c:SetBackdropColor(0, 0, 0, 0.18)
     c.name:SetText(ns.Highlight(Badges.Name(def), state.query or ""))
-    c.tier:SetText(tier > 0 and Theme.HexColor(color, ns.Upper(Badges.TierName(tier))) or "")
     local u = Badges.Unlocked(def.id)
     local last = u and u.t and u.t[tier]
     local new = last and last > 0 and ns.Now() - last < NEW_DAYS * 86400
-    c.tag:SetText(new and L.ACH_TAG_NEW or (def.fun and Theme.HexColor("muted", L.ACH_TAG_FUN) or ""))
+    local tag = new and Theme.HexColor("accent", L.ACH_TAG_NEW .. "  ") or (def.fun and Theme.HexColor("muted", L.ACH_TAG_FUN .. "  ") or "")
+    c.tier:SetText(tag .. (tier > 0 and Theme.HexColor(color, Badges.TierName(tier)) or Theme.HexColor("muted", L.ACH_LOCKED)))
     c.desc:SetText(Badges.Desc(def))
-    local inner = w - 68 - 12
-    c.desc:SetWidth(inner)
-    c.name:SetWidth(math.min(inner - 70, (c.name:GetStringWidth() or 100) + 4))
-    local p, next = progressOf(def, tier, b.value)
-    c.track:SetWidth(inner)
-    UI.Motion.GlideWidth(c.fill, p, inner - 2, 1, def.id)   -- glides when the progress changes
-    c.fill:SetShown(p > 0)
+    c.unlocked = last and L.ACH_UNLOCKED:format(last > 0 and ns.Date(last) or L.ACH_EARLIER) or nil
+    -- one step per tier in its colour (dim while not reached)
     local top = #def.tiers
-    if b.value then
-        local nextText = tier < top and L.ACH_NEXT:format(Theme.HexColor(Badges.TierColor(tier + 1), Badges.TierName(tier + 1))) or L.ACH_COMPLETE
+    local inner = w - 66 - 14
+    local sw = (inner - (top - 1) * 3) / top
+    for i, s in ipairs(c.steps) do
+        s:ClearAllPoints()
+        s:SetPoint("TOPLEFT", c, "TOPLEFT", 66 + (i - 1) * (sw + 3), -51)
+        s:SetSize(math.max(1, sw), 5)
+        s:SetVertexColor(Theme.Color(tier >= i and Badges.TIER_COLORS[i] or "borderDim"))
+        s:SetShown(i <= top)
+    end
+    local _, next = progressOf(def, tier, b.value)
+    if b.value and tier < top then
+        local nextText = L.ACH_NEXT:format(Theme.HexColor(Badges.TierColor(tier + 1), Badges.TierName(tier + 1)))
         c.count:SetText(("%s / %s  %s"):format(Badges.ValueText(def, b.value), Badges.ValueText(def, next), Theme.HexColor("muted", nextText)))
     else
         c.count:SetText(tier >= top and L.ACH_COMPLETE or "")
     end
-    c.count:SetWidth(inner - 11 * top - 6)
-    -- one diamond per tier in its colour (dim while not reached)
-    for i, pip in ipairs(c.pips) do
-        pip:ClearAllPoints()
-        pip:SetPoint("TOPRIGHT", c, "TOPRIGHT", -12 - (top - i) * 11, -59)
-        pip:SetColorTexture(Theme.Color(tier >= i and Badges.TIER_COLORS[i] or "borderDim"))
-        pip:SetShown(i <= top)
-    end
-    if last then
-        c.date:SetText(L.ACH_UNLOCKED:format(last > 0 and ns.Date(last) or L.ACH_EARLIER))
-    else
-        c.date:SetText(Theme.HexColor("muted", L.ACH_LOCKED))
-    end
-    c.date:SetWidth(inner)
 end
+
 
 ---------------------------------------------------------------------------
 -- Page
 ---------------------------------------------------------------------------
+-- the achievement closest to its next tier (only ones with a counted value)
+function Achievements.NextUp(rows)
+    local best, bestP
+    for _, b in ipairs(rows) do
+        if b.value and b.tier < #b.def.tiers then
+            local p = progressOf(b.def, b.tier, b.value)
+            if not best or p > bestP then best, bestP = b, p end
+        end
+    end
+    return best, bestP
+end
+
+-- unlocked, tier points and the most points there are, for one list of rows
+local function sums(rows)
+    local got, points, maxPoints = 0, 0, 0
+    for _, b in ipairs(rows) do
+        if b.tier > 0 then got = got + 1 end
+        points, maxPoints = points + b.tier, maxPoints + #b.def.tiers
+    end
+    return got, points, maxPoints
+end
+
 UI.AddPage("achievements", L.PAGE_ACHIEVEMENTS, 72, function(content, page)
+    page.head = L.HEAD_ACH
     local tabs = {}
+    -- top row: one tab per category (unlocked / all as a note), the guild overview, the settings as a cog
+    local defs = {}
+    for _, cat in ipairs(Badges.CATEGORIES) do defs[#defs + 1] = { key = cat, title = L["ACH_CAT_" .. cat:upper()] } end
+    defs[#defs + 1] = { key = "guild", title = L.ACH_TAB_GUILD }
+    defs[#defs + 1] = { key = "settings", title = L.SETTINGS_TAB, icon = "settings", iconOnly = true }
+    local bar = UI.SubTabs(content, defs, function(key) page.SelectTab(key) end)
+    bar:SetPoint("TOPLEFT")
+    bar:SetPoint("TOPRIGHT", content, "TOPRIGHT", -ns.Window.SearchReserve(), 0)
+
     local holder = CreateFrame("Frame", nil, content)
-    holder:SetPoint("TOPLEFT", 0, -38)
+    holder:SetPoint("TOPLEFT", 0, -(ns.Window.TAB_ROW_H + 6))
     holder:SetPoint("BOTTOMRIGHT")
 
     -- one view for the three categories
     local view = CreateFrame("Frame", nil, holder)
     view:SetAllPoints()
-    local tiles = {}
-    local TILE_H = 56
-    for i, t in ipairs({ { "accent", L.ACH_UNLOCKED_N }, { "tier1", L.ACH_POINTS }, { "tier3", L.ACH_GOLD_PLUS }, { "tier8", L.ACH_BEST_TIER } }) do
-        local tile = CreateFrame("Frame", nil, view, "BackdropTemplate")
-        tile:SetBackdrop({ bgFile = Theme.WHITE, edgeFile = Theme.WHITE, edgeSize = 1 })
-        tile:SetBackdropColor(0, 0, 0, 0.18)
-        tile:SetBackdropBorderColor(1, 1, 1, 0.08)
-        tile:SetHeight(TILE_H)
-        tile.mark = UI.Fill(tile, t[1], "ARTWORK"); tile.mark:SetSize(16, 16)
-        if tile.mark.SetRotation then tile.mark:SetRotation(math.rad(45)) end
-        tile.mark:SetPoint("LEFT", 16, 0)
-        tile.value = UI.Text(tile, 20, "text", nil, nil, true); tile.value:SetPoint("TOPLEFT", 44, -7)
-        tile.label = UI.Text(tile, 11, "muted"); tile.label:SetPoint("TOPLEFT", 44, -30); tile.label:SetText(t[2])
-        tiles[i] = tile
+    -- next up: the achievement closest to its next tier
+    local TOP_H = 70
+    local nextCard = UI.Card(view, 6)
+    nextCard:SetHeight(TOP_H)
+    nextCard.glow = UI.Gradient(nextCard, "tier3", 0.08, "BORDER")
+    nextCard.glow:SetPoint("TOPLEFT", 1, -1); nextCard.glow:SetPoint("BOTTOMLEFT", 1, 1); nextCard.glow:SetWidth(300)
+    nextCard.mark = UI.Fill(nextCard, "tier3", "ARTWORK")
+    nextCard.mark:SetSize(18, 18)
+    if nextCard.mark.SetRotation then nextCard.mark:SetRotation(math.rad(45)) end
+    nextCard.mark:SetPoint("LEFT", 26, 0)
+    nextCard.count = UI.Text(nextCard, 22, "text", "RIGHT", nil, true)
+    nextCard.count:SetPoint("RIGHT", -20, 0)
+    local function line(size, color, y, head)
+        local fs = UI.Text(nextCard, size, color, "LEFT", nil, head)
+        fs:SetPoint("TOPLEFT", nextCard, "TOPLEFT", 64, y)
+        fs:SetPoint("TOPRIGHT", nextCard, "TOPRIGHT", -120, y)
+        return fs
     end
+    nextCard.cap = line(10, "gold", -12, true)
+    nextCard.name = line(17, "text", -26, true)
+    nextCard.desc = line(12, "muted", -47)
+    -- tier points of the category: points / most points, how many at which tier
+    local pts = UI.Card(view, 6)
+    pts:SetSize(230, TOP_H)
+    pts.cap = UI.Text(pts, 10, "muted", "LEFT", nil, true)
+    pts.cap:SetPoint("TOPLEFT", 18, -12)
+    pts.cap:SetText(ns.Upper(L.ACH_POINTS))
+    pts.value = UI.Text(pts, 22, "text", "LEFT", nil, true)
+    pts.value:SetPoint("TOPLEFT", 18, -26)
+    pts.tiers = UI.Text(pts, 11, "muted", "LEFT")
+    pts.tiers:SetPoint("TOPLEFT", pts, "TOPLEFT", 18, -51); pts.tiers:SetPoint("TOPRIGHT", pts, "TOPRIGHT", -12, -51)
+
     local filters = UI.FilterChips(view, {
-        { value = "all", text = L.ACH_FILTER_ALL, icon = "star" },
-        { value = "got", text = L.ACH_FILTER_GOT, icon = "badge-check" },
-        { value = "open", text = L.ACH_FILTER_OPEN, icon = "timer" },
-    }, function() return state.filter end, function(v) state.filter = v; view.Refresh() end)
+        { value = "all", text = L.ACH_FILTER_ALL, icon = false },
+        { value = "got", text = L.ACH_FILTER_GOT, icon = false },
+        { value = "open", text = L.ACH_FILTER_OPEN, icon = false },
+    }, function() return state.filter end, function(v) state.filter = v; view.Refresh() end, { pill = true })
+    filters:SetWidth(330)
     local scopeSeg = UI.Segmented(view, 240, { { value = "char", text = L.STATS_THIS_CHAR }, { value = "account", text = L.STATS_ALL_CHARS } },
         function() return state.scope end, function(v) state.scope = v; view.Refresh() end)
     local scroll, body = UI.ScrollArea(view)
@@ -219,19 +260,25 @@ UI.AddPage("achievements", L.PAGE_ACHIEVEMENTS, 72, function(content, page)
     local shown = {}
     local function layout()
         local W = view:GetWidth() or 900
-        local tw = (W - 3 * 10) / 4
-        for i, t in ipairs(tiles) do
-            t:ClearAllPoints(); t:SetPoint("TOPLEFT", (i - 1) * (tw + 10), 0); t:SetWidth(tw)
-        end
-        filters:ClearAllPoints(); filters:SetPoint("TOPLEFT", 0, -(TILE_H + 12))
-        scopeSeg:ClearAllPoints(); scopeSeg:SetPoint("TOPRIGHT", 0, -(TILE_H + 12))
-        scopeSeg:SetShown(W > 520)
+        -- low window: the top cards give their room to the achievements
+        local withTop = nextCard.b ~= nil and (view:GetHeight() or 0) >= 300
+        nextCard:SetShown(withTop)
+        local withPts = withTop and W >= 640
+        pts:SetShown(withPts)
+        nextCard:ClearAllPoints()
+        nextCard:SetPoint("TOPLEFT", 0, 0)
+        nextCard:SetPoint("TOPRIGHT", withPts and -(230 + 12) or 0, 0)
+        pts:ClearAllPoints(); pts:SetPoint("TOPRIGHT", 0, 0)
+        local top = withTop and (TOP_H + 14) or 0
+        filters:ClearAllPoints(); filters:SetPoint("TOPLEFT", 0, -top)
+        scopeSeg:ClearAllPoints(); scopeSeg:SetPoint("TOPRIGHT", 0, -top)
+        scopeSeg:SetShown(W > 600)
         scroll:ClearAllPoints()
-        scroll:SetPoint("TOPLEFT", 0, -(TILE_H + 12 + 34))
+        scroll:SetPoint("TOPLEFT", 0, -(top + 40))
         scroll:SetPoint("BOTTOMRIGHT")
         local w = (scroll:GetWidth() or W) - 8
         if w < 50 then w = W - 8 end
-        local cols = math.max(1, math.floor((w + GAP) / (MIN_W + GAP)))
+        local cols = math.max(1, math.min(3, math.floor((w + GAP) / (MIN_W + GAP))))
         local cw = (w - (cols - 1) * GAP) / cols
         for i, b in ipairs(shown) do
             local c = cards[i]
@@ -254,21 +301,38 @@ UI.AddPage("achievements", L.PAGE_ACHIEVEMENTS, 72, function(content, page)
         end
         return out
     end
+    local function fillNext(b)
+        nextCard.b = b
+        if not b then return end
+        local tier = b.tier + 1
+        local _, need = progressOf(b.def, b.tier, b.value)
+        local r, g, bl = Theme.Color(Badges.TierColor(tier))
+        nextCard.mark:SetColorTexture(r, g, bl, 1)
+        nextCard:SetBackdropBorderColor(r, g, bl, 0.4)
+        if nextCard.glow.SetGradient and CreateColor then
+            nextCard.glow:SetGradient("HORIZONTAL", CreateColor(r, g, bl, 0.08), CreateColor(r, g, bl, 0))
+        end
+        nextCard.cap:SetText(Theme.HexColor(Badges.TierColor(tier), ns.Upper(L.ACH_NEXT_UP:format(Badges.TierName(tier)))))
+        nextCard.name:SetText(Badges.Name(b.def))
+        nextCard.desc:SetText(Badges.Desc(b.def))
+        nextCard.count:SetText(Badges.ValueText(b.def, b.value) .. Theme.HexColor("muted", " / " .. Badges.ValueText(b.def, need)))
+    end
+    local function fillPoints(rows)
+        local _, points, maxPoints = sums(rows)
+        pts.value:SetText(points .. Theme.HexColor("muted", " / " .. maxPoints))
+        local per = {}
+        for _, b in ipairs(rows) do if b.tier > 0 then per[b.tier] = (per[b.tier] or 0) + 1 end end
+        local parts = {}
+        for i = 1, Badges.MAX_TIER do
+            if per[i] and #parts < 4 then parts[#parts + 1] = Theme.HexColor(Badges.TierColor(i), Badges.TierName(i) .. " " .. per[i]) end
+        end
+        pts.tiers:SetText(#parts > 0 and table.concat(parts, "   ") or Theme.HexColor("muted", L.ACH_LOCKED))
+    end
     function view.Refresh()
         filters:Refresh(); scopeSeg:Refresh()
         local all = view.Rows(state.cat)
-        local got, points, maxPoints, goldPlus, best = 0, 0, 0, 0, 0
-        for _, b in ipairs(all) do
-            if b.tier > 0 then got = got + 1 end
-            points, maxPoints = points + b.tier, maxPoints + #b.def.tiers
-            if b.tier >= 3 then goldPlus = goldPlus + 1 end
-            if b.tier > best then best = b.tier end
-        end
-        tiles[1].value:SetText(("%d / %d"):format(got, #all))
-        tiles[2].value:SetText(("%d / %d"):format(points, maxPoints))
-        tiles[3].value:SetText(tostring(goldPlus))
-        tiles[4].value:SetText(best > 0 and Theme.HexColor(Badges.TierColor(best), Badges.TierName(best)) or Theme.HexColor("muted", "–"))
-        tiles[4].mark:SetColorTexture(Theme.Color(best > 0 and Badges.TierColor(best) or "borderDim"))
+        fillNext(Achievements.NextUp(all))
+        fillPoints(all)
         shown = {}
         local nGot, nOpen = 0, 0
         for _, b in ipairs(all) do
@@ -289,13 +353,6 @@ UI.AddPage("achievements", L.PAGE_ACHIEVEMENTS, 72, function(content, page)
         end)
         for i = 1, #shown do if not cards[i] then cards[i] = buildCard(body) end end
         layout()
-    end
-    function view.Count(q)
-        local n = 0
-        for _, b in ipairs(view.Rows(state.cat)) do
-            if ns.SearchAny(Badges.Name(b.def) .. " " .. Badges.Desc(b.def), q) then n = n + 1 end
-        end
-        return n
     end
     -- one tab per category: they all show the same view
     for _, cat in ipairs(Badges.CATEGORIES) do
@@ -331,19 +388,21 @@ UI.AddPage("achievements", L.PAGE_ACHIEVEMENTS, 72, function(content, page)
     end)
     tabs.settings = settingsTab
 
-    local bar = UI.SubTabs(content, {
-        { key = "dungeon", title = L.ACH_CAT_DUNGEON }, { key = "world", title = L.ACH_CAT_WORLD },
-        { key = "raid", title = L.ACH_CAT_RAID }, { key = "guild", title = L.ACH_TAB_GUILD },
-        { key = "settings", title = L.SETTINGS_TAB, icon = "settings", iconOnly = true },
-    }, function(key)
+    -- tab notes: unlocked / all per category
+    local function counts()
+        for _, cat in ipairs(Badges.CATEGORIES) do
+            local rows = view.Rows(cat)
+            local got = sums(rows)
+            bar:SetNote(cat, got .. " / " .. #rows)
+        end
+    end
+    function page.SelectTab(key)
         local isCat = key == "dungeon" or key == "world" or key == "raid"
         view:SetShown(isCat)
         guild:SetShown(key == "guild")
         settingsTab:SetShown(key == "settings")
         tabs[key].Refresh()
-    end)
-    bar:SetPoint("TOPLEFT")
-    bar:SetPoint("TOPRIGHT", content, "TOPRIGHT", -ns.Window.SearchReserve(), 0)
+    end
     bar:Select("dungeon")
     Achievements.bar = bar
     page.ShowSettings = function() bar:Select("settings") end
@@ -357,7 +416,7 @@ UI.AddPage("achievements", L.PAGE_ACHIEVEMENTS, 72, function(content, page)
         return UI.TabSearch(bar, tabs, text)
     end
     page.OnShow = function()
-        -- the counts on the tabs: unlocked / all
+        counts()
         tabs[bar.current].Refresh()
     end
 end, { section = "me", icon = "trophy", module = "achievements" })
