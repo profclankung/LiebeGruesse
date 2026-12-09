@@ -33,12 +33,16 @@ local function available()
     return CustomAuraContainerAuraProcessingPolicy ~= nil and C_UnitAuras ~= nil and not Native.off
 end
 
--- the game keeps auras secret right now (boss fights, restricted content)
+-- the addon cannot read the auras right now: the game says they are secret,
+-- or (on Forever) every fight – the buffs are hidden there per spell and each
+-- read is refused – or a read was just refused
 function Native.Secret()
     if C_Secrets and C_Secrets.ShouldAurasBeSecret then
         local ok, v = pcall(C_Secrets.ShouldAurasBeSecret)
-        if ok and not ns.IsSecret(v) then return v == true end
+        if ok and v == true and not ns.IsSecret(v) then return true end
     end
+    if ns.InCombat() then return true end
+    if Buffs.readFailAt and GetTime() - Buffs.readFailAt < 10 then return true end
     return false
 end
 
@@ -154,7 +158,8 @@ local function build(l, button)
     e.cd = CreateFrame("Cooldown", nil, button, "CooldownFrameTemplate")
     if e.cd.SetDrawEdge then e.cd:SetDrawEdge(false) end
     if e.cd.SetDrawBling then e.cd:SetDrawBling(false) end
-    if e.cd.SetReverse then e.cd:SetReverse(true) end
+    -- (the whole icon dark at first, lighter as the buff runs out)
+    if e.cd.SetReverse then e.cd:SetReverse(false) end
     if e.cd.SetUseAuraDisplayTime then pcall(e.cd.SetUseAuraDisplayTime, e.cd, true) end
     button:SetDurationCooldown(e.cd)
     e.name = button:CreateFontString(nil, "OVERLAY")

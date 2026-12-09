@@ -448,4 +448,4 @@ UI.AddPage("quick", L.QB_TITLE, 91.5, function(content, page)
     page.OnShow = function() tabs[bar.current].Refresh(); layoutPreview() end
     page.preview = pv
     layoutPreview()
-end, { section = "settings", icon = "zap", group = "general" })
+end, { section = "settings", icon = "zap", group = "general", active = function() return QB.Settings().enabled end })

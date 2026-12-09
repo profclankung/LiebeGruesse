@@ -726,15 +726,12 @@ Q.Paints = { rf = paintRF, debuffs = paintDebuffs, lava = paintLava, mana = pain
 
 UI.AddPage("qol", L.PAGE_QOL, 55, function(content, page)
     page.head = L.HEAD_QOL
-    -- left: every helper with its switch; right: name, what it does, then its settings
-    local railHolder = CreateFrame("Frame", nil, content)
-    railHolder:SetPoint("TOPLEFT", 0, 0)
-    railHolder:SetPoint("BOTTOMLEFT", 0, 0)
-    railHolder:SetWidth(UI.SIDE_TABS_W)
+    -- on top: every helper as a tab (a dot for on / off); below: its name with the
+    -- switch, the item manager's views as a segment under it, then the settings
     page.headSwitch = function() return page.qolHead end
     local head = CreateFrame("Frame", nil, content)
-    head:SetPoint("TOPLEFT", railHolder, "TOPRIGHT", 20, -6)
-    head:SetPoint("TOPRIGHT", content, "TOPRIGHT", -4, -6)
+    head:SetPoint("TOPLEFT", content, "TOPLEFT", 0, -(ns.Window.CONTENT_Y))
+    head:SetPoint("TOPRIGHT", content, "TOPRIGHT", -4, -(ns.Window.CONTENT_Y))
     head:SetHeight(30)
     -- the helper: its name with its switch beside it (what it does in the tooltip of the name)
     head.title = UI.Text(head, 19, "text", "LEFT", nil, true)
@@ -750,16 +747,24 @@ UI.AddPage("qol", L.PAGE_QOL, 55, function(content, page)
         if head.def then ns.Safe(head.def.set, v); if page.rail then page.rail.Refresh() end end
     end)
     head.toggle:SetPoint("LEFT", head.title, "RIGHT", 12, 0)
-    -- the item manager: its four views as a small segment on the right
-    head.views = UI.Segmented(head, 300, { { value = "bar", text = L.QOL_IT_VIEW_BAR }, { value = "auto", text = L.QOL_IT_VIEW_AUTO },
-        { value = "menu", text = L.QOL_IT_VIEW_MENU }, { value = "fx", text = L.QOL_IT_VIEW_FX } },
+    -- the item manager: its four views as chips under the title
+    head.views = UI.FilterChips(content, {
+        { value = "bar", text = L.QOL_IT_VIEW_BAR, icon = "layout-grid", color = "accent" },
+        { value = "auto", text = L.QOL_IT_VIEW_AUTO, icon = "rotate-ccw", color = "accent" },
+        { value = "menu", text = L.QOL_IT_VIEW_MENU, icon = "arrow-left-right", color = "accent" },
+        { value = "fx", text = L.QOL_IT_VIEW_FX, icon = "sparkles", color = "accent" } },
         function() return Q.ItemsViewCurrent and Q.ItemsViewCurrent() or "bar" end,
-        function(v) if Q.ItemsView then Q.ItemsView(v) end; head.views:Refresh() end)
-    head.views:SetHeight(24)
-    head.views:SetPoint("RIGHT", head, "RIGHT", 0, 0)
+        function(v) if Q.ItemsView then Q.ItemsView(v) end; head.views:Refresh() end, { pill = true })
+    head.views:SetPoint("TOPRIGHT", head, "BOTTOMRIGHT", 0, -12)
+    head.views:SetPoint("TOPLEFT", head, "BOTTOMLEFT", 0, -12)
     local holder = CreateFrame("Frame", nil, content)
-    holder:SetPoint("TOPLEFT", head, "BOTTOMLEFT", -4, -8)
-    holder:SetPoint("BOTTOMRIGHT")
+    local function placeHolder(withViews)
+        holder:ClearAllPoints()
+        if withViews then holder:SetPoint("TOPLEFT", head.views, "BOTTOMLEFT", -4, -14)
+        else holder:SetPoint("TOPLEFT", head, "BOTTOMLEFT", -4, -8) end
+        holder:SetPoint("BOTTOMRIGHT")
+    end
+    placeHolder(false)
     local tabs, lists = {}, {}
     local pct = function(v) return ("%d%%"):format(v * 100 + 0.5) end
     local secs = function(v) return ("%d s"):format(math.floor(v + 0.5)) end
@@ -1041,6 +1046,7 @@ UI.AddPage("qol", L.PAGE_QOL, 55, function(content, page)
             { fmt = function(v) return ("%.2f s"):format(v) end, tip = L.QOL_LAVA_MARK_TIP,
               swatch = { cget(Lava.Settings, "markColor"), cset(Lava.Settings, "markColor", lavaUpdate) } })
         basics:Toggle(L.QOL_LAVA_LOOP, get(Lava.Settings, "loop"), set(Lava.Settings, "loop"), { tip = L.QOL_LAVA_LOOP_TIP })
+        basics:Toggle(L.QOL_LAVA_ONLY, function() return Lava.Settings().onlyLava ~= false end, set(Lava.Settings, "onlyLava"), { tip = L.QOL_LAVA_ONLY_TIP })
         basics:Edit(L.QOL_LAVA_IGNORE, function() return table.concat(Lava.Settings().ignore or {}, ", ") end, function(text)
             local ids = {}
             for n in tostring(text):gmatch("%d+") do ids[#ids + 1] = tonumber(n) end
@@ -1312,13 +1318,17 @@ UI.AddPage("qol", L.PAGE_QOL, 55, function(content, page)
         d.get, d.set = onOff(d.s, d.up)
         byKey[d.key] = d
     end
-    local bar = UI.SideTabs(railHolder, DEFS, function(key)
+    local tabDefs = {}
+    for i, d in ipairs(DEFS) do tabDefs[i] = { key = d.key, title = d.title, icon = d.icon } end
+    local bar
+    bar = UI.SubTabs(content, tabDefs, function(key)
         local d = byKey[key]
         head.title:SetText(d and d.title or "")
         head.desc:SetText(d and d.note or "")
         head.note, head.def = d and d.note, d
         head.toggle:Refresh()
         head.views:SetShown(key == "items")
+        placeHolder(key == "items")
         if key == "items" then head.views:Refresh() end
         for k, t in pairs(tabs) do t:SetShown(k == key) end
         if key == "debuffs" and lists.debuffs then lists.debuffs.Rebuild() end
@@ -1332,8 +1342,16 @@ UI.AddPage("qol", L.PAGE_QOL, 55, function(content, page)
         end
         tabs[key].Refresh()
     end)
-    bar:SetPoint("TOPLEFT", railHolder, "TOPLEFT")
-    bar:SetPoint("BOTTOMRIGHT", railHolder, "BOTTOMRIGHT")
+    bar:SetPoint("TOPLEFT", content, "TOPLEFT", 0, 0)
+    bar:SetPoint("TOPRIGHT", content, "TOPRIGHT", -(ns.Window.SearchReserve() + 12), 0)
+    -- a dot right of each title: green while the helper is on
+    function bar.Refresh()
+        for _, d in ipairs(DEFS) do
+            local on = d.get()
+            bar:SetNote(d.key, UI.Glyph("dot", on and "good" or "muted", 10))
+        end
+    end
+    bar.Refresh()
     page.rail = bar
     local function fitTabs() bar.Refresh() end
     bar:Select("items")

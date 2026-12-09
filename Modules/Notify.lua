@@ -990,7 +990,7 @@ UI.AddPage("notifications", L.PAGE_NOTIFY, 91, function(content, page)
     local general = form:Section(L.NOTIFY_GENERAL)
     general:Note(L.NOTIFY_HINT, { col = 0, height = 30 })
     general:Toggle(L.NOTIFY_ENABLED, function() return ns.Database.Settings().toasts end,
-        function(v) ns.Database.Settings().toasts = v; changed() end, { tip = L.SET_TOASTS_TIP })
+        function(v) ns.Database.Settings().toasts = v; changed(); ns.Window.RefreshDots() end, { tip = L.SET_TOASTS_TIP })
     general:Toggle(L.NTF_SOUNDS, get("sound"), set("sound"), { col = 2, tip = L.NTF_SOUNDS_TIP })
     general:Slider(L.SOUND_VOLUME, 0, 100, 5, function() return ns.SoundVolume() end,
         function(v) ns.Database.Settings().soundVolume = v end,
@@ -1237,4 +1237,4 @@ UI.AddPage("notifications", L.PAGE_NOTIFY, 91, function(content, page)
     end
     page.preview = pv
     layoutPreview()
-end, { section = "settings", icon = "newspaper", group = "general" })
+end, { section = "settings", icon = "newspaper", group = "general", active = function() return ns.Database.Settings().toasts ~= false end })

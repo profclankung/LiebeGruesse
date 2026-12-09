@@ -427,7 +427,7 @@ end
 -- the module switch (Modules page, setup) is the bar's own switch
 ns.Database.MODULE_SWITCH.quickbar = {
     get = function() return QB.Settings().enabled end,
-    set = function(v) QB.Settings().enabled = v; QB.Layout() end,
+    set = function(v) QB.Settings().enabled = v; QB.Layout(); if ns.Window and ns.Window.RefreshDots then ns.Window.RefreshDots() end end,
 }
 
 function QB.Layout()

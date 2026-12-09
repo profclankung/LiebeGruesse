@@ -285,6 +285,15 @@ end
 -- false = taken out of a default display). Old settings are carried over once.
 function Spells.MigratePlaces()
     local cd = settings()
+    -- 1.4.1: every cooldown for every role again (tank, healer, damage) – a
+    -- Shield Wall of a Fury warrior shows in the group icons, too
+    if not cd.rolesAll141 then
+        cd.rolesAll141 = true
+        for id, o in pairs(cd.spells or {}) do
+            o.tank, o.healer, o.damage = nil, nil, nil
+            if not next(o) then cd.spells[id] = nil end
+        end
+    end
     if cd.placesV2 then return end
     cd.placesV2 = true
     for id, o in pairs(cd.spells) do

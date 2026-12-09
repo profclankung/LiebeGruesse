@@ -21,6 +21,7 @@ local DEFAULTS = { enabled = false, interval = 2, mark = 0.7, width = 220, heigh
     -- texts: place on the bar and size (0 = by the bar height)
     labelPos = "LEFT", labelSize = 0, labelX = 0, labelY = 0, timePos = "RIGHT", timeSize = 0, timeX = 0, timeY = 0,
     color = { 0.85, 0.3, 0.05 }, markColor = { 0, 1, 0 }, label = true, showTime = true, loop = true,
+    onlyLava = true,   -- (1.4.1) only where there is lava
     ignore = { 23379 },
     jumpAnim = true, jumpSize = 26, jumpColor = { 0.3, 1, 0.3 }, jumpSound = "none" }
 function Lava.Settings() return Q.Settings("lava", DEFAULTS) end
@@ -87,6 +88,19 @@ function Lava.InRhythm(d)
     return false
 end
 local lastFire = -math.huge
+
+-- where there is lava: instances by their id, the zones round Blackrock
+-- Mountain by their map (classic and modern map ids)
+local LAVA_INSTANCES = { [409] = true, [230] = true, [389] = true }   -- Molten Core, Blackrock Depths, Ragefire Chasm
+local LAVA_MAPS = { [32] = true, [33] = true, [34] = true, [35] = true, [36] = true,   -- Searing Gorge, Blackrock Mountain, Burning Steppes
+    [1427] = true, [1428] = true, [232] = true, [242] = true, [243] = true, [213] = true }
+function Lava.LavaHere()
+    local inst = select(8, ns.Call(GetInstanceInfo))
+    if type(inst) == "number" and not ns.IsSecret(inst) and LAVA_INSTANCES[inst] then return true end
+    local map = C_Map and C_Map.GetBestMapForUnit and ns.Call(C_Map.GetBestMapForUnit, "player")
+    if type(map) == "number" and not ns.IsSecret(map) and LAVA_MAPS[map] then return true end
+    return false
+end
 local function falling() return plain(ns.Call(IsFalling)) == true end
 
 local function paint()
@@ -224,6 +238,10 @@ ns.On("UNIT_COMBAT", function(_, unit, action, _, _, school)
     local s = Lava.Settings()
     if not s.enabled or not frame then return end
     if fireDot() then return end
+    -- no lava here: a fire hit is a spell (switch "only where there is lava")
+    if s.onlyLava ~= false and not Lava.LavaHere() then return end
+    -- a boss fight: only while swimming in the lava (boss fire comes in its rhythm too)
+    if ns.EncounterInProgress and ns.EncounterInProgress() and not swimming() then return end
     local now = GetTime()
     local since = now - lastFire
     lastFire = now

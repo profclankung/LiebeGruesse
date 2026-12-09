@@ -18,6 +18,12 @@ local WIDTH, HEAD_H, ROW_H, ICON, BADGE, STEP = 214, 26, 24, 18, 32, 52
 local frame, badge
 local rows = {}
 
+-- compact: smaller lines and icons, the class icon without its name
+local function sizes()
+    if B.Settings().ovCompact then return { row = 18, icon = 14, step = 42, left = 24, width = 150 } end
+    return { row = ROW_H, icon = ICON, step = STEP, left = 96, width = WIDTH }
+end
+
 local function opt()
     local o = B.Settings()
     -- 1.2.10: the icon became the default look – who used the full list keeps it
@@ -139,7 +145,7 @@ local function summaryTip(owner)
     end
     if Ov.Minimized() then
         lines[#lines + 1] = Theme.HexColor("muted", L.BLESS_OV_CLICK_QUICK)
-        lines[#lines + 1] = Theme.HexColor("muted", B.IsPaladin() and L.BLESS_OV_RCLICK_BAR or L.BLESS_OV_RCLICK_OPEN)
+        lines[#lines + 1] = Theme.HexColor("muted", L.BLESS_OV_RCLICK_MENU)
     else
         lines[#lines + 1] = Theme.HexColor("muted", L.BLESS_OV_CLICK_MIN)
     end
@@ -149,6 +155,24 @@ end
 local function setMin(v)
     opt().overviewMin = v and true or false
     Ov.Update()
+end
+
+-- right click on the icon: every part of the blessings in one menu
+function Ov.Menu()
+    local Bar = ns.BlessingsBar
+    local o = opt()
+    UI.ContextMenu({
+        { title = L.BLESS_OV_TITLE },
+        { text = L.BLESS_ASSIGNMENTS, checked = ns.BlessAssign and ns.BlessAssign.Shown() or false,
+          func = function() if ns.BlessAssign then ns.BlessAssign.Toggle(badge) end end },
+        { text = L.BLESS_OV_MENU_LIST, func = function() setMin(false) end, disabled = palBar(), tip = palBar() and L.BLESS_OV_MENU_LIST_PAL or nil },
+        { text = L.BLESS_OV_COMPACT, checked = o.ovCompact == true, func = function() o.ovCompact = not o.ovCompact; Ov.Update() end },
+        { text = L.BLESS_BAR, checked = Bar and Bar.Shown and Bar.Shown() or false, disabled = not B.IsPaladin(),
+          func = function() if Bar then Bar.ToggleShown() end end },
+        { divider = true },
+        { text = L.BLESS_OV_MENU_SETTINGS, func = function() ns.Window.Show("blessings") end },
+        { text = L.BLESS_OV_TRY, func = function() Ov.Test() end },
+    })
 end
 
 local function makeRow(i)
@@ -243,10 +267,8 @@ local function create()
     badge:SetScript("OnClick", function(_, button)
         if button ~= "RightButton" then
             if ns.BlessAssign then ns.BlessAssign.Toggle(badge) end
-        elseif B.IsPaladin() then
-            if ns.BlessingsBar then ns.BlessingsBar.ToggleShown() end
         else
-            setMin(false)
+            Ov.Menu()
         end
     end)
     badge:SetScript("OnEnter", function(self)
@@ -309,7 +331,8 @@ function Ov.Update()
     -- as wide as the class with the most blessings needs (at least the old width)
     local most = 2
     for _, line in ipairs(data) do most = math.max(most, #line.list) end
-    local width = math.max(WIDTH, 96 + most * STEP + 12)
+    local z = sizes()
+    local width = math.max(z.width, z.left + most * z.step + 12)
     frame:SetWidth(width)
     local y = HEAD_H + 4
     for i, line in ipairs(data) do
@@ -317,8 +340,12 @@ function Ov.Update()
         rows[i] = r
         r.line = line
         r:SetWidth(width - 12)
+        r:SetHeight(z.row)
         r:ClearAllPoints()
         r:SetPoint("TOPLEFT", 6, -y)
+        r.class:SetSize(z.row - 4, z.row - 4)
+        r.name:SetShown(not B.Settings().ovCompact)
+        r.none:ClearAllPoints(); r.none:SetPoint("LEFT", z.left, 0)
         ns.SetClassIcon(r.class, line.class)
         -- class colour unless switched off in its "⋮", then its own colour (or the text colour)
         local o = opt()
@@ -330,6 +357,10 @@ function Ov.Update()
         end
         for k, holder in ipairs(r.icons) do
             local e = line.list[k]
+            holder:ClearAllPoints()
+            holder:SetPoint("LEFT", r, "LEFT", z.left + (k - 1) * z.step, 0)
+            holder:SetSize(z.step - 4, z.row)
+            holder.icon:SetSize(z.icon, z.icon)
             if e then
                 look(holder.count, "ovCount", 10)
                 holder.count:ClearAllPoints()
@@ -349,7 +380,7 @@ function Ov.Update()
         end
         r.none:SetText(#line.list == 0 and L.BLESS_OV_NONE_SHORT or "")
         r:Show()
-        y = y + ROW_H
+        y = y + z.row
     end
     for i = #data + 1, #rows do rows[i]:Hide(); rows[i].line = nil end
     frame.empty:SetShown(#data == 0)

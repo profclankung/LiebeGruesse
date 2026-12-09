@@ -100,6 +100,7 @@ local strings = {
     QOL_LAVA_MARK = "Jump mark", QOL_LAVA_MARK_TIP = "Seconds before the next tick where the green mark sits.",
     QOL_LAVA_LOOP = "Keep counting in the lava", QOL_LAVA_LOOP_TIP = "While you swim in it or are mid-jump, the next tick is predicted when the bar ends.",
     QOL_LAVA_MARK_COLOR = "Colour of the mark",
+    QOL_LAVA_ONLY = "Only where there is lava", QOL_LAVA_ONLY_TIP = "Molten Core, Blackrock Depths, Ragefire Chasm, Blackrock Mountain, Searing Gorge and Burning Steppes – elsewhere a fire hit is a spell. In a boss fight only while you swim in the lava.",
     QOL_LAVA_LABEL = "Text on the bar",
     QOL_LAVA_JUMP = "Jump cue", QOL_LAVA_JUMP_TEXT = "JUMP!",
     QOL_LAVA_JUMP_ANIM = "Bouncing \"JUMP!\" at the mark", QOL_LAVA_JUMP_ANIM_TIP = "An arrow and \"JUMP!\" bounce over the bar the moment it reaches the green mark.",

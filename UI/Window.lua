@@ -11,7 +11,7 @@ local frame, current
 
 -- sizes of the window design 2.0 (the mockup at 1440 px wide, times 0.8)
 local SIDEBAR_W, HEADER_H, FOOTER_H = 264, 107, 77
-local BRAND_H, TOP_NAV_Y, SEARCH_GAP, SEARCH_STRIP_H, NAV_TOP_GAP, NAV_BOTTOM = 74, 98, 30, 24, 13, 118
+local BRAND_H, TOP_NAV_Y, SEARCH_GAP, SEARCH_STRIP_H, NAV_TOP_GAP, NAV_BOTTOM = 74, 84, 16, 24, 13, 82
 local TAB_GAP, CONTENT_L, CONTENT_R, MAP_H = 5, 37, 32, 106
 local HEADER_SLIDER_W = 96
 local SHAPES = "Interface\\AddOns\\LiebeGruesse\\Media\\Shapes\\"
@@ -43,7 +43,7 @@ function UI.AddPage(key, title, order, builder, opts)
     opts = opts or {}
     local page = { key = key, title = UI.TitleCase and UI.TitleCase(title) or title, order = order or 50, builder = builder,
         section = opts.section or "guild", icon = Theme.PageIcon(key) or opts.icon or "sparkles", hidden = opts.hidden, module = opts.module,
-        visible = opts.visible, badge = opts.badge, newIn = opts.new,
+        visible = opts.visible, badge = opts.badge, newIn = opts.new, active = opts.active,
         -- group: pages shown as tabs of one entry (the page whose key is the group is the entry)
         group = opts.group, tab = opts.tab and (UI.TitleCase and UI.TitleCase(opts.tab) or opts.tab) }
     -- "NEW" next to the entry until the page is opened (opts.new = the version
@@ -138,6 +138,14 @@ function Window.ToggleModule(page)
         end
     end
     ns.Database.SetModule(page.module, not on)
+end
+
+-- the on / off dots next to the tabs of the page shown (after a switch changed)
+function Window.RefreshDots()
+    local p = current
+    if not p then return end
+    if p.groupDots then ns.Safe(p.groupDots) end
+    if p.RefreshDots then ns.Safe(p.RefreshDots) end
 end
 
 function Window.PageVisible(page)
@@ -825,11 +833,14 @@ local function create()
         return b
     end
     -- right to left: Commands, What's new (the popup that comes once per version),
-    -- Suggest a feature (module "features"; hidden when it is off). The guide is in the sidebar.
+    -- Suggest a feature (module "features"; hidden when it is off), the Guide.
     local fCommands = footIcon(Theme.PageIcon("help"), L.FOOT_COMMANDS, nil, function() Window.Show("help") end)
     fCommands:SetPoint("RIGHT", closeBtn, "LEFT", -29, 0)
+    local fGuide = footIcon(Theme.PageIcon("guide") or "book-open", L.FOOT_GUIDE, nil, function() Window.Show("guide") end)
+    fGuide:SetPoint("RIGHT", fCommands, "LEFT", -19, 0)
+    frame.footerGuide = fGuide
     local fNews = footIcon(Theme.PageIcon("patchnotes"), L.FOOT_NEWS, L.FOOT_NEWS_TIP, function() if ns.WhatsNew then ns.WhatsNew.Show() end end)
-    fNews:SetPoint("RIGHT", fCommands, "LEFT", -19, 0)
+    fNews:SetPoint("RIGHT", fGuide, "LEFT", -19, 0)
     local idea = footIcon(Theme.PageIcon("modules"), L.FEAT_FOOTER, L.FEAT_FOOTER_TIP, function() if ns.Features then ns.Features.ShowDialog() end end)
     idea:SetPoint("RIGHT", fNews, "LEFT", -19, 0)
     local function fitFooter()
@@ -1024,11 +1035,15 @@ local function setBadge(b, page)
     end
 end
 
+local navDragStart, navDragStop   -- (below, with the drag and drop)
 local function navItem(i)
     local b = frame.navItems[i]
     if b then return b end
     b = CreateFrame("Button", nil, frame.nav)
     b:SetHeight(NAV_ITEM_MAX)
+    b:RegisterForDrag("LeftButton")
+    b:SetScript("OnDragStart", function(self) navDragStart(self) end)
+    b:SetScript("OnDragStop", function(self) navDragStop(self) end)
     selectable(b)
     b.icon = b:CreateTexture(nil, "ARTWORK")
     b.icon:SetSize(13, 13)
@@ -1078,6 +1093,131 @@ local function topItem(i)
     return b
 end
 
+-- the sidebar's own order (drag and drop, inside a group): settings().nav =
+-- { order = { page keys } } – pages not in it keep their place after
+local function navSettings()
+    local st = settings()
+    st.nav = st.nav or {}
+    st.nav.order = st.nav.order or {}
+    return st.nav
+end
+-- the pages of the list in their order (own order first, the rest as built)
+local function orderedPages()
+    local rank, nav = {}, ns.db and settings().nav
+    for i, key in ipairs(nav and nav.order or {}) do rank[key] = i end
+    local list = {}
+    for i, p in ipairs(pageList) do list[#list + 1] = { p = p, r = rank[p.key] or (1000 + i) } end
+    table.sort(list, function(a, b) return a.r < b.r end)
+    for i, e in ipairs(list) do list[i] = e.p end
+    return list
+end
+function Window.ResetNavOrder()
+    if not ns.db then return end
+    settings().nav = nil
+    Window.BuildNav()
+end
+
+-- drag and drop: an entry follows the cursor, a line shows where it lands
+local function navCursorY()
+    local _, cy = GetCursorPosition()
+    local scale = frame.nav:GetEffectiveScale() or 1
+    return (frame.nav:GetTop() or 0) - cy / scale
+end
+-- (only inside the dragged entry's group)
+local function navDropTarget(from)
+    local y = navCursorY()
+    local best, after
+    for _, o in ipairs(frame.navItems) do
+        if o:IsShown() and o.navY and o.navSection == from.navSection then
+            if not best or y >= o.navY then best = o; after = y > o.navY + o.navH / 2 end
+        end
+    end
+    return best, after
+end
+local function navDragUpdate()
+    local b = frame.navDragging
+    if not b then return end
+    local ghost = frame.navGhost
+    local x, cy = GetCursorPosition()
+    local scale = UIParent:GetEffectiveScale() or 1
+    ghost:ClearAllPoints()
+    ghost:SetPoint("LEFT", UIParent, "BOTTOMLEFT", x / scale + 8, cy / scale)
+    local t, after = navDropTarget(b)
+    local line = frame.navDropLine
+    if t and t ~= b then
+        line:ClearAllPoints()
+        local yy = t.navY + (after and t.navH or 0)
+        line:SetPoint("TOPLEFT", frame.nav, "TOPLEFT", 14, -yy + 1)
+        line:SetPoint("TOPRIGHT", frame.nav, "TOPRIGHT", -14, -yy + 1)
+        line:Show()
+    else
+        line:Hide()
+    end
+end
+function navDragStart(b)
+    if not (b.page and b.navSection and b.navSection ~= "_inactive") then return end
+    frame.navDragging = b
+    if not frame.navGhost then
+        local g = CreateFrame("Frame", nil, UIParent, "BackdropTemplate")
+        g:SetFrameStrata("TOOLTIP")
+        g:SetSize(190, 28)
+        UI.Round(g, 3)
+        g.icon = g:CreateTexture(nil, "ARTWORK")
+        g.icon:SetSize(13, 13)
+        g.icon:SetPoint("LEFT", 10, 0)
+        g.text = UI.Text(g, 12, "text", "LEFT", nil, true)
+        g.text:SetPoint("LEFT", 32, 0)
+        g.text:SetPoint("RIGHT", -8, 0)
+        g:EnableMouse(false)
+        frame.navGhost = g
+        local line = UI.Fill(frame.nav, "accent", "OVERLAY")
+        line:SetHeight(2)
+        line:Hide()
+        frame.navDropLine = line
+    end
+    local g = frame.navGhost
+    UI.painting = true
+    local f, e = C("#1c1b1b"), { Theme.Color("accent") }
+    g:SetBackdropColor(f[1], f[2], f[3], 0.95)
+    g:SetBackdropBorderColor(e[1], e[2], e[3], 1)
+    UI.painting = false
+    Theme.SetIcon(g.icon, b.page.icon)
+    g.text:SetText(b.page.title)
+    g:Show()
+    b:SetAlpha(0.35)
+    frame.nav:SetScript("OnUpdate", navDragUpdate)
+    navDragUpdate()
+end
+function navDragStop(b)
+    if frame.navDragging ~= b then return end
+    frame.navDragging = nil
+    frame.navDragEnd = GetTime()
+    frame.nav:SetScript("OnUpdate", nil)
+    if frame.navGhost then frame.navGhost:Hide() end
+    if frame.navDropLine then frame.navDropLine:Hide() end
+    b:SetAlpha(1)
+    local t, after = navDropTarget(b)
+    if not t or t == b or not t.page then return end
+    Window.MoveNav(b.page.key, t.page.key, after)
+end
+-- puts a page before (or after) another one of its group
+function Window.MoveNav(key, targetKey, after)
+    local target, own
+    for _, p in ipairs(pageList) do
+        if p.key == targetKey then target = p end
+        if p.key == key then own = p end
+    end
+    if not target or not own or key == targetKey or target.section ~= own.section then return end
+    local nav = navSettings()
+    local list = {}
+    for _, p in ipairs(orderedPages()) do if p.key ~= key then list[#list + 1] = p.key end end
+    local at = #list + 1
+    for i, k in ipairs(list) do if k == targetKey then at = after and i + 1 or i end end
+    table.insert(list, at, key)
+    nav.order = list
+    Window.BuildNav()
+end
+
 function Window.BuildNav()
     if not frame then return end
     for _, b in ipairs(frame.navItems) do b:Hide() end
@@ -1114,7 +1254,7 @@ function Window.BuildNav()
     top(unlock)
     frame.unlockItem = unlock
     for _, page in ipairs(pageList) do
-        if page.section == "top" and Window.PageVisible(page) then
+        if page.section == "top" and page.key ~= "guide" and Window.PageVisible(page) then
             k = k + 1
             local b = topItem(k)
             b.page, b.action = page, nil
@@ -1132,26 +1272,37 @@ function Window.BuildNav()
     -- groups; density: full size when it fits, tighter rows (down to 21) when the window is short
     local avail = frame.navScroll:GetHeight() or 0
     frame.navBuiltH = avail
+    -- switched-off modules: in a group of their own at the end ("Inactive")
+    local sections = {}
+    for _, sec in ipairs(Window.SECTIONS) do sections[#sections + 1] = sec end
+    sections[#sections + 1] = { key = "_inactive", title = "SECTION_INACTIVE" }
+    local function inSection(page, key)
+        if not Window.InNav(page) then return false end
+        if key == "_inactive" then return not Window.ModuleOn(page) end
+        return page.section == key and Window.ModuleOn(page)
+    end
     local count, groups = 0, 0
-    for _, section in ipairs(Window.SECTIONS) do
+    for _, section in ipairs(sections) do
         local n = 0
-        for _, page in ipairs(pageList) do if page.section == section.key and Window.InNav(page) then n = n + 1 end end
+        for _, page in ipairs(pageList) do if inSection(page, section.key) then n = n + 1 end end
         if n > 0 then count = count + n; groups = groups + 1 end
     end
     -- bigger text (Appearance › Text size): taller rows and headings
     local itemMax, itemMin = math.floor(NAV_ITEM_MAX * grow + 0.5), math.floor(NAV_ITEM_MIN * grow + 0.5)
     local headH = compact and 0 or math.floor(NAV_HEAD_H * grow + 0.5)
     local gap = compact and 8 or NAV_GAP
-    local fixed = 2 + groups * headH + math.max(0, groups - 1) * gap
+    -- (2 above, 6 below the list: else a few pixels over the space made it scroll)
+    local fixed = 2 + 6 + groups * headH + math.max(0, groups - 1) * gap
     local itemH = itemMax
     if avail > 50 and count > 0 then
         local fit = math.floor((avail - fixed) / count)
         itemH = math.max(itemMin, math.min(itemMax, fit))
     end
     local y, n, heads = 2, 0, 0
-    for _, section in ipairs(Window.SECTIONS) do
+    local pagesInOrder = orderedPages()
+    for _, section in ipairs(sections) do
         local any = false
-        for _, page in ipairs(pageList) do if page.section == section.key and Window.InNav(page) then any = true end end
+        for _, page in ipairs(pageList) do if inSection(page, section.key) then any = true end end
         if any then
             if heads > 0 then
                 y = y + gap
@@ -1180,8 +1331,8 @@ function Window.BuildNav()
             head:SetText(titleCase(L[section.title]))
             head:SetShown(not compact)
             y = y + headH
-            for _, page in ipairs(pageList) do
-                if page.section == section.key and Window.InNav(page) then
+            for _, page in ipairs(pagesInOrder) do
+                if inSection(page, section.key) then
                     n = n + 1
                     local b = navItem(n)
                     b:ClearAllPoints()
@@ -1196,6 +1347,8 @@ function Window.BuildNav()
                     Theme.SetIcon(b.icon, page.icon)
                     b.page = page
                     b:SetScript("OnClick", function()
+                        -- (the release after a drag is no click)
+                        if frame.navDragEnd and GetTime() - frame.navDragEnd < 0.2 then return end
                         if Window.ModuleOn(page) then Window.Show(page.key) end
                     end)
                     -- modules that can be switched off: power button on the right
@@ -1207,6 +1360,7 @@ function Window.BuildNav()
                         b.badge:SetPoint("RIGHT", -12, 0)
                     end
                     b:SetHeight(itemH)
+                    b.navY, b.navH, b.navSection = y, itemH, section.key
                     b:Show()
                     y = y + itemH
                 end
@@ -1214,8 +1368,20 @@ function Window.BuildNav()
         end
     end
     y = y + 6
+    -- a few pixels over (rounding): no scrolling for that
+    if y > avail and y - avail <= 8 and avail > 50 then y = avail end
     frame.nav:SetHeight(math.max(1, y))
     if y <= avail then frame.navScroll:SetVerticalScroll(0) end
+    -- the game may settle the list's height only a frame later: measured again
+    -- then, a new fit when it changed (else it scrolled for a few rows)
+    if not frame.navRecheck then
+        frame.navRecheck = true
+        ns.After(0, function()
+            frame.navRecheck = nil
+            local h = frame.navScroll:GetHeight() or 0
+            if h > 50 and math.abs(h - (frame.navBuiltH or 0)) > 1 then Window.BuildNav() end
+        end)
+    end
     if frame.navBar then frame.navBar.Update() end
     Window.UpdateNav()
 end
@@ -1437,7 +1603,7 @@ function Window.Responsive()
         -- a short window: the gaps round the fixed entries and the search shrink
         -- step by step (full mockup sizes from 835 high, tightest at 480)
         local t = math.max(0, math.min(1, (835 - frame.navBuiltWinH) / 355))
-        local topY, gapS, bottom = TOP_NAV_Y - 14 * t, SEARCH_GAP - 18 * t, NAV_BOTTOM - 34 * t
+        local topY, gapS, bottom = TOP_NAV_Y - 6 * t, SEARCH_GAP - 6 * t, NAV_BOTTOM - 4 * t
         frame.topNav:ClearAllPoints()
         frame.topNav:SetPoint("TOPLEFT", frame.side, "TOPLEFT", 0, -topY)
         frame.topNav:SetPoint("TOPRIGHT", frame.side, "TOPRIGHT", 0, -topY)
@@ -2249,6 +2415,14 @@ local function build(page)
             if k ~= page.key then ns.After(0, function() Window.Show(k) end) end
         end)
         bar:Select(page.key)
+        -- a page that can be switched off (opts.active): a dot next to its tab (green: on)
+        page.groupDots = function()
+            for _, t in ipairs(list) do
+                local p = pages[t.key]
+                if p and p.active then bar:SetNote(t.key, UI.Glyph("dot", ns.Call(p.active) and "good" or "muted", 10)) end
+            end
+        end
+        page.groupDots()
         page.frame:ClearAllPoints()
         -- (with a segment: the page moves up a little, the segment sits where the content starts on other pages)
         local top = own and (Window.TAB_ROW_H - 9) or Window.CONTENT_Y
@@ -2345,6 +2519,7 @@ function Window.Show(key)
         if p ~= page and p.frame and p.frame:IsShown() then p.frame:Hide() end
     end
     page.frame:Show()
+    Window.RefreshDots()
     -- the dark strip behind a top tab row
     frame.tabStrip:SetShown(page.tabBar ~= nil)
     if switching then UI.Motion.FadeIn(page.frame, "page"); UI.Motion.FadeIn(frame.titleBox, "page") end

@@ -77,7 +77,8 @@ UI.AddPage("general", L.PAGE_GENERAL, 1, function(content, page)
         function(v) ns.WhatsNew.Settings().whatsNew = v end, { tip = L.WN_SETTING_TIP })
     s:Toggle(L.SETUP_AUTO, function() return ns.Setup.AutoEnabled() end,
         function(v) ns.Database.Settings().setupHint = v end, { tip = L.SETUP_AUTO_TIP })
-    s:Buttons({ { L.SETUP_TITLE, function() ns.Setup.Show() end, width = 170, icon = "badge-check", tip = L.SETUP_BUTTON_TIP } })
+    s:Buttons({ { L.SETUP_TITLE, function() ns.Setup.Show() end, width = 170, icon = "badge-check", tip = L.SETUP_BUTTON_TIP },
+        { L.NAV_RESET_ORDER, function() ns.Window.ResetNavOrder() end, width = 190, icon = "rotate-ccw", tip = L.NAV_RESET_ORDER_TIP } })
     s:Buttons({ { L.WN_OPEN, function() ns.Window.Show("patchnotes") end, width = 170, icon = "scroll-text" },
         { L.PAGE_MODULES, function() ns.Window.Show("modules") end, width = 150, icon = "badge-check", tip = L.SET_MODULES_MOVED },
         { L.TIPS_OPEN, function() ns.Window.Show("tooltips") end, width = 170, icon = "message-circle" } })

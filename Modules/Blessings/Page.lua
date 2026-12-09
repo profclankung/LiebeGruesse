@@ -183,6 +183,8 @@ UI.AddPage("blessings", L.PAGE_BLESSINGS, 33, function(root, page)
               more = textMore("ovName", { class = true, color = { Theme.Color("text") } }, ovLook), moreTitle = L.BLESS_OV_LOOK_NAMES })
         who:Toggle(L.BLESS_OV_MIN, function() return o().overviewMin ~= false end, function(v) o().overviewMin = v and true or false; ovUpdate() end,
             { col = 0, tip = L.BLESS_OV_MIN_TIP, more = textMore("ovBadge", { color = { 1, 1, 1 } }, ovLook), moreTitle = L.BLESS_OV_LOOK_BADGE })
+        who:Toggle(L.BLESS_OV_COMPACT, function() return o().ovCompact == true end, function(v) o().ovCompact = v; ovUpdate() end,
+            { col = 0, tip = L.BLESS_OV_COMPACT_TIP })
 
         -- button
         local btn = form:Section(L.BLESS_CARD_BUTTON, { show = is("button") })

@@ -1,6 +1,6 @@
 -- Assignment window (/lg assign, the blessing button, grid button on the bar):
 -- every paladin × every class at a glance. Click a cell for the blessing menu,
--- mouse wheel cycles, right click removes. Under every class head its players:
+-- mouse wheel cycles, right click removes. Over every class column its players:
 -- mouse wheel = your single blessing for him, click = every paladin's
 -- blessings as icons (one click), right click = no single blessing. Each cell
 -- lists the single blessings of that paladin there ("icon Name").
@@ -15,7 +15,7 @@ local A = {}
 ns.BlessAssign = A
 
 -- layout like the V2 mockup: header strip, one table card (class heads,
--- paladin rows with a blessing badge per class), below it the players
+-- paladin rows with a blessing badge per class), above it the players
 -- of every class as chips for single blessings
 local PAD, NAME_W, COL_W, HEAD_H, CLASS_H = 20, 200, 96, 52, 44
 local ROW_H, BADGE, CELL_TOP, FOOT_H = 58, 34, 48, 40
@@ -234,7 +234,7 @@ local function create()
         heads[i] = h
     end
 
-    -- below the card: the players of every class (single blessings)
+    -- above the card: the players of every class (single blessings)
     frame.plHead = UI.Text(frame, 10, "accent", nil, nil, true)
     frame.plHead:SetText(ns.Upper(L.BLESS_PLAYERS_HEAD))
     frame.plHint = UI.Text(frame, 11, "muted", "RIGHT")
@@ -292,6 +292,37 @@ function A.Draw()
         heads[i]:SetAlpha((n > 0 or solo) and 1 or 0.35)
     end
 
+    -- on top: the players of every class as chips (single blessings), each
+    -- column over its class – then the card with the greater blessings
+    local most = 0
+    local cardTop = HEAD_H + 16
+    local chipTop = cardTop + 22
+    for i, class in ipairs(B.CLASSES) do
+        local list = P.ClassPlayers(class)
+        playerUI[i] = playerUI[i] or {}
+        for j, key in ipairs(list) do
+            local b = playerUI[i][j]
+            if not b then b = P.Button(frame); playerUI[i][j] = b end
+            chip(b)
+            b:ClearAllPoints()
+            b:SetPoint("TOPLEFT", frame, "TOPLEFT", winX(i), -(chipTop + (j - 1) * (CHIP_H + CHIP_GAP)))
+            b:SetWidth(COL_W - 6)
+            b:Set(key)
+        end
+        for j = #list + 1, #playerUI[i] do playerUI[i][j]:Hide(); playerUI[i][j].key = nil end
+        most = math.max(most, #list)
+    end
+    local hasPlayers = most > 0
+    frame.plHead:SetShown(hasPlayers); frame.plHint:SetShown(hasPlayers)
+    if hasPlayers then
+        frame.plHead:ClearAllPoints(); frame.plHead:SetPoint("TOPLEFT", PAD, -(cardTop + 2))
+        frame.plHint:ClearAllPoints(); frame.plHint:SetPoint("TOPRIGHT", -PAD, -(cardTop + 1))
+        cardTop = chipTop + most * (CHIP_H + CHIP_GAP) - CHIP_GAP + 16
+    end
+    frame.card:ClearAllPoints()
+    frame.card:SetPoint("TOPLEFT", PAD, -cardTop)
+    frame.card:SetPoint("TOPRIGHT", -PAD, -cardTop)
+
     -- paladin rows inside the card
     local pals = B.PaladinList()
     local y = CLASS_H
@@ -345,33 +376,7 @@ function A.Draw()
         y = y + 96
     end
     frame.card:SetHeight(y + 1)
-    y = HEAD_H + 16 + y + 1
-
-    -- players of every class as chips below the card
-    local most = 0
-    local top = y + 16 + 22
-    for i, class in ipairs(B.CLASSES) do
-        local list = P.ClassPlayers(class)
-        playerUI[i] = playerUI[i] or {}
-        for j, key in ipairs(list) do
-            local b = playerUI[i][j]
-            if not b then b = P.Button(frame); playerUI[i][j] = b end
-            chip(b)
-            b:ClearAllPoints()
-            b:SetPoint("TOPLEFT", frame, "TOPLEFT", winX(i), -(top + (j - 1) * (CHIP_H + CHIP_GAP)))
-            b:SetWidth(COL_W - 6)
-            b:Set(key)
-        end
-        for j = #list + 1, #playerUI[i] do playerUI[i][j]:Hide(); playerUI[i][j].key = nil end
-        most = math.max(most, #list)
-    end
-    local hasPlayers = most > 0
-    frame.plHead:SetShown(hasPlayers); frame.plHint:SetShown(hasPlayers)
-    if hasPlayers then
-        frame.plHead:ClearAllPoints(); frame.plHead:SetPoint("TOPLEFT", PAD, -(y + 18))
-        frame.plHint:ClearAllPoints(); frame.plHint:SetPoint("TOPRIGHT", -PAD, -(y + 17))
-        y = top + most * (CHIP_H + CHIP_GAP) - CHIP_GAP
-    end
+    y = cardTop + y + 1
     frame:SetHeight(y + 16 + FOOT_H)
     P.UpdateFly()
     P.Retip()

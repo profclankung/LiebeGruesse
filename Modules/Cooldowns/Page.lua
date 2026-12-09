@@ -463,7 +463,7 @@ local function buildGeneralForm(parent)
     form.scroll:SetPoint("BOTTOMRIGHT", -8, 0)
 
     local tracker = form:Section(L.CD_TRACKER)
-    tracker:Toggle(L.CD_ENABLED, function() return cd().enabled end, function(v) cd().enabled = v; relayout() end)
+    tracker:Toggle(L.CD_ENABLED, function() return cd().enabled end, function(v) cd().enabled = v; relayout(); ns.Window.RefreshDots() end)
     tracker:Toggle(L.CD_OBSERVE, function() return cd().observe ~= false end, function(v) cd().observe = v end, { tip = L.CD_OBSERVE_TIP })
     tracker:Toggle(L.CD_HIDE_OWN, function() return cd().hideOwn end, function(v) cd().hideOwn = v; relayout() end, { tip = L.CD_HIDE_OWN_TIP })
     tracker:Toggle(L.CD_LOCKED, function() return cd().locked end, function(v) cd().locked = v; relayout() end, { tip = L.CD_LOCKED_TIP })
@@ -1657,9 +1657,21 @@ UI.AddPage("cooldowns", L.PAGE_COOLDOWNS, 50, function(content, page)
     }
     page.panes = panes
 
+    -- a dot next to every display tab and Active buffs (green: on)
+    function page.RefreshDots()
+        if not tabBar then return end
+        local all = cd().enabled ~= false
+        local function dot(on) return UI.Glyph("dot", (all and on) and "good" or "muted", 10) end
+        for _, key in ipairs(Bars().Keys()) do
+            local d = Bars().Display(key)
+            tabBar:SetNote(key, dot(d and d.enabled))
+        end
+        tabBar:SetNote(BUFFS_KEY, dot(ns.CooldownBuffs.Settings().enabled))
+    end
     function page.RefreshTop()
         page.BuildTabs()
         selectCurrentTab()
+        page.RefreshDots()
         onOff:Refresh()
         local d = Bars().Display(state.display)
         local on = d and d.enabled

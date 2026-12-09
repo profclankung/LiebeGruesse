@@ -2,6 +2,21 @@
 
 All notable changes to Liebe Grüße – Guild Tools. Newest first.
 
+## [Unreleased]
+
+## [1.4.1] – 2026-12-10
+
+- fix(cooldowns): Active buffs show again – read by the addon out of combat, drawn by the game's lists in every fight; every buff on every member by default (Tanks / All per buff)
+- style(cooldowns): Active buffs in fights darken the other way round – the whole icon dark at first, lighter as the buff runs out
+- fix(cooldowns): Every cooldown shows for every role again (tank, healer, damage) – Shield Wall of a Fury warrior in the group icons too
+- change(qol): Quality of life helpers as tabs on top (a dot for on / off), the item manager's views as chips under the title
+- fix(qol): Lava jump only where there is lava (Molten Core, Blackrock Depths, Ragefire, Blackrock Mountain, Searing Gorge, Burning Steppes) and in boss fights only while swimming in it
+- change(blessings): Single blessings on top of the assignment window again, above the greater blessings
+- feat(blessings): Compact overview (smaller lines, class icons only) and a right-click menu on the blessing icon that opens every part
+- change(ui): Sidebar – switched-off modules gathered under Inactive at the bottom, the Guide moved to the footer, tighter top block, no scrolling for a few pixels
+- feat(ui): Sidebar links sorted by drag and drop inside their group (Reset sidebar order under General settings)
+- style(ui): A green dot next to the tabs of parts that are switched on – cooldown displays, Active buffs, Notifications, Quick actions
+
 ## [1.4.0] – 2026-12-09
 
 - change(window): New design – dark frame with steel lines, map header, see-through panels, sharp edges, new switches, sliders and buttons; popups in the same look

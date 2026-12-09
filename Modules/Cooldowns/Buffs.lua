@@ -161,8 +161,8 @@ local function settings()
     s.grow = s.grow or "LEFT"
     -- source: "game" – in a group the game's own aura lists draw the buffs, in
     -- and out of combat; "mixed" – the addon reads them where it may (1.3.3)
-    s.source = s.source or "game"
-    -- 1.3.4: once for everyone the defaults of the compact spell tracker – a row
+    s.source = s.source or "mixed"
+    -- 1.3.4: once for everyone new compact defaults – a row
     -- growing left in the fixed order, watched on tanks only, the game's lists
     if not s.v4 then
         s.v4 = true
@@ -170,6 +170,9 @@ local function settings()
         wipe(s.roles)
         for id in pairs(s.spells) do if byId[id] then s.spells[id] = nil end end
     end
+    -- 1.4.1: the addon reads the buffs itself again (as up to 1.3.3), the game's
+    -- lists only while it hides the auras; order and look stay as they are
+    if not s.v5 then s.v5 = true; s.source = "mixed" end
     -- left over from the guessing of 1.1.4 (see Buffs.CheckAliases)
     s.nativeFound, s.sameId = nil, nil
     filled = s
@@ -508,13 +511,15 @@ function Buffs.TankOnly(id)
     local b = byId[id]
     if not b or b.enemy then return false end
     local v = ns.db and settings().roles[id]
-    if v == nil then return b.tank == true end
+    -- (1.4.1: every buff on every member by default – a tank role is not
+    -- applied to the game's lists in a fight anyway)
+    if v == nil then return false end
     return v == "tank"
 end
 function Buffs.SetTankOnly(id, on)
     local b = byId[id]
     if not b then return end
-    if on == (b.tank == true) then settings().roles[id] = nil   -- the default: nothing stored
+    if not on then settings().roles[id] = nil   -- the default (everyone): nothing stored
     else settings().roles[id] = on and "tank" or "all" end
     if Buffs.ProbeIdsChanged then Buffs.ProbeIdsChanged() end
     if Buffs.Native and Buffs.Native.FilterChanged then Buffs.Native.FilterChanged() end
@@ -645,8 +650,7 @@ local blind, BLIND_RETRY = {}, 5
 Buffs.blind = blind
 
 -- While the game hides the list of a member's buffs, each watched buff id is
--- asked for by itself (C_UnitAuras.GetUnitAuraBySpellID; as ForeverAuras
--- does). Returns the buffs found and the watched ids the game kept secret
+-- asked for by itself (C_UnitAuras.GetUnitAuraBySpellID). Returns the buffs found and the watched ids the game kept secret
 -- ([id] = true: nothing known, what was read before stays), or nil when the
 -- game has no such call. One buff per id: two of the same spell on one
 -- member show as one.
@@ -714,7 +718,8 @@ local function scanUnit(unit)
     local found, unknown = {}, nil
     for i = 1, 40 do
         local ok, a = pcall(get, unit, i, "HELPFUL")
-        if not ok then count("errors"); return false end
+        -- refused (in a fight on Forever): the game's lists draw the buffs now
+        if not ok then count("errors"); Buffs.readFailAt = GetTime(); return false end
         if ns.IsSecret(a) then
             count("secretAura")
             -- the list is hidden: each watched buff asked for by itself
