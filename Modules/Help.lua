@@ -19,14 +19,13 @@ local AREAS = {
 local AREA_TITLE = { all = "HELP_AREA_ALL", general = "HELP_AREA_GENERAL", guild = "HELP_AREA_GUILD", raid = "HELP_AREA_RAID",
     cd = "HELP_AREA_CD", crafts = "HELP_AREA_CRAFTS", partner = "HELP_AREA_PARTNER", chat = "HELP_AREA_CHAT" }
 
+-- the three cards on top: the guide, a bug, an idea
 local QUICK = {
-    { icon = "users", title = "PAGE_ROSTER", sub = "HELP_Q_ROSTER", cmd = "roster", page = "roster" },
-    { icon = "gem", title = "PAGE_COUNCIL", sub = "HELP_Q_LC", cmd = "lc", page = "council" },
-    { icon = "timer", title = "PAGE_COOLDOWNS", sub = "HELP_Q_CD", cmd = "cd", page = "cooldowns" },
-    { icon = "settings", title = "HELP_Q_SETTINGS_T", sub = "HELP_Q_SETTINGS", cmd = "config", page = "general" },
+    { icon = "book-open", title = "HELP_CARD_GUIDE", sub = "HELP_CARD_GUIDE_SUB", go = function() if ns.Guide and ns.Guide.Open then ns.Guide.Open() end end },
+    { icon = "bug", title = "HELP_CARD_BUG", sub = "HELP_CARD_BUG_SUB", go = function() if ns.Bugs and ns.Bugs.ShowDialog then ns.Bugs.ShowDialog() end end },
+    { icon = "sparkles", title = "HELP_CARD_IDEA", sub = "HELP_CARD_IDEA_SUB", go = function() ns.Features.ShowDialog() end,
+      shown = function() return ns.Features.On() end },
 }
--- the quick cards show the icon of their page in the menu
-for _, q in ipairs(QUICK) do q.icon = (q.page and ns.Theme.PageIcon(q.page)) or q.icon end
 
 local ROW_H = 32
 
@@ -63,6 +62,21 @@ local function chip(parent)
     return f
 end
 
+-- the same, as plain accent text (the rows of the command list)
+local function plainChip(parent)
+    local f = CreateFrame("Frame", nil, parent)
+    f:SetHeight(22)
+    f.text = UI.Text(f, 12, "accent", "LEFT")
+    f.text:SetPoint("LEFT", 8, 0)
+    f.text:SetWordWrap(false)
+    function f:Set(text, maxW, display)
+        self.text:SetText(display or text)
+        self:SetWidth(maxW or 200)
+        self.text:SetWidth((maxW or 200) - 10)
+    end
+    return f
+end
+
 local function card(parent, title, right)
     local c = UI.Panel(parent, "panel", "borderDim")
     c.right = UI.Text(c, 10, "muted", "RIGHT")
@@ -85,8 +99,18 @@ UI.AddPage("help", L.PAGE_HELP, 97, function(content, page)
     if bar.SetClipsChildren then bar:SetClipsChildren(true) end
     local scroll, body = UI.ScrollArea(content)
     -- area tabs next to the page search when they fit, otherwise in their own row below it
+    -- (in the help group: a small segment below the group's tabs – the window places it)
     local barRow
     local function placeTop()
+        if bar.segRow then
+            if barRow ~= "seg" then
+                barRow = "seg"
+                scroll:ClearAllPoints()
+                scroll:SetPoint("TOPLEFT", 0, -(ns.Window.CONTENT_Y))
+                scroll:SetPoint("BOTTOMRIGHT", -8, 0)
+            end
+            return
+        end
         local tabsW = 0
         for _, b in ipairs(bar.buttons) do tabsW = tabsW + (b:GetWidth() or 80) + 6 end
         local fits = tabsW <= (content:GetWidth() or 900) - ns.Window.SearchReserve()
@@ -97,11 +121,11 @@ UI.AddPage("help", L.PAGE_HELP, 97, function(content, page)
         if fits then
             bar:SetPoint("TOPLEFT", 0, 0)
             bar:SetPoint("TOPRIGHT", content, "TOPRIGHT", -ns.Window.SearchReserve(), 0)
-            scroll:SetPoint("TOPLEFT", 0, -40)
+            scroll:SetPoint("TOPLEFT", 0, -(ns.Window.CONTENT_Y))
         else
             bar:SetPoint("TOPLEFT", 0, -34)
             bar:SetPoint("TOPRIGHT", content, "TOPRIGHT", 0, -34)
-            scroll:SetPoint("TOPLEFT", 0, -74)
+            scroll:SetPoint("TOPLEFT", 0, -(34 + ns.Window.CONTENT_Y))
         end
         scroll:SetPoint("BOTTOMRIGHT", -8, 0)
     end
@@ -118,33 +142,30 @@ UI.AddPage("help", L.PAGE_HELP, 97, function(content, page)
         if state.query ~= "" and Help.hits == 0 and state.area ~= "all" then bar:Select("all") end
         return Help.hits
     end
+    quickHead:Hide()
     local tiles = {}
     for i, q in ipairs(QUICK) do
-        local t = CreateFrame("Button", nil, body, "BackdropTemplate")
+        local t = CreateFrame("Button", nil, body)
+        UI.Round(t, 3)
         UI.Skin(t, "panel", "borderDim")
-        UI.Corners(t)
-        t:SetHeight(100)
-        t.icon = UI.Icon(t, q.icon, 18, "bronze")
-        t.icon:SetPoint("TOPLEFT", 12, -12)
-        t.title = UI.Text(t, 16, "text")
-        t.title:SetPoint("LEFT", t.icon, "RIGHT", 8, 0)
+        t:SetHeight(50)
+        t.icon = UI.Icon(t, q.icon, 18, "textDim")
+        t.icon:SetPoint("LEFT", 14, 0)
+        t.title = UI.Text(t, 12.5, "text", "LEFT", nil, true)
+        t.title:SetPoint("TOPLEFT", 44, -10)
         t.title:SetText(L[q.title])
-        t.sub = UI.Text(t, 12, "textDim")
-        t.sub:SetPoint("TOPLEFT", 12, -38)
-        t.sub:SetWordWrap(true)
-        t.sub:SetJustifyV("TOP")
+        t.sub = UI.Text(t, 10.5, "textDim", "LEFT")
+        t.sub:SetPoint("TOPLEFT", 44, -27)
+        t.sub:SetWordWrap(false)
         t.sub:SetText(L[q.sub])
-        t.chip = chip(t)
-        t.chip:SetPoint("BOTTOMLEFT", 12, 10)
-        t.chip:Set("/lg " .. q.cmd)
-        t.open = UI.Text(t, 12, "accent", "RIGHT")
-        t.open:SetPoint("BOTTOMRIGHT", -12, 14)
-        t.open:SetText(L.HELP_OPEN .. " ›")
-        t:SetScript("OnClick", function() ns.Window.Show(q.page) end)
+        t.q = q
+        t:SetScript("OnClick", function() ns.Safe(q.go) end)
         t:SetScript("OnEnter", function(self) self:SetBackdropBorderColor(Theme.Color("accent")) end)
         t:SetScript("OnLeave", function(self) self:SetBackdropBorderColor(Theme.Color("borderDim")) end)
         tiles[i] = t
     end
+    local cmdHead = UI.Text(body, 10, "textDim", "LEFT", nil, true)
+    cmdHead:SetText(ns.Upper(L.HELP_COMMANDS))
 
     -- command table
     local tableBox = UI.Panel(body, "bg", "borderDim")
@@ -160,7 +181,7 @@ UI.AddPage("help", L.PAGE_HELP, 97, function(content, page)
         h.text:SetPoint("LEFT", 12, -3)
         h.count = UI.Text(h, 11, "muted", "LEFT")
         h.count:SetPoint("LEFT", h.text, "RIGHT", 8, 0)
-        h.rule = UI.Fill(h, "borderDim", "ARTWORK"); h.rule:SetHeight(1)
+        h.rule = UI.Fill(h, "borderDim", "ARTWORK"); ns.UI.Hair(h.rule)
         h.rule:SetPoint("LEFT", h.count, "RIGHT", 10, 0); h.rule:SetPoint("RIGHT", h, "RIGHT", -12, -3)
         h.note = UI.Text(h, 11, "warn", "RIGHT")
         h.note:SetPoint("RIGHT", -12, -3)
@@ -177,8 +198,14 @@ UI.AddPage("help", L.PAGE_HELP, 97, function(content, page)
         r:EnableMouse(true)
         r:SetScript("OnEnter", function(self) self.hl:Show(); if self.tip then UI.Tooltip(self, self.tip[1], self.tip[2]) end end)
         r:SetScript("OnLeave", function(self) self.hl:Hide(); GameTooltip:Hide() end)
-        r.chip = chip(r)
-        r.chip:SetPoint("LEFT", 12, 0)
+        -- (the command as plain accent text, like the mockup)
+        r.chip = plainChip(r)
+        r.chip:SetPoint("LEFT", 6, 0)
+        -- click: run it (or put it into the chat when it needs more); right-click: into the chat
+        r:SetScript("OnMouseUp", function(self, button)
+            if not self.c then return end
+            if button == "RightButton" or not self.canRun then toChat(self.c, self.g) else run(self.c, self.g) end
+        end)
         r.desc = UI.Text(r, 13, "textDim", "LEFT")
         r.chat = UI.IconButton(r, "message-circle", 22, function(self) toChat(self.c, self.g) end)
         r.chat:SetPoint("RIGHT", -10, 0)
@@ -230,25 +257,28 @@ UI.AddPage("help", L.PAGE_HELP, 97, function(content, page)
     function Help.Fill()
         placeTop()
         local W = math.max(400, (scroll:GetWidth() or 900) - 4)
-        local stacked = W < 860
-        local sideW = stacked and W or 320
-        local mainW = stacked and W or (W - sideW - 16)
+        local mainW = W
+        -- (design 2.0: no side cards – the tips and links moved into the cards on top and the tabs)
+        for _, c in ipairs({ chatCard, tipsCard, supportCard }) do c:Hide() end
 
-        -- quick tiles: 4 in a row, 2 when narrow
-        local perRow = mainW >= 620 and 4 or 2
-        local tw = math.floor((mainW - (perRow - 1) * 10) / perRow)
-        local th = 0
+        -- the three cards on top
+        local shownTiles = {}
         for _, t in ipairs(tiles) do
-            t.sub:SetWidth(tw - 24)
-            th = math.max(th, 38 + (t.sub:GetStringHeight() or 14) + 42)
+            local on = not t.q.shown or t.q.shown()
+            t:SetShown(on)
+            if on then shownTiles[#shownTiles + 1] = t end
         end
-        for i, t in ipairs(tiles) do
-            local col, rowN = (i - 1) % perRow, math.floor((i - 1) / perRow)
+        local perRow = #shownTiles
+        local tw = math.floor((mainW - (perRow - 1) * 10) / math.max(1, perRow))
+        for i, t in ipairs(shownTiles) do
             t:ClearAllPoints()
-            t:SetPoint("TOPLEFT", body, "TOPLEFT", col * (tw + 10), -20 - rowN * (th + 10))
-            t:SetSize(tw, th)
+            t:SetPoint("TOPLEFT", body, "TOPLEFT", (i - 1) * (tw + 10), 0)
+            t:SetSize(tw, 50)
+            t.title:SetWidth(tw - 56); t.sub:SetWidth(tw - 56)
         end
-        local y = 20 + math.ceil(#tiles / perRow) * (th + 10) + 6
+        cmdHead:ClearAllPoints()
+        cmdHead:SetPoint("TOPLEFT", body, "TOPLEFT", 0, -66)
+        local y = 84
 
         -- table
         tableBox:ClearAllPoints()
@@ -276,16 +306,22 @@ UI.AddPage("help", L.PAGE_HELP, 97, function(content, page)
                     h.rule:SetShown(not off)
                     h:Show()
                     ty = ty + 30
+                    -- two columns: the command on the left, what it does on the right
+                    local cols = mainW >= 720 and 2 or 1
+                    local colW = math.floor((mainW - 2 - (cols - 1) * 2) / cols)
                     for i, c in ipairs(list) do
                         nr = nr + 1
                         local r = rowLine(nr)
-                        r:ClearAllPoints(); r:SetPoint("TOPLEFT", 1, -ty); r:SetWidth(mainW - 2)
-                        r.bg:SetVertexColor(Theme.Color(i % 2 == 1 and "row" or "rowAlt"))
-                        local cmdW = math.min(260, math.floor(mainW * 0.34))
+                        local col = (i - 1) % cols
+                        r:ClearAllPoints(); r:SetPoint("TOPLEFT", 1 + col * (colW + 2), -ty); r:SetWidth(colW)
+                        r.bg:SetVertexColor(Theme.SkinColor(nil, (math.floor((i - 1) / cols)) % 2 == 0 and "row" or "rowAlt"))
+                        local cmdW = math.min(200, math.floor(colW * 0.42))
                         r.chip:Set(ns.CommandText(c, g), cmdW, ns.Highlight(ns.CommandText(c, g), q, "text"))
                         r.desc:ClearAllPoints()
-                        r.desc:SetPoint("LEFT", 12 + cmdW + 14, 0)
-                        r.desc:SetWidth(math.max(60, mainW - cmdW - 12 - 14 - 70))
+                        r.desc:SetPoint("RIGHT", r, "RIGHT", -12, 0)
+                        r.desc:SetJustifyH("RIGHT")
+                        r.desc:SetWordWrap(false)
+                        r.desc:SetWidth(math.max(60, colW - cmdW - 12 - 14 - 12))
                         r.desc:SetText(ns.Highlight(c.desc or "", q))
                         -- search hit: accent bar and tint (nothing is hidden)
                         local hit = q ~= "" and ns.SearchAny(ns.CommandText(c, g) .. " " .. (c.desc or ""), q)
@@ -296,12 +332,12 @@ UI.AddPage("help", L.PAGE_HELP, 97, function(content, page)
                         r.hitBg:SetShown(hit and true or false); r.hitBar:SetShown(hit and true or false)
                         if hit then Help.hits = Help.hits + 1; Help.firstY = Help.firstY or (y + ty) end
                         local canRun = runnable(c, g)
-                        r.run:SetShown(canRun)
+                        r.run:Hide(); r.chat:Hide()
                         r.run.c, r.run.g, r.chat.c, r.chat.g = c, g, c, g
-                        r.chat:SetShown(not g.runnable)
-                        r.tip = { ns.CommandText(c, g), { c.desc or "", " ", g.runnable and L.HELP_CLICK_RUN or L.HELP_CLICK } }
+                        r.c, r.g, r.canRun = c, g, canRun
+                        r.tip = { ns.CommandText(c, g), { c.desc or "", " ", canRun and L.HELP_ROW_RUN or L.HELP_CLICK } }
                         r:Show()
-                        ty = ty + ROW_H
+                        if col == cols - 1 or i == #list then ty = ty + ROW_H end
                     end
                     ty = ty + 4
                 end
@@ -320,9 +356,10 @@ UI.AddPage("help", L.PAGE_HELP, 97, function(content, page)
         tableBox:SetHeight(math.max(nr == 0 and 170 or 60, ty + 6))
         local mainBottom = y + math.max(nr == 0 and 170 or 60, ty + 6)
 
-        -- side cards
-        local sx = stacked and 0 or (mainW + 16)
-        local sy = stacked and (mainBottom + 12) or 0
+        -- side cards (hidden)
+        local stacked, sideW = true, W
+        local sx = 0
+        local sy = mainBottom + 12
         local inner = sideW - 24
         local function place(c, h)
             c:ClearAllPoints(); c:SetPoint("TOPLEFT", body, "TOPLEFT", sx, -sy); c:SetWidth(sideW); c:SetHeight(h)
@@ -353,7 +390,7 @@ UI.AddPage("help", L.PAGE_HELP, 97, function(content, page)
         supportCard.idea:ClearAllPoints(); supportCard.idea:SetPoint("TOPLEFT", 12, -(sh + 32))
         place(supportCard, sh + 38 + (ideaOn and 32 or 0))
 
-        body:SetHeight(math.max(mainBottom, sy) + 12)
+        body:SetHeight(mainBottom + 12)
         -- jump to the first hit
         if Help.firstY then
             local max = math.max(0, body:GetHeight() - (scroll:GetHeight() or 0))
@@ -367,4 +404,4 @@ UI.AddPage("help", L.PAGE_HELP, 97, function(content, page)
     bar:Select("all")
     scroll:HookScript("OnSizeChanged", function() ns.Debounce("help-layout", 0.05, Help.Fill) end)
     page.OnShow = function() Help.Fill() end
-end, { section = "settings", icon = "book-open" })
+end, { section = "settings", icon = "book-open", group = "help", tab = L.HELP_TAB_COMMANDS })

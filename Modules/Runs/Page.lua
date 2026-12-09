@@ -457,7 +457,7 @@ end
 UI.AddPage("runs", L.PAGE_RUNS, 52, function(content, page)
     local tabs = {}
     local holder = CreateFrame("Frame", nil, content)
-    holder:SetPoint("TOPLEFT", 0, -38)
+    holder:SetPoint("TOPLEFT", 0, -(ns.Window.CONTENT_Y))
     holder:SetPoint("BOTTOMRIGHT")
 
     ---------------------------------------------------------------------

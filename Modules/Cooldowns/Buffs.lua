@@ -82,7 +82,8 @@ Buffs.FOREVER_IDS = {
     [11958] = { 27619 },                                              -- Ice Block
     [1022] = { 5599, 10278, 442948 },                                 -- Blessing of Protection
     [6940] = { 20729 },                                               -- Blessing of Sacrifice
-    [1277462] = { 1277634, 1277638, 1277639, 1277640 },               -- Contingency Plan (ranks 20-60)
+    [1277462] = { 1277456, 1277457, 1277458, 1277459, 1277460, 1277463, 1277464, 1277465, 1277466, 1277467,
+        1277634, 1277638, 1277639, 1277640, 1277663 },              -- Contingency Plan (all ids of the name in the client data)
     [29166] = { 456195 },                                             -- Innervate
     [5277] = { 4086, 15087 },                                         -- Evasion
     [20230] = { 20240, 22857, 22858 },                                -- Retaliation

@@ -192,6 +192,7 @@ local function makePicker()
     f:SetFrameStrata("FULLSCREEN_DIALOG")
     f:SetClampedToScreen(true)
     f:EnableMouse(true)
+    f.lgNoChrome = true   -- (a picker menu, not a window)
     UI.Float(f, "FULLSCREEN_DIALOG")
     _G.LiebeGruesseBlessPicker = f
     tinsert(UISpecialFrames, "LiebeGruesseBlessPicker")

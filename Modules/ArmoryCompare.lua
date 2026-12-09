@@ -153,7 +153,7 @@ local function gearSide(parent, mirrored)
         local info = Items.Info(item)
         local q = info and info.quality
         local c = q and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[q]
-        local name = info and info.name or ("item " .. (Items.ID(item) or "?"))
+        local name = info and info.name or Items.NameText(item)
         self.name:SetText(c and (ns.QHex(c) .. name .. "|r") or name)
         local parts = {}
         local level = Items.Level(item)
@@ -348,7 +348,7 @@ function Compare.Build(parent)
     view.colSlot:SetPoint("CENTER")
     view.colSlot:SetText(ns.Upper(L.CMP_SLOT))
     local hl = UI.Fill(view.tableHead, "borderDim", "ARTWORK")
-    hl:SetPoint("BOTTOMLEFT"); hl:SetPoint("BOTTOMRIGHT"); hl:SetHeight(1)
+    hl:SetPoint("BOTTOMLEFT"); hl:SetPoint("BOTTOMRIGHT"); ns.UI.Hair(hl)
     view.rows = {}
     view.empty = UI.Text(view.table, 12, "muted", "CENTER")
     view.empty:SetPoint("TOP", 0, -50)
@@ -365,7 +365,7 @@ function Compare.Build(parent)
     view.misc.lineA2 = UI.Text(view.misc, 12, "textDim")
     view.misc.lineB2 = UI.Text(view.misc, 12, "textDim")
     view.misc.sep = UI.Fill(view.misc, "borderDim", "ARTWORK")
-    view.misc.sep:SetHeight(1)
+    ns.UI.Hair(view.misc.sep)
 
     scroll:HookScript("OnSizeChanged", function() if view:IsShown() then ns.Debounce("compare-layout", 0.05, Compare.Fill) end end)
 end

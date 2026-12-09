@@ -223,6 +223,61 @@ end
 
 function Life.Characters() return histories() end
 
+-- your own characters (this account): name, class, level, time played, their sheet
+function Life.MyCharacters()
+    local out = {}
+    for key, c in pairs(ns.db.chars or {}) do
+        local sheet = c.life
+        if sheet or c.played then
+            out[#out + 1] = { key = key, n = sheet and sheet.n or key, c = sheet and sheet.c, l = sheet and sheet.l,
+                played = c.played, playedAt = c.playedAt, sheet = sheet, t = sheet and sheet.t or c.playedAt }
+        end
+    end
+    table.sort(out, function(a, b) return (a.played or 0) > (b.played or 0) end)
+    return out
+end
+
+-- time played: the game tells it on /played; the addon asks once a session
+-- (quietly – its own question does not show in the chat)
+local quietFrames
+ns.On("TIME_PLAYED_MSG", function(_, total)
+    total = tonumber(total)
+    if total and total > 0 and ns.db then
+        local c = ns.Database.Char()
+        c.played, c.playedAt = math.floor(total), time()
+        ns.Fire("LG_LIFE")
+    end
+    if quietFrames then
+        local list = quietFrames
+        quietFrames = nil
+        ns.After(0.5, function() for _, f in ipairs(list) do f:RegisterEvent("TIME_PLAYED_MSG") end end)
+    end
+end)
+function Life.AskPlayed()
+    if type(RequestTimePlayed) ~= "function" or quietFrames then return end
+    quietFrames = {}
+    for i = 1, (NUM_CHAT_WINDOWS or 10) do
+        local f = _G["ChatFrame" .. i]
+        if f and f.IsEventRegistered and f:IsEventRegistered("TIME_PLAYED_MSG") then
+            f:UnregisterEvent("TIME_PLAYED_MSG")
+            quietFrames[#quietFrames + 1] = f
+        end
+    end
+    ns.Call(RequestTimePlayed)
+    -- no answer: give the chat its message back anyway
+    ns.After(5, function()
+        local list = quietFrames
+        quietFrames = nil
+        for _, f in ipairs(list or {}) do f:RegisterEvent("TIME_PLAYED_MSG") end
+    end)
+end
+ns.On("PLAYER_ENTERING_WORLD", function(_, login)
+    if login and not Life.askedPlayed then
+        Life.askedPlayed = true
+        ns.After(20, function() if not InCombatLockdown() then Life.AskPlayed() end end)
+    end
+end)
+
 -- the sheet to compare against: the visit before this one
 function Life.Baseline(key, sheet)
     local list = Life.History(key)
@@ -352,6 +407,62 @@ function Life.Short(n)
 end
 
 -- compact value: numbers from 100000 shortened (money from 100000 gold)
+-- seconds played as "41 d 8 h" (short: "51 d" from a day on)
+---------------------------------------------------------------------------
+-- Time played per week (this account): counted while you are logged in, a
+-- minute at a time (no /played needed). ns.db.playedWeeks[weekStart] = seconds,
+-- the last 16 weeks kept. Weeks start on Monday (local time).
+---------------------------------------------------------------------------
+function Life.WeekStart(t)
+    t = t or time()
+    local d = date("*t", t)
+    local back = (d.wday + 5) % 7   -- days since Monday
+    return time({ year = d.year, month = d.month, day = d.day - back, hour = 0, min = 0, sec = 0 })
+end
+local function weeks()
+    ns.db.playedWeeks = type(ns.db.playedWeeks) == "table" and ns.db.playedWeeks or {}
+    return ns.db.playedWeeks
+end
+function Life.CountMinute(seconds)
+    if not ns.db then return end
+    local w = weeks()
+    local k = Life.WeekStart()
+    w[k] = (w[k] or 0) + (seconds or 60)
+    -- keep 16 weeks
+    local keys = {}
+    for key in pairs(w) do keys[#keys + 1] = key end
+    if #keys > 16 then
+        table.sort(keys)
+        for i = 1, #keys - 16 do w[keys[i]] = nil end
+    end
+end
+-- the last n weeks, oldest first: { { t = week start, s = seconds, label = "W38" } }
+function Life.WeekList(n)
+    n = n or 12
+    local w, out = ns.db and weeks() or {}, {}
+    local this = Life.WeekStart()
+    for i = n - 1, 0, -1 do
+        -- (a week back: the Monday before, safe across summer time)
+        local t = Life.WeekStart(this - i * 7 * 86400 + 12 * 3600)
+        out[#out + 1] = { t = t, s = w[t] or 0, label = ("W%d"):format((tonumber(date("%W", t)) or 0)) }
+    end
+    return out
+end
+function Life.ThisWeek() return ns.db and weeks()[Life.WeekStart()] or 0 end
+ns.On("PLAYER_ENTERING_WORLD", function(_, login)
+    if login and not Life.weekTicker then
+        Life.weekTicker = ns.NewTicker("LifeStats.lua: week minutes", 60, function() Life.CountMinute(60) end)
+    end
+end)
+
+function Life.Played(sec, short)
+    sec = math.floor(tonumber(sec) or 0)
+    local d, h, m = math.floor(sec / 86400), math.floor(sec % 86400 / 3600), math.floor(sec % 3600 / 60)
+    if d > 0 then return short and (d .. " d") or (h > 0 and ("%d d %d h"):format(d, h) or (d .. " d")) end
+    if h > 0 then return short and (h .. " h") or ("%d h %d m"):format(h, m) end
+    return m .. " m"
+end
+
 function Life.Compact(key, value, compact)
     local f = BY_KEY[key]
     if compact and type(value) == "number" then
@@ -440,7 +551,7 @@ Life.SECTIONS = {
       keys = { "kills", "critters", "killingBlows", "damage", "healing", "bigHit", "bigHitTaken", "bigHeal", "deaths", "falling", "hogger" } },
     { title = "Adventure", icon = "book-open",
       keys = { "quests", "questsAbandoned", "questsPerDay", "flights", "hearth", "summons", "factions", "camped" } },
-    { title = "Dungeons & raids", icon = "crown",
+    { title = "Dungeons & raids", icon = "crown", part = "dungeons",
       keys = { "dungeons", "raids10", "raids20", "raids40", "dungeonDeaths", "raidDeaths" } },
     { title = "Wealth", icon = "gem",
       keys = { "peakGold", "acquired", "looted", "questGold", "vendors", "auctions", "travel" } },
@@ -449,11 +560,11 @@ Life.SECTIONS = {
           "duelsWon", "duelsLost", "pvpDeaths", "factionDeaths", "bgPlayedMost", "bgWonMost" } },
     { title = "Battlegrounds", icon = "shield",
       keys = { "wsgBattles", "wsgWins", "wsgFlags", "abBattles", "abWins", "avBattles", "avWins", "dsBattles", "dsWins" } },
-    { title = "Professions", icon = "scroll-text", skills = true,
+    { title = "Professions", icon = "scroll-text", skills = true, part = "skills",
       keys = { "professionsLearned", "professionsMaxed", "secondaryMaxed", "weaponsMaxed", "alchemy", "blacksmithing", "enchanting",
           "engineering", "herbalism", "leatherworking", "mining", "skinning", "tailoring", "firstAid", "cooking", "fishing",
           "fishCaught", "allCaught", "cookingDailies", "fishingDailies", "disenchanted", "disenchantMats" } },
-    { title = "Recipes known", icon = "scroll-text",
+    { title = "Recipes known", icon = "scroll-text", part = "skills",
       keys = { "alchemyRecipes", "blacksmithingPlans", "enchantingFormulae", "engineeringSchematics", "leatherworkingPatterns",
           "tailoringPatterns", "smeltingRecipes", "cookingRecipes", "firstAidManuals" } },
     { title = "Consumed & collected", icon = "sparkles",
@@ -511,16 +622,16 @@ function Life.BuildSheet(parent)
     legend.text:SetPoint("RIGHT", 0, 0)
     legend.text:SetText(L.LIFE_BAR_LEGEND)
     legend.rule = UI.Fill(legend, "borderDim", "ARTWORK")
-    legend.rule:SetHeight(1)
+    ns.UI.Hair(legend.rule)
     legend.rule:SetPoint("LEFT", 0, 0); legend.rule:SetPoint("RIGHT", legend.text, "LEFT", -10, 0)
 
     local function card(i)
         local c = view.cards[i]
         if c then return c end
-        c = UI.Card(body, 6)
+        c = UI.Card(body, 3)
         c.icon = UI.Icon(c, "sparkles", 14, "accent"); c.icon:Hide()
         c.title = UI.Text(c, 11, "text", nil, nil, true); c.title:SetPoint("TOPLEFT", c, "TOPLEFT", 18, -12)
-        c.rule = UI.Fill(c, "borderDim", "ARTWORK"); c.rule:SetHeight(1)
+        c.rule = UI.Fill(c, "borderDim", "ARTWORK"); ns.UI.Hair(c.rule)
         c.rule:SetPoint("LEFT", c.title, "RIGHT", 10, 0); c.rule:SetPoint("RIGHT", c, "TOPRIGHT", -18, -18)
         c.rows = {}
         view.cards[i] = c
@@ -534,7 +645,7 @@ function Life.BuildSheet(parent)
         -- a faint line under each row
         r.stripe = r:CreateTexture(nil, "BACKGROUND", nil, -1)
         r.stripe:SetColorTexture(1, 1, 1, 0.04)
-        r.stripe:SetPoint("BOTTOMLEFT", 18, 0); r.stripe:SetPoint("BOTTOMRIGHT", -18, 0); r.stripe:SetHeight(1)
+        r.stripe:SetPoint("BOTTOMLEFT", 18, 0); r.stripe:SetPoint("BOTTOMRIGHT", -18, 0); ns.UI.Hair(r.stripe)
         r.label = UI.Text(r, 12, "textDim")
         r.label:SetPoint("LEFT", 18, 0)
         r.value = UI.Text(r, 12, "text", "RIGHT", nil, true)
@@ -602,6 +713,8 @@ function Life.BuildSheet(parent)
             legend:Hide()
             return
         end
+        -- bare: only the section cards (the page shows its own head); part: only some sections
+        head:SetShown(not self.bare)
         self.name:SetText(ns.ColorName(Names.Display(sheet.n or "?"), sheet.c))
         self.info:SetText(("%s %s  ·  %s"):format("Level", sheet.l or "?", L.LIFE_UPDATED:format(ns.Ago(sheet.t))))
         self.compareText:SetText(compare and mineColor(L.LIFE_COMPARE_LEGEND) or "")
@@ -614,6 +727,7 @@ function Life.BuildSheet(parent)
             t:ClearAllPoints()
             t:SetPoint("TOPLEFT", (i - 1) * (tw + 10), -52)
             t:SetSize(tw, 70)
+            t:SetShown(not self.bare)
             local v, cv, p
             if t.key == "__bosses" then
                 local n, total = Life.BossesKilled(sheet)
@@ -633,7 +747,7 @@ function Life.BuildSheet(parent)
             end
             t.value:SetText(v)
             t.cmp:SetText(mineColor(cv))
-            t:Show()
+            if not self.bare then t:Show() end
         end
         -- section cards in two columns
         local cols = w > 620 and 2 or 1
@@ -641,9 +755,10 @@ function Life.BuildSheet(parent)
         -- bars only with someone to compare with and room for them
         local bars = guildBars and cw >= 300
         legend:ClearAllPoints()
-        legend:SetPoint("TOPLEFT", 0, -132); legend:SetPoint("TOPRIGHT", -8, -132)
+        local top0 = self.bare and 0 or 132
+        legend:SetPoint("TOPLEFT", 0, -top0); legend:SetPoint("TOPRIGHT", -8, -top0)
         legend:SetShown(guildBars)
-        scroll:SetPoint("TOPLEFT", 0, guildBars and -156 or -134)
+        scroll:SetPoint("TOPLEFT", 0, -(top0 + (guildBars and 24 or 2)))
         local colY = { 0, 0 }
         local n = 0
         local function place(c, height)
@@ -659,6 +774,8 @@ function Life.BuildSheet(parent)
         self.hits = 0
         for _, sec in ipairs(Life.SECTIONS) do
             local lines = {}
+            local inPart = not self.part or (sec.part or "overview") == self.part
+            if inPart then
             local whole = q ~= "" and ns.SearchMatch(sec.title, q)
             for _, key in ipairs(sec.keys) do
                 local v = Life.Value(sheet, key)
@@ -690,6 +807,7 @@ function Life.BuildSheet(parent)
                 for j = #lines + 1, #c.rows do c.rows[j]:Hide() end
                 place(c, 38 + #lines * ROW)
             end
+            end
         end
         -- final bosses
         n = n + 1
@@ -701,8 +819,9 @@ function Life.BuildSheet(parent)
         for _, d in ipairs(Life.DUNGEONS) do
             table.insert(groups[d.raid and 3 or (d.forever and 2 or 1)].list, d)
         end
+        local wantBosses = not self.part or self.part == "dungeons"
         for _, g in ipairs(groups) do
-            if #g.list > 0 then
+            if wantBosses and #g.list > 0 then
                 j = j + 1
                 local h = row(c, j)
                 h:ClearAllPoints()

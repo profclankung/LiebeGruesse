@@ -29,10 +29,9 @@ function UI.List(parent, opts)
     local framed = opts.frame
     if framed == nil then framed = not (parent.GetBackdrop and parent:GetBackdrop()) end
     local inset = framed and 1 or 0
-    local pad = framed and 12 or 4
-    -- opts.card: the list is a rounded card in the panel colour
-    if framed and opts.card then UI.Round(list, 6); UI.Skin(list, "panel", "borderDim")
-    elseif framed then UI.Skin(list, "bg", "borderDim") end
+    local pad = framed and 13 or 4
+    -- a framed table is a card of the design 2.0: #222020, #2e2a29 edge, 3 px corners
+    if framed then UI.Round(list, 3); UI.Skin(list, "panel", "borderDim") end
 
     list.header = CreateFrame("Frame", nil, list)
     list.header:SetPoint("TOPLEFT", inset, -inset)
@@ -41,9 +40,9 @@ function UI.List(parent, opts)
     list.header.cells = {}
     if headerHeight == 0 then list.header:Hide() end
     if headerHeight > 0 then
-        local hl = list.header:CreateTexture(nil, "ARTWORK")
-        hl:SetTexture(Theme.WHITE); hl:SetVertexColor(1, 1, 1, 0.06)
-        hl:SetPoint("BOTTOMLEFT"); hl:SetPoint("BOTTOMRIGHT"); hl:SetHeight(1)
+        -- the head ends in a line of the card edge colour
+        local hl = UI.Fill(list.header, "borderDim", "ARTWORK")
+        hl:SetPoint("BOTTOMLEFT", -inset, 0); hl:SetPoint("BOTTOMRIGHT", 10 + inset, 0); ns.UI.Hair(hl)
     end
 
     list.body = CreateFrame("Frame", nil, list)
@@ -135,7 +134,8 @@ function UI.List(parent, opts)
     for i, col in ipairs(opts.columns) do
         local h = CreateFrame("Button", nil, list.header)
         h:SetHeight(headerHeight)
-        h.text = UI.Text(h, 11, "muted", col.align or "LEFT", nil, true)
+        h.text = UI.Text(h, 10, "text", col.align or "LEFT", nil, true)
+        h.text:SetTextColor(0.725, 0.714, 0.702)   -- #b9b6b3, the captions colour
         h.text:SetAllPoints()
         h.text:SetText((col.title or ""):upper())
         -- sort direction next to the active column title
@@ -149,10 +149,6 @@ function UI.List(parent, opts)
         end)
         h:SetScript("OnSizeChanged", function(self) if list.UpdateHeader then list:UpdateHeader() end end)
         list.header.cells[i] = h
-    end
-    if headerHeight > 0 then
-        local line = UI.Divider(list.header)
-        line:SetPoint("BOTTOMLEFT"); line:SetPoint("BOTTOMRIGHT")
     end
 
     function list:UpdateHeader()
@@ -199,10 +195,10 @@ function UI.List(parent, opts)
         line:SetPoint("TOPLEFT", 0, -(i - 1) * self.rowHeight)
         line:SetPoint("TOPRIGHT", 0, -(i - 1) * self.rowHeight)
         line:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-        -- dark stripe, lighter and darker by turns (same as the settings rows)
+        -- every second row a shade darker (#211f1e on the #222020 card)
         line.bg = line:CreateTexture(nil, "BACKGROUND")
         line.bg:SetTexture(Theme.WHITE)
-        line.bg:SetVertexColor(0, 0, 0, (i % 2 == 0) and 0.20 or 0.10)
+        if i % 2 == 0 then line.bg:SetVertexColor(0.129, 0.122, 0.118, 1) else line.bg:SetVertexColor(0, 0, 0, 0) end
         line.bg:SetAllPoints()
         -- opts.plainRows: no stripes, a faint line under each row (lists inside a card)
         if opts.plainRows then
@@ -210,9 +206,11 @@ function UI.List(parent, opts)
             line.div = line:CreateTexture(nil, "BORDER")
             line.div:SetColorTexture(1, 1, 1, 0.035)
             line.div:SetPoint("BOTTOMLEFT", 12, 0); line.div:SetPoint("BOTTOMRIGHT", -12, 0)
-            line.div:SetHeight(1)
+            ns.UI.Hair(line.div)
         end
-        line.sel = UI.Fill(line, "selected", "BORDER")
+        -- the picked row: 14 % accent over the card
+        line.sel = UI.Fill(line, "accent", "BORDER")
+        line.sel:SetAlpha(0.14)
         line.sel:SetAllPoints()
         line.selBar = UI.Fill(line, "accent", "ARTWORK")
         line.selBar:SetPoint("TOPLEFT"); line.selBar:SetPoint("BOTTOMLEFT"); line.selBar:SetWidth(2)
@@ -273,7 +271,7 @@ function UI.List(parent, opts)
             cell.hit:SetPoint("TOPLEFT", -4, -3); cell.hit:SetPoint("BOTTOMRIGHT", 2, 3)
             cell.hit:SetAlpha(0.16)
             cell.hit:Hide()
-            cell.text = UI.Text(cell, 13, "textDim", col.align or "LEFT")
+            cell.text = UI.Text(cell, 12, "textDim", col.align or "LEFT", nil, true)
             if col.wrap then
                 cell.text:SetWordWrap(true)
                 cell.text:SetJustifyV("MIDDLE")
@@ -454,7 +452,8 @@ function UI.List(parent, opts)
                     local text = col.text and col.text(row) or ""
                     local hit = q and not col.noHighlight and ns.SearchAny(text, q)
                     if hit then text = ns.Highlight(text, q) end
-                    cell.hit:SetShown(hit and true or false)
+                    -- (no tint box behind the cell: across a wide column it looked like a second selection)
+                    cell.hit:Hide()
                     -- col.iconRow(row) -> { { texture, dim } | { glyph, role } }: a row of real
                     -- textures (inline |T icons get cut to a raw "|T…" when the cell is too narrow)
                     local icons = col.iconRow and col.iconRow(row)
@@ -554,7 +553,9 @@ function UI.List(parent, opts)
                 end
                 line.mark:SetShown(mark ~= nil and not selected)
                 line.markBar:SetShown(mark ~= nil and not selected and not noBar)
-                line.hitBar:SetShown(q ~= nil and self:RowMatches(row, q))
+                -- search: rows without a hit fade back, the hits stay bright (no bar: it looked like the selection)
+                line.hitBar:Hide()
+                line:SetAlpha((q ~= nil and not self:RowMatches(row, q)) and 0.35 or 1)
                 local flash = self.flashKey ~= nil and row.key == self.flashKey
                 line.flash:SetShown(flash)
                 if flash then UI.Flash(line.flash) end
@@ -594,6 +595,10 @@ function UI.List(parent, opts)
         e:SetShown(none)
         if not none then return end
         e:SetTextWidth(math.max(160, math.min(420, (self.body:GetWidth() or 420) - 40)))
+        local compact = (self.body:GetHeight() or 400) < 160
+        e:SetCompact(compact)
+        e:ClearAllPoints()
+        e:SetPoint("TOP", 0, compact and -24 or -36)
         local q = self:Query()
         if q and not opts.keepEmptyText then
             UI.EmptySearch(e, q)

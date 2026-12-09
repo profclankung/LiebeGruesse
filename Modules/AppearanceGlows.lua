@@ -199,7 +199,7 @@ function A.BuildGlows(form)
 
     local function newCard(def)
         local card = CreateFrame("Frame", nil, holder, "BackdropTemplate")
-        UI.Round(card, 4)
+        UI.Round(card, 3)
         card.key = def.key
         card.rows, card.subs = {}, {}
         local head = CreateFrame("Button", nil, card)
@@ -232,7 +232,7 @@ function A.BuildGlows(form)
         end)
         tools.apply:SetPoint("RIGHT", -16, 0)
         tools.line = UI.Fill(tools, "borderDim", "ARTWORK")
-        tools.line:SetPoint("BOTTOMLEFT", 16, 0); tools.line:SetPoint("BOTTOMRIGHT", -16, 0); tools.line:SetHeight(1)
+        tools.line:SetPoint("BOTTOMLEFT", 16, 0); tools.line:SetPoint("BOTTOMRIGHT", -16, 0); ns.UI.Hair(tools.line)
         card.tools = tools
         card.title = def.title
         return card
@@ -247,7 +247,7 @@ function A.BuildGlows(form)
             s.text:SetPoint("LEFT", 20, -2)
             s.line = s:CreateTexture(nil, "ARTWORK")
             s.line:SetColorTexture(1, 1, 1, 0.08)
-            s.line:SetHeight(1)
+            ns.UI.Hair(s.line)
             s.line:SetPoint("LEFT", s.text, "RIGHT", 10, 0)
             s.line:SetPoint("RIGHT", -16, -2)
             card.subs[i] = s

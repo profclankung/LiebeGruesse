@@ -23,7 +23,7 @@ function UI.LivePreview(paint, o)
     f.line = UI.Fill(f, "borderDim", "ARTWORK")
     f.line:SetPoint("BOTTOMLEFT", 0, 0)
     f.line:SetPoint("BOTTOMRIGHT", 0, 0)
-    f.line:SetHeight(1)
+    ns.UI.Hair(f.line)
     f.stage = CreateFrame("Frame", nil, f)
     f.stage:SetPoint("CENTER", 0, -6)
     f.stage:SetSize(10, 10)
@@ -36,6 +36,12 @@ function UI.LivePreview(paint, o)
     function f.Paint()
         local w, h = paint(f.stage, GetTime())
         w, h = w or 10, h or 10
+        -- a fixed box keeps the biggest size it has shown: content that comes
+        -- and goes (running cooldowns) must not rescale and shift it every frame
+        if o.fixed then
+            f.maxW, f.maxH = math.max(f.maxW or 0, w), math.max(f.maxH or 0, h)
+            w, h = f.maxW, f.maxH
+        end
         f.stage:SetSize(math.max(1, w), math.max(1, h))
         local room = (f:GetWidth() or 0) - 24
         local scale = (room > 0 and w > room) and room / w or 1
@@ -58,7 +64,8 @@ function UI.LivePreview(paint, o)
         acc = 0
         f.Paint()
     end)
-    f:SetScript("OnShow", function() f.Paint() end)
+    -- shown again (settings may have changed): measured anew
+    f:SetScript("OnShow", function() f.maxW, f.maxH = nil, nil; f.Paint() end)
     f.Paint()
     f.ready = true
     return f
@@ -105,20 +112,35 @@ function UI.SettingsPane(parent, fill)
     return pane
 end
 
-local TAB_H = 34
 
-function UI.PageWithSettings(root, page, mainTitle, fill)
+-- extra (optional): more tabs between the main one and Settings, { { key, title }, ... };
+-- their frames are ctl.extra[key] (SearchHits / SearchApply on a frame join the page search)
+function UI.PageWithSettings(root, page, mainTitle, fill, extra)
     local holder = CreateFrame("Frame", nil, root)
-    holder:SetPoint("TOPLEFT", 0, -TAB_H)
+    -- below the page's top tab row (window design 2.0: 45 high)
+    holder:SetPoint("TOPLEFT", 0, -(ns.Window.CONTENT_Y))
     holder:SetPoint("BOTTOMRIGHT")
     local main = CreateFrame("Frame", nil, holder)
     main:SetAllPoints()
     local pane = UI.SettingsPane(holder, fill)
     local tabs = { main = main, settings = pane }
-    local ctl = { main = main, settings = pane }
-    local bar = UI.SubTabs(root, { { key = "main", title = mainTitle }, { key = "settings", title = L.SETTINGS_TAB } }, function(key)
+    local ctl = { main = main, settings = pane, extra = {} }
+    local list = { { key = "main", title = mainTitle } }
+    for _, e in ipairs(extra or {}) do
+        local f = CreateFrame("Frame", nil, holder)
+        f:SetAllPoints()
+        f:Hide()
+        tabs[e[1]], ctl.extra[e[1]] = f, f
+        list[#list + 1] = { key = e[1], title = e[2] }
+    end
+    list[#list + 1] = { key = "settings", title = L.SETTINGS_TAB }
+    local bar = UI.SubTabs(root, list, function(key)
         main:SetShown(key == "main")
         pane:SetShown(key == "settings")
+        for k, f in pairs(ctl.extra) do
+            f:SetShown(key == k)
+            if key == k and f.OnTab then ns.Safe(f.OnTab) end
+        end
         if key == "settings" then pane.Refresh() elseif ctl.mainShow then ns.Safe(ctl.mainShow, page) end
     end)
     -- the top right corner belongs to the page search

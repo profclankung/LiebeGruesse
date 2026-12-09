@@ -36,6 +36,9 @@ local function buildPreview(content, onToggle)
     box.show = UI.Button(box, L.NTF_SHOW_SAMPLES, 170, 24, function() QB.ShowSamples() end, "sparkles")
     box.show:SetPoint("RIGHT", box.place, "LEFT", -6, 0)
     box.show.tip = { L.QK_SHOW_SAMPLES_TIP }
+    -- the summary ends before the buttons (cut with "…" when it is long)
+    box.sub:SetPoint("RIGHT", box.show, "LEFT", -10, 0)
+    box.sub:SetWordWrap(false)
     -- the "screen": the lines (and, sharing the spot, a sample notification) as they will stack
     box.screen = UI.Panel(box, "bg", "borderDim")
     box.screen:SetPoint("TOPLEFT", 10, -PV_HEAD)
@@ -234,7 +237,7 @@ UI.AddPage("quick", L.QB_TITLE, 91.5, function(content, page)
     -- tabs as on the Quality of life page; the live preview stays above all of
     -- them (every tab changes what it shows)
     local holder = CreateFrame("Frame", nil, content)
-    holder:SetPoint("TOPLEFT", 0, -38)
+    holder:SetPoint("TOPLEFT", 0, -(ns.Window.CONTENT_Y))
     holder:SetPoint("BOTTOMRIGHT")
     local panes = CreateFrame("Frame", nil, holder)
     local tabs = { lines = UI.FormPane(panes), look = UI.FormPane(panes), test = UI.FormPane(panes) }
@@ -271,9 +274,8 @@ UI.AddPage("quick", L.QB_TITLE, 91.5, function(content, page)
         if q().previewOpen == false then return end
         local list = QB.PreviewList()
         local on = q().enabled and #list > 0
-        local docked = UI.ToastStackDocked()
-        -- sharing the spot: one sample notification shows how both stack (order, gap)
-        pv.stack:Update({ "lvl" }, { max = 1, noToasts = not docked, qb = on, qbAlways = true, qbList = list, qbLayout = true })
+        -- quick action lines only: notifications have their own preview on their page
+        pv.stack:Update({}, { max = 0, noToasts = true, qb = on, qbAlways = true, qbList = list, qbLayout = true })
         pv.lines = on and list or {}
         pv.empty:SetShown(not pv.stack.qbShown)
         pv.empty:SetText(not q().enabled and L.QK_PREVIEW_OFF or L.QK_PREVIEW_NONE)
@@ -348,15 +350,7 @@ UI.AddPage("quick", L.QB_TITLE, 91.5, function(content, page)
     -- notifications (the same values as Notifications › Notifications & quick actions)
     local spot = fLook:Section(L.NTF_STACK, { show = on })
     local function st() return ns.Notify.Settings().stack end
-    local function docked() return st().docked == true end
-    spot:Note(L.NTF_STACK_NOTE, { col = 0, height = 30 })
-    spot:Toggle(L.NTF_DOCK, docked, function(v) ns.Notify.SetDocked(v); pv.Update() end, { tip = L.NTF_DOCK_TIP })
-    spot:Segment(L.NTF_ORDER, { { value = "above", text = L.NTF_ORDER_ABOVE }, { value = "below", text = L.NTF_ORDER_BELOW } },
-        function() return st().order end, function(v) st().order = v; changed() end,
-        { width = 260, tip = L.NTF_ORDER_TIP, show = docked })
-    spot:Slider(L.NTF_STACK_GAP, 0, 40, 1, function() return st().gap end, function(v) st().gap = v; changed() end,
-        { fmt = px, show = docked })
-    spot:Note(L.NTF_QB_DOCK_NOTE, { col = 0, height = 16, show = docked })
+    spot:Note(L.NTF_APART_NOTE, { col = 0, height = 30 })
     spot:Buttons({ { L.NTF_PLACE, function() ns.Window.ToggleMovers() end, width = 150, icon = "move", tip = L.QK_PLACE_TIP },
         { L.QK_NOTIFY_OPTIONS, function() ns.Window.ShowSettings("notifications", L.NTF_STACK) end, width = 210, icon = "newspaper" } },
         { col = 0 })
@@ -454,4 +448,4 @@ UI.AddPage("quick", L.QB_TITLE, 91.5, function(content, page)
     page.OnShow = function() tabs[bar.current].Refresh(); layoutPreview() end
     page.preview = pv
     layoutPreview()
-end, { section = "settings", icon = "zap" })
+end, { section = "settings", icon = "zap", group = "general" })

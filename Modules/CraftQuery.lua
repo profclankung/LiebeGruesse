@@ -248,11 +248,12 @@ end
 
 local function plainMoney(copper) return ns.Shopping.PlainMoney(copper) end
 
+-- the item's name, or nil while the game has not loaded it yet (asking for
+-- it loads it – a chat line never shows "item 12804")
 local function itemName(id)
     local info = ns.Items.Info(id)
     if info and info.name then return info.name end
-    local c = ns.Items.names[id]
-    return c and c[1] or ("item " .. id)
+    return (ns.Items.Name(id))
 end
 
 -- price facts for a recipe: cost, missing, value, mats { {name, qty, cost} } or nil
@@ -260,12 +261,14 @@ function Craft.PriceInfo(id)
     local reagents = ns.Shopping.Reagents(id)
     if not reagents then return nil end
     local P = ns.Professions
-    local info = { cost = 0, missing = 0, mats = {} }
+    local info = { cost = 0, missing = 0, mats = {}, unnamed = 0 }
     for item, qty in pairs(reagents) do
         local price = P.Price(item) or ns.Shopping.VendorCost(item)
         if price then info.cost = info.cost + price * qty
         elseif not ns.Shopping.IsVendor(item) then info.missing = info.missing + 1 end
-        info.mats[#info.mats + 1] = { name = itemName(item), qty = qty, cost = price and price * qty or -1 }
+        local name = itemName(item)
+        if name then info.mats[#info.mats + 1] = { name = name, qty = qty, cost = price and price * qty or -1 }
+        else info.unnamed = info.unnamed + 1 end
     end
     table.sort(info.mats, function(a, b) if a.cost ~= b.cost then return a.cost > b.cost end return a.name < b.name end)
     local meta = ns.Crafts.Meta(id) or {}
@@ -300,7 +303,8 @@ local function priceLine(hit, suffix)
                 for maxCrafters = 2, 0, -1 do
                     local mats = {}
                     for i = 1, maxMats do mats[i] = ("%dx %s"):format(p.mats[i].qty, p.mats[i].name) end
-                    if maxMats > 0 and maxMats < #p.mats then mats[#mats + 1] = L.CRAFT_MORE:format(#p.mats - maxMats) end
+                    local more = #p.mats - maxMats + (p.unnamed or 0)
+                    if maxMats > 0 and more > 0 then mats[#mats + 1] = L.CRAFT_MORE:format(more) end
                     local text = name .. ": " .. head .. (#mats > 0 and (" (" .. table.concat(mats, ", ") .. ")") or "")
                         .. (withSells and sells or "")
                         .. (maxCrafters > 0 and #list > 0 and (" · " .. crafterText(list, maxCrafters)) or "")
@@ -572,9 +576,143 @@ local function parseQuery(text)
     return clean(raw), raw
 end
 
+---------------------------------------------------------------------------
+-- Price check: "!pc <item>", "!ah <item>" or "!lg pc <item>" in guild chat –
+-- every addon with an auction price for the item (the price source of
+-- Professions: TSM, Auctionator, the price graph or own searches) shows a
+-- quick actions line; one click posts the price with the age of the scan.
+-- A posted price takes the line away for everyone else. No automatic answer.
+---------------------------------------------------------------------------
+local PC_WORDS = { pc = true, ah = true }
+Craft.PC_WORDS = PC_WORDS
+
+-- "scanned 3 h ago" (TSM gives no scan time: nothing)
+local function scanAge(t, src)
+    if src == "tsm" or not t then return nil end
+    local s = math.max(0, ns.Now() - t)
+    if src == "auctionator" and s < 86400 then return L.PC_AGE_TODAY end
+    if s < 3600 then return L.PC_AGE_MIN:format(math.max(1, math.floor(s / 60))) end
+    if s < 2 * 86400 then return L.PC_AGE_H:format(math.floor(s / 3600)) end
+    return L.PC_AGE_D:format(math.floor(s / 86400))
+end
+Craft.ScanAge = scanAge
+
+-- item names the addon knows (recipe materials and results, own prices, items seen)
+local nameIndex, nameIndexAt = nil, -999
+local function itemIndex()
+    if nameIndex and GetTime() - nameIndexAt < 30 then return nameIndex end
+    local ids, idx = {}, {}
+    for _, e in pairs(ns.db and ns.db.catalog or {}) do
+        if type(e) == "table" then
+            if e.o then ids[#ids + 1] = e.o end
+            for item in pairs(e.r or {}) do ids[#ids + 1] = item end
+        end
+    end
+    for id in pairs(ns.db and ns.db.prices or {}) do ids[#ids + 1] = id end
+    for id in pairs(ns.Items.names) do ids[#ids + 1] = id end
+    for id in pairs(type(ns.db and ns.db.itemNames) == "table" and ns.db.itemNames or {}) do ids[#ids + 1] = id end
+    for _, id in ipairs(ids) do
+        if type(id) == "number" and not idx[id] then
+            local name = itemName(id)
+            if name then idx[name:lower()] = id end
+        end
+    end
+    nameIndex, nameIndexAt = idx, GetTime()
+    return idx
+end
+
+-- the item a price check means: a link, a name the game knows, or a known name
+function Craft.FindItem(raw)
+    raw = tostring(raw or "")
+    local id = ns.Items.ID(ns.Items.String(raw))
+    if id then return id end
+    local text = clean(raw):lower()
+    if #text < 3 then return nil end
+    local getInfo = (C_Item and C_Item.GetItemInfo) or GetItemInfo
+    local _, link = ns.Call(getInfo, text)
+    id = link and ns.Items.ID(ns.Items.String(link))
+    if id then return id end
+    local idx = itemIndex()
+    if idx[text] then return idx[text] end
+    -- one name that starts with the text (or contains it)
+    local found, n = nil, 0
+    for name, iid in pairs(idx) do
+        if name:sub(1, #text) == text then found, n = iid, n + 1 end
+    end
+    if n == 1 then return found end
+    if n == 0 then
+        for name, iid in pairs(idx) do if name:find(text, 1, true) then found, n = iid, n + 1 end end
+        if n == 1 then return found end
+    end
+    return nil
+end
+
+-- "[Arcane Crystal]: AH ~12g 50s · scanned 3 h ago" (nil without a price), the item id
+function Craft.PriceCheckLine(raw)
+    local id = Craft.FindItem(raw)
+    if not id then return nil end
+    local p, t, src = ns.Professions.Price(id)
+    if not p then return nil, id end
+    local age = scanAge(t, src)
+    local line = L.PC_LINE:format(ns.Items.Link(id), plainMoney(p)) .. (age and (" · " .. age) or "")
+    return line, id, p, age
+end
+
+function Craft.ShowPriceCheck(raw)
+    local QB = ns.QuickBar
+    if not (QB and QB.Settings().enabled) then return end
+    local function try(n)
+        local line, id, p, age = Craft.PriceCheckLine(raw)
+        -- names load a moment after they were first asked for: once more
+        if not line then
+            if n < 3 then ns.After(1.5, function() try(n + 1) end) end
+            return
+        end
+        local name = itemName(id) or ""
+        QB.RemoveGroup("pc")
+        QB.Add({ key = "pc-" .. id, group = "pc", kind = "answer", icon = ns.Items.Icon(id), pcName = name,
+            text = ns.Items.Link(id), link = ns.Items.Link(id),
+            sub = L.PC_SUB:format(plainMoney(p)) .. (age and (" · " .. age) or ""),
+            sends = "[LG] " .. line, answer = line,
+            onClick = function()
+                if not IsInGuild() then return false end
+                local now = Craft.PriceCheckLine(raw) or line
+                if not ns.SendChat("[LG] " .. now, "GUILD") then return false end
+                QB.RemoveGroup("pc")
+                return true
+            end })
+    end
+    try(1)
+end
+
+-- "!pc …" / "!ah …" / "!lg pc …": the item text, else nil
+function Craft.ParsePriceCheck(text)
+    text = tostring(text or "")
+    local rest = text:match("^%s*![Pp][Cc]%s+(.+)$") or text:match("^%s*![Aa][Hh]%s+(.+)$")
+    if rest then return rest end
+    local prefix = ns.Admin and ns.Admin.CraftPrefix() or "!lg"
+    local raw = text:match("^%s*" .. prefix:gsub("%p", "%%%0") .. "%s+(.+)$")
+    if not raw then return nil end
+    local word, item = raw:match("^(%S+)%s+(.+)$")
+    if word and PC_WORDS[word:lower()] then return item end
+    return nil
+end
+
+-- asks the game for the materials of the recipes a question finds, so their
+-- names are loaded by the time the answer is written
+function Craft.Prefetch(query, raw)
+    local _, q, r = Craft.ParsePrice(query, raw)
+    local hits = Craft.Lookup(q, r)
+    for i = 1, math.min(#hits, 4) do
+        local reagents = ns.Shopping.Reagents(hits[i].id)
+        for item in pairs(reagents or {}) do itemName(item) end
+    end
+end
+
 -- one election: the lowest claim answers (CQ), the others stay quiet
 local function elect(key, query, raw, asked, asker)
     if pending[key] then return end
+    ns.Try(Craft.Prefetch, query, raw)
     -- the game blocked a chat line of this client (this session, 30 min): the others answer
     if ns.blockedAt and GetTime() - ns.blockedAt < 120 then return end
     local token, delay = drawToken(query, raw)
@@ -626,6 +764,7 @@ function Craft.ShowPicks(query, raw)
         local hit = list[i]
         local id = hit.id
         local link = Craft.DisplayLink(id) or hit.name
+        ns.Try(Craft.Prefetch, q, r)
         local answer = isPrice and priceLine(hit) or single(hit)
         local sub = pickInfo(id)
         if guess then sub = L.QB_PICK_GUESS .. " · " .. sub end
@@ -634,6 +773,9 @@ function Craft.ShowPicks(query, raw)
             text = link, link = link, sub = sub, sends = "[LG] " .. answer, answer = answer,
             onClick = function()
                 if not IsInGuild() then return false end
+                -- written again now: materials loaded since the line came up get their names
+                local ok, now = pcall(function() return isPrice and priceLine(hit) or single(hit) end)
+                if ok and now then answer = now end
                 if not ns.SendChat("[LG] " .. answer, "GUILD") then return false end
                 lastAnswer = GetTime()
                 QB.RemoveGroup("craft-pick")
@@ -653,9 +795,14 @@ ns.On("CHAT_MSG_GUILD", function(_, text, sender)
         for i = #ns.QuickBar.entries, 1, -1 do
             local e = ns.QuickBar.entries[i]
             if e.group == "craft" and e.answer == posted then ns.QuickBar.Remove(e.key) end
+            -- someone posted a price for the item: the price check is answered
+            if e.group == "pc" and e.pcName and e.pcName ~= "" and posted:find(e.pcName, 1, true) then ns.QuickBar.Remove(e.key) end
         end
         return
     end
+    -- a price check: a line in the bar of everyone with a price, no automatic answer
+    local pcItem = Craft.ParsePriceCheck(text)
+    if pcItem then ns.Try(Craft.ShowPriceCheck, pcItem); return end
     local query, raw = parseQuery(text)
     if not query or #query < 3 then return end
     -- your own question: the matching recipes wait in the bar, one click posts the one you mean

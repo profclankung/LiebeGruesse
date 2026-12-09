@@ -5,7 +5,7 @@ local L = ns.L
 
 local strings = {
     PAGE_QOL = "Quality of life",
-    HEAD_QOL = "Small helpers for raids and dungeons – each one movable with \"Move elements\".",
+    HEAD_QOL = "Small helpers for raids and dungeons – each one movable in unlock mode, each one switched on by itself.",
     QOL_ON = "On",
     QOL_ONLY_COMBAT = "Only in combat",
     QOL_LIVE = "Preview", QOL_DB_ORDER_TIP = "Drag a row to change the order of the icons.",

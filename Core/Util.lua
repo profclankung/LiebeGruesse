@@ -488,10 +488,47 @@ function Items.InfoUncached(item)
         return nil
     end
     local id = Items.ID(item) or tonumber(item)
-    if id then Items.names[id] = { name, quality } end
+    if id then
+        Items.names[id] = { name, quality }
+        Items.Remember(id, name, quality)
+    end
     return { name = name, link = link, quality = quality, level = level, equipLoc = equipLoc, icon = icon }
 end
 Items.names = {}   -- item id -> { name, quality } seen this session
+
+-- names stay known across sessions (account-wide), so a text never shows an
+-- item number while the game loads the item again after a login
+function Items.Remember(id, name, quality)
+    if not ns.db or not id or not name then return end
+    local known = type(ns.db.itemNames) == "table" and ns.db.itemNames or {}
+    ns.db.itemNames = known
+    if not known[id] then
+        Items.knownCount = (Items.knownCount or 0) + 1
+        if Items.knownCount > 8000 then wipe(known); Items.knownCount = 1 end
+    end
+    known[id] = { name, quality }
+end
+-- the item's name: loaded, seen this session, or remembered; else nil (asking loads it)
+function Items.Name(item)
+    if not item then return nil end
+    local info = Items.Info(item)
+    if info and info.name then return info.name, info.quality end
+    local id = Items.ID(item) or tonumber(item)
+    local c = id and (Items.names[id] or (ns.db and type(ns.db.itemNames) == "table" and ns.db.itemNames[id]))
+    if c then return c[1], c[2] end
+    return nil
+end
+-- for texts: the name, or "…" while it loads (never the item number)
+function Items.NameText(item) return Items.Name(item) or ns.L.ITEM_LOADING end
+-- a coloured name (link when loaded) for lists
+function Items.LinkText(item)
+    local info = Items.Info(item)
+    if info and info.link then return info.link end
+    local name, q = Items.Name(item)
+    if not name then return ns.Theme and ns.Theme.HexColor("muted", ns.L.ITEM_LOADING) or ns.L.ITEM_LOADING end
+    local c = q and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[q]
+    return c and (ns.QHex(c) .. name .. "|r") or name
+end
 
 function Items.Level(item)
     if not item then return nil end
@@ -526,11 +563,11 @@ function Items.Link(item, name, quality)
     if type(item) == "string" and item:find("|H") then return item end
     local id = Items.ID(item) or tonumber(item)
     if not id then return item end
-    local known = Items.names[id]
-    name, quality = name or (known and known[1]), quality or (known and known[2])
+    local kn, kq = Items.Name(id)
+    name, quality = name or kn, quality or kq
     local c = quality and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[quality]
     local itemString = type(item) == "string" and item:match("item:[%-%d:]+") or ("item:" .. id)
-    return ("%s|H%s|h[%s]|h|r"):format(c and ns.QHex(c) or "|cffffffff", itemString, name or ("Item " .. id))
+    return ("%s|H%s|h[%s]|h|r"):format(c and ns.QHex(c) or "|cffffffff", itemString, name or ns.L.ITEM_LOADING)
 end
 
 -- Equipment slots (inventory slot ids) and their labels

@@ -12,7 +12,8 @@ local B = ns.Blessings
 local Ov = {}
 ns.BlessOverview = Ov
 
-local WIDTH, HEAD_H, ROW_H, ICON, BADGE = 214, 26, 24, 18, 32
+-- STEP: one blessing with its count / time ("55m", "1/2") – the next icon never covers it
+local WIDTH, HEAD_H, ROW_H, ICON, BADGE, STEP = 214, 26, 24, 18, 32, 52
 
 local frame, badge
 local rows = {}
@@ -156,7 +157,8 @@ local function makeRow(i)
     r:EnableMouse(true)
     r.stripe = UI.Fill(r, "row")
     r.stripe:SetAllPoints()
-    r.stripe:SetAlpha(i % 2 == 0 and 1 or 0)
+    -- every other line lightly marked (no hard bars on the see-through card)
+    r.stripe:SetAlpha(i % 2 == 0 and 0.35 or 0)
     r.class = r:CreateTexture(nil, "ARTWORK")
     r.class:SetSize(16, 16)
     r.class:SetPoint("LEFT", 4, 0)
@@ -166,14 +168,14 @@ local function makeRow(i)
     r.icons = {}
     for k = 1, #B.LIST do
         local holder = CreateFrame("Frame", nil, r)
-        holder:SetSize(ICON + 22, ROW_H)
+        holder:SetSize(STEP - 4, ROW_H)
         holder.icon = holder:CreateTexture(nil, "ARTWORK")
         holder.icon:SetSize(ICON, ICON)
         holder.icon:SetPoint("LEFT")
         ns.Theme.Crop(holder.icon)
         holder.count = UI.Text(holder, 10, "muted", "LEFT", nil, true)
         holder.count:SetPoint("LEFT", holder.icon, "RIGHT", 2, 0)
-        holder:SetPoint("LEFT", r, "LEFT", 96 + (k - 1) * (ICON + 18), 0)
+        holder:SetPoint("LEFT", r, "LEFT", 96 + (k - 1) * STEP, 0)
         holder:EnableMouse(false)
         r.icons[k] = holder
     end
@@ -214,7 +216,7 @@ local function create()
     frame.state = UI.Text(head, 11, "muted", "RIGHT", nil, true)
     frame.state:SetPoint("RIGHT", head, "RIGHT", -8, 0)
     frame.line = UI.Fill(frame, "border", "ARTWORK")
-    frame.line:SetHeight(1)
+    ns.UI.Hair(frame.line)
     frame.line:SetPoint("TOPLEFT", 1, -HEAD_H)
     frame.line:SetPoint("TOPRIGHT", -1, -HEAD_H)
     frame.empty = UI.Text(frame, 11, "muted")
@@ -304,11 +306,17 @@ function Ov.Update()
     if not planned then frame.state:SetText(Theme.HexColor("muted", "–"))
     elseif missing == 0 then frame.state:SetText(Theme.HexColor("good", L.BLESS_OV_ALL_UP_SHORT))
     else frame.state:SetText(Theme.HexColor("bad", L.BLESS_OV_MISSING_SHORT:format(missing))) end
+    -- as wide as the class with the most blessings needs (at least the old width)
+    local most = 2
+    for _, line in ipairs(data) do most = math.max(most, #line.list) end
+    local width = math.max(WIDTH, 96 + most * STEP + 12)
+    frame:SetWidth(width)
     local y = HEAD_H + 4
     for i, line in ipairs(data) do
         local r = rows[i] or makeRow(i)
         rows[i] = r
         r.line = line
+        r:SetWidth(width - 12)
         r:ClearAllPoints()
         r:SetPoint("TOPLEFT", 6, -y)
         ns.SetClassIcon(r.class, line.class)
@@ -402,7 +410,7 @@ ns.On("LG_READY", function()
                   if top + ROW_H > kit.h then break end
                   kit:Rect(6, top + 3, ICON, ICON, "accentDim", 1)
                   kit:Rect(30, top + ROW_H / 2 - 2, 54, 4, "text", 0.8)
-                  for k = 1, 3 do kit:Rect(96 + (k - 1) * 36, top + 3, ICON, ICON, k == 3 and i % 2 == 0 and "bad" or "good", 0.8) end
+                  for k = 1, 2 do kit:Rect(96 + (k - 1) * STEP, top + 3, ICON, ICON, k == 2 and i % 2 == 0 and "bad" or "good", 0.8) end
               end
           end })
     -- non-paladins do not scan by themselves: start once when the overview is wanted

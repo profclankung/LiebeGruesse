@@ -372,8 +372,10 @@ end
 -- packed for the profile: "name|guild|class|level;…"
 local function packAlts()
     local parts = {}
-    for i, a in ipairs(Account.Alts()) do
-        if i > 15 then break end
+    local all = Account.Alts()
+    for _, a in ipairs(Account.LinkedAlts and Account.LinkedAlts() or {}) do all[#all + 1] = a end
+    for i, a in ipairs(all) do
+        if i > 24 then break end
         parts[#parts + 1] = table.concat({ a.name, a.guild or "", a.c or "", tostring(a.l or "") }, "|")
     end
     return #parts > 0 and table.concat(parts, ";") or nil
@@ -389,6 +391,152 @@ function Account.Unpack(text)
     end
     return list
 end
+
+---------------------------------------------------------------------------
+-- Alts on another account: the twinks' account names its main once
+-- (Settings › General: "Main on another account"); the main gets a request
+-- and confirms it. Only confirmed, every character of that account counts as
+-- the main's alt (m in its profile) and the main lists them with his alts.
+--   alt side:  st.linkMain = "Name", st.linkState = "wait" / "ok" / "no"
+--   main side: st.altLinks[senderKey] = { c = packed chars, s = "wait" / "ok", t }
+---------------------------------------------------------------------------
+local L = ns.L
+local function links()
+    local st = Account.Settings()
+    st.altLinks = type(st.altLinks) == "table" and st.altLinks or {}
+    return st.altLinks
+end
+Account.Links = links
+
+-- every character of this account (for the request): "name|guild|class|level;…"
+local function packAll()
+    local parts = {}
+    for key, c in pairs(ns.db.chars or {}) do
+        if key ~= "_" and c.name and #parts < 15 then
+            parts[#parts + 1] = table.concat({ c.name, c.guild or "", c.c or "", tostring(c.l or "") }, "|")
+        end
+    end
+    table.sort(parts)
+    return table.concat(parts, ";")
+end
+
+-- the confirmed main of this account, or nil
+function Account.LinkedMain()
+    local st = Account.Settings()
+    if st.linkState == "ok" and type(st.linkMain) == "string" and st.linkMain ~= "" then return Names.Key(st.linkMain) end
+end
+function Account.LinkState()
+    local st = Account.Settings()
+    if not (type(st.linkMain) == "string" and st.linkMain ~= "") then return nil end
+    return st.linkState or "wait"
+end
+
+-- alt side: ask the main (again); quiet when he is offline
+function Account.SendLink()
+    local st = Account.Settings()
+    local target = type(st.linkMain) == "string" and st.linkMain ~= "" and st.linkMain
+    if not target or st.linkState == "no" or Names.Same(target, Names.Me()) then return false end
+    -- one of my own characters is no other account
+    if ns.db.chars and ns.db.chars[Names.Key(target)] then return false end
+    return Comm.Send("ALQ", { c = packAll() }, "WHISPER", { target = target, priority = "normal" }) and true or false
+end
+
+function Account.SetLinkMain(name)
+    local st = Account.Settings()
+    name = type(name) == "string" and name:gsub("^%s+", ""):gsub("%s+$", "") or ""
+    if name == "" then name = nil end
+    if (st.linkMain or nil) == name then return end
+    local old = st.linkMain
+    st.linkMain, st.linkState = name, name and "wait" or nil
+    -- tell the old main: no longer his
+    if old and old ~= "" then Comm.Send("ALQ", { off = true }, "WHISPER", { target = old, priority = "normal" }) end
+    if name then Account.SendLink() end
+    ns.Profile.Update(true)
+    ns.Fire("LG_ALT_LINKS")
+end
+
+-- main side: the request list { { key, name, chars = { … }, state } }, waiting ones first
+function Account.LinkList()
+    local out = {}
+    for key, e in pairs(links()) do
+        out[#out + 1] = { key = key, name = e.n or Names.Display(key), chars = Account.Unpack(e.c), state = e.s, t = e.t or 0 }
+    end
+    table.sort(out, function(a, b)
+        if (a.state == "wait") ~= (b.state == "wait") then return a.state == "wait" end
+        return a.t > b.t
+    end)
+    return out
+end
+
+function Account.AnswerLink(key, ok)
+    local e = links()[key]
+    if not e then return end
+    if ok then e.s = "ok" else links()[key] = nil end
+    Comm.Send("ALA", { ok = ok and true or nil }, "WHISPER", { target = e.n or Names.Display(key), priority = "normal" })
+    ns.Profile.Update(true)
+    ns.Fire("LG_ALT_LINKS")
+end
+-- (removing a confirmed account works the same as declining)
+Account.RemoveLink = function(key) Account.AnswerLink(key, false) end
+
+-- the confirmed characters of other accounts (packed like the own alts)
+function Account.LinkedAlts()
+    local list = {}
+    for _, e in pairs(links()) do
+        if e.s == "ok" then
+            for _, a in ipairs(Account.Unpack(e.c)) do list[#list + 1] = a end
+        end
+    end
+    return list
+end
+
+Comm.Register("ALQ", function(data, sender, _, senderName)
+    if type(sender) ~= "string" or Names.Same(sender, Names.Me()) then return end
+    local all = links()
+    if data.off then
+        if all[sender] then all[sender] = nil; ns.Profile.Update(true); ns.Fire("LG_ALT_LINKS") end
+        return
+    end
+    local chars = type(data.c) == "string" and data.c:sub(1, 900) or ""
+    local e = all[sender]
+    if e and e.s == "ok" then
+        -- already confirmed: the list may have grown (a new twink)
+        if e.c ~= chars then e.c = chars; ns.Profile.Update(true) end
+        if type(senderName) == "string" then e.n = senderName end
+        Comm.Send("ALA", { ok = true }, "WHISPER", { target = e.n or Names.Display(sender), priority = "normal" })
+        return
+    end
+    local fresh = not e
+    all[sender] = { c = chars, s = "wait", t = ns.Now(), n = type(senderName) == "string" and senderName or nil }
+    ns.Fire("LG_ALT_LINKS")
+    if fresh and ns.UI.Toast then
+        local n = #Account.Unpack(chars)
+        ns.UI.Toast(L.ALTLINK_TOAST_TITLE, L.ALTLINK_TOAST:format(senderName or Names.Display(sender), n), "users",
+            { kind = "system", page = "general", action = function() ns.Window.ShowSettings("general", L.ALTLINK_SECTION) end,
+              actionText = L.ALTLINK_TOAST_CLICK })
+    end
+end)
+
+Comm.Register("ALA", function(data, sender)
+    local st = Account.Settings()
+    if not (type(st.linkMain) == "string" and Names.Same(Names.Key(st.linkMain), sender)) then return end
+    local state = data.ok and "ok" or "no"
+    if st.linkState == state then return end
+    st.linkState = state
+    ns.Print(data.ok and L.ALTLINK_CONFIRMED:format(Names.Display(sender)) or L.ALTLINK_DECLINED:format(Names.Display(sender)))
+    ns.Profile.Update(true)
+    ns.Fire("LG_ALT_LINKS")
+end)
+
+-- ask at login and when the main comes online, as long as it is not answered
+ns.On("PLAYER_ENTERING_WORLD", function()
+    ns.After(12, function() if Account.LinkState() then Account.SendLink() end end)
+end)
+ns.On("CHAT_MSG_SYSTEM", function(_, text)
+    if Account.LinkState() ~= "wait" then return end
+    local who = ns.Greet and ns.Greet.OnlineName and ns.Greet.OnlineName(text)
+    if who and Names.Same(who, Account.Settings().linkMain) then ns.After(5, Account.SendLink) end
+end)
 
 local function readTrees()
     local _, _, names = Profile.ReadTalents(false)
@@ -432,6 +580,8 @@ function Profile.Capture()
     Account.Record()
     -- automatic main: the account's character in the home guild
     local main = char.main and Names.Key(char.main)
+    -- main on another account (confirmed by him): every character here is his alt
+    if not main then main = Account.LinkedMain() end
     if not main and Account.Settings().autoAlts then
         local auto = Account.Main()
         if auto and not Names.Same(auto, Names.Me()) then main = auto end

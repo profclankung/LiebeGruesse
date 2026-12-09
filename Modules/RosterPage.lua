@@ -125,6 +125,15 @@ end
 function Roster.Rows()
     if state.view and state.view ~= "own" then return Roster.OtherRows(state.view) end
     local rows = {}
+    -- twinks per main (members that name a main)
+    local twinks = {}
+    for key in pairs(ns.Guild.members) do
+        local m = ns.Database.Member(key)
+        if m and m.m and not Names.Same(m.m, key) then
+            local mk = Names.Key and Names.Key(m.m) or m.m
+            twinks[mk] = (twinks[mk] or 0) + 1
+        end
+    end
     local search = state.search:lower()
     for key, g in pairs(ns.Guild.members) do
         local m = ns.Database.Member(key) or {}
@@ -133,7 +142,9 @@ function Roster.Rows()
             key = key, g = g, m = m, name = g.name, class = g.class or m.c, level = g.level or m.l,
             rank = g.rank, rankIndex = g.rankIndex, online = g.online, ilvl = ilvl, gear = gear,
             spec = ns.SpecName(m.sp or (m.insp and m.insp.sp), g.class or m.c, ns.SpecPoints(m)), main = m.m, version = m.v, offline = g.offlineHours,
+            zone = g.zone,
         }
+        for mk, n in pairs(twinks) do if Names.Same(mk, key) then row.twinks = n end end
         local profs = {}
         for _, p in ipairs(m.pr or {}) do profs[#profs + 1] = p end
         row.profs = profs
@@ -253,6 +264,15 @@ local function refresh()
         if row.version then addon = addon + 1 end
         if row.enchants and #row.enchants.missing > 0 then missing = missing + 1 end
     end
+    if Roster.UpdateSegment then
+        if state.view and state.view ~= "own" then
+            local on = 0
+            for _, row in ipairs(list.rows) do if row.online then on = on + 1 end end
+            Roster.UpdateSegment(on, state.online and on or #list.rows)
+        else
+            Roster.UpdateSegment(online, total)
+        end
+    end
     if state.view and state.view ~= "own" then
         local on = 0
         for _, row in ipairs(list.rows) do if row.online then on = on + 1 end end
@@ -268,10 +288,37 @@ local function refresh()
         })
     end
     if ns.Armory and ns.Armory.IsOpen() then ns.Armory.Fill() end
+    if Roster.FillPanel then Roster.FillPanel() end
 end
 Roster.Refresh = refresh
 
 -- the "Filter" menu (checked entries, sub menus per class, rank, profession)
+local function rosterToggle(t, k) return function() t[k] = (not t[k]) or nil; UI.CloseContextMenu(); refresh() end end
+-- the class chip: one entry per class
+function Roster.ClassMenu()
+    local f = state.filter
+    local entries = { { title = L.ROSTER_F_CLASS } }
+    for _, cls in ipairs({ "WARRIOR", "PALADIN", "HUNTER", "ROGUE", "PRIEST", "SHAMAN", "MAGE", "WARLOCK", "DRUID" }) do
+        local r, g, b = ns.ClassColor(cls)
+        entries[#entries + 1] = { text = ns.Hex(r, g, b, ns.ClassName(cls)), checked = f.classes[cls] == true, func = rosterToggle(f.classes, cls) }
+    end
+    entries[#entries + 1] = { divider = true }
+    entries[#entries + 1] = { text = L.ROSTER_ALL_CLASSES, disabled = not next(f.classes), func = function() f.classes = {}; UI.CloseContextMenu(); refresh() end }
+    UI.ContextMenu(entries)
+end
+-- the rank chip: the guild ranks in order
+function Roster.RankMenu()
+    local f = state.filter
+    local entries, seen, list = { { title = L.ROSTER_F_RANK } }, {}, {}
+    for _, g in pairs(ns.Guild.members) do
+        if g.rank and not seen[g.rank] then seen[g.rank] = true; list[#list + 1] = { g.rankIndex or 99, g.rank } end
+    end
+    table.sort(list, function(a, b) return a[1] < b[1] end)
+    for _, r in ipairs(list) do entries[#entries + 1] = { text = r[2], checked = f.ranks[r[2]] == true, func = rosterToggle(f.ranks, r[2]) } end
+    entries[#entries + 1] = { divider = true }
+    entries[#entries + 1] = { text = L.ROSTER_ALL_RANKS, disabled = not next(f.ranks), func = function() f.ranks = {}; UI.CloseContextMenu(); refresh() end }
+    UI.ContextMenu(entries)
+end
 function Roster.FilterMenu()
     local f = state.filter
     local function toggle(t, k) return function() t[k] = (not t[k]) or nil; UI.CloseContextMenu(); refresh() end end
@@ -301,12 +348,9 @@ function Roster.FilterMenu()
     table.sort(profList, function(a, b) return tostring(a[2]) < tostring(b[2]) end)
     for _, p in ipairs(profList) do profs[#profs + 1] = { text = p[2], checked = f.profs[p[1]] == true, func = toggle(f.profs, p[1]) } end
     local entries = {
-        { title = L.ROSTER_FILTER },
+        { title = L.ROSTER_MORE },
         { text = L.ROSTER_F_MINE, checked = f.mine, func = function() f.mine = not f.mine; UI.CloseContextMenu(); refresh() end },
-        { text = L.ROSTER_F_MAX, checked = f.max, func = function() f.max = not f.max; UI.CloseContextMenu(); refresh() end },
         { divider = true },
-        { text = L.ROSTER_F_CLASS .. (next(f.classes) and " •" or ""), submenu = classes },
-        { text = L.ROSTER_F_RANK .. (next(f.ranks) and " •" or ""), submenu = ranks },
         { text = L.ROSTER_F_PROF .. (next(f.profs) and " •" or ""), submenu = #profs > 0 and profs or { { text = L.ROSTER_F_NONE, disabled = true } } },
         { divider = true },
         { text = L.ROSTER_F_RESET, disabled = filterCount() == 0, func = function()
@@ -319,8 +363,8 @@ function Roster.FilterMenu()
 end
 
 UI.AddPage("roster", L.PAGE_ROSTER, 10, function(root, page)
-    -- tabs: the roster and its settings (enchant check)
-    local content, tabs = UI.PageWithSettings(root, page, L.PAGE_ROSTER, function(form)
+    -- tabs (design 2.0): Members, Twinks, Ranks and the settings (enchant check)
+    local content, tabs = UI.PageWithSettings(root, page, L.ROSTER_TAB_MEMBERS, function(form)
         local e = form:Section(L.SET_ENCHANTS, { grid = true, wide = true })
         e:Note(L.SET_ENCHANTS_HINT)
         local n = 0
@@ -332,36 +376,95 @@ UI.AddPage("roster", L.PAGE_ROSTER, 10, function(root, page)
                     { col = (n % 2 == 1) and 1 or 2 })
             end
         end
-    end)
-    -- the name search sits in the page header (page.Search below)
-    local online = UI.Check(content, L.ONLY_ONLINE, function() return state.online end, function(v) state.online = v; refresh() end)
-    online:SetPoint("TOPLEFT", 0, -4)
-    local mains = UI.Check(content, L.ONLY_MAINS, function() return state.mains end, function(v) state.mains = v; refresh() end)
-    mains:SetPoint("LEFT", online, "RIGHT", 18, 0)
-    local missing = UI.Check(content, L.ONLY_MISSING_ENCHANTS, function() return state.missing end, function(v) state.missing = v; refresh() end)
-    missing:SetPoint("LEFT", mains, "RIGHT", 18, 0)
-    -- more filters: my characters, level 60, class, rank, profession
-    local filterBtn = UI.Button(content, L.ROSTER_FILTER, 110, 22, function(self) GameTooltip:Hide(); Roster.FilterMenu() end, "chevron-down")
-    filterBtn:SetPoint("LEFT", missing, "RIGHT", 18, 0)
-    filterBtn.tip = { L.ROSTER_FILTER_TIP }
-    local function updateFilterBtn()
-        local n = filterCount()
-        filterBtn:SetText(n > 0 and L.ROSTER_FILTER_N:format(n) or L.ROSTER_FILTER)
-        filterBtn:SetBackdropBorderColor(Theme.Color(n > 0 and "accent" or "border"))
-    end
-    Roster.UpdateFilterButton = updateFilterBtn
+    end, { { "twinks", L.ROSTER_TAB_TWINKS }, { "ranks", L.ROSTER_TAB_RANKS } })
 
-    -- summary strip: icon, big number, label per item; bronze tint and corner brackets
+    ---------------------------------------------------------------------
+    -- filter row: a segment "Online n | All n", then chips
+    ---------------------------------------------------------------------
+    local seg = UI.Segmented(content, 116, { { value = true, text = L.ROSTER_SEG_ONLINE:format(0) }, { value = false, text = L.ROSTER_SEG_ALL:format(0) } },
+        function() return state.online and true or false end, function(v) state.online = v; refresh() end)
+    seg:SetPoint("TOPLEFT", 0, -1)
+    function Roster.UpdateSegment(on, all)
+        seg.buttons[1].text:SetText(L.ROSTER_SEG_ONLINE:format(on))
+        seg.buttons[2].text:SetText(L.ROSTER_SEG_ALL:format(all))
+    end
+    -- chip (mockup .chip): no fill, a #3d3a39 edge; on = faint accent fill, accent edge
+    local chips = {}
+    local function chip(text, icon, onClick, isOn)
+        local c = CreateFrame("Button", nil, content, "BackdropTemplate")
+        UI.Round(c, 3)
+        c:SetHeight(20)
+        c.label = UI.Text(c, 10, "text", "LEFT", nil, true)
+        c.label:SetPoint("LEFT", 8, 0)
+        if icon then
+            c.icon = UI.Icon(c, icon, 10, "textDim")
+            c.icon:SetPoint("LEFT", c.label, "RIGHT", 5, 0)
+        end
+        function c:SetText(t)
+            self.label:SetText(t)
+            self:SetWidth(math.floor((self.label:GetStringWidth() or 40) + 16 + (self.icon and 15 or 0) + 0.5))
+        end
+        function c:Paint()
+            local on = isOn and isOn()
+            local r, g, b = Theme.Color("accent")
+            if on then
+                self:SetBackdropColor(r, g, b, 0.16); self:SetBackdropBorderColor(r, g, b, 1)
+                self.label:SetTextColor(1, 1, 1)
+            else
+                self:SetBackdropColor(0, 0, 0, 0)
+                if self.hot then self:SetBackdropBorderColor(0.42, 0.40, 0.39, 1) else self:SetBackdropBorderColor(0.239, 0.227, 0.224, 1) end
+                self.label:SetTextColor(0.816, 0.800, 0.788)
+            end
+        end
+        c:SetScript("OnClick", function(self) GameTooltip:Hide(); onClick(self); self:Paint() end)
+        c:SetScript("OnEnter", function(self) self.hot = true; self:Paint(); if self.tip then UI.Tooltip(self, self.label:GetText(), self.tip) end end)
+        c:SetScript("OnLeave", function(self) self.hot = nil; self:Paint(); GameTooltip:Hide() end)
+        Theme.OnApply(function() c:Paint() end)
+        c:SetText(text)
+        c:Paint()
+        chips[#chips + 1] = c
+        return c
+    end
+    local f = function() return state.filter end
+    local classChip = chip(L.ROSTER_ALL_CLASSES, "chevron-down", function() Roster.ClassMenu() end, function() return next(f().classes) ~= nil end)
+    classChip:SetPoint("LEFT", seg, "RIGHT", 10, 0)
+    local rankChip = chip(L.ROSTER_ALL_RANKS, "chevron-down", function() Roster.RankMenu() end, function() return next(f().ranks) ~= nil end)
+    rankChip:SetPoint("LEFT", classChip, "RIGHT", 6, 0)
+    local maxChip = chip(L.ROSTER_LEVEL_MAX, nil, function() f().max = not f().max; refresh() end, function() return f().max end)
+    maxChip:SetPoint("LEFT", rankChip, "RIGHT", 6, 0)
+    local mains = chip(L.ONLY_MAINS, nil, function() state.mains = not state.mains; refresh() end, function() return state.mains end)
+    mains:SetPoint("LEFT", maxChip, "RIGHT", 6, 0)
+    local missing = chip(L.ONLY_MISSING_ENCHANTS, nil, function() state.missing = not state.missing; refresh() end, function() return state.missing end)
+    missing:SetPoint("LEFT", mains, "RIGHT", 6, 0)
+    local moreChip = chip(L.ROSTER_MORE, "chevron-down", function() Roster.FilterMenu() end, function() return f().mine or next(f().profs) ~= nil end)
+    moreChip:SetPoint("LEFT", missing, "RIGHT", 6, 0)
+    moreChip.tip = { L.ROSTER_MORE_TIP }
+    -- chip labels name what is picked ("Warrior", "Officer +1")
+    local function pickedLabel(t, all, name)
+        local keys = {}
+        for k in pairs(t) do keys[#keys + 1] = k end
+        if #keys == 0 then return all end
+        table.sort(keys)
+        return name(keys[1]) .. (#keys > 1 and (" +" .. (#keys - 1)) or "")
+    end
+    Roster.UpdateFilterButton = function()
+        classChip:SetText(pickedLabel(f().classes, L.ROSTER_ALL_CLASSES, function(k) return ns.ClassName(k) end))
+        rankChip:SetText(pickedLabel(f().ranks, L.ROSTER_ALL_RANKS, function(k) return k end))
+        for _, c in ipairs(chips) do c:Paint() end
+        seg:Refresh()
+    end
+
+    ---------------------------------------------------------------------
+    -- summary strip: icon, big number, label per item
+    ---------------------------------------------------------------------
     countText = UI.Text(content, 12, "textDim", "LEFT")
     countText:Hide()
     summary = CreateFrame("Frame", nil, content, "BackdropTemplate")
+    UI.Round(summary, 3)
     UI.Skin(summary, "panel", "borderDim")
     summary:SetPoint("TOPLEFT", 0, -32)
     summary:SetPoint("TOPRIGHT", 0, -32)
     summary:SetHeight(30)
-    local tint = UI.Gradient(summary, "bronze", 0.10, "BORDER")
-    tint:SetPoint("TOPLEFT", 1, -1); tint:SetPoint("BOTTOMRIGHT", -1, 1)
-    UI.Corners(summary)
     summary.items = {}
     function summary:Set(items, tip)
         for i, it in ipairs(items) do
@@ -395,6 +498,9 @@ UI.AddPage("roster", L.PAGE_ROSTER, 10, function(root, page)
     -- narrow: labels drop out from the right (numbers stay, the tooltip has everything)
     function summary:Fit()
         local room = (self:GetWidth() or 600) - 24
+        -- (the guild switch sits at the right end of the strip: its room is not ours)
+        local vs = Roster.viewSwitch
+        if vs and vs:IsShown() then room = room - (vs:GetWidth() or 0) - 16 end
         local function sw(fs) return fs:IsShown() and ((fs.GetUnboundedStringWidth and fs:GetUnboundedStringWidth()) or fs:GetStringWidth() or 0) or 0 end
         local function total()
             local w = 0
@@ -422,42 +528,31 @@ UI.AddPage("roster", L.PAGE_ROSTER, 10, function(root, page)
         for _, g in ipairs(ns.CoGuild and ns.CoGuild.Guilds() or {}) do items[#items + 1] = { value = g, text = g } end
         return items
     end
-    local viewSwitch = UI.Segmented(content, 300, views(), function() return state.view or "own" end, function(v)
+    local viewSwitch = UI.Segmented(content, 220, views(), function() return state.view or "own" end, function(v)
         state.view = v
         state.selected = nil
         refresh()
     end)
-    viewSwitch:SetPoint("TOPRIGHT", 0, 0)
-    -- narrow window: the guild switch moves into the summary row so the filters keep their room
-    local narrow
-    local function placeTop()
-        local w = content:GetWidth() or 1000
-        local n = w < 1060
-        if n == narrow then return end
-        narrow = n
-        viewSwitch:ClearAllPoints()
-        summary:ClearAllPoints()
-        summary:SetPoint("TOPLEFT", 0, -32)
-        if n then
-            viewSwitch:SetWidth(220)
-            viewSwitch:SetPoint("TOPRIGHT", 0, -34)
-            summary:SetPoint("TOPRIGHT", -230, -32)
-        else
-            viewSwitch:SetWidth(300)
-            viewSwitch:SetPoint("TOPRIGHT", 0, 0)
-            summary:SetPoint("TOPRIGHT", 0, -32)
-        end
-        if viewSwitch.Layout then viewSwitch:Layout() end
-    end
-    content:HookScript("OnSizeChanged", placeTop)
-    placeTop()
+    -- the guild switch sits at the right end of the summary strip
+    viewSwitch:SetPoint("RIGHT", summary, "RIGHT", -4, 0)
     Roster.viewSwitch = viewSwitch
 
-    -- list and armory share the page: a click on a member opens the armory, Back returns
+    ---------------------------------------------------------------------
+    -- list (left) and the member's card (right); a click picks, Profile
+    -- (or a double click) opens the armory, Back returns
+    ---------------------------------------------------------------------
+    local PANEL_W, GAP = 256, 11
     local listFrame = CreateFrame("Frame", nil, content)
     listFrame:SetPoint("TOPLEFT", 0, -72)
-    listFrame:SetPoint("BOTTOMRIGHT")
-    local topParts = { online, mains, missing, filterBtn, summary, viewSwitch }
+    listFrame:SetPoint("BOTTOMRIGHT", -(PANEL_W + GAP), 0)
+    local panel = CreateFrame("Frame", nil, content, "BackdropTemplate")
+    UI.Round(panel, 3)
+    UI.Skin(panel, "panel", "borderDim")
+    panel:SetPoint("TOPRIGHT", 0, -72)
+    panel:SetPoint("BOTTOMRIGHT")
+    panel:SetWidth(PANEL_W)
+    local topParts = { seg, summary, viewSwitch, panel }
+    for _, c in ipairs(chips) do topParts[#topParts + 1] = c end
     local armoryHost = CreateFrame("Frame", nil, content)
     armoryHost:SetAllPoints()
     ns.Armory.Build(armoryHost)
@@ -468,78 +563,57 @@ UI.AddPage("roster", L.PAGE_ROSTER, 10, function(root, page)
     end
     armoryHost:Hide()
 
-    local function profIcons(r)
-        local parts = {}
-        for _, p in ipairs(r.profs) do
-            local pk = ns.Crafts and ns.Crafts.ProfKey(p.n)
-            local info = pk and ns.Crafts.ProfInfo(pk)
-            if info and pk ~= "cooking" and pk ~= "firstaid" and pk ~= "fishing" then
-                parts[#parts + 1] = ("|T%s:16:16:0:0:64:64:5:59:5:59|t %s"):format(info.icon, Theme.HexColor("textDim", p.s or "?"))
-            end
-        end
-        return table.concat(parts, "    ")
+    -- seen: "now", "3 h", "2 d" (mockup)
+    local function seenShort(r)
+        if r.online then return Theme.HexColor("good", L.ROSTER_NOW) end
+        local h = r.offline
+        if not h then return Theme.HexColor("muted", "–") end
+        if h < 1 then return Theme.HexColor("muted", L.ROSTER_H:format(1)) end
+        if h < 48 then return Theme.HexColor("muted", L.ROSTER_H:format(h)) end
+        return Theme.HexColor("muted", L.ROSTER_D:format(math.floor(h / 24)))
     end
-    -- which data we have: gear · talents · professions
-    local function dataDots(r)
-        local m = r.m or {}
-        local have = { r.gear ~= nil, (m.tp or (m.insp and m.insp.sp)) ~= nil, (m.pr and #m.pr > 0) or false }
-        local out = {}
-        for i, h in ipairs(have) do out[i] = h and UI.Glyph("dot", "good", 9) or UI.Glyph("ring", "borderDim", 9) end
-        return table.concat(out, " ")
+    Roster.SeenShort = seenShort
+    -- professions: icon and skill (main professions, highest first)
+    local function profShort(r)
+        local parts = {}
+        for _, p in ipairs(Roster.MainProfs(r)) do
+            parts[#parts + 1] = ("|T%s:16:16:0:0:64:64:5:59:5:59|t %s"):format(p.icon, Theme.HexColor("textDim", p.s or "?"))
+        end
+        return #parts > 0 and table.concat(parts, "   ") or Theme.HexColor("muted", "–")
     end
 
     list = UI.List(listFrame, {
         sortKey = "rank",
-        rowHeight = 26,
+        rowHeight = 30,
         columns = {
-            -- level first, in front of the name (Ben)
-            { key = "level", title = L.COL_LEVEL, width = 40, align = "CENTER",
-              text = function(r) return tostring(r.level or "") end, sort = function(r) return r.level or 0 end, defaultDesc = true },
-            { key = "name", title = L.COL_CHARACTER, flex = 1, minWidth = 150, iconSize = 18,
-              -- spec icon framed in the class color (class icon until the spec is known)
-              iconSet = function(tex, r) return ns.SetSpecIcon(tex, r.class, ns.SpecPoints(r.m)) end,
+            { key = "name", title = L.COL_NAME, flex = 2.1, minWidth = 160,
               text = function(r)
                   local alt = r.main and not Names.Same(r.main, r.key)
                   local me = Names.Same(r.key, Names.Me())
-                  return ns.ColorName(r.name, r.class)
+                  return UI.Glyph("dot", r.online and "good" or "borderDim", 8) .. "  " .. ns.ColorName(r.name, r.class)
+                      .. ((r.twinks or 0) > 0 and ("  " .. Theme.HexColor("muted", "+" .. r.twinks)) or "")
                       .. (r.rankIndex == 0 and ("  " .. UI.Glyph("crown", "gold", 11)) or "")
                       .. (alt and Theme.HexColor("muted", " (" .. L.ALT .. ")") or "")
                       .. (me and ("  " .. Theme.HexColor("lapis", L.ROSTER_YOU))
                           or (Roster.IsMine(r.key, r.m) and ("  " .. Theme.HexColor("lapis", L.ROSTER_MINE)) or ""))
               end,
               sort = function(r) return r.key end },
-            { key = "rank", title = L.COL_RANK, width = 100, optional = 3,
-              text = function(r) return r.other and Theme.HexColor("muted", r.zone or "") or Theme.HexColor("textDim", r.rank or "") end,
+            { key = "level", title = L.COL_LEVEL, flex = 0.5, minWidth = 34,
+              text = function(r) return Theme.HexColor("muted", tostring(r.level or "")) end, sort = function(r) return r.level or 0 end, defaultDesc = true },
+            { key = "rank", title = L.COL_RANK, flex = 1, minWidth = 70,
+              text = function(r) return r.other and Theme.HexColor("muted", "–") or Theme.HexColor("text", r.rank or "") end,
               sort = function(r) return r.rankIndex or 99 end },
-            { key = "spec", title = L.COL_SPEC, width = 100, optional = 4,
-              text = function(r) return r.spec and Theme.HexColor("textDim", r.spec) or Theme.HexColor("muted", "–") end },
-            { key = "ilvl", title = L.COL_ILVL, width = 54, align = "CENTER",
-              text = function(r) return r.ilvl and Theme.HexColor("text", ("%.1f"):format(r.ilvl)) or Theme.HexColor("muted", "–") end,
-              sort = function(r) return r.ilvl or 0 end, defaultDesc = true },
-            { key = "ench", title = L.COL_ENCHANTS, width = 58, align = "CENTER", optional = 2,
-              text = function(r)
-                  local e = r.enchants
-                  if not e or e.needed == 0 then return Theme.HexColor("muted", "–") end
-                  local miss = e.needed - e.done
-                  return Theme.HexColor(miss == 0 and "good" or (miss <= 2 and "warn" or "bad"), e.done .. "/" .. e.needed)
-              end,
-              sort = function(r) return r.enchants and (r.enchants.needed - r.enchants.done) or -1 end, defaultDesc = true },
-            { key = "profs", title = L.COL_PROFESSIONS, width = 150, optional = 1, text = profIcons,
+            { key = "zone", title = L.COL_ZONE, flex = 1.5, minWidth = 80, optional = 2,
+              text = function(r) return Theme.HexColor("muted", r.zone or (r.g and r.g.zone) or "–") end,
+              sort = function(r) return r.zone or (r.g and r.g.zone) or "" end },
+            { key = "profs", title = L.COL_PROFESSIONS, flex = 1.2, minWidth = 110, optional = 1, text = profShort,
               tip = function(r)
                   if #r.profs == 0 then return end
                   local lines = {}
                   for _, p in ipairs(r.profs) do lines[#lines + 1] = ("%s  %s/%s"):format(p.n, p.s or "?", p.m or "?") end
                   return L.COL_PROFESSIONS, lines
               end },
-            { key = "data", title = L.COL_DATA, width = 58, align = "CENTER", optional = 5, text = dataDots,
-              tip = function(r)
-                  local m = r.m or {}
-                  local yes, no = Theme.HexColor("good", L.YES), Theme.HexColor("muted", L.NO)
-                  return L.COL_DATA, { L.GEAR .. ": " .. (r.gear and yes or no),
-                      L.ARM_TALENTS .. ": " .. ((m.tp or (m.insp and m.insp.sp)) and yes or no),
-                      L.COL_PROFESSIONS .. ": " .. ((m.pr and #m.pr > 0) and yes or no), " ", L.COL_DATA_TIP }
-              end },
-            { key = "seen", title = L.COL_LAST_SEEN, width = 86, text = lastSeen,
+            { key = "seen", title = L.COL_SEEN, flex = 0.9, minWidth = 50, align = "RIGHT", text = seenShort,
               sort = function(r) return r.online and -1 or (r.offline or 99999) end },
         },
         onClick = function(row, button)
@@ -547,9 +621,12 @@ UI.AddPage("roster", L.PAGE_ROSTER, 10, function(root, page)
                 if ChatFrame_SendTell then ChatFrame_SendTell(row.name) end
                 return
             end
+            local again = state.selected == row.key and (GetTime() - (Roster.lastClick or 0)) < 0.4
+            Roster.lastClick = GetTime()
             state.selected = row.key
-            showList(false)
-            ns.Armory.Open(row.key, list.rows, function() showList(true); list:Draw() end)
+            list:Draw()
+            Roster.FillPanel()
+            if again then Roster.OpenMember(row.key) end
         end,
         onEnter = function(frame, row)
             Roster.RowTooltip(frame, row)
@@ -568,8 +645,371 @@ UI.AddPage("roster", L.PAGE_ROSTER, 10, function(root, page)
     list:SetEmptyText(L.ROSTER_EMPTY)
     page.searchHint = L.SEARCH_ROSTER
     page.searchList = list
+
+    ---------------------------------------------------------------------
+    -- the member's card
+    ---------------------------------------------------------------------
+    local P = 14
+    local CAP_C = { 0.725, 0.714, 0.702 }
+    local function cap(text)
+        local c = UI.Text(panel, 10, "textDim", "LEFT", nil, true)
+        c:SetText(ns.Upper(text))
+        c:SetTextColor(CAP_C[1], CAP_C[2], CAP_C[3])
+        return c
+    end
+    local function softChip(parent)
+        local c = CreateFrame("Frame", nil, parent, "BackdropTemplate")
+        UI.Round(c, 3)
+        c:SetBackdropColor(0.165, 0.153, 0.149, 1)
+        c:SetBackdropBorderColor(0.165, 0.153, 0.149, 1)
+        c:SetHeight(19)
+        c.dot = UI.Shape(c:CreateTexture(nil, "ARTWORK"), "circle")
+        c.dot:SetSize(6, 6)
+        c.dot:SetPoint("LEFT", 7, 0)
+        c.text = UI.Text(c, 10, "text", "LEFT", nil, true)
+        c.text:SetTextColor(0.816, 0.800, 0.788)
+        function c:Set(text, dot)
+            self.text:ClearAllPoints()
+            self.text:SetPoint("LEFT", dot and 17 or 7, 0)
+            self.text:SetText(text)
+            self.dot:SetShown(dot ~= nil)
+            if dot then self.dot:SetVertexColor(Theme.Color(dot)) end
+            self:SetWidth(math.floor((self.text:GetStringWidth() or 30) + (dot and 24 or 14) + 0.5))
+            self:Show()
+        end
+        return c
+    end
+    local avatar = CreateFrame("Frame", nil, panel, "BackdropTemplate")
+    UI.Round(avatar, 3)
+    avatar:SetSize(43, 43)
+    avatar:SetPoint("TOPLEFT", P, -P)
+    avatar.letter = UI.Text(avatar, 19, "text", "CENTER", nil, true)
+    avatar.letter:SetPoint("CENTER", 0, 0)
+    local pName = UI.Text(panel, 16, "text", "LEFT", nil, true)
+    pName:SetPoint("TOPLEFT", avatar, "TOPRIGHT", 10, -4)
+    pName:SetWidth(PANEL_W - 2 * P - 53)
+    local pSub = UI.Text(panel, 11, "muted", "LEFT")
+    pSub:SetPoint("TOPLEFT", pName, "BOTTOMLEFT", 0, -4)
+    pSub:SetWidth(PANEL_W - 2 * P - 53)
+    local chipRow = {}
+    for i = 1, 5 do chipRow[i] = softChip(panel) end
+    local twCap = cap(L.ROSTER_P_TWINKS)
+    local twRows = {}
+    for i = 1, 4 do
+        local r = CreateFrame("Button", nil, panel, "BackdropTemplate")
+        UI.Round(r, 3)
+        r:SetBackdropColor(0.165, 0.153, 0.149, 1)
+        r:SetBackdropBorderColor(0.165, 0.153, 0.149, 1)
+        r:SetHeight(22)
+        r:SetWidth(PANEL_W - 2 * P)
+        r.name = UI.Text(r, 11, "text", "LEFT", nil, true)
+        r.name:SetPoint("LEFT", 8, 0)
+        r.lvl = UI.Text(r, 10, "muted", "RIGHT")
+        r.lvl:SetPoint("RIGHT", -8, 0)
+        r:SetScript("OnClick", function(self) if self.key then Roster.JumpTo(self.key) end end)
+        twRows[i] = r
+    end
+    local twNone = UI.Text(panel, 11, "muted", "LEFT")
+    local prCap = cap(L.ROSTER_P_PROFS)
+    local prRows = {}
+    for i = 1, 3 do
+        local r = CreateFrame("Frame", nil, panel)
+        r:SetHeight(20)
+        r:SetWidth(PANEL_W - 2 * P)
+        r.name = UI.Text(r, 11, "text", "LEFT", nil, true)
+        r.name:SetPoint("TOPLEFT", 0, 0)
+        r.val = UI.Text(r, 11, "muted", "RIGHT")
+        r.val:SetPoint("TOPRIGHT", 0, 0)
+        r.track = r:CreateTexture(nil, "ARTWORK")
+        r.track:SetColorTexture(0.239, 0.227, 0.224, 1)
+        r.track:SetPoint("BOTTOMLEFT"); r.track:SetPoint("BOTTOMRIGHT")
+        r.track:SetHeight(3)
+        r.fill = r:CreateTexture(nil, "OVERLAY")
+        r.fill:SetPoint("BOTTOMLEFT")
+        r.fill:SetHeight(3)
+        prRows[i] = r
+    end
+    local prNone = UI.Text(panel, 11, "muted", "LEFT")
+    local bdCap = cap(L.ROSTER_P_BADGES)
+    local badges = {}
+    for i = 1, 3 do
+        -- the badge tiles as everywhere else: the badge icon in its tier colour, framed in it
+        local b = CreateFrame("Frame", nil, panel, "BackdropTemplate")
+        b:SetSize(30, 30)
+        UI.Skin(b, "input", "bronze")
+        b.icon = UI.Icon(b, "star", 16, "bronze")
+        b.icon:SetPoint("CENTER")
+        b:EnableMouse(true)
+        b:SetScript("OnEnter", function(self)
+            if not self.b then return end
+            local B = ns.Badges
+            UI.Tooltip(self, B.Name(self.b.def) .. "  " .. Theme.HexColor(B.TierColor(self.b.tier), B.TierName(self.b.tier)), B.TipLines(self.b.def, self.b.tier, self.b.value))
+        end)
+        b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+        badges[i] = b
+    end
+    local bdNone = UI.Text(panel, 11, "muted", "LEFT")
+    local whisper = UI.Button(panel, L.ROSTER_WHISPER, 80, 26, function()
+        local r = Roster.Selected(); if r and ChatFrame_SendTell then ChatFrame_SendTell(r.name) end
+    end)
+    UI.AccentButton(whisper)
+    local invite = UI.Button(panel, L.ROSTER_INVITE, 80, 26, function()
+        local r = Roster.Selected()
+        if not r then return end
+        if C_PartyInfo and C_PartyInfo.InviteUnit then ns.Call(C_PartyInfo.InviteUnit, r.name) elseif InviteUnit then ns.Call(InviteUnit, r.name) end
+    end)
+    local profile = UI.Button(panel, L.ROSTER_PROFILE, 70, 26, function()
+        local r = Roster.Selected(); if r then Roster.OpenMember(r.key) end
+    end)
+    profile:SetPoint("BOTTOMRIGHT", -P, P)
+    invite:SetPoint("RIGHT", profile, "LEFT", -6, 0)
+    whisper:SetPoint("RIGHT", invite, "LEFT", -6, 0)
+    panel:HookScript("OnSizeChanged", function(self, w)
+        local inner = (w or PANEL_W) - 2 * P - 70 - 12
+        whisper:SetWidth(math.floor(inner / 2)); invite:SetWidth(math.floor(inner / 2))
+        if self:IsVisible() and Roster.FillPanel and list then ns.Debounce("roster-card-fit", 0.05, Roster.FillPanel) end
+    end)
+    local empty = UI.Text(panel, 12, "muted", "CENTER")
+    empty:SetPoint("CENTER")
+    empty:SetText(L.ROSTER_PICK)
+
+    function Roster.Selected()
+        if not list then return end
+        for _, r in ipairs(list.rows or {}) do if r.key == state.selected then return r end end
+    end
+    -- the twinks of a main (members naming it as their main), highest level first
+    function Roster.TwinksOf(key)
+        local out = {}
+        for k, g in pairs(ns.Guild.members) do
+            local m = ns.Database.Member(k)
+            if m and m.m and Names.Same(m.m, key) and not Names.Same(k, key) then
+                out[#out + 1] = { key = k, name = g.name, class = g.class or m.c, level = g.level or m.l or 0 }
+            end
+        end
+        table.sort(out, function(a, b) if a.level ~= b.level then return a.level > b.level end return a.key < b.key end)
+        return out
+    end
+    function Roster.FillPanel()
+        local r = Roster.Selected()
+        if not r and list.rows and list.rows[1] then
+            state.selected = list.rows[1].key
+            r = list.rows[1]
+            list:Draw()
+        end
+        local parts = { avatar, pName, pSub, twCap, prCap, bdCap, whisper, invite, profile }
+        for _, p in ipairs(parts) do p:SetShown(r ~= nil) end
+        empty:SetShown(r == nil)
+        for _, c in ipairs(chipRow) do c:Hide() end
+        for _, t in ipairs(twRows) do t:Hide() end
+        for _, t in ipairs(prRows) do t:Hide() end
+        for _, b in ipairs(badges) do b:Hide() end
+        twNone:Hide(); prNone:Hide(); bdNone:Hide()
+        if not r then return end
+        local cr, cg, cb = ns.ClassColor(r.class)
+        avatar:SetBackdropColor(0.165, 0.153, 0.149, 1)
+        avatar:SetBackdropBorderColor(cr, cg, cb, 1)
+        avatar.letter:SetText(Names.Display(r.name or r.key):sub(1, 1):upper())
+        avatar.letter:SetTextColor(cr, cg, cb)
+        pName:SetText(ns.ColorName(r.name, r.class))
+        local sub = {}
+        if r.class then sub[#sub + 1] = ns.ClassName(r.class) end
+        if r.level then sub[#sub + 1] = tostring(r.level) end
+        if r.rank and r.rank ~= "" then sub[#sub + 1] = r.rank end
+        local zone = r.zone or (r.g and r.g.zone)
+        if zone and zone ~= "" then sub[#sub + 1] = zone end
+        pSub:SetText(table.concat(sub, " · "))
+        -- chips: spec, main or twink, item level, enchants, addon version
+        local list2 = {}
+        if r.spec then list2[#list2 + 1] = { r.spec } end
+        local alt = r.main and not Names.Same(r.main, r.key)
+        list2[#list2 + 1] = { alt and L.ROSTER_TWINK or L.ROSTER_MAIN }
+        if r.ilvl then list2[#list2 + 1] = { L.ROSTER_P_ILVL:format(("%.1f"):format(r.ilvl)) } end
+        local e = r.enchants
+        if e and e.needed > 0 then
+            local miss = e.needed - e.done
+            list2[#list2 + 1] = { L.ROSTER_P_ENCH:format(e.done, e.needed), miss == 0 and "good" or (miss <= 2 and "warn" or "bad") }
+        end
+        list2[#list2 + 1] = r.version and { L.ROSTER_P_ADDON:format(r.version), "good" } or { L.ROSTER_P_NO_ADDON, "borderDim" }
+        local x, y, rowW = P, -(P + 43 + 12), PANEL_W - 2 * P
+        for i, d in ipairs(list2) do
+            local c = chipRow[i]
+            if not c then break end
+            c:Set(d[1], d[2])
+            local w = c:GetWidth()
+            if x > P and x - P + w > rowW then x = P; y = y - 24 end
+            c:ClearAllPoints()
+            c:SetPoint("TOPLEFT", panel, "TOPLEFT", x, y)
+            x = x + w + 5
+        end
+        y = y - 19 - 16
+        -- twinks
+        twCap:ClearAllPoints(); twCap:SetPoint("TOPLEFT", panel, "TOPLEFT", P, y)
+        y = y - 18
+        local main = alt and r.main or r.key
+        local tw = Roster.TwinksOf(main)
+        if alt then
+            -- a twink: its main first, the other twinks after it
+            local m = ns.Guild.members[main]
+            local others = {}
+            if m then others[1] = { key = main, name = m.name, class = m.class, level = m.level or 0, isMain = true } end
+            for _, t in ipairs(tw) do if not Names.Same(t.key, r.key) then others[#others + 1] = t end end
+            tw = others
+        end
+        if #tw == 0 then
+            twNone:ClearAllPoints(); twNone:SetPoint("TOPLEFT", panel, "TOPLEFT", P, y)
+            twNone:SetText(L.ROSTER_NO_TWINKS); twNone:Show()
+            y = y - 18
+        end
+        for i, t in ipairs(tw) do
+            local row = twRows[i]
+            if not row then break end
+            row.key = t.key
+            row.name:SetText(ns.ColorName(t.name or t.key, t.class) .. (t.isMain and Theme.HexColor("muted", "  " .. L.ROSTER_MAIN) or ""))
+            row.lvl:SetText(tostring(t.level or ""))
+            row:ClearAllPoints()
+            row:SetPoint("TOPLEFT", panel, "TOPLEFT", P, y)
+            row:Show()
+            y = y - 26
+        end
+        y = y - 10
+        -- professions
+        prCap:ClearAllPoints(); prCap:SetPoint("TOPLEFT", panel, "TOPLEFT", P, y)
+        y = y - 18
+        local profs = Roster.MainProfs(r)
+        if #profs == 0 then
+            prNone:ClearAllPoints(); prNone:SetPoint("TOPLEFT", panel, "TOPLEFT", P, y)
+            prNone:SetText(L.ROSTER_NO_PROFS); prNone:Show()
+            y = y - 18
+        end
+        local ar, ag, ab = Theme.Color("accent")
+        for i, p in ipairs(profs) do
+            local row = prRows[i]
+            if not row then break end
+            row.name:SetText(p.name)
+            row.val:SetText(tostring(p.s or "?"))
+            row.fill:SetColorTexture(ar, ag, ab, 1)
+            local ratio = math.max(0.02, math.min(1, (tonumber(p.s) or 0) / 300))
+            row.fill:SetWidth(math.max(1, (PANEL_W - 2 * P) * ratio))
+            row:ClearAllPoints()
+            row:SetPoint("TOPLEFT", panel, "TOPLEFT", P, y)
+            row:Show()
+            y = y - 26
+        end
+        y = y - 8
+        -- best badges: the three highest tiers
+        bdCap:ClearAllPoints(); bdCap:SetPoint("TOPLEFT", panel, "TOPLEFT", P, y)
+        y = y - 18
+        local best = {}
+        if ns.Badges and ns.Badges.Of then
+            local fun = ns.Badges.Settings().fun
+            for _, b in ipairs(ns.Try(ns.Badges.Of, r.key) or {}) do if (b.tier or 0) > 0 and (fun or not b.def.fun) then best[#best + 1] = b end end
+            table.sort(best, function(a, b) return a.tier > b.tier end)
+        end
+        if #best == 0 then
+            bdNone:ClearAllPoints(); bdNone:SetPoint("TOPLEFT", panel, "TOPLEFT", P, y)
+            bdNone:SetText(L.ROSTER_NO_BADGES); bdNone:Show()
+        end
+        for i = 1, math.min(3, #best) do
+            local b, d = badges[i], best[i]
+            Theme.SetIcon(b.icon, d.def.icon)
+            b.icon:SetVertexColor(Theme.Color(ns.Badges.TierColor(d.tier)))
+            b:SetBackdropBorderColor(Theme.Color(ns.Badges.TierColor(d.tier)))
+            b.b = d
+            b:ClearAllPoints()
+            b:SetPoint("TOPLEFT", panel, "TOPLEFT", P + (i - 1) * 36, y)
+            b:Show()
+        end
+        -- a short card (small window): the badges give way to the buttons
+        local room = (panel:GetHeight() or 0) - P - 26 - 10
+        if room > 0 and -(y - 30) > room then
+            bdCap:Hide(); bdNone:Hide()
+            for _, b in ipairs(badges) do b:Hide() end
+        else
+            bdCap:SetShown(true)
+        end
+    end
+
+    ---------------------------------------------------------------------
+    -- Twinks tab: every main with its twinks
+    ---------------------------------------------------------------------
+    local twFrame = tabs.extra.twinks
+    local twList = UI.List(twFrame, {
+        sortKey = "name",
+        rowHeight = 30,
+        columns = {
+            { key = "name", title = L.COL_MAIN, flex = 1.4, minWidth = 140,
+              text = function(r) return UI.Glyph("dot", r.online and "good" or "borderDim", 8) .. "  " .. ns.ColorName(r.name, r.class) end,
+              sort = function(r) return r.key end },
+            { key = "level", title = L.COL_LEVEL, flex = 0.4, minWidth = 34,
+              text = function(r) return Theme.HexColor("muted", tostring(r.level or "")) end, sort = function(r) return r.level or 0 end, defaultDesc = true },
+            { key = "rank", title = L.COL_RANK, flex = 0.8, minWidth = 70, text = function(r) return r.rank or "" end, sort = function(r) return r.rankIndex or 99 end },
+            { key = "twinks", title = L.ROSTER_TAB_TWINKS, flex = 2.4, minWidth = 160,
+              text = function(r)
+                  local out = {}
+                  for _, t in ipairs(r.list) do out[#out + 1] = ns.ColorName(t.name or t.key, t.class) .. Theme.HexColor("muted", " " .. (t.level or "")) end
+                  return table.concat(out, Theme.HexColor("muted", "  ·  "))
+              end,
+              sort = function(r) return #r.list end, defaultDesc = true },
+        },
+        onClick = function(row) Roster.JumpTo(row.key) end,
+    })
+    twList:SetPoint("TOPLEFT"); twList:SetPoint("BOTTOMRIGHT")
+    twList:SetEmptyText(L.ROSTER_NO_TWINKS)
+    function twFrame.OnTab()
+        local rows = {}
+        for key, g in pairs(ns.Guild.members) do
+            local tw = Roster.TwinksOf(key)
+            local m = ns.Database.Member(key)
+            local isAlt = m and m.m and not Names.Same(m.m, key)
+            if #tw > 0 and not isAlt then
+                rows[#rows + 1] = { key = key, name = g.name, class = g.class, level = g.level, rank = g.rank, rankIndex = g.rankIndex, online = g.online, list = tw }
+            end
+        end
+        twList:SetRows(rows)
+    end
+
+    ---------------------------------------------------------------------
+    -- Ranks tab: members, online, level 60 and addon users per rank
+    ---------------------------------------------------------------------
+    local rkFrame = tabs.extra.ranks
+    local rkList = UI.List(rkFrame, {
+        sortKey = "index",
+        rowHeight = 30,
+        columns = {
+            { key = "index", title = L.COL_RANK, flex = 1.4, minWidth = 120, text = function(r) return r.rank end, sort = function(r) return r.index end },
+            { key = "n", title = L.ROSTER_COL_MEMBERS, flex = 0.7, minWidth = 60, align = "RIGHT", text = function(r) return tostring(r.n) end, sort = function(r) return r.n end, defaultDesc = true },
+            { key = "on", title = L.ROSTER_COL_ONLINE, flex = 0.7, minWidth = 60, align = "RIGHT",
+              text = function(r) return r.on > 0 and Theme.HexColor("good", tostring(r.on)) or Theme.HexColor("muted", "0") end, sort = function(r) return r.on end, defaultDesc = true },
+            { key = "max", title = L.ROSTER_LEVEL_MAX, flex = 0.7, minWidth = 60, align = "RIGHT", text = function(r) return Theme.HexColor("muted", tostring(r.max)) end, sort = function(r) return r.max end, defaultDesc = true },
+            { key = "addon", title = L.ROSTER_S_ADDON, flex = 0.8, minWidth = 70, align = "RIGHT", text = function(r) return Theme.HexColor("muted", tostring(r.addon)) end, sort = function(r) return r.addon end, defaultDesc = true },
+        },
+        onClick = function(row)
+            state.filter.ranks = { [row.rank] = true }
+            tabs.bar:Select("main")
+            refresh()
+        end,
+    })
+    rkList:SetPoint("TOPLEFT"); rkList:SetPoint("BOTTOMRIGHT")
+    function rkFrame.OnTab()
+        local by = {}
+        for key, g in pairs(ns.Guild.members) do
+            local rank = g.rank or "?"
+            local e = by[rank]
+            if not e then e = { rank = rank, index = g.rankIndex or 99, n = 0, on = 0, max = 0, addon = 0 }; by[rank] = e end
+            e.n = e.n + 1
+            if g.online then e.on = e.on + 1 end
+            if (g.level or 0) >= 60 then e.max = e.max + 1 end
+            local m = ns.Database.Member(key)
+            if m and m.v then e.addon = e.addon + 1 end
+        end
+        local rows = {}
+        for _, e in pairs(by) do rows[#rows + 1] = e end
+        rkList:SetRows(rows)
+    end
+
     -- jump to a member: back to the list (own guild), filters loosened if needed, row scrolled into view and flashed
     Roster.JumpTo = function(key)
+        if tabs.bar.current ~= "main" then tabs.bar:Select("main") end
         if not listFrame:IsShown() then showList(true) end
         if state.view and state.view ~= "own" and ns.Guild.members[key] then state.view = "own"; viewSwitch:Refresh() end
         refresh()
@@ -578,11 +1018,11 @@ UI.AddPage("roster", L.PAGE_ROSTER, 10, function(root, page)
         if not found then
             state.online, state.mains, state.missing = false, false, false
             state.filter = { mine = false, max = false, classes = {}, ranks = {}, profs = {} }
-            online:Refresh(); mains:Refresh(); missing:Refresh()
             refresh()
         end
         state.selected = key
         list:JumpTo(key)
+        Roster.FillPanel()
     end
     page.Search = function(text)
         state.search = text or ""

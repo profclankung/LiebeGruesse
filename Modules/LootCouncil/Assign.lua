@@ -146,6 +146,7 @@ end
 local function create()
     frame = UI.Panel(UIParent, "bg", "border")
     frame:SetSize(COL_W * 2 + PAD * 2 + 4, 200)
+    frame.lgTitleH = HEAD_H
     UI.Float(frame, "DIALOG")
     frame:EnableMouse(true)
     _G.LiebeGruesseAssignLoot = frame
@@ -160,7 +161,7 @@ local function create()
     frame.name:SetPoint("RIGHT", frame, "RIGHT", -30, 0)
     UI.CloseX(frame, function() A.Hide() end, 18, -6, -6)
     frame.rule = UI.Fill(frame, "borderDim", "ARTWORK")
-    frame.rule:SetHeight(1)
+    ns.UI.Hair(frame.rule)
     frame.rule:SetPoint("TOPLEFT", 0, -HEAD_H); frame.rule:SetPoint("TOPRIGHT", 0, -HEAD_H)
     frame.accent = UI.Fill(frame, "accent", "OVERLAY")
     frame.accent:SetSize(90, 2)

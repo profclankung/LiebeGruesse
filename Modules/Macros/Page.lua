@@ -10,71 +10,20 @@ local _, ns = ...
 local UI, Theme, L = ns.UI, ns.Theme, ns.L
 local M = ns.Macros
 
-local CARD_H, GAP, SIDE_W, MIN_CARD = 150, 10, 300, 250
+local GAP, SIDE_W = 8, 300
 local LIST_KINDS = { items = true, food = true, drink = true, bandage = true }
 
-local function itemLine(parent)
-    local l = CreateFrame("Frame", nil, parent)
-    l:SetHeight(22)
-    l.head = UI.Text(l, 11, "muted")
-    l.head:SetPoint("LEFT", 0, 0)
-    l.head:SetWidth(40)
-    l.icon = l:CreateTexture(nil, "ARTWORK")
-    l.icon:SetSize(18, 18)
-    l.icon:SetPoint("LEFT", 44, 0)
-    ns.Theme.Crop(l.icon)
-    l.right = UI.Text(l, 11, "muted", "RIGHT")
-    l.right:SetPoint("RIGHT", 0, 0)
-    l.text = UI.Text(l, 12, "text")
-    l.text:SetPoint("LEFT", l.icon, "RIGHT", 8, 0)
-    l.text:SetPoint("RIGHT", l.right, "LEFT", -6, 0)
-    l.text:SetWordWrap(false)
-    return l
-end
-
--- fills the two "uses / then" lines of a card
-local function paintUses(card, d, r)
-    local lines = card.lines
-    for _, l in ipairs(lines) do l:Hide() end
-    local function put(i, head, tex, text, right)
-        local l = lines[i]
-        l.head:SetText(head)
-        l.icon:SetTexture(tex)
-        l.text:SetText(text)
-        l.right:SetText(right or "")
-        l:Show()
-    end
-    local none = Theme.HexColor("muted", L.MAC_NOT_SET)
-    if d.kind == "slot" then
-        put(1, L.MAC_USES, r.icon, r.equipped and (M.ItemName(r.equipped) or ("#" .. r.equipped)) or Theme.HexColor("muted", L.MAC_EMPTY_SLOT),
-            L.MAC_SLOT:format(d.slot))
-    elseif d.kind == "text" then
-        put(1, L.MAC_USES, r.icon, L["MAC_" .. d.key:upper() .. "_USES"] or "")
-    elseif d.kind == "spell" or d.kind == "mouseover" then
-        put(1, L.MAC_USES, r.icon, r.spell or none, d.kind == "mouseover" and L.MAC_MOUSEOVER or nil)
-    elseif d.kind == "burst" then
-        put(1, L.MAC_USES, r.icon, r.spell or L.MAC_TRINKETS_ONLY, L.MAC_PLUS_TRINKETS)
-    elseif d.kind == "mount" then
-        put(1, L.MAC_USES, r.icon, r.mount or none, d.data.carrot and L.MAC_CARROT_SHORT or nil)
-    elseif #r.items == 0 then
-        put(1, L.MAC_USES, 134400, Theme.HexColor("muted", L.MAC_NOTHING))
-    else
-        for i = 1, math.min(2, #r.items) do
-            local it = r.items[i]
-            put(i, i == 1 and L.MAC_USES or L.MAC_THEN, M.ItemIcon(it.id), M.ItemName(it.id) or ("#" .. it.id), "×" .. it.count)
-        end
-    end
-end
-
-local function newCard(parent, page)
-    local c = CreateFrame("Button", nil, parent, "BackdropTemplate")
-    c:SetHeight(CARD_H)
+-- a smart macro as a small tile: icon (drag it onto a bar), name, short line, its state on the right
+local TILE_H = 48
+local function newTile(parent, page)
+    local c = CreateFrame("Button", nil, parent)
+    c:SetHeight(TILE_H)
+    UI.Round(c, 3)
     UI.Skin(c, "panel", "borderDim")
-    c.hl = UI.Fill(c, "hover", "HIGHLIGHT"); c.hl:SetAllPoints()
-    -- the icon: drag it onto a bar
+    c.hl = UI.Fill(c, "hover", "HIGHLIGHT"); c.hl:SetAllPoints(); c.hl:SetAlpha(0.6)
     c.drag = CreateFrame("Button", nil, c)
-    c.drag:SetSize(36, 36)
-    c.drag:SetPoint("TOPLEFT", 12, -12)
+    c.drag:SetSize(30, 30)
+    c.drag:SetPoint("LEFT", 9, 0)
     c.drag.tex = c.drag:CreateTexture(nil, "ARTWORK")
     c.drag.tex:SetAllPoints()
     ns.Theme.Crop(c.drag.tex)
@@ -83,58 +32,96 @@ local function newCard(parent, page)
     c.drag:SetScript("OnClick", function(self) page.Select(self:GetParent().d) end)
     c.drag:SetScript("OnEnter", function(self) UI.Tooltip(self, M.MacroName(self:GetParent().d), { L.MAC_DRAG_TIP }) end)
     c.drag:SetScript("OnLeave", function() GameTooltip:Hide() end)
-    c.title = UI.Text(c, 15, "text", nil, nil, true)
-    c.title:SetPoint("TOPLEFT", c.drag, "TOPRIGHT", 10, 0)
-    c.title:SetPoint("RIGHT", c, "RIGHT", -60, 0)
-    c.sub = UI.Text(c, 11, "muted")
-    c.sub:SetPoint("TOPLEFT", c.title, "BOTTOMLEFT", 0, -3)
-    c.sub:SetPoint("RIGHT", c, "RIGHT", -60, 0)
-    c.toggle = UI.Toggle(c, function() return c.d and M.IsOn(c.d) end, function(v) if c.d then M.SetOn(c.d, v); page.Refresh() end end)
-    c.toggle:SetPoint("TOPRIGHT", -12, -14)
-    c.lines = {}
-    for i = 1, 2 do
-        local l = itemLine(c)
-        l:SetPoint("TOPLEFT", 12, -58 - (i - 1) * 24)
-        l:SetPoint("RIGHT", c, "RIGHT", -12, 0)
-        c.lines[i] = l
-    end
-    c.hint = UI.Text(c, 11, "muted", "RIGHT")
-    c.hint:SetPoint("BOTTOMRIGHT", -12, 10)
-    c.hint:SetText(L.MAC_DRAG_HINT)
+    c.state = UI.Text(c, 10, "textDim", "RIGHT", nil, true)
+    c.state:SetPoint("RIGHT", -10, 0)
+    c.title = UI.Text(c, 12, "text", nil, nil, true)
+    c.title:SetPoint("TOPLEFT", c.drag, "TOPRIGHT", 9, -1)
+    c.title:SetPoint("TOPRIGHT", c, "TOPRIGHT", -70, -10)
+    c.title:SetHeight(15)
+    c.title:SetWordWrap(false)
+    c.sub = UI.Text(c, 10, "textDim")
+    c.sub:SetPoint("TOPLEFT", c.title, "BOTTOMLEFT", 0, -2)
+    c.sub:SetPoint("TOPRIGHT", c.title, "BOTTOMRIGHT", 0, -2)
+    c.sub:SetHeight(13)
+    c.sub:SetWordWrap(false)
     c:SetScript("OnClick", function(self) page.Select(self.d) end)
     return c
 end
 
-local function paintCard(c, d, selected)
+-- what the tile says on the right: not used, how many are left, or on
+local function stateText(d, r)
+    if not M.IsOn(d) then return Theme.HexColor("muted", L.MAC_STATE_OFF) end
+    if LIST_KINDS[d.kind] then
+        local n = 0
+        for _, it in ipairs(r.items or {}) do n = n + (it.count or 0) end
+        return n > 0 and Theme.HexColor("textDim", L.MAC_STATE_LEFT:format(n)) or Theme.HexColor("warn", L.MAC_STATE_EMPTY)
+    end
+    return Theme.HexColor("good", L.MAC_STATE_ON)
+end
+
+local function paintTile(c, d, selected)
     c.d = d
     local r = M.Resolve(d)
     local on = M.IsOn(d)
     c.drag.tex:SetTexture(r.icon or d.icon or 134400)
     c.title:SetText(M.Title(d))
     c.sub:SetText(M.Sub(d))
-    c.toggle:Refresh()
-    paintUses(c, d, r)
-    for _, f in ipairs({ c.title, c.sub, c.lines[1], c.lines[2], c.hint, c.drag }) do f:SetAlpha(on and 1 or 0.55) end
-    c:SetBackdropBorderColor(Theme.Color(selected and "accent" or "borderDim"))
+    c.state:SetText(stateText(d, r))
+    for _, f in ipairs({ c.title, c.sub, c.drag }) do f:SetAlpha(on and 1 or 0.6) end
+    local ar, ag, ab = Theme.Color("accent")
+    if selected then
+        c:SetBackdropColor(ar, ag, ab, 0.12)
+        c:SetBackdropBorderColor(ar, ag, ab, 0.9)
+    else
+        c:SetBackdropColor(Theme.SkinColor(c, "panel"))
+        c:SetBackdropBorderColor(Theme.Color("borderDim"))
+    end
 end
 
 UI.AddPage("macros", L.PAGE_MACROS, 57, function(content, page)
     page.head = L.HEAD_MACROS
+    local TOP = ns.Window.CONTENT_Y
     local selected
+    local view = "smart"
     local function current() return selected and M.Get(selected) end
 
-    -- top: how full your macro slots are, export / import, new macro
-    local counts = UI.Text(content, 12, "textDim")
-    counts:SetPoint("TOPLEFT", 2, -6)
-    local newBtn = UI.Button(content, L.MAC_NEW, 130, 26, nil, "sparkles")
-    newBtn:SetPoint("TOPRIGHT", 0, 0)
-    local newName = UI.EditBox(content, 160, 26, L.MAC_NEW_PH)
-    newName:SetPoint("RIGHT", newBtn, "LEFT", -8, 0)
-    local importBtn = UI.Button(content, L.MAC_IMPORT, 90, 26, function() ns.Share.ShowImport() end, "copy")
-    importBtn:SetPoint("RIGHT", newName, "LEFT", -16, 0)
-    local exportBtn = UI.Button(content, L.MAC_EXPORT, 90, 26, function() ns.Share.ShowExport({ "macros" }) end, "share-2")
-    exportBtn:SetPoint("RIGHT", importBtn, "LEFT", -8, 0)
+    -- tabs: Smart Macros | My Macros | Import / Export
+    local bar = UI.SubTabs(content, { { key = "smart", title = L.MAC_TAB_SMART }, { key = "mine", title = L.MAC_TAB_MINE },
+        { key = "share", title = L.MAC_TAB_SHARE } }, function(key)
+        view = key
+        selected = nil
+        if page.Refresh then page.Refresh() end
+    end)
+    bar:SetPoint("TOPLEFT")
+    bar:SetPoint("TOPRIGHT", content, "TOPRIGHT", -(ns.Window.SearchReserve() + 12), 0)
+    local holder = CreateFrame("Frame", nil, content)
+    holder:SetPoint("TOPLEFT", 0, -TOP)
+    holder:SetPoint("BOTTOMRIGHT")
+
+    -- Import / Export: how full your macro slots are, the two buttons
+    local share = UI.Card(holder, 3)
+    share:SetPoint("TOPLEFT"); share:SetPoint("TOPRIGHT")
+    share:SetHeight(150)
+    share.cap = UI.Text(share, 10, "textDim", "LEFT", nil, true)
+    share.cap:SetPoint("TOPLEFT", 14, -14)
+    share.cap:SetText(ns.Upper(L.MAC_TAB_SHARE))
+    local counts = UI.Text(share, 12, "text")
+    counts:SetPoint("TOPLEFT", 14, -34)
+    share.note = UI.Text(share, 11, "textDim", "LEFT")
+    share.note:SetWordWrap(true)
+    share.note:SetPoint("TOPLEFT", 14, -56); share.note:SetPoint("TOPRIGHT", -14, -56)
+    share.note:SetText(L.MAC_EXPORT_TIP)
+    local exportBtn = UI.Button(share, L.MAC_EXPORT, 110, 26, function() ns.Share.ShowExport({ "macros" }) end, "share-2")
+    exportBtn:SetPoint("BOTTOMLEFT", 14, 14)
     exportBtn.tip = { L.MAC_EXPORT_TIP }
+    local importBtn = UI.Button(share, L.MAC_IMPORT, 110, 26, function() ns.Share.ShowImport() end, "copy")
+    importBtn:SetPoint("LEFT", exportBtn, "RIGHT", 8, 0)
+
+    -- My Macros: a name and "New macro" above your own ones
+    local newBtn = UI.Button(holder, L.MAC_NEW, 120, 26, nil, "sparkles")
+    local newName = UI.EditBox(holder, 180, 26, L.MAC_NEW_PH)
+    newName:SetPoint("TOPLEFT", 0, 0)
+    newBtn:SetPoint("LEFT", newName, "RIGHT", 8, 0)
     local function create()
         local d, why = M.NewCustom(newName:GetText())
         if not d then ns.Print(why); return end
@@ -146,32 +133,64 @@ UI.AddPage("macros", L.PAGE_MACROS, 57, function(content, page)
     newBtn:SetScript("OnClick", create)
     newName.onEnter = create
 
-    -- right: details of the picked macro (or how they work)
-    local side = UI.Panel(content, "panel", "borderDim")
-    side:SetPoint("TOPRIGHT", 0, -38)
+    -- right: the picked macro
+    local side = UI.Card(holder, 3)
+    side:SetPoint("TOPRIGHT", 0, 0)
     side:SetPoint("BOTTOMRIGHT")
     side:SetWidth(SIDE_W)
-    local sideTitle = UI.Text(side, 10, "accent", nil, nil, true)
-    sideTitle:SetPoint("TOPLEFT", 14, -12)
-    local sideName = UI.Text(side, 16, "text", nil, nil, true)
-    sideName:SetPoint("TOPLEFT", sideTitle, "BOTTOMLEFT", 0, -6)
-    sideName:SetPoint("RIGHT", side, "RIGHT", -14, 0)
-    local howText = UI.Text(side, 12, "textDim")
-    howText:SetPoint("TOPLEFT", 14, -36)
-    howText:SetPoint("RIGHT", side, "RIGHT", -14, 0)
+    local sideIcon = CreateFrame("Button", nil, side)
+    sideIcon:SetSize(36, 36)
+    sideIcon:SetPoint("TOPLEFT", 14, -14)
+    sideIcon.tex = sideIcon:CreateTexture(nil, "ARTWORK")
+    sideIcon.tex:SetAllPoints()
+    ns.Theme.Crop(sideIcon.tex)
+    sideIcon:RegisterForDrag("LeftButton")
+    sideIcon:SetScript("OnDragStart", function() local d = current(); if d then M.Pickup(d) end end)
+    local sideName = UI.Text(side, 14, "text", nil, nil, true)
+    sideName:SetPoint("TOPLEFT", sideIcon, "TOPRIGHT", 10, -2)
+    sideName:SetWidth(SIDE_W - 14 - 46 - 60); sideName:SetHeight(17); sideName:SetWordWrap(false)
+    local sideSub = UI.Text(side, 10.5, "textDim")
+    sideSub:SetPoint("TOPLEFT", sideName, "BOTTOMLEFT", 0, -3)
+    sideSub:SetWidth(SIDE_W - 14 - 46 - 60); sideSub:SetHeight(13); sideSub:SetWordWrap(false)
+    local onOff = UI.Toggle(side, function() local d = current(); return d and M.IsOn(d) end,
+        function(v) local d = current(); if d then M.SetOn(d, v); page.Refresh() end end)
+    onOff:SetPoint("TOPRIGHT", -14, -20)
+    onOff.tip = L.MAC_ON_TIP
+    local dragBtn = UI.Button(side, L.MAC_DRAG_BTN, SIDE_W - 28 - 70, 26, function() local d = current(); if d then M.Pickup(d) end end)
+    UI.AccentButton(dragBtn)
+    dragBtn:SetPoint("TOPLEFT", 14, -60)
+    dragBtn:RegisterForDrag("LeftButton")
+    dragBtn:SetScript("OnDragStart", function() local d = current(); if d then M.Pickup(d) end end)
+    dragBtn.tip = { L.MAC_DRAG_TIP }
+    local copyBtn = UI.Button(side, L.MAC_COPY, 64, 26, function()
+        local d = current()
+        if d then ns.Share.ShowText(M.MacroName(d), L.MAC_COPY_HINT, M.Resolve(d).body or "") end
+    end)
+    copyBtn:SetPoint("LEFT", dragBtn, "RIGHT", 6, 0)
+    local foot = UI.Text(side, 10.5, "textDim", "LEFT")
+    foot:SetWordWrap(true); foot:SetJustifyV("BOTTOM")
+    foot:SetPoint("BOTTOMLEFT", 14, 12); foot:SetPoint("BOTTOMRIGHT", -14, 12)
+    foot:SetHeight(30)
+    foot:SetText(L.MAC_SIDE_FOOT)
+    local howText = UI.Text(side, 11.5, "textDim")
+    howText:SetPoint("TOPLEFT", 14, -14)
+    howText:SetWidth(SIDE_W - 28)
     howText:SetWordWrap(true)
     howText:SetJustifyV("TOP")
-    -- macro text as it is written (live preview)
-    local codeHead = UI.Text(side, 10, "muted", nil, nil, true)
-    codeHead:SetText(ns.Upper(L.MAC_TEXT))
-    local code = CreateFrame("Frame", nil, side, "BackdropTemplate")
-    UI.Skin(code, "input", "borderDim")
+    -- the macro as it is written now (live)
+    local codeHead = UI.Text(side, 10, "textDim", nil, nil, true)
+    codeHead:SetText(ns.Upper(L.MAC_NOW))
+    local code = CreateFrame("Frame", nil, side)
+    UI.Round(code, 3, true)
+    UI.Skin(code, "input", "input")
     code:SetHeight(64)
     code.text = UI.Text(code, 11, "text")
-    code.text:SetPoint("TOPLEFT", 8, -8)
-    code.text:SetPoint("RIGHT", code, "RIGHT", -8, 0)
+    code.text:SetPoint("TOPLEFT", 9, -9)
+    code.text:SetWidth(SIDE_W - 28 - 18)
     code.text:SetWordWrap(true)
     code.text:SetJustifyV("TOP")
+    local optHead = UI.Text(side, 10, "textDim", nil, nil, true)
+    optHead:SetText(ns.Upper(L.MAC_OPTIONS))
 
     -- options (shown by what the macro is)
     local typeLabel = UI.Text(side, 11, "textDim")
@@ -195,17 +214,35 @@ UI.AddPage("macros", L.PAGE_MACROS, 57, function(content, page)
     end
     fieldBtn:SetScript("OnClick", setField)
     fieldBox.onEnter = setField
-    local function check(label, get, set, tip)
-        return UI.Check(side, label, function() local d = current(); return d and get(d) end,
-            function(v) local d = current(); if d then set(d, v); page.Refresh() end end, tip)
+    -- an option as a line with a switch (like the mockup)
+    local function switch(label, get, set, tip)
+        local r = CreateFrame("Frame", nil, side)
+        r:SetHeight(28)
+        r.label = UI.Text(r, 11.5, "text", "LEFT", nil, true)
+        r.label:SetPoint("LEFT", 0, 0)
+        r.label:SetText(label)
+        r.toggle = UI.Toggle(r, function() local d = current(); return d and get(d) end,
+            function(v) local d = current(); if d then set(d, v); page.Refresh() end end)
+        r.toggle:SetPoint("RIGHT", 0, 0)
+        r.label:SetPoint("RIGHT", r.toggle, "LEFT", -8, 0)
+        r.rule = r:CreateTexture(nil, "BACKGROUND")
+        r.rule:SetColorTexture(1, 1, 1, 0.05)
+        r.rule:SetPoint("BOTTOMLEFT"); r.rule:SetPoint("BOTTOMRIGHT"); ns.UI.Hair(r.rule)
+        if tip then
+            r:EnableMouse(true)
+            r:SetScript("OnEnter", function(self) UI.Tooltip(self, label, { tip }) end)
+            r:SetScript("OnLeave", function() GameTooltip:Hide() end)
+        end
+        r.Refresh = function() r.toggle:Refresh() end
+        return r
     end
-    local t13 = check(L.MAC_T13, function(d) return d.data and d.data.t13 ~= false end, function(d, v) M.SetField(d, "t13", v) end)
-    local t14 = check(L.MAC_T14, function(d) return d.data and d.data.t14 ~= false end, function(d, v) M.SetField(d, "t14", v) end)
-    local carrot = check(L.MAC_CARROT, function(d) return d.data and d.data.carrot == true end, function(d, v) M.SetField(d, "carrot", v or nil) end, L.MAC_CARROT_TIP)
-    local selfCheck = check(L.MAC_SELF, function(d) return d.self end, function(d, v) M.SetSelf(d, v) end)
-    local perClass = check(L.MAC_PER_CLASS, function(d) return M.PerClass(d) end, function(d, v) M.SetPerClass(d, v) end, L.MAC_PER_CLASS_TIP)
+    local t13 = switch(L.MAC_T13, function(d) return d.data and d.data.t13 ~= false end, function(d, v) M.SetField(d, "t13", v) end)
+    local t14 = switch(L.MAC_T14, function(d) return d.data and d.data.t14 ~= false end, function(d, v) M.SetField(d, "t14", v) end)
+    local carrot = switch(L.MAC_CARROT, function(d) return d.data and d.data.carrot == true end, function(d, v) M.SetField(d, "carrot", v or nil) end, L.MAC_CARROT_TIP)
+    local selfCheck = switch(L.MAC_SELF, function(d) return d.self end, function(d, v) M.SetSelf(d, v) end)
+    local perClass = switch(L.MAC_PER_CLASS, function(d) return M.PerClass(d) end, function(d, v) M.SetPerClass(d, v) end, L.MAC_PER_CLASS_TIP)
 
-    local listHead = UI.Text(side, 10, "muted", nil, nil, true)
+    local listHead = UI.Text(side, 10, "textDim", nil, nil, true)
     listHead:SetText(ns.Upper(L.MAC_ORDER))
     local listNote = UI.Text(side, 10, "muted")
     listNote:SetWordWrap(true)
@@ -214,8 +251,8 @@ UI.AddPage("macros", L.PAGE_MACROS, 57, function(content, page)
     local addBtn = UI.Button(side, L.MAC_ADD, 80, 24, nil, "check")
     local delBtn = UI.Button(side, L.MAC_DELETE, 150, 24, nil, "trash-2")
     delBtn.danger = true
-    local detail = { codeHead, code, typeLabel, typeDrop, fieldLabel, fieldBox, fieldBtn, t13, t14, carrot, selfCheck, perClass,
-        listHead, listNote, addBox, addBtn, delBtn }
+    local detail = { sideIcon, sideName, sideSub, onOff, dragBtn, copyBtn, foot, codeHead, code, optHead, typeLabel, typeDrop, fieldLabel,
+        fieldBox, fieldBtn, t13, t14, carrot, selfCheck, perClass, listHead, listNote, addBox, addBtn, delBtn }
 
     local function addItem()
         local d = current()
@@ -263,63 +300,72 @@ UI.AddPage("macros", L.PAGE_MACROS, 57, function(content, page)
         for _, r in ipairs(rowsUI) do r:Hide() end
         howText:SetShown(d == nil)
         if not d then
-            sideTitle:SetText(ns.Upper(L.MAC_HOW_TITLE))
-            sideName:SetText("")
             local n, all = 0, 0
             for _, x in ipairs(M.List()) do all = all + 1; if M.IsOn(x) then n = n + 1 end end
             howText:SetText(L.MAC_HOW:format(n, all))
             return
         end
-        sideTitle:SetText(ns.Upper(L.MAC_DETAIL))
-        sideName:SetText(M.MacroName(d))
+        local res = M.Resolve(d)
+        for _, f in ipairs({ sideIcon, sideName, sideSub, onOff, dragBtn, copyBtn, foot }) do f:Show() end
+        sideIcon.tex:SetTexture(res.icon or d.icon or 134400)
+        sideName:SetText(M.Title(d))
+        sideSub:SetText(M.Sub(d))
+        onOff:Refresh()
         -- everything stacks from the top, only what this macro has
-        local last, gap = sideName, 14
+        local last, gap = dragBtn, 16
+        local placed = {}
         local function put(f, h, dx)
+            placed[#placed + 1] = f
             f:ClearAllPoints()
             f:SetPoint("TOPLEFT", last, "BOTTOMLEFT", dx or 0, -gap)
             if h then f:SetHeight(h) end
             f:Show()
             last, gap = f, 8
         end
+        local function wide(f) f:SetWidth(SIDE_W - 28) end
         local function putRight(f, of)
             f:ClearAllPoints()
             f:SetPoint("LEFT", of, "RIGHT", 6, 0)
             f:Show()
         end
-        local res = M.Resolve(d)
         put(codeHead); gap = 6
         code.text:SetText(res.body or "")
-        put(code, math.max(40, (code.text:GetStringHeight() or 30) + 16))
-        code:SetPoint("RIGHT", side, "RIGHT", -14, 0)
-        gap = 14
+        put(code, math.max(40, (code.text:GetStringHeight() or 30) + 18)); wide(code)
+        gap = 16
+        local opts = {}
+        if d.kind == "burst" then opts[#opts + 1] = t13; opts[#opts + 1] = t14 end
+        if d.kind == "mount" then opts[#opts + 1] = carrot end
+        if LIST_KINDS[d.kind] then
+            if d.custom then opts[#opts + 1] = selfCheck end
+            opts[#opts + 1] = perClass
+        end
+        if #opts > 0 or d.custom or d.kind == "mouseover" or d.kind == "burst" or d.kind == "mount" then
+            put(optHead); gap = 4
+        end
         if d.custom then
-            put(typeLabel)
-            put(typeDrop, nil); gap = 12
+            put(typeLabel); gap = 4
+            put(typeDrop, nil); gap = 10
         end
         if d.kind == "mouseover" or d.kind == "burst" or d.kind == "mount" then
             fieldLabel:SetText(d.kind == "mount" and L.MAC_MOUNT or L.MAC_SPELL)
             fieldBox.placeholder:SetText(d.kind == "mount" and L.MAC_MOUNT_PH or L.MAC_SPELL_PH)
             if not fieldBox:HasFocus() then fieldBox:SetText(d.data[d.kind == "mount" and "mount" or "spell"] or "") end
-            put(fieldLabel)
-            put(fieldBox); putRight(fieldBtn, fieldBox)
+            put(fieldLabel); gap = 4
+            put(fieldBox); putRight(fieldBtn, fieldBox); gap = 8
         end
-        if d.kind == "burst" then put(t13); put(t14) end
-        if d.kind == "mount" then put(carrot) end
+        for _, o in ipairs(opts) do put(o); wide(o); gap = 0; o:Refresh() end
         if LIST_KINDS[d.kind] then
-            if d.custom then put(selfCheck) end
-            put(perClass)
-            gap = 14
+            gap = 16
             put(listHead); gap = 4
             listNote:SetText(d.custom and L.MAC_ORDER_OWN or L.MAC_ORDER_NOTE)
-            put(listNote)
-            listNote:SetPoint("RIGHT", side, "RIGHT", -14, 0)
+            put(listNote); wide(listNote)
             local own = M.OwnItems(d)
             local ownAt = {}
             for i, id in ipairs(own) do ownAt[id] = i end
             local n = 0
             for _, id in ipairs(M.Priority(d)) do
                 n = n + 1
-                if n > 10 then break end
+                if n > 6 then break end
                 local r = row(n)
                 local c = M.ItemCount(id)
                 r.icon:SetTexture(M.ItemIcon(id))
@@ -330,23 +376,34 @@ UI.AddPage("macros", L.PAGE_MACROS, 57, function(content, page)
                 r.own = ownAt[id]
                 r.del:SetShown(r.own ~= nil)
                 r.up:SetShown(r.own ~= nil and r.own > 1)
-                put(r)
-                r:SetPoint("RIGHT", side, "RIGHT", -14, 0)
+                put(r); wide(r)
                 gap = 2
             end
             gap = 10
             put(addBox); putRight(addBtn, addBox)
         end
-        for _, c in ipairs({ t13, t14, carrot, selfCheck, perClass }) do if c.Refresh then c:Refresh() end end
         if typeDrop.Refresh then typeDrop:Refresh() end
         if d.custom then gap = 16; put(delBtn) end
+        -- a short card (small window): the foot note goes first, then whatever
+        -- would run past the card's bottom (once the game has placed them)
+        ns.After(0, function()
+            local sb = side:GetBottom()
+            if not sb or not side:IsVisible() then return end
+            local lb = last:GetBottom()
+            if lb and lb < (foot:GetTop() or sb) + 4 then foot:Hide() end
+            for _, f in ipairs(placed) do
+                local b = f:IsShown() and f:GetBottom()
+                if b and b < sb + 8 then f:Hide() end
+            end
+            if not addBox:IsShown() then addBtn:Hide() end
+            if not fieldBox:IsShown() then fieldBtn:Hide() end
+        end)
     end
 
-    -- left: the cards
-    local scroll, body = UI.ScrollArea(content)
-    scroll:SetPoint("TOPLEFT", 0, -38)
+    -- left: the tiles in two columns
+    local scroll, body = UI.ScrollArea(holder)
     scroll:SetPoint("BOTTOMRIGHT", side, "BOTTOMLEFT", -12, 0)
-    local cards = {}
+    local tiles = {}
 
     function page.Select(d)
         selected = d and d.key or nil
@@ -357,24 +414,38 @@ UI.AddPage("macros", L.PAGE_MACROS, 57, function(content, page)
         if not content:IsVisible() then return end
         local acc, char, maxAcc, maxChar = M.Counts()
         counts:SetText(L.MAC_COUNTS:format(acc, maxAcc, char, maxChar))
-        local list = M.List()
-        local w = math.max(MIN_CARD, (scroll:GetWidth() or 600) - 12)
-        local cols = math.max(1, math.floor((w + GAP) / (MIN_CARD + GAP)))
+        local isShare = view == "share"
+        share:SetShown(isShare)
+        side:SetShown(not isShare)
+        scroll:SetShown(not isShare)
+        newName:SetShown(view == "mine"); newBtn:SetShown(view == "mine")
+        scroll:ClearAllPoints()
+        scroll:SetPoint("TOPLEFT", 0, view == "mine" and -38 or 0)
+        scroll:SetPoint("BOTTOMRIGHT", side, "BOTTOMLEFT", -12, 0)
+        if isShare then return end
+        -- smart = the built-in ones, mine = your own
+        local list = {}
+        for _, d in ipairs(M.List()) do
+            if (view == "mine") == (d.custom == true) then list[#list + 1] = d end
+        end
+        if selected and not M.Get(selected) then selected = nil end
+        if not selected and list[1] then selected = list[1].key end
+        local w = math.max(200, (scroll:GetWidth() or 600) - 12)
+        local cols = w >= 380 and 2 or 1
         local cw = math.floor((w - (cols - 1) * GAP) / cols)
         for i, d in ipairs(list) do
-            local c = cards[i] or newCard(body, page)
-            cards[i] = c
+            local c = tiles[i] or newTile(body, page)
+            tiles[i] = c
             local col, rowN = (i - 1) % cols, math.floor((i - 1) / cols)
             c:ClearAllPoints()
-            c:SetPoint("TOPLEFT", body, "TOPLEFT", col * (cw + GAP), -rowN * (CARD_H + GAP))
+            c:SetPoint("TOPLEFT", body, "TOPLEFT", col * (cw + GAP), -rowN * (TILE_H + GAP))
             c:SetWidth(cw)
-            paintCard(c, d, selected == d.key)
+            paintTile(c, d, selected == d.key)
             c:Show()
         end
-        for i = #list + 1, #cards do cards[i]:Hide() end
-        body:SetHeight(math.ceil(#list / cols) * (CARD_H + GAP))
+        for i = #list + 1, #tiles do tiles[i]:Hide() end
+        body:SetHeight(math.max(1, math.ceil(#list / cols) * (TILE_H + GAP)))
         if scroll.UpdateBar then scroll.UpdateBar() end
-        if selected and not M.Get(selected) then selected = nil end
         paintSide()
     end
     scroll:HookScript("OnSizeChanged", function() page.Refresh() end)
@@ -389,4 +460,5 @@ UI.AddPage("macros", L.PAGE_MACROS, 57, function(content, page)
         for _, d in ipairs(M.List()) do if M.Title(d):lower():find(q, 1, true) then hits = hits + 1 end end
         return hits
     end
+    bar:Select("smart")
 end, { section = "raid", icon = "scroll-text", module = "macros", new = "1.1.4" })

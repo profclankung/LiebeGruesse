@@ -731,19 +731,34 @@ UI.AddPage("qol", L.PAGE_QOL, 55, function(content, page)
     railHolder:SetPoint("TOPLEFT", 0, 0)
     railHolder:SetPoint("BOTTOMLEFT", 0, 0)
     railHolder:SetWidth(UI.SIDE_TABS_W)
+    page.headSwitch = function() return page.qolHead end
     local head = CreateFrame("Frame", nil, content)
     head:SetPoint("TOPLEFT", railHolder, "TOPRIGHT", 20, -6)
     head:SetPoint("TOPRIGHT", content, "TOPRIGHT", -4, -6)
-    head:SetHeight(64)
-    head.title = UI.Text(head, 20, "text", "LEFT", nil, true)
-    head.title:SetPoint("TOPLEFT", 0, 0)
+    head:SetHeight(30)
+    -- the helper: its name with its switch beside it (what it does in the tooltip of the name)
+    head.title = UI.Text(head, 19, "text", "LEFT", nil, true)
+    head.title:SetPoint("LEFT", 0, 0)
+    head.hover = CreateFrame("Frame", nil, head)
+    head.hover:SetAllPoints(head.title)
+    head.hover:SetScript("OnEnter", function(self) if head.note and head.note ~= "" then UI.Tooltip(self, head.title:GetText() or "", { head.note }) end end)
+    head.hover:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    -- (kept for the tests and the search: the note, not shown)
     head.desc = UI.Text(head, 12, "textDim", "LEFT")
-    head.desc:SetPoint("TOPLEFT", head.title, "BOTTOMLEFT", 0, -5)
-    head.desc:SetPoint("RIGHT", head, "RIGHT", 0, 0)
-    head.desc:SetWordWrap(true)
-    if head.desc.SetMaxLines then head.desc:SetMaxLines(2) end
+    head.desc:Hide()
+    head.toggle = UI.Toggle(head, function() return head.def and head.def.get() end, function(v)
+        if head.def then ns.Safe(head.def.set, v); if page.rail then page.rail.Refresh() end end
+    end)
+    head.toggle:SetPoint("LEFT", head.title, "RIGHT", 12, 0)
+    -- the item manager: its four views as a small segment on the right
+    head.views = UI.Segmented(head, 300, { { value = "bar", text = L.QOL_IT_VIEW_BAR }, { value = "auto", text = L.QOL_IT_VIEW_AUTO },
+        { value = "menu", text = L.QOL_IT_VIEW_MENU }, { value = "fx", text = L.QOL_IT_VIEW_FX } },
+        function() return Q.ItemsViewCurrent and Q.ItemsViewCurrent() or "bar" end,
+        function(v) if Q.ItemsView then Q.ItemsView(v) end; head.views:Refresh() end)
+    head.views:SetHeight(24)
+    head.views:SetPoint("RIGHT", head, "RIGHT", 0, 0)
     local holder = CreateFrame("Frame", nil, content)
-    holder:SetPoint("TOPLEFT", head, "BOTTOMLEFT", -4, -4)
+    holder:SetPoint("TOPLEFT", head, "BOTTOMLEFT", -4, -8)
     holder:SetPoint("BOTTOMRIGHT")
     local tabs, lists = {}, {}
     local pct = function(v) return ("%d%%"):format(v * 100 + 0.5) end
@@ -756,7 +771,8 @@ UI.AddPage("qol", L.PAGE_QOL, 55, function(content, page)
     local function set(settings, key, after) return function(v)
         settings()[key] = v
         if after then after() end
-        if key == "enabled" and page.rail then page.rail.Refresh() end   -- the switch in the list follows
+        if key == "enabled" and page.rail then page.rail.Refresh() end   -- the dot in the list follows
+        if key == "enabled" and page.qolHead then page.qolHead.toggle:Refresh() end
     end end
     local function cget(settings, key) return UI.WithDefault(function() local c = settings()[key]; return c[1], c[2], c[3], nil, c.m end, def(settings, key)) end
     local function cset(settings, key, after) return function(r, g, b, _, m) settings()[key] = UI.ColorTable(r, g, b, nil, m); if after then after() end end end
@@ -805,7 +821,7 @@ UI.AddPage("qol", L.PAGE_QOL, 55, function(content, page)
             return out
         end)
         lists.texts = tiles
-        all:Custom(tiles, 100)
+        all:Custom(tiles, 100, { plain = true })
 
         local basics = form:Section(L.QOL_TX_GENERAL)
         basics:Toggle(L.QOL_ON, get(TX.Settings, "enabled"), set(TX.Settings, "enabled", txUp), { tip = L.QOL_TX_NOTE })
@@ -995,7 +1011,7 @@ UI.AddPage("qol", L.PAGE_QOL, 55, function(content, page)
             return out
         end, function(from, to) DB.Move(from, to) end)
         lists.debuffs = debuffList
-        dbl:Custom(debuffList, 100)
+        dbl:Custom(debuffList, 100, { plain = true })
         dbl:Dropdown(L.QOL_DB_INTO, function()
             local items = { { value = "", text = L.QOL_DB_OWN_ICON } }
             for _, g in ipairs(DB.List()) do items[#items + 1] = { value = g.key, text = DB.Name(g) } end
@@ -1222,7 +1238,7 @@ UI.AddPage("qol", L.PAGE_QOL, 55, function(content, page)
         end)
         needList.emptyText = L.QOL_NEED_EMPTY
         lists.need = needList
-        items:Custom(needList, 40)
+        items:Custom(needList, 40, { plain = true })
         lists.needAdd = items:Edit(L.QOL_NEED_ADD, function() return "" end, function(text)
             if text == "" then return end
             local r, err = Need.Add(text)
@@ -1277,8 +1293,10 @@ UI.AddPage("qol", L.PAGE_QOL, 55, function(content, page)
             settings().enabled = v and true or false
             if update then ns.Safe(update) end
             for _, t in pairs(tabs) do if t:IsVisible() then t.Refresh() end end
+            if page.rail then page.rail.Refresh() end
         end
     end
+    page.qolHead = head
     local DEFS = {
         { key = "items", title = L.QOL_TAB_IT, sub = L.QOL_SUB_IT, note = L.QOL_IT_NOTE, icon = "arrow-left-right", s = IM.Settings, up = function() IM.Update() end },
         { key = "need", title = L.QOL_TAB_NEED, sub = L.QOL_SUB_NEED, note = L.QOL_NEED_NOTE, icon = "gem", s = Need.Settings },
@@ -1298,6 +1316,10 @@ UI.AddPage("qol", L.PAGE_QOL, 55, function(content, page)
         local d = byKey[key]
         head.title:SetText(d and d.title or "")
         head.desc:SetText(d and d.note or "")
+        head.note, head.def = d and d.note, d
+        head.toggle:Refresh()
+        head.views:SetShown(key == "items")
+        if key == "items" then head.views:Refresh() end
         for k, t in pairs(tabs) do t:SetShown(k == key) end
         if key == "debuffs" and lists.debuffs then lists.debuffs.Rebuild() end
         if key == "need" and lists.need then lists.need.Rebuild() end

@@ -284,6 +284,7 @@ local function make()
     local t = UI.Panel(UIParent, "bg", "border")
     t:SetSize(WIDTH, 60)
     t.lgNoOpen = true   -- toasts slide and fade on their own
+    t.lgNoChrome = true -- (a toast, not a window: no title line)
     UI.Float(t)
     if t.SetClipsChildren then t:SetClipsChildren(true) end
     -- highlight tint: the colour fades from the left

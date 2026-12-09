@@ -98,7 +98,7 @@ local function makeSlot(parent, mirrored)
         local info = Items.Info(item)
         local q = info and info.quality
         local c = q and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[q]
-        local name = info and info.name or ("item " .. (Items.ID(item) or "?"))
+        local name = info and info.name or Items.NameText(item)
         self.name:SetText(c and (ns.QHex(c) .. name .. "|r") or name)
         local parts = {}
         local level = Items.Level(item)
@@ -970,6 +970,7 @@ local keep
 function Armory.ModelKeepTest(arg)
     if not keep then
         keep = UI.Panel(UIParent, "bg", "accent")
+        keep.lgNoChrome = true
         UI.Float(keep)
         keep:SetSize(240, 320)
         keep:SetPoint("CENTER", 300, 0)
@@ -1026,6 +1027,7 @@ function Armory.DisplayTest()
     end
     if not disp then
         disp = UI.Panel(UIParent, "bg", "accent")
+        disp.lgNoChrome = true
         UI.Float(disp)
         disp:SetSize(480, 340)
         disp:SetPoint("CENTER", 0, 60)

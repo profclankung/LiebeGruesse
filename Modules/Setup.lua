@@ -12,15 +12,15 @@ local UI, Theme, L, Names = ns.UI, ns.Theme, ns.L, ns.Names
 local Setup = {}
 ns.Setup = Setup
 
--- fixed sizes (as the wizard): the steps are built into STEP_W × STEP_H
-local POPUP_W = 940
-local STEP_W, STEP_H = 880, 520
-local SIDE = (POPUP_W - STEP_W) / 2
-local HEAD_H, FOOT_H = 150, 84
-local POPUP_H = HEAD_H + STEP_H + FOOT_H
-local TOP_BAR_H = 25
-local BTN_BACK_W, BTN_NEXT_W = 150, 220
-local PREVIEW_W = 330
+-- fixed sizes (the window of the design 2.0): a map header, a row of step
+-- pills, the step (STEP_W × STEP_H), the footer with Back / note / Next
+local POPUP_W, POPUP_H = 1100, 720
+local HEAD_H, PILLS_H, FOOT_H = 122, 48, 72
+local SIDE, STEP_PAD = 26, 18
+local STEP_W = POPUP_W - 2 * SIDE
+local STEP_H = POPUP_H - HEAD_H - PILLS_H - FOOT_H - 2 * STEP_PAD
+local BTN_BACK_W, BTN_NEXT_W = 130, 190
+local PREVIEW_W = 430
 local frame
 local textLink   -- (below: a quiet text link)
 
@@ -233,30 +233,6 @@ local function swatches(parent, onPick)
     return holder
 end
 
--- one cooldown bar like the raid cooldown display (class colour, name, time)
-local function cdBar(parent, icon, text, class, time, pct)
-    local f = CreateFrame("Frame", nil, parent)
-    f:SetSize(250, 20)
-    local ic = f:CreateTexture(nil, "ARTWORK")
-    ic:SetSize(20, 20); ic:SetPoint("LEFT"); ic:SetTexture(icon); ns.Theme.Crop(ic)
-    local bg = f:CreateTexture(nil, "BACKGROUND")
-    bg:SetTexture(Theme.WHITE); bg:SetVertexColor(0, 0, 0, 0.5)
-    bg:SetPoint("TOPLEFT", ic, "TOPRIGHT", 1, 0); bg:SetPoint("BOTTOMRIGHT")
-    local fill = f:CreateTexture(nil, "BORDER")
-    fill:SetTexture(Theme.WHITE)
-    local c = ns.CooldownBars and ns.CooldownBars.WA_CLASS[class] or { 0.5, 0.5, 0.5 }
-    fill:SetVertexColor(c[1], c[2], c[3], 0.9)
-    fill:SetPoint("TOPLEFT", bg, "TOPLEFT"); fill:SetPoint("BOTTOMLEFT", bg, "BOTTOMLEFT")
-    fill:SetWidth(math.max(1, 229 * pct))
-    local name = UI.Text(f, 11, "text", nil, "OUTLINE")
-    name:SetPoint("LEFT", bg, "LEFT", 4, 0)
-    name:SetText(text)
-    local t = UI.Text(f, 11, "text", "RIGHT", "OUTLINE")
-    t:SetPoint("RIGHT", bg, "RIGHT", -4, 0)
-    t:SetText(time)
-    return f
-end
-
 ---------------------------------------------------------------------------
 -- Steps: build(pane) fills pane.preview (left) and pane.form (right);
 -- refresh(pane) updates the preview after a change.
@@ -326,7 +302,7 @@ local function checkCards(p, groups)
         local card = CreateFrame("Frame", nil, p)
         card:SetSize(cardW, cardH)
         card:SetPoint("TOPLEFT", p, "TOPLEFT", (ci - 1) * (cardW + GAP), -(top + LINKS_H))
-        UI.Round(card, 6)
+        UI.Round(card, 3)
         card:SetBackdropColor(0.098, 0.090, 0.084, 1)
         card:SetBackdropBorderColor(1, 1, 1, 0.10)
         local c = { rows = {} }
@@ -350,7 +326,7 @@ local function checkCards(p, groups)
             local b = CreateFrame("Button", nil, card)
             b:SetSize(cardW - 12, rowH - 4)
             b:SetPoint("TOPLEFT", card, "TOPLEFT", 6, -(HEAD + (ri - 1) * rowH))
-            local hov = UI.RoundFill(b, 4)
+            local hov = UI.RoundFill(b, 3)
             hov:SetAllPoints()
             hov:SetBackdropColor(1, 1, 1, 0.035)
             hov:Hide()
@@ -386,7 +362,6 @@ local function checkCards(p, groups)
 end
 
 -- the modules, grouped as in the menu: the same list (and switches) as the Modules page
-local MODULE_GROUPS = { { "SECTION_RAID", "raid" }, { "SECTION_GUILD", "guild" }, { "SETUP_MOD_EXTRAS", "extras" } }
 local function titleCase(t) return (tostring(t or ""):lower():gsub("(%a)([%w']*)", function(a, r) return a:upper() .. r end)) end
 
 -- the three paces of motion side by side, each playing its own preview
@@ -401,7 +376,7 @@ local function motionCards(p)
         local card = CreateFrame("Frame", nil, p)
         card:SetSize(cw, CARD_H)
         card:SetPoint("TOPLEFT", p, "TOPLEFT", (i - 1) * (cw + GAP), -top)
-        UI.Round(card, 6)
+        UI.Round(card, 3)
         card.inUse = UI.Text(p, 11, "accent", "CENTER", nil, true)
         card.inUse:SetPoint("BOTTOM", card, "TOP", 0, 6)
         card.inUse:SetText(ns.Upper(L.MOTION_IN_USE))
@@ -448,24 +423,187 @@ local function motionCards(p)
     end
 end
 
+---------------------------------------------------------------------------
+-- Step 1: pick what you want – everything starts off. Four cards (guild,
+-- raid tools, personal, extras) with a switch per module, "n / m" in each
+-- card's corner; above them a quick pick (raider, officer, crafter,
+-- everything, nothing) and how many are on. Every click changes the real
+-- switch at once (the same as the Modules page).
+---------------------------------------------------------------------------
+local PICK_GROUPS = {
+    { title = "SECTION_GUILD", keys = { "feed", "community", "coguild", "achievements" } },
+    { title = "SECTION_RAID", keys = { "cooldowns", "council", "blessings", "readycheck", "attune", "macros" } },
+    { title = "SETUP_GROUP_ME", keys = { "professions", "stats", "runs" } },
+    { title = "SETUP_MOD_EXTRAS", keys = { "toasts", "notifylog", "quickbar", "tooltips", "greet", "bugs", "features" } },
+}
+-- the quick picks: the modules each one switches on (all others off)
+local PRESETS = {
+    { key = "raider", keys = { "cooldowns", "council", "readycheck", "attune", "feed", "achievements", "tooltips", "notifylog", "toasts", "blessings" } },
+    { key = "officer", keys = { "cooldowns", "council", "readycheck", "attune", "feed", "community", "coguild", "tooltips", "notifylog", "toasts", "bugs", "features", "blessings" } },
+    { key = "crafter", keys = { "professions", "quickbar", "tooltips", "feed", "toasts" } },
+    { key = "all" }, { key = "none" },
+}
+Setup.PRESETS = PRESETS
+
+-- one switch of step 1: a module, or the pop-up notifications (settings.toasts)
+local function pickDef(key)
+    if key == "toasts" then
+        return { key = key, name = L.SETUP_TOASTS_ROW, desc = L.SETUP_TOASTS_ROW_SUB, icon = Theme.PageIcon("notifications") or "bell",
+            get = function() return settings().toasts and true or false end,
+            set = function(v) settings().toasts = v and true or false end }
+    end
+    local m
+    for _, x in ipairs(ns.MODULE_LIST or {}) do if x.key == key then m = x end end
+    if not m then return nil end
+    local up = key:upper()
+    return { key = key, name = L["PAGE_" .. up] or L["MOD_" .. up] or key, desc = L["SETUP_MOD_" .. up .. "_SUB"] or "",
+        tip = L["MOD_" .. up .. "_TEXT"], icon = (m.page and Theme.PageIcon(m.page)) or Theme.PageIcon(key) or m.icon,
+        get = function() return modOn(key) end, set = function(v) ns.Database.SetModule(key, v) end }
+end
+
+function Setup.ApplyPreset(key)
+    local want = {}
+    for _, p in ipairs(PRESETS) do
+        if p.key == key then for _, k in ipairs(p.keys or {}) do want[k] = true end end
+    end
+    for _, g in ipairs(PICK_GROUPS) do
+        for _, k in ipairs(g.keys) do
+            local d = pickDef(k)
+            if d then
+                local on = key == "all" or (key ~= "none" and want[k] == true)
+                if k == "blessings" and key ~= "all" and key ~= "none" then on = on and isPaladin() end
+                if (d.get() and true or false) ~= on then ns.Safe(d.set, on) end
+            end
+        end
+    end
+end
+
+local function moduleCards(p)
+    local GAP, TOP, HEAD = 10, 44, 40
+    local cols = #PICK_GROUPS
+    local cardW = math.floor((STEP_W - (cols - 1) * GAP) / cols)
+    local maxRows = 1
+    for _, g in ipairs(PICK_GROUPS) do maxRows = math.max(maxRows, #g.keys) end
+    local rowH = math.min(50, math.floor((STEP_H - TOP - HEAD - 8) / maxRows))
+    local rows, cards = {}, {}
+
+    -- quick pick
+    local cap = UI.Text(p, 12, "muted", "LEFT", nil, true)
+    cap:SetPoint("TOPLEFT", 0, -9)
+    cap:SetText(ns.Upper(L.SETUP_QUICK_PICK))
+    local pills, x = {}, (cap:GetStringWidth() or 80) + 14
+    for i, pr in ipairs(PRESETS) do
+        local b = UI.Button(p, L["SETUP_PRESET_" .. pr.key:upper()], 60, 30, function()
+            Setup.ApplyPreset(pr.key)
+            p.paintChecks()
+        end)
+        b:SetPoint("TOPLEFT", x, 0)
+        b.tip = { L["SETUP_PRESET_" .. pr.key:upper() .. "_TIP"] }
+        b.preset = pr
+        x = x + b:GetWidth() + 6
+        pills[i] = b
+    end
+    local count = UI.Text(p, 13.5, "textDim", "RIGHT", nil, true)
+    count:SetPoint("TOPRIGHT", 0, -8)
+
+    local function paintRow(r)
+        local on = r.def.get() and true or false
+        r.toggle:Refresh()
+        r.name:SetTextColor(1, 1, 1, on and 1 or (r.hot and 0.85 or 0.7))
+        r.icon:SetAlpha(on and 0.95 or 0.55)
+    end
+    local function paintAll()
+        local n, total = 0, 0
+        for _, r in ipairs(rows) do paintRow(r); total = total + 1; if r.def.get() then n = n + 1 end end
+        for _, c in ipairs(cards) do
+            local k = 0
+            for _, r in ipairs(c.rows) do if r.def.get() then k = k + 1 end end
+            c.count:SetText(("%d / %d"):format(k, #c.rows))
+        end
+        count:SetText(L.SETUP_PICK_COUNT:format(n, total))
+        -- the quick pick that matches the switches exactly is marked
+        for _, b in ipairs(pills) do
+            local want = {}
+            for _, k in ipairs(b.preset.keys or {}) do want[k] = true end
+            local same = true
+            for _, r in ipairs(rows) do
+                local w = b.preset.key == "all" or (b.preset.key ~= "none" and want[r.def.key] == true)
+                if r.def.key == "blessings" and b.preset.keys then w = w and isPaladin() end
+                if (r.def.get() and true or false) ~= w then same = false end
+            end
+            b.lgAccent = same
+            UI.PaintButton(b, false)
+        end
+    end
+
+    for ci, g in ipairs(PICK_GROUPS) do
+        local card = UI.Card(p, 3)
+        card:SetPoint("TOPLEFT", p, "TOPLEFT", (ci - 1) * (cardW + GAP), -TOP)
+        local c = { rows = {} }
+        c.head = UI.Text(card, 12, "accent", "LEFT", nil, true)
+        c.head:SetPoint("TOPLEFT", 14, -14)
+        c.head:SetText(ns.Upper(titleCase(L[g.title])))
+        c.count = UI.Text(card, 12.5, "textDim", "RIGHT", nil, true)
+        c.count:SetPoint("TOPRIGHT", -14, -14)
+        cards[#cards + 1] = c
+        local y = HEAD
+        for _, key in ipairs(g.keys) do
+            local def = pickDef(key)
+            if def then
+                local b = CreateFrame("Button", nil, card)
+                b:SetPoint("TOPLEFT", 1, -y)
+                b:SetPoint("TOPRIGHT", -1, -y)
+                b:SetHeight(rowH)
+                local sep = b:CreateTexture(nil, "ARTWORK")
+                sep:SetColorTexture(0, 0, 0, 0.35)
+                sep:SetPoint("TOPLEFT", 0, 0); sep:SetPoint("TOPRIGHT", 0, 0); sep:SetHeight(1)
+                local hov = b:CreateTexture(nil, "BACKGROUND")
+                hov:SetColorTexture(1, 1, 1, 0.03)
+                hov:SetAllPoints()
+                hov:Hide()
+                local r = { def = def }
+                r.icon = b:CreateTexture(nil, "ARTWORK")
+                r.icon:SetSize(20, 20)
+                r.icon:SetPoint("LEFT", 13, 0)
+                Theme.SetIcon(r.icon, def.icon)
+                r.name = UI.Text(b, 14, "text", "LEFT", nil, true)
+                r.name:SetPoint("TOPLEFT", 43, -(rowH / 2 - (def.desc ~= "" and 15 or 7)))
+                r.name:SetWidth(cardW - 43 - 56)
+                r.name:SetWordWrap(false)
+                r.name:SetText(def.name)
+                r.desc = UI.Text(b, 11.5, "muted", "LEFT")
+                r.desc:SetPoint("TOPLEFT", r.name, "BOTTOMLEFT", 0, -2)
+                r.desc:SetWidth(cardW - 43 - 56)
+                r.desc:SetWordWrap(false)
+                r.desc:SetText(def.desc)
+                r.toggle = UI.Toggle(b, def.get, function(v) ns.Safe(def.set, v); paintAll() end)
+                r.toggle:SetPoint("RIGHT", -12, 0)
+                b:SetScript("OnClick", function()
+                    ns.Safe(def.set, not def.get())
+                    paintAll()
+                end)
+                b:SetScript("OnEnter", function(self)
+                    r.hot = true; hov:Show(); paintRow(r)
+                    if def.tip then UI.Tooltip(self, def.name, { def.tip }) end
+                end)
+                b:SetScript("OnLeave", function()
+                    r.hot = nil; hov:Hide(); paintRow(r)
+                    GameTooltip:Hide()
+                end)
+                rows[#rows + 1] = r
+                c.rows[#c.rows + 1] = r
+                y = y + rowH
+            end
+        end
+        card:SetSize(cardW, y + 6)
+    end
+    p.paintChecks = paintAll
+    paintAll()
+end
+
 STEPS = {
     { key = "modules", title = "SETUP_STEP_MODULES", head = "SETUP_HEAD_MODULES", more = { "modules" }, full = true,
-      build = function(p)
-          local groups = {}
-          for _, g in ipairs(MODULE_GROUPS) do
-              local rows = {}
-              for _, m in ipairs(ns.MODULE_LIST or {}) do
-                  if m.group == g[2] then
-                      local key = m.key
-                      rows[#rows + 1] = { name = L["PAGE_" .. key:upper()] or key, tip = L["MOD_" .. key:upper() .. "_TEXT"],
-                          get = function() return modOn(key) end,
-                          set = function(v) ns.Database.SetModule(key, v) end }
-                  end
-              end
-              groups[#groups + 1] = { title = titleCase(L[g[1]]), rows = rows }
-          end
-          checkCards(p, groups)
-      end,
+      build = moduleCards,
       refresh = function(p) p.paintChecks() end },
 
     { key = "look", title = "SETUP_STEP_LOOK", head = "SETUP_HEAD_LOOK", more = { "appearance", L.SET_LOOK },
@@ -487,9 +625,9 @@ STEPS = {
           s:Slider(L.SCALE, 0.75, 2, 0.05, function() return theme.windowScale or 1 end,
               function(v) theme.windowScale = math.min(v, ns.Window.MaxScale()); ns.Window.ApplyLook(); refreshCurrent() end,
               { defer = true, fmt = function(v) return ("%d%%"):format(v * 100 + 0.5) end, tip = L.SETUP_SCALE_TIP })
-          -- font: the game's own until something else is picked here (tooltips included)
+          -- font of the addon's own texts (Expressway by default); other fonts stay as they are
           local f = p.form:Section(L.SETUP_SEC_FONT)
-          f:Dropdown(L.FONT, function() return Theme.Fonts() end, function() return theme.font or "Game" end,
+          f:Dropdown(L.FONT, function() return Theme.Fonts() end, function() return theme.font or "Expressway" end,
               function(v) theme.font = v; Theme.Apply(); refreshCurrent() end, { width = 220, tip = L.SETUP_FONT_TIP })
           f:Slider(L.SET_FONT_SCALE, 0.8, 1.4, 0.05, function() return theme.fontScale or 1 end,
               function(v) theme.fontScale = v; ns.Debounce("theme-font", 0.25, function() Theme.Apply(true) end) end,
@@ -666,6 +804,15 @@ STEPS = {
               ns.Database.SetModule("notifylog", v)
               refreshCurrent()
           end, { tip = L.MOD_NOTIFYLOG_TEXT })
+          local NL = ns.NotifyLog
+          local logOn = function() return modOn("notifylog") end
+          h:Toggle(L.NLOG_BELL, function() return NL.Settings().bell end, function(v)
+              NL.Settings().bell = v and true or false; NL.Layout(); refreshCurrent()
+          end, { tip = L.NLOG_BELL_OPT_TIP, show = logOn })
+          h:Toggle(L.NLOG_BADGE, function() return NL.Settings().badge end, function(v)
+              NL.Settings().badge = v and true or false; NL.Refresh(); refreshCurrent()
+          end, { show = function() return logOn() and NL.Settings().bell end })
+          h:Buttons({ placeButton(L.SETUP_PLACE_BELL) }, { show = function() return logOn() and NL.Settings().bell end })
           h:Buttons({ { L.SETUP_TOAST_TRY, function()
               p.sample = p.sample % 3 + 1
               refreshCurrent()
@@ -682,8 +829,8 @@ STEPS = {
               UI.ToastFill(p.toast, title, text, icon, o)
               p.toast:SetScale((PREVIEW_W - 24) / UI.ToastWidth())
           end
-          local bell = modOn("notifylog")
-          p.bell:SetShown(bell); p.bellText:SetShown(bell)
+          local bell = modOn("notifylog") and ns.NotifyLog.Settings().bell
+          p.bell:SetShown(bell and true or false); p.bellText:SetShown(bell and true or false)
       end },
 
     { key = "qb", title = "SETUP_STEP_QB", head = "SETUP_HEAD_QB", more = { "quick", L.NOTIFY_GENERAL },
@@ -708,25 +855,9 @@ STEPS = {
           s:Slider(L.QB_WIDTH, ns.QuickBar.MIN_W, ns.QuickBar.MAX_W, 10, function() return q().width end,
               function(v) q().width = v; ns.QuickBar.Layout(); refreshCurrent() end,
               { fmt = function(v) return ("%d px"):format(v) end, show = function() return q().style ~= "icons" end })
-          local nst = function() return ns.Notify.Settings().stack end
-          s:Toggle(L.NTF_DOCK, function() return nst().docked end, function(v) ns.Notify.SetDocked(v); refreshCurrent() end,
-              { tip = L.NTF_DOCK_TIP })
-          s:Segment(L.NTF_ORDER, { { value = "above", text = L.NTF_ORDER_ABOVE }, { value = "below", text = L.NTF_ORDER_BELOW } },
-              function() return nst().order end, function(v) nst().order = v; UI.ToastAnchor(); refreshCurrent() end,
-              { width = 300, tip = L.NTF_ORDER_TIP, show = function() return nst().docked end })
           s:Buttons({ placeButton() })
-          -- both stacks as they share the spot (sample toast + these lines)
-          p.stack = UI.StackPreview(p.preview)
-          p.stack:SetPoint("TOPLEFT", 16, -150)
-          p.stack:SetPoint("BOTTOMRIGHT", -16, 60)
       end,
       refresh = function(p)
-          local docked = ns.Notify.Settings().stack.docked
-          p.stack:SetShown(docked and ns.QuickBar.Settings().enabled)
-          if docked then
-              p.stack:Update({ "lvl" }, { max = 1, w = PREVIEW_W - 32, h = 260, qbList = {
-                  { icon = itemIcon(12640, 133073), text = "|cffa335ee[Lionheart Helm]|r", sub = L.QB_CRAFT_ASKED:format(SAMPLE[3].name) } } })
-          end
           local on = ns.QuickBar.Settings().enabled
           p.holder:SetShown(on); p.off:SetShown(not on)
           if not on then return end
@@ -739,7 +870,7 @@ STEPS = {
       end },
 
     { key = "helpers", title = "SETUP_STEP_HELPERS", head = "SETUP_HEAD_HELPERS", more = { "qol" }, full = true,
-      sig = function() return tostring(modOn("cooldowns")) .. tostring(modOn("reminders")) end,
+      sig = function() return tostring(modOn("reminders")) end,
       build = function(p)
           local function on(set, key, after)
               return function() return set()[key] end,
@@ -767,13 +898,6 @@ STEPS = {
                   row(L.SETUP_REM_ICONS, L.REM_NOTE, Rem.Settings, "enabled", up),
                   row(L.REM_LOW, L.REM_LOW_NOTE, Rem.Settings, "lowHealth", up),
                   row(L.REM_THANKS, L.REM_THANKS_NOTE, Rem.Settings, "thanks", up),
-              } }
-          end
-          local B = ns.CooldownBuffs
-          if B and modOn("cooldowns") then
-              groups[#groups + 1] = { title = L.SETUP_STEP_CDS, rows = {
-                  row(L.CD_BUFFS, L.CD_BUFFS_TIP, B.Settings, "enabled", B.Layout),
-                  row(L.CD_BUFFS_SOLO, L.CD_BUFFS_SOLO_TIP, B.Settings, "solo", B.Layout),
               } }
           end
           checkCards(p, groups)
@@ -818,47 +942,67 @@ STEPS = {
     { key = "cds", title = "SETUP_STEP_CDS", head = "SETUP_HEAD_CDS", more = { "cooldowns" },
       show = function() return modOn("cooldowns") end,
       build = function(p)
-          p.raidCap = caption(p.preview, L.CD_GROUP_RAID)
-          p.raid = {
-              cdBar(p.preview, spellIcon(20484, 136080), SAMPLE[1].name .. " – Rebirth", "DRUID", "4:12", 0.3),
-              cdBar(p.preview, spellIcon(20707, 136210), SAMPLE[3].name .. " – Soulstone", "WARLOCK", "", 1),
-              cdBar(p.preview, spellIcon(29166, 136048), SAMPLE[4].name .. " – Innervate", "DRUID", "1:05", 0.78),
-          }
-          p.kickCap = caption(p.preview, L.CD_GROUP_KICK)
-          p.kick = {
-              cdBar(p.preview, spellIcon(1766, 132219), SAMPLE[2].name .. " – Kick", "ROGUE", "", 1),
-              cdBar(p.preview, spellIcon(6552, 132938), SAMPLE[1].name .. " – Pummel", "WARRIOR", "0:07", 0.4),
-          }
-          p.off = UI.Text(p.preview, 11, "muted")
+          -- the real displays (sample names, running), one under the other
+          local Bars, Buffs = ns.CooldownBars, ns.CooldownBuffs
+          local names = { raid = L.CD_GROUP_RAID, kick = L.CD_GROUP_KICK, party = L.CD_GROUP_PARTY }
+          p.lives = {}
+          for _, key in ipairs({ "raid", "kick", "party" }) do
+              if Bars and Bars.PaintPreview then
+                  local live = UI.LivePreview(function(stage, now) return Bars.PaintPreview(stage, key, now) end, { title = names[key], smooth = true, fixed = true })
+                  live:SetParent(p.preview)
+                  live.key = key
+                  p.lives[#p.lives + 1] = live
+              end
+          end
+          if Buffs and Buffs.PaintPreview then
+              local live = UI.LivePreview(Buffs.PaintPreview, { title = L.CD_BUFFS, smooth = true, fixed = true })
+              live:SetParent(p.preview)
+              live.key = "buffs"
+              p.lives[#p.lives + 1] = live
+          end
+          p.off = UI.Text(p.preview, 12, "muted")
           p.off:SetPoint("TOPLEFT", 16, -44)
           p.off:SetText(L.SETUP_CDS_NONE)
-          local Bars = ns.CooldownBars
           local s = p.form:Section(L.CD_DISPLAYS)
           for _, key in ipairs({ "raid", "kick", "party" }) do
-              local name = ({ raid = L.CD_GROUP_RAID, kick = L.CD_GROUP_KICK, party = L.CD_GROUP_PARTY })[key]
-              s:Toggle(name, function() local d = Bars.Display(key); return d and d.enabled end, function(v)
+              s:Toggle(names[key], function() local d = Bars.Display(key); return d and d.enabled end, function(v)
                   local d = Bars.Display(key)
                   if d then d.enabled = v; Bars.Layout() end
                   refreshCurrent()
               end, { tip = L["SETUP_CD_" .. key:upper() .. "_TIP"] })
           end
-          s:Buttons({ placeButton(L.SETUP_PLACE_ALL) })
+          if Buffs then
+              local b = p.form:Section(L.CD_BUFFS)
+              b:Toggle(L.CD_BUFFS, function() return Buffs.Settings().enabled end,
+                  function(v) Buffs.Settings().enabled = v and true or false; ns.Safe(Buffs.Layout); refreshCurrent() end, { tip = L.CD_BUFFS_TIP })
+              b:Toggle(L.CD_BUFFS_SOLO, function() return Buffs.Settings().solo end,
+                  function(v) Buffs.Settings().solo = v and true or false; ns.Safe(Buffs.Layout) end,
+                  { tip = L.CD_BUFFS_SOLO_TIP, show = function() return Buffs.Settings().enabled end })
+          end
+          p.form:Section(L.SETUP_SEC_PLACE):Buttons({ placeButton(L.SETUP_PLACE_ALL) })
       end,
       refresh = function(p)
-          local Bars = ns.CooldownBars
-          local function on(k) local d = Bars.Display(k); return d and d.enabled end
-          local y = -44
-          local function place(cap, bars, shown)
-              cap:SetShown(shown)
-              for _, b in ipairs(bars) do b:SetShown(shown) end
-              if not shown then return end
-              cap:ClearAllPoints(); cap:SetPoint("TOPLEFT", 16, y); y = y - 18
-              for _, b in ipairs(bars) do b:ClearAllPoints(); b:SetPoint("TOPLEFT", 16, y); y = y - 21 end
-              y = y - 14
+          local Bars, Buffs = ns.CooldownBars, ns.CooldownBuffs
+          local y, any, last = -36, false, nil
+          for _, live in ipairs(p.lives) do
+              -- every display shows; the ones that are off are dimmed
+              local on
+              if live.key == "buffs" then on = Buffs and Buffs.Settings().enabled
+              else local d = Bars.Display(live.key); on = d and d.enabled end
+              live:Show()
+              live:SetAlpha(on and 1 or 0.4)
+              live:ClearAllPoints()
+              live:SetPoint("TOPLEFT", p.preview, "TOPLEFT", 8, y)
+              live:SetWidth(PREVIEW_W - 16)
+              live:SetHeight(math.floor((STEP_H - 40) / #p.lives))
+              live.line:Show()
+              live.maxW, live.maxH = nil, nil   -- (settings changed: measured anew)
+              live.Paint()
+              y = y - live:GetHeight()
+              last = live
           end
-          place(p.raidCap, p.raid, on("raid"))
-          place(p.kickCap, p.kick, on("kick"))
-          p.off:SetShown(not on("raid") and not on("kick"))
+          if last then last.line:Hide() end
+          p.off:SetShown(false)
       end },
 
     { key = "bless", title = "SETUP_STEP_BLESS", head = "SETUP_HEAD_BLESS", more = { "blessings", L.BLESS_OV_SECTION },
@@ -874,7 +1018,13 @@ STEPS = {
               end
               refreshCurrent()
           end
-          -- the overview as an icon, like the bell (sample count)
+          -- the real blessing bar (paladins), then the overview as an icon, like the bell (sample count)
+          if isPaladin() and ns.BlessingsBar and ns.BlessingsBar.PaintPreview then
+              p.live = UI.LivePreview(ns.BlessingsBar.PaintPreview, { title = L.BLESS_BAR })
+              p.live:SetParent(p.preview)
+              p.live:SetPoint("TOPLEFT", p.preview, "TOPLEFT", 8, -36)
+              p.live:SetWidth(PREVIEW_W - 16)
+          end
           p.iconCap = caption(p.preview, L.BLESS_OV_TITLE)
           p.iconCap:SetPoint("TOPLEFT", 16, -44)
           p.icon = UI.Panel(p.preview, "bg", "bronzeDim")
@@ -910,8 +1060,35 @@ STEPS = {
       refresh = function(p)
           local o = ns.Blessings.Settings()
           local on = (o.overview or "off") ~= "off"
+          local bar = p.live and o.bar ~= false
+          if p.live then p.live:SetShown(bar); if bar then p.live.Paint() end end
+          local top = bar and -(36 + (p.live:GetHeight() or 80) + 14) or -44
+          p.iconCap:ClearAllPoints(); p.iconCap:SetPoint("TOPLEFT", 16, top)
+          p.icon:ClearAllPoints(); p.icon:SetPoint("TOPLEFT", 20, top - 28)
           p.iconCap:SetShown(on); p.icon:SetShown(on); p.iconText:SetShown(on)
-          p.off:SetShown(not on)
+          p.off:SetShown(not on and not bar)
+      end },
+
+    { key = "tips", title = "SETUP_STEP_TIPS", head = "SETUP_HEAD_TIPS", more = { "tooltips" },
+      show = function() return modOn("tooltips") end,
+      build = function(p)
+          local Tips = ns.Tooltips
+          p.box = Tips.PreviewBox(p.preview)
+          p.box:SetPoint("TOP", 0, -44)
+          p.sample = UI.Text(p.preview, 11.5, "muted", "CENTER")
+          p.sample:SetPoint("TOP", p.box, "BOTTOM", 0, -8)
+          local o = Tips.Settings
+          local s = p.form:Section(L.TIPS_UNIT)
+          s:Toggle(L.TIPS_ENABLED, function() return o().unit end, function(v) o().unit = v; refreshCurrent() end, { tip = L.SET_TOOLTIPS_TIP })
+          s:Segment(L.TIPS_LAYOUT, { { value = "compact", text = L.TIPS_COMPACT }, { value = "lines", text = L.TIPS_LINES } },
+              function() return o().layout end, function(v) o().layout = v; refreshCurrent() end, { width = 200, show = function() return o().unit end })
+          s:Toggle(L.TIPS_SHIFT, function() return o().shift end, function(v) o().shift = v end, { tip = L.TIPS_SHIFT_TIP, show = function() return o().unit end })
+          local other = p.form:Section(L.TIPS_OTHER)
+          other:Toggle(L.SET_TIP_CRAFTERS, function() return o().crafters end, function(v) o().crafters = v end, { tip = L.SET_TIP_CRAFTERS_TIP })
+      end,
+      refresh = function(p)
+          local sample = p.box:Fill()
+          p.sample:SetText(sample and L.TIPS_PREVIEW_SAMPLE or L.TIPS_PREVIEW_OWN)
       end },
 
     { key = "lc", title = "SETUP_STEP_LC", head = "SETUP_HEAD_LC", more = { "council", L.LC_PERSONAL_SECTION },
@@ -975,7 +1152,7 @@ local function actionButton(parent, text, w, primary, onClick)
     local b = CreateFrame("Button", nil, parent)
     b:SetSize(w, 38)
     b:SetFrameLevel(parent:GetFrameLevel() + 2)
-    UI.Round(b, 4)
+    UI.Round(b, 3)
     b.label = UI.Text(b, 15, "text", "CENTER", nil, true)
     b.label:SetPoint("CENTER", 0, 0)
     b.label:SetText(text)
@@ -1039,98 +1216,214 @@ local function create()
     popup:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
     popup:SetFrameLevel(frame:GetFrameLevel() + 10)
     popup:EnableMouse(true)
-    UI.Round(popup, 6)
+    UI.Round(popup, 3)
     frame.popup = popup
+    -- (for /lg test shots: the window is the picture, closing it closes the dimmer too)
+    UI.chromeFrames[popup] = true
+    popup.lgClose = function() frame:Hide() end
     local function paintShell()
         local r, g, b = Theme.Color("bg")
         popup:SetBackdropColor(r, g, b, 1)
-        popup:SetBackdropBorderColor(1, 1, 1, 0.15)
+        popup:SetBackdropBorderColor(0, 0, 0, 1)
     end
     paintShell()
     Theme.OnApply(paintShell)
-    -- the black top bar the step dots sit in
-    local topBar = popup:CreateTexture(nil, "BACKGROUND", nil, 3)
-    topBar:SetColorTexture(0, 0, 0, 0.5)
-    topBar:SetPoint("TOPLEFT", 1, -1)
-    topBar:SetPoint("TOPRIGHT", -1, -1)
-    topBar:SetHeight(TOP_BAR_H)
-    frame.dots = {}
 
-    frame.eyebrow = UI.Text(popup, 13, "accent", "CENTER", nil, true)
-    frame.eyebrow:SetPoint("TOP", popup, "TOP", 0, -50)
-    frame.title = UI.Text(popup, 26, "text", "CENTER", nil, true)
-    frame.title:SetPoint("TOP", frame.eyebrow, "BOTTOM", 0, -6)
-    frame.title:SetWidth(POPUP_W - 80)
-    frame.sub = UI.Text(popup, 14, "text", "CENTER")
-    frame.sub:SetTextColor(1, 1, 1, 0.5)
-    frame.sub:SetWordWrap(true)
-    if frame.sub.SetMaxLines then frame.sub:SetMaxLines(2) end
-    frame.sub:SetWidth(POPUP_W - 120)
-    frame.sub:SetPoint("TOP", frame.title, "BOTTOM", 0, -8)
+    -- header: the map strip fading in from the left, logo, kicker, title, what the step is about
+    local head = CreateFrame("Frame", nil, popup)
+    head:SetPoint("TOPLEFT", 1, -1)
+    head:SetPoint("TOPRIGHT", -1, -1)
+    head:SetHeight(HEAD_H - 2)
+    if head.SetClipsChildren then head:SetClipsChildren(true) end
+    local map = head:CreateTexture(nil, "BACKGROUND", nil, 1)
+    map:SetTexture(ns.media .. "Maps\\dalaran")
+    map:SetAllPoints()
+    map:SetTexCoord(0, 1, 0.12, 0.88)
+    map:SetAlpha(0.6)
+    local shade = head:CreateTexture(nil, "BACKGROUND", nil, 2)
+    shade:SetTexture(Theme.WHITE)
+    shade:SetAllPoints()
+    if shade.SetGradient and CreateColor then
+        shade:SetGradient("HORIZONTAL", CreateColor(0.05, 0.043, 0.043, 0.92), CreateColor(0.05, 0.043, 0.043, 0.05))
+    else
+        shade:SetVertexColor(0.05, 0.043, 0.043, 0.5)
+    end
+    local logo = head:CreateTexture(nil, "ARTWORK")
+    logo:SetTexture(ns.media .. "logo")
+    logo:SetSize(54, 54)
+    logo:SetPoint("TOPLEFT", 26, -30)
+    frame.eyebrow = UI.Text(head, 12, "accent", "LEFT", nil, true)
+    frame.eyebrow:SetPoint("TOPLEFT", 96, -26)
+    frame.title = UI.Text(head, 32, "text", "LEFT", nil, true)
+    frame.title:SetPoint("TOPLEFT", frame.eyebrow, "BOTTOMLEFT", -1, -6)
+    frame.title:SetWidth(POPUP_W - 200)
+    frame.sub = UI.Text(head, 14.5, "textDim", "LEFT")
+    frame.sub:SetPoint("TOPLEFT", frame.title, "BOTTOMLEFT", 2, -8)
+    frame.sub:SetWidth(POPUP_W - 200)
+    frame.sub:SetWordWrap(false)
     frame.kicker = frame.eyebrow   -- (older name)
+    local close = UI.IconButton(head, "x", 28, function() frame:Hide() end)
+    close:SetPoint("TOPRIGHT", -16, -16)
+
+    -- the steel lines of the window: under the header (with its kink), above the footer
+    local function line(y, x1, x2, fromA, toA)
+        local sh = popup:CreateTexture(nil, "ARTWORK", nil, 1)
+        sh:SetColorTexture(0, 0, 0, 1)
+        sh:SetPoint("TOPLEFT", popup, "TOPLEFT", x1, -(y + 1))
+        sh:SetSize(x2 - x1, 1)
+        local t = popup:CreateTexture(nil, "ARTWORK", nil, 3)
+        t:SetTexture(Theme.WHITE)
+        t:SetPoint("TOPLEFT", popup, "TOPLEFT", x1, -y)
+        t:SetSize(x2 - x1, 1)
+        if t.SetGradient and CreateColor then
+            t:SetGradient("HORIZONTAL", CreateColor(0.337, 0.4, 0.463, fromA), CreateColor(0.337, 0.4, 0.463, toA))
+        else
+            t:SetVertexColor(0.337, 0.4, 0.463, (fromA + toA) / 2)
+        end
+        return t
+    end
+    local KX = POPUP_W - 150
+    line(HEAD_H, 1, KX, 0.5, 1)
+    for i = 0, 9 do
+        local px = popup:CreateTexture(nil, "ARTWORK", nil, 3)
+        px:SetColorTexture(0.337, 0.4, 0.463, 1)
+        px:SetPoint("TOPLEFT", popup, "TOPLEFT", KX + i, -(HEAD_H - math.floor((i + 1) * 0.6 + 0.5)))
+        px:SetSize(1, 1)
+    end
+    line(HEAD_H - 6, KX + 10, POPUP_W - 1, 1, 0.5)
+    -- the dark strip of the step pills, a fine double line under it
+    local strip = popup:CreateTexture(nil, "BACKGROUND", nil, 3)
+    strip:SetColorTexture(0, 0, 0, 0.3)
+    strip:SetPoint("TOPLEFT", 1, -(HEAD_H + 2))
+    strip:SetPoint("TOPRIGHT", -1, -(HEAD_H + 2))
+    strip:SetHeight(PILLS_H - 2)
+    local d1 = popup:CreateTexture(nil, "ARTWORK")
+    d1:SetColorTexture(0.043, 0.039, 0.039, 1)
+    d1:SetPoint("TOPLEFT", 1, -(HEAD_H + PILLS_H)); d1:SetPoint("TOPRIGHT", -1, -(HEAD_H + PILLS_H)); d1:SetHeight(1)
+    local d2 = popup:CreateTexture(nil, "ARTWORK")
+    d2:SetColorTexture(0.227, 0.204, 0.192, 1)
+    d2:SetPoint("TOPLEFT", 1, -(HEAD_H + PILLS_H + 1)); d2:SetPoint("TOPRIGHT", -1, -(HEAD_H + PILLS_H + 1)); d2:SetHeight(1)
+    local foot = popup:CreateTexture(nil, "BACKGROUND", nil, 3)
+    foot:SetColorTexture(0, 0, 0, 0.35)
+    foot:SetPoint("BOTTOMLEFT", 1, 1); foot:SetPoint("BOTTOMRIGHT", -1, 1); foot:SetHeight(FOOT_H - 1)
+    line(POPUP_H - FOOT_H, 1, POPUP_W - 1, 1, 0.55)
+    frame.pills = {}
 
     local content = CreateFrame("Frame", nil, popup)
     content:SetSize(STEP_W, STEP_H)
-    content:SetPoint("TOPLEFT", popup, "TOPLEFT", SIDE, -HEAD_H)
+    content:SetPoint("TOPLEFT", popup, "TOPLEFT", SIDE, -(HEAD_H + PILLS_H + STEP_PAD))
     content:SetFrameLevel(popup:GetFrameLevel() + 1)
     if content.SetClipsChildren then content:SetClipsChildren(true) end
     frame.content = content
     frame.panes = {}
 
-    -- footer: a faint line, Back on the left, Next on the right, a note between
-    local footLine = popup:CreateTexture(nil, "ARTWORK")
-    footLine:SetColorTexture(1, 1, 1, 0.06)
-    footLine:SetSize(POPUP_W - 2 * SIDE, 1)
-    footLine:SetPoint("BOTTOM", popup, "BOTTOM", 0, FOOT_H - 4)
+    -- footer: Back on the left, Next on the right, a note between
     frame.back = actionButton(popup, L.SETUP_BACK, BTN_BACK_W, false, function() Setup.Step(-1) end)
-    frame.back:SetPoint("BOTTOMLEFT", popup, "BOTTOMLEFT", SIDE, 24)
+    frame.back:SetPoint("BOTTOMLEFT", popup, "BOTTOMLEFT", 24, (FOOT_H - 38) / 2)
     frame.next = actionButton(popup, L.SETUP_NEXT, BTN_NEXT_W, true, function() Setup.Next() end)
-    frame.next:SetPoint("BOTTOMRIGHT", popup, "BOTTOMRIGHT", -SIDE, 24)
-    frame.note = UI.Text(popup, 12, "text", "CENTER")
-    frame.note:SetTextColor(1, 1, 1, 0.35)
+    frame.next:SetPoint("BOTTOMRIGHT", popup, "BOTTOMRIGHT", -24, (FOOT_H - 38) / 2)
+    frame.note = UI.Text(popup, 13, "textDim", "CENTER")
     frame.note:SetWordWrap(true)
     if frame.note.SetMaxLines then frame.note:SetMaxLines(2) end
-    frame.note:SetWidth(POPUP_W - 2 * SIDE - 2 * math.max(BTN_BACK_W, BTN_NEXT_W) - 48)
-    frame.note:SetPoint("CENTER", frame.back, "CENTER", POPUP_W / 2 - SIDE - BTN_BACK_W / 2, 0)
-    -- "More settings…": a quiet link above the step, right
+    frame.note:SetWidth(POPUP_W - 48 - 2 * BTN_NEXT_W - 48)
+    frame.note:SetPoint("BOTTOM", popup, "BOTTOM", 0, FOOT_H / 2 - 9)
+    -- "More settings…": a quiet link under the step, right
     frame.more = textLink(popup, L.SETUP_MORE, function() Setup.More() end)
-    frame.more:SetPoint("BOTTOMRIGHT", content, "TOPRIGHT", 0, 8)
+    frame.more:SetPoint("TOPRIGHT", content, "BOTTOMRIGHT", 0, -2)
 
     frame:SetScript("OnShow", function() fitScreen(); if UI.Motion and UI.Motion.Open then UI.Motion.Open(popup) end end)
     frame:HookScript("OnHide", function() GameTooltip:Hide() end)
 end
 
--- the step dots in the top bar: done ones dim accent, the current one a wider
--- accent pill, the rest faint; a dot opens its step (its title in the tooltip)
+-- the step pills under the header: number (✓ when done) and name; the current
+-- one in the accent colour, a line between them. When the names do not fit,
+-- only the current step keeps its name. A pill opens its step.
 local function paintDots(steps, idx)
-    local DOT, CUR, GAP = 8, 22, 8
-    local n = #steps
-    local total = (n - 1) * (DOT + GAP) + CUR
-    local x = -total / 2
     local ar, ag, ab = Theme.Color("accent")
-    for i = 1, math.max(n, #frame.dots) do
-        local d = frame.dots[i]
+    local n = #steps
+    local avail = POPUP_W - 2 * SIDE
+    local function pill(i)
+        local d = frame.pills[i]
+        if d then return d end
+        d = CreateFrame("Button", nil, frame.popup)
+        d:SetHeight(30)
+        UI.Round(d, 3)
+        d.num = UI.RoundFill(d, 3)
+        d.num:SetSize(20, 20)
+        d.num:SetPoint("LEFT", 6, 0)
+        d.numText = UI.Text(d.num, 12, "text", "CENTER", nil, true)
+        d.numText:SetPoint("CENTER", 0, 0)
+        d.check = UI.Icon(d.num, "check", 13, "text")
+        d.check:SetPoint("CENTER", 0, 0)
+        d.label = UI.Text(d, 14, "text", "LEFT", nil, true)
+        d.label:SetPoint("LEFT", 34, 0)
+        d.label:SetWordWrap(false)
+        d.join = d:CreateTexture(nil, "ARTWORK")
+        d.join:SetTexture(Theme.WHITE)
+        d.join:SetHeight(1)
+        d:SetScript("OnClick", function(self) Setup.Go(self.key) end)
+        d:SetScript("OnEnter", function(self) UI.Tooltip(self, self.tipTitle or "") end)
+        d:SetScript("OnLeave", function() GameTooltip:Hide() end)
+        frame.pills[i] = d
+        return d
+    end
+    -- room: all names, or only the current one
+    local widths, total = {}, 0
+    for i = 1, n do
+        local d = pill(i)
+        d.label:SetText(L[steps[i].title] or "")
+        widths[i] = math.ceil(d.label:GetStringWidth() or 60)
+        total = total + 34 + widths[i] + 12
+    end
+    local named = total + (n - 1) * 14 <= avail
+    local x = 0
+    local slots = {}
+    for i = 1, n do
+        local w = (named or i == idx) and (34 + widths[i] + 12) or 32
+        slots[i] = w
+        x = x + w
+    end
+    local gap = math.max(8, (avail - x) / math.max(1, n - 1))
+    if not named then gap = math.min(gap, 40) end
+    local used = x + gap * (n - 1)
+    x = SIDE + math.max(0, (avail - used) / 2)
+    if named then x = SIDE end
+    for i = 1, math.max(n, #frame.pills) do
+        local d = frame.pills[i]
         if i <= n then
-            if not d then
-                d = CreateFrame("Button", nil, frame.popup)
-                d.fill = UI.RoundFill(d, 3)
-                d.fill:SetAllPoints()
-                d:SetScript("OnClick", function(self) Setup.Go(self.key) end)
-                d:SetScript("OnEnter", function(self) UI.Tooltip(self, self.tipTitle or "") end)
-                d:SetScript("OnLeave", function() GameTooltip:Hide() end)
-                frame.dots[i] = d
-            end
-            local w = (i == idx) and CUR or DOT
             d:ClearAllPoints()
-            d:SetSize(w, DOT)
-            d:SetPoint("TOPLEFT", frame.popup, "TOP", x, -(TOP_BAR_H - DOT) / 2)
+            d:SetPoint("TOPLEFT", frame.popup, "TOPLEFT", x, -(HEAD_H + (PILLS_H - 30) / 2 + 1))
+            d:SetWidth(slots[i])
             d.key, d.tipTitle = steps[i].key, L[steps[i].title]
             local done = state().done[steps[i].key] == true or i < idx
-            if i == idx then d.fill:SetBackdropColor(ar, ag, ab, 1)
-            elseif done then d.fill:SetBackdropColor(ar, ag, ab, 0.5)
-            else d.fill:SetBackdropColor(1, 1, 1, 0.16) end
+            local cur = i == idx
+            d.label:SetShown(named or cur)
+            d.numText:SetText(tostring(i))
+            d.numText:SetShown(cur or not done)
+            d.check:SetShown(done and not cur)
+            d.check:SetVertexColor(1, 1, 1, 1)
+            if cur then
+                d:SetBackdropColor(ar * 0.22 + 0.11 * 0.78, ag * 0.22 + 0.106 * 0.78, ab * 0.22 + 0.106 * 0.78, 1)
+                d:SetBackdropBorderColor(ar, ag, ab, 1)
+                d.num:SetBackdropColor(ar, ag, ab, 1)
+                d.label:SetTextColor(1, 1, 1, 1)
+            else
+                d:SetBackdropColor(0, 0, 0, 0)
+                d:SetBackdropBorderColor(0, 0, 0, 0)
+                if done then d.num:SetBackdropColor(ar, ag, ab, 0.85) else d.num:SetBackdropColor(1, 1, 1, 0.1) end
+                d.label:SetTextColor(1, 1, 1, done and 0.8 or 0.5)
+            end
+            d.numText:SetTextColor(1, 1, 1, (cur or done) and 1 or 0.55)
+            -- the line to the next pill
+            d.join:ClearAllPoints()
+            d.join:SetShown(i < n)
+            if i < n then
+                d.join:SetPoint("LEFT", d, "RIGHT", 4, 0)
+                d.join:SetWidth(math.max(1, gap - 8))
+                if i < idx then d.join:SetVertexColor(ar, ag, ab, 0.8) else d.join:SetVertexColor(1, 1, 1, 0.14) end
+            end
             d:Show()
-            x = x + w + GAP
+            x = x + slots[i] + gap
         elseif d then
             d:Hide()
         end
@@ -1146,25 +1439,55 @@ local function pane(step)
     p = CreateFrame("Frame", nil, frame.content)
     p:SetAllPoints()
     if step.summary then
-        p.intro = UI.Text(p, 13, "textDim")
+        local RW = 340
+        p.left = CreateFrame("Frame", nil, p)
+        p.left:SetPoint("TOPLEFT"); p.left:SetPoint("BOTTOMRIGHT", -(RW + 14), 0)
+        p.intro = UI.Text(p.left, 12, "muted", "LEFT", nil, true)
         p.intro:SetPoint("TOPLEFT"); p.intro:SetPoint("TOPRIGHT")
         p.intro:SetWordWrap(true); p.intro:SetJustifyH("LEFT")
+        p.box = UI.Card(p.left, 3)
         p.rows = {}
-        p.restart = UI.Button(p, L.SETUP_RESTART, 180, 30, function()
+        -- right: what is on (chips), then the guide
+        p.onCard = UI.Card(p, 3)
+        p.onCard:SetPoint("TOPRIGHT"); p.onCard:SetWidth(RW)
+        p.onCap = caption(p.onCard, L.SETUP_ON_CAP); p.onCap:SetPoint("TOPLEFT", 16, -14)
+        p.onCount = UI.Text(p.onCard, 12.5, "textDim", "RIGHT", nil, true); p.onCount:SetPoint("TOPRIGHT", -16, -14)
+        p.chips = {}
+        p.change = textLink(p.onCard, L.SETUP_CHANGE_MODULES, function() frame:Hide(); ns.Window.ShowSettings("modules") end)
+        p.nextCard = UI.Card(p, 3)
+        p.nextCard:SetWidth(RW)
+        p.nextCap = caption(p.nextCard, L.SETUP_NEXT_CAP); p.nextCap:SetPoint("TOPLEFT", 16, -14)
+        p.nextText = UI.Text(p.nextCard, 13, "textDim", "LEFT")
+        p.nextText:SetWordWrap(true); p.nextText:SetJustifyH("LEFT")
+        p.nextText:SetPoint("TOPLEFT", p.nextCap, "BOTTOMLEFT", 0, -8); p.nextText:SetWidth(RW - 32)
+        p.nextText:SetText(L.SETUP_NEXT_TEXT)
+        p.guide = UI.Button(p.nextCard, L.SETUP_OPEN_GUIDE, RW - 32, 34, function()
+            if not frame.test then state().finished = true end
+            frame:Hide(); if ns.Guide then ns.Guide.Open() end
+        end, Theme.PageIcon("guide"))
+        p.tour = UI.Button(p.nextCard, L.GUIDE_TOUR_BTN, RW - 32, 34, function()
+            if not frame.test then state().finished = true end
+            frame:Hide(); if ns.Guide and ns.Guide.Tour then ns.Guide.Tour() end
+        end, "compass")
+        UI.AccentButton(p.tour)
+        p.restart = textLink(p.nextCard, L.SETUP_RESTART, function()
             wipe(state().done); state().finished = nil
             Setup.Go(visibleSteps()[1].key)
-        end, "rotate-ccw")
+        end)
     elseif step.full then
         -- the whole step area is the step's own (pick cards)
         ns.Safe(step.build, p)
     else
         p.preview = darkBox(p)
         p.preview:SetPoint("TOPLEFT"); p.preview:SetPoint("BOTTOMLEFT"); p.preview:SetWidth(PREVIEW_W)
-        UI.Round(p.preview, 6)
-        p.preview:SetBackdropColor(1, 1, 1, 0.03)
-        p.preview:SetBackdropBorderColor(1, 1, 1, 0.08)
+        UI.Round(p.preview, 3)
+        p.preview:SetBackdropColor(0.133, 0.125, 0.125, 1)
+        p.preview:SetBackdropBorderColor(0.18, 0.165, 0.161, 1)
         p.previewCap = caption(p.preview, L.SETUP_PREVIEW)
         p.previewCap:SetPoint("TOPLEFT", 16, -14)
+        p.previewNote = UI.Text(p.preview, 11.5, "muted", "RIGHT")
+        p.previewNote:SetPoint("TOPRIGHT", -16, -14)
+        p.previewNote:SetText(L.SETUP_PREVIEW_NOTE)
         p.formHolder = CreateFrame("Frame", nil, p)
         p.formHolder:SetPoint("TOPLEFT", p.preview, "TOPRIGHT", 22, 0)
         p.formHolder:SetPoint("BOTTOMRIGHT")
@@ -1186,28 +1509,33 @@ local STATE_COLOR = { done = "good", open = "warn", optional = "muted" }
 local function summaryRow(p, i)
     local r = p.rows[i]
     if r then return r end
-    r = CreateFrame("Frame", nil, p)
-    r:SetHeight(50)
+    r = CreateFrame("Frame", nil, p.box)
+    r:SetHeight(60)
     r.bg = r:CreateTexture(nil, "BACKGROUND")
-    r.bg:SetTexture(Theme.WHITE); r.bg:SetVertexColor(0, 0, 0, i % 2 == 1 and 0.1 or 0.2); r.bg:SetAllPoints()
-    r.mark = UI.Fill(r, "warn", "ARTWORK")
-    r.mark:SetPoint("TOPLEFT"); r.mark:SetPoint("BOTTOMLEFT"); r.mark:SetWidth(3)
-    r.icon = UI.Icon(r, "dot", 16, "accent"); r.icon:SetPoint("LEFT", 16, 0)
-    r.title = UI.Text(r, 14, "text"); r.title:SetPoint("TOPLEFT", 46, -9)
+    r.bg:SetTexture(Theme.WHITE); r.bg:SetVertexColor(1, 1, 1, i % 2 == 1 and 0.035 or 0); r.bg:SetAllPoints()
+    r.mark = UI.Card(r, 3, "bg", "warn")
+    r.mark:SetSize(24, 24); r.mark:SetPoint("LEFT", 16, 0)
+    r.markText = UI.Text(r.mark, 13, "text", "CENTER", nil, true); r.markText:SetPoint("CENTER", 0, 0)
+    r.markCheck = UI.Icon(r.mark, "check", 14, "good"); r.markCheck:SetPoint("CENTER", 0, 0)
+    r.icon = UI.Icon(r, "dot", 16, "accent"); r.icon:SetPoint("LEFT", 54, 0)
+    r.title = UI.Text(r, 15, "text", "LEFT", nil, true); r.title:SetPoint("TOPLEFT", 82, -12)
     r.state = UI.Text(r, 11, "muted", nil, nil, true); r.state:SetPoint("LEFT", r.title, "RIGHT", 10, 0)
-    r.detail = UI.Text(r, 12, "textDim"); r.detail:SetPoint("TOPLEFT", r.title, "BOTTOMLEFT", 0, -4)
-    r.detail:SetPoint("RIGHT", r, "RIGHT", -150, 0)
-    r.button = UI.Button(r, "", 120, 28, function(self) if self.fn then ns.Safe(self.fn) end end)
-    r.button:SetPoint("RIGHT", -12, 0)
+    r.detail = UI.Text(r, 12.5, "textDim"); r.detail:SetPoint("TOPLEFT", r.title, "BOTTOMLEFT", 0, -4)
+    r.detail:SetWidth(STEP_W - 340 - 14 - 82 - 150)
+    r.detail:SetWordWrap(false)
+    r.button = UI.Button(r, "", 120, 30, function(self) if self.fn then ns.Safe(self.fn) end end)
+    r.button:SetPoint("RIGHT", -14, 0)
     p.rows[i] = r
     return r
 end
 
+local MARK = { done = "", open = "!", optional = "–" }
+
 local function updateSummary(p)
     local rows = Setup.Rows(frame.test)
     local open = Setup.OpenCount(rows)
-    p.intro:SetText(open == 0 and L.SETUP_SUMMARY_DONE or L.SETUP_SUMMARY_OPEN:format(open))
-    local y = (p.intro:GetStringHeight() or 16) + 16
+    p.intro:SetText(ns.Upper(open == 0 and L.SETUP_SUMMARY_DONE_CAP or L.SETUP_SUMMARY_OPEN_CAP:format(open)))
+    local y = 0
     for i, data in ipairs(rows) do
         local r = summaryRow(p, i)
         Theme.SetIcon(r.icon, data.def.icon)
@@ -1215,18 +1543,68 @@ local function updateSummary(p)
         r.title:SetText(L[data.def.title])
         r.state:SetText(Theme.HexColor(STATE_COLOR[data.state] or "muted", ns.Upper(L["SETUP_STATE_" .. data.state:upper()])))
         r.detail:SetText(data.detail or "")
-        r.mark:SetShown(data.state == "open")
+        local role = STATE_COLOR[data.state] or "muted"
+        r.mark:SetBackdropBorderColor(Theme.Color(role))
+        r.markText:SetText(MARK[data.state] or "")
+        r.markCheck:SetShown(data.state == "done")
+        r.markCheck:SetVertexColor(Theme.Color(role))
+        r.markText:SetTextColor(Theme.Color(role))
         r.button.fn = (not frame.test) and data.fn or nil
         r.button:SetText(data.btn or "")
         r.button:SetShown(data.btn ~= nil)
         r:ClearAllPoints()
-        r:SetPoint("TOPLEFT", 0, -y); r:SetPoint("TOPRIGHT", 0, -y)
+        r:SetPoint("TOPLEFT", 1, -y - 1); r:SetPoint("TOPRIGHT", -1, -y - 1)
         r:Show()
-        y = y + 52
+        y = y + 60
     end
     for i = #rows + 1, #p.rows do p.rows[i]:Hide() end
-    p.restart:ClearAllPoints()
-    p.restart:SetPoint("TOPLEFT", 0, -y - 12)
+    p.box:ClearAllPoints()
+    p.box:SetPoint("TOPLEFT", p.intro, "BOTTOMLEFT", 0, -10)
+    p.box:SetPoint("RIGHT", p.left, "RIGHT")
+    p.box:SetHeight(y + 2)
+    -- what is on: one chip per switch of step 1 that is on
+    local on, total = {}, 0
+    for _, g in ipairs(PICK_GROUPS) do
+        for _, k in ipairs(g.keys) do
+            local d = pickDef(k)
+            if d then total = total + 1; if d.get() then on[#on + 1] = d end end
+        end
+    end
+    p.onCount:SetText(("%d / %d"):format(#on, total))
+    local x, line, RW = 16, 0, p.onCard:GetWidth()
+    for _, c in ipairs(p.chips) do c:Hide() end
+    for i, d in ipairs(on) do
+        local c = p.chips[i]
+        if not c then
+            c = UI.Card(p.onCard, 3, "input", "borderDim")
+            c:SetHeight(24)
+            c.icon = c:CreateTexture(nil, "ARTWORK"); c.icon:SetSize(14, 14); c.icon:SetPoint("LEFT", 7, 0)
+            c.text = UI.Text(c, 12, "text", "LEFT", nil, true); c.text:SetPoint("LEFT", 26, 0)
+            p.chips[i] = c
+        end
+        Theme.SetIcon(c.icon, d.icon)
+        c.icon:SetVertexColor(Theme.Color("textDim"))
+        c.text:SetText(d.name)
+        local w = math.ceil(c.text:GetStringWidth() or 40) + 34
+        c:SetWidth(w)
+        if x > 16 and x + w > RW - 16 then x = 16; line = line + 1 end
+        c:ClearAllPoints()
+        c:SetPoint("TOPLEFT", x, -(40 + line * 30))
+        c:Show()
+        x = x + w + 6
+    end
+    local ch = 40 + (#on > 0 and (line + 1) * 30 or 0) + 8
+    p.change:ClearAllPoints()
+    p.change:SetPoint("TOPLEFT", 14, -ch)
+    p.onCard:SetHeight(ch + 32)
+    p.nextCard:ClearAllPoints()
+    p.nextCard:SetPoint("TOPRIGHT", p.onCard, "BOTTOMRIGHT", 0, -10)
+    local ny = 14 + 14 + 8 + math.ceil(p.nextText:GetStringHeight() or 36) + 12
+    local half = (p.nextCard:GetWidth() - 32 - 8) / 2
+    p.tour:ClearAllPoints(); p.tour:SetPoint("TOPLEFT", 16, -ny); p.tour:SetWidth(half)
+    p.guide:ClearAllPoints(); p.guide:SetPoint("TOPLEFT", 16 + half + 8, -ny); p.guide:SetWidth(half); ny = ny + 42
+    p.restart:ClearAllPoints(); p.restart:SetPoint("TOPLEFT", 14, -ny + 2); ny = ny + 20 + 12
+    p.nextCard:SetHeight(ny)
     return open
 end
 
@@ -1241,7 +1619,7 @@ function Setup.Update()
     if not frame.test then state().step = step.key end
     -- top: dots, "STEP 2 OF 7", title and what it is about
     paintDots(steps, idx)
-    frame.eyebrow:SetText(ns.Upper(L.SETUP_STEP_OF:format(idx, #steps)) .. (frame.test and ("  ·  " .. ns.Upper(L.TEST_TAG:gsub("[%[%]]", ""))) or ""))
+    frame.eyebrow:SetText(ns.Upper(L.SETUP_TITLE .. "  ·  " .. L.SETUP_STEP_OF:format(idx, #steps)) .. (frame.test and ("  ·  " .. ns.Upper(L.TEST_TAG:gsub("[%[%]]", ""))) or ""))
     frame.title:SetText(L[step.title])
     frame.sub:SetText(L[step.head] or "")
     -- content

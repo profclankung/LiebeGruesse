@@ -307,7 +307,7 @@ function Q.ItemsPane(holder, lists)
     side:SetPoint("BOTTOMRIGHT", 0, 0)
     side:SetWidth(250)
     side.rule = UI.Fill(side, "borderDim", "ARTWORK")
-    side.rule:SetPoint("TOPLEFT", 0, -12); side.rule:SetPoint("BOTTOMLEFT", 0, 12); side.rule:SetWidth(1)
+    side.rule:SetPoint("TOPLEFT", 0, -12); side.rule:SetPoint("BOTTOMLEFT", 0, 12); ns.UI.Hair(side.rule, "v")
     side.cap = UI.Text(side, 10, "muted", "LEFT", nil, true)
     side.cap:SetPoint("TOPLEFT", 20, -20)
     side.cap:SetText(ns.Upper(L.QOL_IT_LIVE))
@@ -338,8 +338,11 @@ function Q.ItemsPane(holder, lists)
     tabs:SetPoint("BOTTOMRIGHT", tabsRow, "BOTTOMRIGHT", 0, 0)
     tabs:Select(view)
     tabsRow.rule = UI.Fill(tabsRow, "borderDim", "BACKGROUND")
-    tabsRow.rule:SetPoint("BOTTOMLEFT"); tabsRow.rule:SetPoint("BOTTOMRIGHT"); tabsRow.rule:SetHeight(1)
+    tabsRow.rule:SetPoint("BOTTOMLEFT"); tabsRow.rule:SetPoint("BOTTOMRIGHT"); ns.UI.Hair(tabsRow.rule)
     Q.ItemsView = function(v) tabs:Select(v) end
+    Q.ItemsViewCurrent = function() return view end
+    -- (the views are picked by the segment in the QoL page head now; this row stays hidden)
+    tabsRow:Hide()
 
     ---------------------------------------------------------------------
     -- Bars
@@ -844,7 +847,7 @@ function Q.ItemsPane(holder, lists)
             r = CreateFrame("Button", nil, t)
             r:SetHeight(40)
             r.line = UI.Fill(r, "borderDim", "BACKGROUND")
-            r.line:SetPoint("TOPLEFT"); r.line:SetPoint("TOPRIGHT"); r.line:SetHeight(1)
+            r.line:SetPoint("TOPLEFT"); r.line:SetPoint("TOPRIGHT"); ns.UI.Hair(r.line)
             r.icon = r:CreateTexture(nil, "ARTWORK")
             r.icon:SetSize(26, 26)
             r.icon:SetPoint("LEFT", 0, 0)
@@ -980,8 +983,7 @@ function Q.ItemsPane(holder, lists)
             end
             place(head, 0, W, 34); y = y + 34 + 6
             place(liveCard, 0, W, 128); y = y + 128 + 10
-            place(tabsRow, 0, W, 36); y = y + 36 + 14
-            if tabs.Fit then tabs:Fit(W) end
+            tabsRow:Hide()
             local two = W >= TWO_COLS
             local half = math.floor((W - GAP) / 2)
             local shown = {}

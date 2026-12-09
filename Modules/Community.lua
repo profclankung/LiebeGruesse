@@ -672,7 +672,7 @@ end
 UI.AddPage("community", L.PAGE_COMMUNITY, 25, function(content, page)
     local tabs = {}
     local holder = CreateFrame("Frame", nil, content)
-    holder:SetPoint("TOPLEFT", 0, -(ns.Window.TAB_ROW_H + 8))
+    holder:SetPoint("TOPLEFT", 0, -(ns.Window.CONTENT_Y))
     holder:SetPoint("BOTTOMRIGHT")
 
     -- leaderboards
@@ -695,9 +695,26 @@ UI.AddPage("community", L.PAGE_COMMUNITY, 25, function(content, page)
     mispullBar:SetPoint("TOPLEFT", content, "TOPLEFT", 330, -7)
     mispullBar:SetPoint("TOPRIGHT", periodSeg, "TOPLEFT", -8, 0)
     mispullBar:Fit()
+    -- a narrow window: a shorter period switch (the report button shrinks to its icon)
+    local function fitTop()
+        local w = content:GetWidth() or 0
+        if w <= 0 then return end
+        -- room between the tabs (330) and the page search: the button as an icon
+        -- (34) when it is tight, the period switch takes the rest (150 to 240)
+        local free = w - (ns.Window.SearchReserve() + 12) - 330 - 8
+        -- the full button (160) only when the switch still gets its 240; else
+        -- the button as its icon (34) and the switch takes the rest
+        local seg = free >= 160 + 8 + 240 and 240 or math.max(110, math.min(240, free - 34 - 8))
+        periodSeg:SetWidth(seg)
+        mispullBar:SetShown(free - seg - 8 >= 34)
+        mispullBar:Fit()
+    end
+    content:HookScript("OnSizeChanged", fitTop)
+    content:HookScript("OnShow", fitTop)
+    fitTop()
     -- quote of the week: a card above the boards – quote on the left, who said it and the likes on the right
     local QOTW_H = 72
-    local qotw = UI.Card(boards, 6)
+    local qotw = UI.Card(boards, 3)
     qotw:SetPoint("TOPLEFT", 0, 0)
     qotw:SetPoint("TOPRIGHT", 0, 0)
     qotw:SetHeight(QOTW_H)
@@ -743,19 +760,19 @@ UI.AddPage("community", L.PAGE_COMMUNITY, 25, function(content, page)
     local function card(i)
         local c = cards[i]
         if c then return c end
-        c = UI.Card(body, 6)
+        c = UI.Card(body, 3)
         c:EnableMouse(true)
         -- the podium area: a faint tint of its own colour
         c.pod = c:CreateTexture(nil, "BORDER")
         c.pod:SetPoint("TOPLEFT", 1, -1); c.pod:SetPoint("TOPRIGHT", -1, -1); c.pod:SetHeight(POD_H)
         c.podLine = UI.Fill(c, "borderDim", "ARTWORK")
-        c.podLine:SetHeight(1)
+        ns.UI.Hair(c.podLine)
         c.podLine:SetPoint("TOPLEFT", 1, -POD_H); c.podLine:SetPoint("TOPRIGHT", -1, -POD_H)
         c.icon = UI.Icon(c, "sparkles", 14, "accent"); c.icon:SetPoint("TOPLEFT", 14, -13)
         c.title = UI.Text(c, 14, "text", "LEFT", nil, true); c.title:SetPoint("LEFT", c.icon, "RIGHT", 7, 0)
         -- "?" with how the board is counted
         c.help = CreateFrame("Button", nil, c)
-        UI.Round(c.help, 8)
+        UI.Round(c.help, 3)
         UI.Skin(c.help, "input", "borderDim")
         c.help:SetSize(18, 18)
         c.help:SetPoint("TOPRIGHT", -12, -11)
@@ -813,7 +830,7 @@ UI.AddPage("community", L.PAGE_COMMUNITY, 25, function(content, page)
         h.diamond:SetPoint("LEFT", 2, 0); h.diamond:Hide()
         h.title = UI.Text(h, 12, "muted", nil, nil, true); h.title:SetPoint("LEFT", 2, 0)
         h.hint = UI.Text(h, 11, "muted"); h.hint:SetPoint("LEFT", h.title, "RIGHT", 10, 0)
-        h.line = UI.Fill(h, "borderDim", "ARTWORK"); h.line:SetHeight(1)
+        h.line = UI.Fill(h, "borderDim", "ARTWORK"); ns.UI.Hair(h.line)
         h.line:SetPoint("LEFT", h.hint, "RIGHT", 10, 0); h.line:SetPoint("RIGHT", 0, 0)
         heads[i] = h
         return h
@@ -1115,7 +1132,8 @@ UI.AddPage("community", L.PAGE_COMMUNITY, 25, function(content, page)
         tabs[key].Refresh()
     end)
     bar:SetPoint("TOPLEFT")
-    bar:SetPoint("TOPRIGHT", content, "TOPRIGHT", -(ns.Window.SearchReserve() + 12 + 240 + 8 + 160 + 12), 0)
+    -- (the tabs keep their own room; the report button and the period take what is left)
+    bar:SetPoint("TOPRIGHT", content, "TOPLEFT", 330, 0)
     bar:Select("boards")
     page.searchHint = L.COMM_SEARCH
     -- every tab is searched (boards, badges, posts, history); the tab with hits opens

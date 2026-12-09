@@ -9,8 +9,8 @@ local DEFAULTS = {
         toasts = true,
         tooltips = { unit = true, crafters = true },
         window = {},
-        -- font "Game": the client's own font – a fresh install changes no fonts (the setup offers the others)
-        theme = { preset = "tide", colors = {}, font = "Game", weight = "strong", fontScale = 0.95, windowScale = 1, windowAlpha = 1, tone = "warm" },
+        -- font: Expressway (Barlow when the client has no copy); only the addon's own texts use it
+        theme = { preset = "tide", colors = {}, font = "Expressway", weight = "strong", fontScale = 0.95, windowScale = 1, windowAlpha = 1, tone = "warm" },
         modules = { feed = true, community = true, council = true, cooldowns = true, professions = true,
             stats = true, features = true, councilOnlyMembers = false },
         craft = { answer = true, prefix = "!lg" },
@@ -51,6 +51,9 @@ end
 Database.Fill = fill
 
 function Database.Init()
+    -- a first start (no saved settings yet): everything starts off, the setup
+    -- switches on what the player picks – only the cooldown backend runs
+    local fresh = type(LiebeGruesseDB) ~= "table" or next(LiebeGruesseDB) == nil
     LiebeGruesseDB = LiebeGruesseDB or {}
     ns.db = fill(LiebeGruesseDB, DEFAULTS)
     ns.db.schema = 1
@@ -58,6 +61,9 @@ function Database.Init()
     ns.Theme.Migrate4()
     ns.Theme.Migrate5()
     ns.Theme.Migrate6()
+    ns.Theme.Migrate7()
+    ns.Theme.Migrate8()
+    ns.Theme.Migrate9()
     local st = ns.db.settings
     -- 1.0.82: default font size 95 % (the old default 105 % moves along; own choices stay)
     if not st.theme.font95 then st.theme.font95 = true; if not st.theme.fontScale or math.abs(st.theme.fontScale - 1.05) < 0.001 then st.theme.fontScale = 0.95 end end
@@ -81,7 +87,23 @@ function Database.Init()
     for _, c in pairs(ns.db.chars or {}) do
         if type(c) == "table" then c.dungeonPost = nil end
     end
+    if fresh then Database.AllOff() end
     ns.Theme.Load()
+end
+
+-- every module and everything that acts by itself off (first start, before the
+-- setup). The cooldown backend (tracking, sync) keeps running: it has no switch,
+-- only its displays belong to the cooldowns module.
+function Database.AllOff()
+    local st = ns.db.settings
+    st.allOffAt = time and time() or 0
+    for _, m in ipairs(ns.MODULE_LIST or {}) do
+        local sw = Database.MODULE_SWITCH[m.key]
+        if sw then pcall(sw.set, false) else st.modules[m.key] = false end
+    end
+    st.toasts = false
+    st.craft.answer = false
+    st.tooltips.unit, st.tooltips.crafters = false, false
 end
 
 function Database.Settings() return ns.db.settings end

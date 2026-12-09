@@ -340,7 +340,7 @@ local function buildShopping(parent)
         sortKey = "name",
         columns = {
             { key = "name", title = L.PROF_REAGENT, flex = true,
-              text = function(row) local info = Items.Info(row.id); return info and info.link or ("item " .. row.id) end,
+              text = function(row) return Items.LinkText(row.id) end,
               icon = function(row) return Items.Icon(row.id) end },
             { key = "need", title = L.PROF_NEED, width = 70, align = "CENTER",
               text = function(row)
@@ -445,7 +445,7 @@ UI.AddPage("professions", L.PAGE_PROFESSIONS, 60, function(content, page)
     page.cartRefresh = cartRefresh
 
     local holder = CreateFrame("Frame", nil, content)
-    holder:SetPoint("TOPLEFT", 0, -40)
+    holder:SetPoint("TOPLEFT", 0, -(ns.Window.CONTENT_Y))
     holder:SetPoint("BOTTOMRIGHT")
 
     -------------------------------------------------------------------
@@ -623,7 +623,7 @@ UI.AddPage("professions", L.PAGE_PROFESSIONS, 60, function(content, page)
         fitSource()
         cut:Refresh()
         source:Refresh()
-        tabs[bar.current].Refresh()
+        if tabs[bar.current] then tabs[bar.current].Refresh() end
     end
 end, { section = "forever", icon = "scroll-text", module = "professions" })
 
@@ -632,3 +632,10 @@ ns.On("LG_SHOPPING", function() ns.Window.Refresh("professions") end)
 ns.On("LG_PROFILE", function() ns.Debounce("prof-page", 1, function() ns.Window.Refresh("professions") end) end)
 ns.On("BAG_UPDATE_DELAYED", function() ns.Debounce("prof-bags", 1, function() ns.Window.Refresh("professions") end) end)
 ns.On("LG_ITEMS", function() ns.Window.Refresh("professions") end)
+
+-- items load after a login: the open professions page shows their names as they come
+ns.On("GET_ITEM_INFO_RECEIVED", function()
+    if ns.Window.CurrentKey() == "professions" then
+        ns.Debounce("prof-item-names", 0.5, function() ns.Window.Refresh("professions") end)
+    end
+end)

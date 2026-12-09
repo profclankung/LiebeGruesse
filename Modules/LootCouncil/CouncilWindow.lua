@@ -214,6 +214,8 @@ local function refresh()
     local s = Council.session
     local prep = prepVisible()
     frame.prep:SetShown(prep)
+    -- the item column only during a session (empty while preparing)
+    frame.side:SetShown(not prep)
     list:SetShown(not prep)
     for _, region in ipairs({ frame.itemIcon, frame.itemName, frame.itemInfo, frame.itemMenu, frame.track, frame.timeBar,
         frame.stats[1], frame.stats[2], frame.stats[3] }) do region:SetShown(not prep) end
@@ -305,7 +307,7 @@ function CouncilWindow.UpdateStats()
     local st = frame.stats
     if not s then
         st.time.value:SetText("–"); st.items.value:SetText("–"); st.answered.value:SetText("–")
-        frame.timeBar:SetWidth(1)
+        ns.UI.Hair(frame.timeBar, "v")
         return
     end
     local left = s.ended and 0 or math.max(0, s.timeout - (GetTime() - s.receivedAt))
@@ -352,6 +354,7 @@ local function create()
     frame.defaultSize = { 1000, 500 }
     UI.Resizable(frame, "council", 760, 380, 1800, 1200, function() if frame:IsShown() then refresh() end end)
 
+    frame.lgTitleH = 36
     UI.Float(frame)
     frame:SetMovable(true)
     frame:EnableMouse(true)
@@ -379,7 +382,7 @@ local function create()
     frame.titleText:SetPoint("LEFT", frame.sep, "RIGHT", 9, 0)
     local close = UI.CloseX(frame, nil, 20)
     frame.headRule = UI.Fill(frame, "borderDim", "ARTWORK")
-    frame.headRule:SetHeight(1)
+    ns.UI.Hair(frame.headRule)
     frame.headRule:SetPoint("TOPLEFT", 0, -36); frame.headRule:SetPoint("TOPRIGHT", 0, -36)
 
     frame.side = UI.Panel(frame, "panel", "borderDim")
@@ -468,7 +471,7 @@ local function create()
 
     -- preparation: queue + tradeable bag items, drag & drop target
     local prep = CreateFrame("Frame", nil, frame)
-    prep:SetPoint("TOPLEFT", frame.side, "TOPRIGHT", 10, 0)
+    prep:SetPoint("TOPLEFT", 16, -44)
     prep:SetPoint("BOTTOMRIGHT", -8, 40)
     frame.prep = prep
     prep.hint = UI.Text(prep, 11, "muted")

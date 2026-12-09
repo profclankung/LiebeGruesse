@@ -343,7 +343,7 @@ local function rightsMatrix(parent)
         row.label = UI.Text(f, 12, "text")
         row.label:SetText(L[def.text])
         row.line = UI.Fill(f, "borderDim", "ARTWORK")
-        row.line:SetHeight(1)
+        ns.UI.Hair(row.line)
         for c, role in ipairs(COLUMNS) do
             local v = def[role]
             local cell = UI.Text(f, 11, "textDim", "CENTER")
@@ -406,7 +406,7 @@ Admin.RightsMatrix = rightsMatrix
 UI.AddPage("admin", L.PAGE_ADMIN, 32, function(root, page)
     -- tabs: overview (rights and shared settings), the bug inbox and the feature requests (officers)
     local holder = CreateFrame("Frame", nil, root)
-    holder:SetPoint("TOPLEFT", 0, -38)
+    holder:SetPoint("TOPLEFT", 0, -(ns.Window.CONTENT_Y))
     holder:SetPoint("BOTTOMRIGHT")
     local content = CreateFrame("Frame", nil, holder)
     content:SetAllPoints()
@@ -416,115 +416,137 @@ UI.AddPage("admin", L.PAGE_ADMIN, 32, function(root, page)
     local function cfg() return ns.Council.Config() end
     local function rules() return Admin.Rules() end
 
-    -- top: you as a card (role, rank, what you may change), then four numbers as cards
-    local HERO_H, KPI_H = 84, 66
-    local hero = UI.Card(content, 6)
-    hero:SetPoint("TOPLEFT", 0, 0); hero:SetPoint("TOPRIGHT", -8, 0)
-    hero:SetHeight(HERO_H)
-    local function tintHero()
-        local r, g, b = Theme.Color("accent")
-        local pr, pg, pb = Theme.Color("panel")
-        hero:SetBackdropColor(pr + (r - pr) * 0.05, pg + (g - pg) * 0.05, pb + (b - pb) * 0.05, 1)
-        hero:SetBackdropBorderColor(r, g, b, 0.3)
-        if hero.tile then hero.tile:SetBackdropColor(r, g, b, 0.12); hero.tile:SetBackdropBorderColor(r, g, b, 0.6) end
-    end
-    hero.tile = CreateFrame("Frame", nil, hero)
-    UI.Round(hero.tile, 6)
-    hero.tile:SetSize(48, 48)
-    hero.tile:SetPoint("LEFT", 18, 0)
-    hero.icon = UI.Icon(hero.tile, "shield", 24, "accent")
-    hero.icon:SetPoint("CENTER")
-    tintHero()
-    Theme.OnApply(tintHero)
-    hero.cap = UI.Text(hero, 10, "accent", "LEFT", nil, true)
-    hero.cap:SetPoint("TOPLEFT", 82, -14)
-    hero.cap:SetText(ns.Upper(L.ADM_YOU))
-    hero.name = UI.Text(hero, 17, "text", "LEFT", nil, true)
-    hero.name:SetPoint("TOPLEFT", 82, -29)
-    hero.role = UI.Text(hero, 12, "accent", "LEFT")
-    hero.role:SetPoint("LEFT", hero.name, "RIGHT", 12, 0)
-    hero.can = UI.Text(hero, 11, "muted", "LEFT")
-    hero.can:SetPoint("TOPLEFT", 82, -54)
-    hero.can:SetPoint("RIGHT", hero, "RIGHT", -170, 0)
-    hero.rankCap = UI.Text(hero, 10, "muted", "RIGHT", nil, true)
-    hero.rankCap:SetPoint("TOPRIGHT", -20, -20)
-    hero.rankCap:SetWidth(140)
-    hero.rankCap:SetText(ns.Upper(L.ADM_YOUR_RANK))
-    hero.rank = UI.Text(hero, 16, "text", "RIGHT", nil, true)
-    hero.rank:SetPoint("TOPRIGHT", hero.rankCap, "BOTTOMRIGHT", 0, -4)
-    hero:EnableMouse(true)
-    hero:SetScript("OnEnter", function(self) UI.Tooltip(self, L.ADM_YOU, { L.ADM_YOU_HINT }) end)
-    hero:SetScript("OnLeave", function() GameTooltip:Hide() end)
-    -- the numbers: officer ranks, council, craft prefix, inbox
-    local KPIS = { { "ranks", "crown", "tier3" }, { "council", "scale", "accent" }, { "prefix", "hammer", "tier1" }, { "inbox", "bug", "bad" } }
+    -- top: four numbers as cards; below them "You" on the left, the settings on the right
+    local KPI_H, YOU_W = 74, 250
+    local KPIS = { "ranks", "council", "prefix", "inbox" }
     local kpis = {}
     for i, k in ipairs(KPIS) do
-        local c = UI.Card(content, 6)
+        local c = UI.Card(content, 3)
         c:SetHeight(KPI_H)
-        c.icon = UI.Icon(c, k[2], 20, k[3])
-        c.icon:SetPoint("RIGHT", -16, 0)
-        c.cap = UI.Text(c, 10, "muted", "LEFT", nil, true)
-        c.cap:SetPoint("TOPLEFT", 16, -12); c.cap:SetPoint("RIGHT", c.icon, "LEFT", -8, 0)
-        c.cap:SetText(ns.Upper(L["ADM_KPI_" .. k[1]:upper()]))
-        c.value = UI.Text(c, 20, "text", "LEFT", nil, true)
-        c.value:SetPoint("TOPLEFT", 16, -28)
-        c.sub = UI.Text(c, 10, "muted", "LEFT")
-        c.sub:SetPoint("LEFT", c.value, "RIGHT", 8, -2); c.sub:SetPoint("RIGHT", c.icon, "LEFT", -8, 0)
+        c.cap = UI.Text(c, 10, "textDim", "LEFT", nil, true)
+        c.cap:SetPoint("TOPLEFT", 12, -12); c.cap:SetPoint("TOPRIGHT", -12, -12)
+        c.cap:SetText(ns.Upper(L["ADM_KPI_" .. k:upper()]))
+        c.value = UI.Text(c, 22, "text", "LEFT", nil, true)
+        c.value:SetPoint("TOPLEFT", 12, -27); c.value:SetPoint("TOPRIGHT", -12, -27)
+        c.sub = UI.Text(c, 10.5, "textDim", "LEFT")
+        c.sub:SetPoint("TOPLEFT", 12, -53); c.sub:SetPoint("TOPRIGHT", -12, -53)
         c:EnableMouse(true)
+        c:SetScript("OnEnter", function(self) UI.Tooltip(self, self.cap:GetText() or "", self.tipLines or {}) end)
         c:SetScript("OnLeave", function() GameTooltip:Hide() end)
-        kpis[k[1]] = c
+        kpis[k] = c
         kpis[i] = c
     end
+    -- you: rank, role, what you may change, and how changes travel
+    local you = UI.Card(content, 3)
+    you:SetPoint("TOPLEFT", 0, -(KPI_H + 12))
+    you:SetPoint("BOTTOMLEFT", 0, 0)
+    you:SetWidth(YOU_W)
+    local function cap(text, y)
+        local t = UI.Text(you, 10, "textDim", "LEFT", nil, true)
+        t:SetPoint("TOPLEFT", 12, y)
+        t:SetText(ns.Upper(text))
+        return t
+    end
+    cap(L.ADM_YOU, -14)
+    local function line(label, y, role)
+        local l = UI.Text(you, 11.5, "textDim", "LEFT")
+        l:SetPoint("TOPLEFT", 12, y)
+        l:SetText(label)
+        local v = UI.Text(you, 11.5, role or "text", "RIGHT", nil, true)
+        v:SetPoint("TOPRIGHT", -12, y)
+        v:SetPoint("LEFT", l, "RIGHT", 8, 0)
+        return v
+    end
+    you.rank = line(L.ADM_YOUR_RANK, -34)
+    you.role = line(L.ADM_YOUR_ROLE, -54, "accent")
+    you.rule = you:CreateTexture(nil, "ARTWORK")
+    you.rule:SetColorTexture(1, 1, 1, 0.07)
+    you.rule:SetPoint("TOPLEFT", 12, -74); you.rule:SetPoint("TOPRIGHT", -12, -74); ns.UI.Hair(you.rule)
+    cap(L.ADM_YOU_CAN, -86)
+    you.chips = {}
+    you.none = UI.Text(you, 11, "muted", "LEFT")
+    you.none:SetPoint("TOPLEFT", 12, -104); you.none:SetPoint("TOPRIGHT", -12, -104)
+    you.none:SetWordWrap(true)
+    you.foot = UI.Text(you, 10.5, "textDim", "LEFT")
+    you.foot:SetWordWrap(true); you.foot:SetJustifyV("BOTTOM")
+    you.foot:SetPoint("BOTTOMLEFT", 12, 12); you.foot:SetPoint("BOTTOMRIGHT", -12, 12)
+    you.foot:SetHeight(44)
+    you.foot:SetText(L.ADM_YOU_FOOT)
+    local function chips(list)
+        local x, y = 12, -102
+        for i, text in ipairs(list) do
+            local c = you.chips[i]
+            if not c then
+                c = CreateFrame("Frame", nil, you)
+                UI.Round(c, 3, true)
+                UI.Skin(c, "row", "row")
+                c:SetHeight(20)
+                c.text = UI.Text(c, 10.5, "text", "LEFT", nil, true)
+                c.text:SetPoint("LEFT", 7, 0)
+                you.chips[i] = c
+            end
+            c.text:SetText(text)
+            local w = math.ceil(c.text:GetStringWidth() or 60) + 14
+            if x > 12 and x + w > YOU_W - 12 then x, y = 12, y - 25 end
+            c:ClearAllPoints(); c:SetPoint("TOPLEFT", x, y); c:SetWidth(w); c:Show()
+            x = x + w + 5
+        end
+        for i = #list + 1, #you.chips do you.chips[i]:Hide() end
+        you.none:SetShown(#list == 0)
+    end
     local function layoutTop()
-        local w = hero:GetWidth() or 0
-        if w <= 0 then w = (content:GetWidth() or 800) - 8 end
-        local kw = (w - 3 * 12) / 4
+        local w = content:GetWidth() or 0
+        if w <= 0 then w = 800 end
+        w = w - 8
+        local kw = (w - 3 * 10) / 4
         for i, c in ipairs(kpis) do
             c:ClearAllPoints()
-            c:SetPoint("TOPLEFT", (i - 1) * (kw + 12), -(HERO_H + 12))
+            c:SetPoint("TOPLEFT", (i - 1) * (kw + 10), 0)
             c:SetWidth(kw)
         end
     end
-    hero:HookScript("OnSizeChanged", layoutTop)
+    content:HookScript("OnSizeChanged", layoutTop)
     layoutTop()
     local function fillTop()
-        local g = ns.Guild.Find and ns.Guild.Find(me())
-        hero.name:SetText(ns.ColorName(Names.Display(me()) or me(), g and g.class or select(2, UnitClass("player"))))
-        hero.role:SetText(Admin.RoleText(me()))
+        you.role:SetText(Admin.RoleText(me()))
         local i = ns.Guild.MyRankIndex()
-        hero.rank:SetText((i and Admin.RankName(i)) or "–")
+        you.rank:SetText((i and Admin.RankName(i)) or "–")
         local can = {}
-        if Admin.CanEditRanks() then can[#can + 1] = L.ADM_RANKS end
-        if Admin.CanEditPrefix() then can[#can + 1] = L.ADM_PREFIX end
-        if Admin.CanEditLC() then can[#can + 1] = L.ADM_LC_SHORT end
-        hero.can:SetText(L.ADM_YOU_CAN .. ":  " .. (#can > 0 and Theme.HexColor("textDim", table.concat(can, ", ")) or L.ADM_NOTHING))
-        local nRanks = 0
-        for r = 0, MAX_RANK do if ns.Guild.IsOfficerRank(r) and Admin.RankName(r) then nRanks = nRanks + 1 end end
+        if Admin.CanEditRanks() then can[#can + 1] = UI.TitleCase(L.ADM_RANKS) end
+        if Admin.CanEditLC() then can[#can + 1] = UI.TitleCase(L.ADM_LC_SHORT) end
+        if Admin.CanEditPrefix() then can[#can + 1] = UI.TitleCase(L.ADM_PREFIX) end
+        if ns.Notify and ns.Notify.CanAnnounce() then can[#can + 1] = L.ANNOUNCE_TAB end
+        chips(can)
+        you.none:SetText(L.ADM_NOTHING)
+        local nRanks, total = 0, 0
+        for r = 0, MAX_RANK do
+            if Admin.RankName(r) then
+                total = total + 1
+                if ns.Guild.IsOfficerRank(r) then nRanks = nRanks + 1 end
+            end
+        end
         kpis.ranks.value:SetText(tostring(nRanks))
-        kpis.ranks.sub:SetText(Admin.OfficerRanksText())
+        kpis.ranks.sub:SetText(L.ADM_KPI_OF_RANKS:format(total))
         kpis.ranks.tipLines = { Admin.OfficerRanksText() }
         kpis.council.value:SetText(tostring(#Admin.CouncilMembers()))
-        kpis.council.sub:SetText(L.ADM_KPI_MEMBERS)
+        kpis.council.sub:SetText(L.ADM_KPI_COUNCIL_SUB:format(cfg().timeout or 120))
         kpis.council.tipLines = { membersText() }
         kpis.prefix.value:SetText(Admin.CraftPrefix())
-        kpis.prefix.sub:SetText("")
+        kpis.prefix.sub:SetText(L.ADM_KPI_PREFIX_SUB)
         kpis.prefix.tipLines = { L.ADM_PREFIX_TIP }
         local bugs = ns.BugInbox and ns.Bugs.IsReceiver() and ns.BugInbox.Count("new") or 0
         local feats = ns.FeatureInbox and ns.Features.IsReceiver() and ns.Features.On() and ns.FeatureInbox.Count("new") or 0
         kpis.inbox.value:SetText(tostring(bugs + feats))
         kpis.inbox.sub:SetText(L.ADM_KPI_INBOX_SUB:format(bugs, feats))
         kpis.inbox.tipLines = { L.ADM_KPI_INBOX_SUB:format(bugs, feats) }
-        for _, c in ipairs(kpis) do
-            c:SetScript("OnEnter", function(self) UI.Tooltip(self, self.cap:GetText() or "", self.tipLines or {}) end)
-        end
     end
-    form.scroll:SetPoint("TOPLEFT", 0, -(HERO_H + 12 + KPI_H + 14))
+    form.scroll:SetPoint("TOPLEFT", YOU_W + 12, -(KPI_H + 12))
     form.scroll:SetPoint("BOTTOMRIGHT", -8, 0)
 
     -- officer ranks (guild master)
-    local ranks = form:Section(L.ADM_RANKS_SECTION, { locked = function() return not Admin.CanEditRanks() end,
+    -- (two columns like the mockup: the toggles side by side)
+    local ranks = form:Section(L.ADM_RANKS_SECTION, { grid = true, gridMin = 480, locked = function() return not Admin.CanEditRanks() end,
         lockTip = L.ADM_RANKS_ONLY_GM })
-    ranks:Note(L.ADM_RANKS_HINT, { height = 30, unlocked = true })
     for i = 0, MAX_RANK do
         local label = (i == 0) and L.ADM_RANK_GM or L.ADM_RANK_N:format(i)
         local _, row = ranks:Toggle(label, function() return ns.Guild.IsOfficerRank(i) end,
@@ -532,6 +554,7 @@ UI.AddPage("admin", L.PAGE_ADMIN, 32, function(root, page)
                 show = function() return Admin.RankName(i) ~= nil end,
                 locked = i == 0 and function() return true end or nil,
                 lockTip = i == 0 and L.ADM_RANK_GM_TIP or nil,
+                col = (i % 2 == 0) and 1 or 2,
             })
         -- label: rank name and how many members hold it
         local refresh = row.control.Refresh
@@ -547,7 +570,7 @@ UI.AddPage("admin", L.PAGE_ADMIN, 32, function(root, page)
     ranks:Info(L.ADM_LAST_CHANGE, function()
         local r = rules()
         return changedBy(r.ranksT, r.ranksBy, L.ADM_RANKS_DEFAULT)
-    end, { unlocked = true })
+    end, { unlocked = true, col = 0 })
 
     -- loot council: summary of the shared setup
     local lc = form:Section(L.ADM_LC_SECTION)
@@ -568,9 +591,8 @@ UI.AddPage("admin", L.PAGE_ADMIN, 32, function(root, page)
     }, { locked = function() return not Admin.CanEditLC() end, lockTip = L.ADM_LC_ONLY })
 
     -- craft prefix (officers)
-    local craft = form:Section(L.ADM_CRAFT_SECTION, { locked = function() return not Admin.CanEditPrefix() end,
+    local craft = form:Section(L.ADM_CRAFT_SECTION, { grid = true, gridMin = 480, locked = function() return not Admin.CanEditPrefix() end,
         lockTip = L.ADM_PREFIX_ONLY_OFFICERS })
-    craft:Note(L.ADM_CRAFT_HINT, { height = 44, unlocked = true })
     craft:Edit(L.SET_CRAFT_PREFIX, function() return Admin.CraftPrefix() end, function(v)
         if v ~= Admin.CraftPrefix() then Admin.SetPrefix(v); form:Refresh() end
     end, { width = 120, placeholder = DEFAULT_PREFIX, tip = L.ADM_PREFIX_TIP })

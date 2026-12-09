@@ -194,7 +194,7 @@ local which = "char"
 UI.AddPage("stats", L.PAGE_STATS, 70, function(root, page)
     local tabs = {}
     local holder = CreateFrame("Frame", nil, root)
-    holder:SetPoint("TOPLEFT", 0, -40)
+    holder:SetPoint("TOPLEFT", 0, -(ns.Window.CONTENT_Y))
     holder:SetPoint("BOTTOMRIGHT")
 
     ---------------------------------------------------------------------
@@ -203,22 +203,261 @@ UI.AddPage("stats", L.PAGE_STATS, 70, function(root, page)
     local Life = ns.LifeStats
     local lifeTab = CreateFrame("Frame", nil, holder)
     lifeTab:SetAllPoints()
-    local lifeView = Life.BuildSheet(lifeTab)
-    lifeView:SetPoint("TOPLEFT")
-    page.lifeView = lifeView
-    lifeView:SetPoint("BOTTOMRIGHT")
-    local refresh = UI.Button(lifeTab, L.LIFE_REFRESH, 130, 24, function()
+    local part = "overview"
+    local KPI_H, CHAR_W = 74, 260
+    -- top row: Overview | Characters | Dungeons & raids | Skills, the buttons on the right
+    local lifeSeg = UI.Segmented(lifeTab, 340, { { value = "overview", text = L.LIFE_PART_OVERVIEW }, { value = "chars", text = L.LIFE_PART_CHARS },
+        { value = "dungeons", text = L.LIFE_PART_DUNGEONS }, { value = "skills", text = L.LIFE_PART_SKILLS } },
+        function() return part end, function(v) part = v; lifeTab.Refresh() end)
+    lifeSeg:SetHeight(24)
+    lifeSeg:SetPoint("TOPLEFT", 0, 0)
+    local refresh = UI.Button(lifeTab, L.LIFE_REFRESH, 100, 24, function()
         if not Life.Capture(true) then ns.Print(L.LIFE_CANNOT_READ) end
+        Life.AskPlayed()
         lifeTab.Refresh()
     end, "rotate-ccw")
-    refresh:SetPoint("TOPRIGHT", 0, -2)
-    local openWin = UI.Button(lifeTab, L.LIFE_OPEN_WINDOW, 150, 24, function() ns.LifeWindow.Show(ns.Names.Me()) end, "book-open")
-    openWin:SetPoint("RIGHT", refresh, "LEFT", -8, 0)
-    local targetBtn = UI.Button(lifeTab, L.LIFE_TARGET, 80, 24, function() ns.LifeStats.Inspect("target") end)
-    targetBtn:SetPoint("RIGHT", openWin, "LEFT", -8, 0)
+    refresh:SetPoint("TOPRIGHT", 0, 0)
+    local openWin = UI.Button(lifeTab, L.LIFE_OPEN_WINDOW, 130, 24, function() ns.LifeWindow.Show(ns.Names.Me()) end, "book-open")
+    openWin:SetPoint("RIGHT", refresh, "LEFT", -6, 0)
+    local targetBtn = UI.Button(lifeTab, L.LIFE_TARGET, 76, 24, function() ns.LifeStats.Inspect("target") end)
+    targetBtn:SetPoint("RIGHT", openWin, "LEFT", -6, 0)
+
+    -- five counts over all your characters
+    local kpis = {}
+    local KPIS = { "played", "gold", "bosses", "deaths", "quests" }
+    for i, key in ipairs(KPIS) do
+        local c = UI.Card(lifeTab, 3)
+        c.key = key
+        c.label = UI.Text(c, 10, "textDim", "LEFT", nil, true)
+        c.label:SetPoint("TOPLEFT", 14, -12)
+        c.label:SetText(ns.Upper(L["LIFE_KPI_" .. key:upper()]))
+        c.value = UI.Text(c, 22, "text", "LEFT", nil, true)
+        c.value:SetPoint("TOPLEFT", 14, -27)
+        c.sub = UI.Text(c, 10.5, "textDim", "LEFT")
+        c.sub:SetPoint("TOPLEFT", 14, -54)
+        c.sub:SetPoint("TOPRIGHT", -10, -54)
+        c.sub:SetWordWrap(false)
+        kpis[i] = c
+    end
+
+    -- hours played per week (the last 12, this week in the accent colour)
+    local chart = UI.Card(lifeTab, 3)
+    chart:SetHeight(196)
+    chart.cap = UI.Text(chart, 10, "textDim", "LEFT", nil, true)
+    chart.cap:SetPoint("TOPLEFT", 16, -14)
+    chart.cap:SetText(ns.Upper(L.LIFE_WEEKS))
+    chart.note = UI.Text(chart, 10.5, "muted", "RIGHT")
+    chart.note:SetPoint("TOPRIGHT", -16, -14)
+    chart.base = UI.Fill(chart, "borderDim", "ARTWORK")
+    UI.Hair(chart.base)
+    chart.bars = {}
+    local function paintChart()
+        local list = Life.WeekList(12)
+        local most, any = 0, false
+        for _, wk in ipairs(list) do most = math.max(most, wk.s); if wk.s > 0 then any = true end end
+        chart.note:SetText(any and L.LIFE_WEEKS_NOTE or L.LIFE_WEEKS_EMPTY)
+        local w = (chart:GetWidth() or 600) - 32
+        local gap = 10
+        local bw = (w - (#list - 1) * gap) / #list
+        local top, bottom = 40, 26
+        local h = 196 - top - bottom - 16
+        chart.base:ClearAllPoints()
+        chart.base:SetPoint("BOTTOMLEFT", 16, bottom); chart.base:SetPoint("BOTTOMRIGHT", -16, bottom)
+        for i, wk in ipairs(list) do
+            local b = chart.bars[i]
+            if not b then
+                b = {}
+                b.bar = UI.Fill(chart, "accent", "ARTWORK")
+                b.val = UI.Text(chart, 10, "textDim", "CENTER", nil, true)
+                b.label = UI.Text(chart, 10, "muted", "CENTER")
+                chart.bars[i] = b
+            end
+            local x = 16 + (i - 1) * (bw + gap)
+            local bh = most > 0 and math.max(wk.s > 0 and 2 or 0, h * wk.s / most) or 0
+            b.bar:ClearAllPoints()
+            b.bar:SetPoint("BOTTOMLEFT", chart, "BOTTOMLEFT", x, bottom + 1)
+            b.bar:SetSize(math.max(1, bw), math.max(1, bh))
+            b.bar:SetShown(bh > 0)
+            local r, g, bl = Theme.Color("accent")
+            if i == #list then b.bar:SetVertexColor(r, g, bl, 1) else b.bar:SetVertexColor(r, g, bl, 0.4) end
+            b.val:ClearAllPoints()
+            b.val:SetPoint("BOTTOM", chart, "BOTTOMLEFT", x + bw / 2, bottom + bh + 5)
+            b.val:SetText(wk.s >= 3600 and tostring(math.floor(wk.s / 3600 + 0.5)) or (wk.s > 0 and "<1" or ""))
+            b.label:ClearAllPoints()
+            b.label:SetPoint("TOP", chart, "BOTTOMLEFT", x + bw / 2, bottom - 6)
+            b.label:SetText(wk.label)
+        end
+    end
+
+    -- the sheet below (only the section cards)
+    local lifeView = Life.BuildSheet(lifeTab)
+    lifeView.bare = true
+    page.lifeView = lifeView
+
+    -- right: your characters with their time played
+    local chars = UI.Card(lifeTab, 3)
+    chars:SetWidth(CHAR_W)
+    chars.cap = UI.Text(chars, 10, "textDim", "LEFT", nil, true)
+    chars.cap:SetPoint("TOPLEFT", 14, -14)
+    chars.cap:SetText(ns.Upper(L.LIFE_YOUR_CHARS))
+    chars.foot = UI.Text(chars, 10.5, "textDim", "LEFT")
+    chars.foot:SetPoint("BOTTOMLEFT", 14, 12); chars.foot:SetPoint("BOTTOMRIGHT", -14, 12)
+    chars.foot:SetWordWrap(true); chars.foot:SetJustifyV("BOTTOM"); chars.foot:SetHeight(28)
+    chars.foot:SetText(L.LIFE_CHARS_FOOT)
+    chars.rows = {}
+    local function charRow(i)
+        local r = chars.rows[i]
+        if r then return r end
+        r = CreateFrame("Frame", nil, chars)
+        r:SetHeight(34)
+        r.name = UI.Text(r, 12, "text", "LEFT", nil, true)
+        r.name:SetPoint("TOPLEFT", 0, 0)
+        r.time = UI.Text(r, 11, "textDim", "RIGHT")
+        r.time:SetPoint("TOPRIGHT", 0, 0)
+        r.meter = UI.Meter(r, 4, "accent")
+        r.meter:SetPoint("TOPLEFT", 0, -19); r.meter:SetPoint("TOPRIGHT", 0, -19)
+        chars.rows[i] = r
+        return r
+    end
+
+    -- Characters: every character of yours as a table
+    local charList = UI.List(lifeTab, {
+        sortKey = "played", sortDesc = true,
+        columns = {
+            { key = "name", title = L.COL_NAME, flex = true, text = function(r) return ns.ColorName(ns.Names.Display(r.n or r.key), r.c) end,
+              sort = function(r) return r.key end },
+            { key = "level", title = L.COL_LEVEL, width = 50, align = "CENTER", text = function(r) return tostring(r.l or "") end,
+              sort = function(r) return r.l or 0 end, defaultDesc = true },
+            { key = "played", title = L.LIFE_KPI_PLAYED, width = 100, align = "RIGHT", text = function(r) return r.played and Life.Played(r.played) or Theme.HexColor("muted", "–") end,
+              sort = function(r) return r.played or 0 end, defaultDesc = true },
+            { key = "kills", title = Life.BY_KEY.kills.label, width = 100, align = "RIGHT",
+              text = function(r) return r.sheet and Life.Format("kills", Life.Value(r.sheet, "kills")) or "" end,
+              sort = function(r) return r.sheet and Life.Value(r.sheet, "kills") or 0 end, defaultDesc = true },
+            { key = "quests", title = L.STATS_QUESTS, width = 80, align = "RIGHT",
+              text = function(r) return r.sheet and Life.Format("quests", Life.Value(r.sheet, "quests")) or "" end,
+              sort = function(r) return r.sheet and Life.Value(r.sheet, "quests") or 0 end, defaultDesc = true },
+            { key = "deaths", title = L.STATS_DEATHS, width = 70, align = "RIGHT",
+              text = function(r) return r.sheet and Life.Format("deaths", Life.Value(r.sheet, "deaths")) or "" end,
+              sort = function(r) return r.sheet and Life.Value(r.sheet, "deaths") or 0 end, defaultDesc = true },
+            { key = "gold", title = Life.BY_KEY.peakGold.label, width = 110, align = "RIGHT",
+              text = function(r) return r.sheet and Life.Format("peakGold", Life.Value(r.sheet, "peakGold")) or "" end,
+              sort = function(r) return r.sheet and Life.Value(r.sheet, "peakGold") or 0 end, defaultDesc = true },
+            { key = "t", title = L.COL_LAST_SEEN, width = 90, text = function(r) return Theme.HexColor("muted", ns.Ago(r.t)) end,
+              sort = function(r) return r.t or 0 end, defaultDesc = true },
+        },
+        onClick = function(row) ns.LifeWindow.Show(row.key) end,
+    })
+    charList:SetEmptyText(L.LIFE_NO_CHARS)
+
+    local function sum(list, key)
+        local n, any = 0, false
+        for _, c in ipairs(list) do
+            local v = c.sheet and Life.Value(c.sheet, key)
+            if type(v) == "number" then n = n + v; any = true end
+        end
+        return any and n or nil
+    end
+    local function paintKpis(list)
+        local played, withTime = 0, 0
+        for _, c in ipairs(list) do if c.played then played = played + c.played; withTime = withTime + 1 end end
+        local mine = Life.Sheet(ns.Names.Me())
+        for _, c in ipairs(kpis) do
+            local v, sub
+            if c.key == "played" then
+                v = withTime > 0 and Life.Played(played, true) or "–"
+                local wk = Life.ThisWeek()
+                sub = wk >= 60 and Theme.HexColor("good", L.LIFE_KPI_WEEK:format(Life.Played(wk, true))) or L.LIFE_KPI_PLAYED_SUB:format(#list)
+            elseif c.key == "gold" then
+                local g = sum(list, "acquired")
+                v = g and (BreakUpLargeNumbers and BreakUpLargeNumbers(math.floor(g / 10000)) or tostring(math.floor(g / 10000))) .. "|cffffd100g|r" or "–"
+                sub = L.LIFE_KPI_GOLD_SUB
+            elseif c.key == "bosses" then
+                if mine then
+                    local n, total = Life.BossesKilled(mine)
+                    v, sub = ("%d / %d"):format(n, total), L.LIFE_KPI_BOSSES_SUB
+                else v, sub = "–", "" end
+            elseif c.key == "deaths" then
+                local d, f = sum(list, "deaths"), sum(list, "falling")
+                v = d and Life.Compact("deaths", d, true) or "–"
+                sub = f and L.LIFE_KPI_FALLING:format(f) or ""
+            else
+                local q = sum(list, "quests")
+                v = q and Life.Compact("quests", q, true) or "–"
+                sub = L.LIFE_KPI_ALL_CHARS
+            end
+            c.value:SetText(v)
+            c.sub:SetText(sub)
+        end
+    end
+    local function paintChars(list)
+        local most = 0
+        for _, c in ipairs(list) do most = math.max(most, c.played or 0) end
+        local room = math.max(1, math.floor(((chars:GetHeight() or 300) - 40 - 44) / 40))
+        local shown = 0
+        for i, c in ipairs(list) do
+            if i > room then break end
+            shown = i
+            local r = charRow(i)
+            r:ClearAllPoints()
+            r:SetPoint("TOPLEFT", 14, -36 - (i - 1) * 40)
+            r:SetPoint("TOPRIGHT", -14, -36 - (i - 1) * 40)
+            r.name:SetText(ns.ColorName(ns.Names.Display(c.n or c.key), c.c))
+            r.time:SetText(c.played and Life.Played(c.played) or Theme.HexColor("muted", "–"))
+            r.meter:SetValue(most > 0 and (c.played or 0) / most or 0)
+            if c.c and RAID_CLASS_COLORS and RAID_CLASS_COLORS[c.c] then
+                local cc = RAID_CLASS_COLORS[c.c]
+                r.meter.fill:SetVertexColor(cc.r, cc.g, cc.b)
+            end
+            r:Show()
+        end
+        for i = shown + 1, #chars.rows do chars.rows[i]:Hide() end
+    end
+
+    local function layoutLife()
+        local w = lifeTab:GetWidth() or 900
+        local top = 24 + 12
+        local overview = part == "overview"
+        local kw = (w - 4 * 10) / 5
+        for i, c in ipairs(kpis) do
+            c:ClearAllPoints()
+            c:SetPoint("TOPLEFT", (i - 1) * (kw + 10), -top)
+            c:SetSize(kw, KPI_H)
+            c:SetShown(overview)
+        end
+        if overview then top = top + KPI_H + 10 end
+        chars:ClearAllPoints()
+        chars:SetPoint("TOPRIGHT", 0, -top)
+        chars:SetPoint("BOTTOMRIGHT")
+        chars:SetShown(overview)
+        chart:ClearAllPoints()
+        chart:SetShown(overview)
+        if overview then
+            chart:SetPoint("TOPLEFT", 0, -top)
+            chart:SetPoint("TOPRIGHT", chars, "TOPLEFT", -10, 0)
+            top = top + 196 + 10
+        end
+        lifeView:ClearAllPoints()
+        lifeView:SetPoint("TOPLEFT", 0, -top)
+        if overview then lifeView:SetPoint("BOTTOMRIGHT", chars, "BOTTOMLEFT", -10, 0) else lifeView:SetPoint("BOTTOMRIGHT") end
+        lifeView:SetShown(part ~= "chars")
+        charList:ClearAllPoints()
+        charList:SetPoint("TOPLEFT", 0, -top)
+        charList:SetPoint("BOTTOMRIGHT")
+        charList:SetShown(part == "chars")
+    end
     function lifeTab.Refresh()
+        lifeSeg:Refresh()
+        layoutLife()
+        local list = Life.MyCharacters()
+        if part == "chars" then
+            charList:SetRows(list)
+            return
+        end
+        if part == "overview" then paintKpis(list); paintChars(list); paintChart() end
+        lifeView.part = part
         lifeView:Show_(Life.Sheet(ns.Names.Me()))
     end
+    lifeTab:HookScript("OnSizeChanged", function() if lifeTab:IsVisible() then lifeTab.Refresh() end end)
     tabs.life = lifeTab
 
     ---------------------------------------------------------------------
@@ -304,7 +543,7 @@ UI.AddPage("stats", L.PAGE_STATS, 70, function(root, page)
         if key == "addon" then content.Refresh() else tabs[key].Refresh() end
     end)
     bar:SetPoint("TOPLEFT")
-    bar:SetPoint("TOPRIGHT")
+    bar:SetPoint("TOPRIGHT", root, "TOPRIGHT", -(ns.Window.SearchReserve() + 12), 0)
     Life.ShowGuildMember = function(key) selected = key; bar:Select("guild") end
 
     local seg = UI.Segmented(content, 260, { { value = "char", text = L.STATS_THIS_CHAR }, { value = "all", text = L.STATS_ALL_CHARS } },

@@ -374,11 +374,28 @@ end
 local mode = "guild"
 
 UI.AddPage("versions", L.PAGE_VERSIONS, 30, function(content, page)
+    page.head = L.HEAD_VERSIONS
+    local TOP = ns.Window.CONTENT_Y
+    -- tabs: Guild | Raid Group
+    local bar = UI.SubTabs(content, { { key = "guild", title = L.VERSION_TAB_GUILD }, { key = "group", title = L.VERSION_TAB_GROUP } },
+        function(key)
+            if key ~= mode then
+                mode = key
+                if key == "group" then Versions.CheckGroup() end
+            end
+            if page.OnShow then page.OnShow() end
+        end)
+    bar:SetPoint("TOPLEFT")
+    bar:SetPoint("TOPRIGHT", content, "TOPRIGHT", -(ns.Window.SearchReserve() + 12), 0)
+    local body = CreateFrame("Frame", nil, content)
+    body:SetPoint("TOPLEFT", 0, -TOP)
+    body:SetPoint("BOTTOMRIGHT")
+
     -- update card (only while a newer version is confirmed)
-    local card = UI.Panel(content, "panel", "borderDim")
+    local card = UI.Panel(body, "panel", "borderDim")
     UI.Corners(card)
     card:SetPoint("TOPLEFT")
-    card:SetPoint("TOPRIGHT", -ns.Window.SearchReserve(), 0)
+    card:SetPoint("TOPRIGHT")
     card.stripe = UI.Fill(card, "accent", "ARTWORK")
     card.stripe:SetPoint("TOPLEFT"); card.stripe:SetPoint("BOTTOMLEFT"); card.stripe:SetWidth(3)
     card.badge = UI.Panel(card, "input", "accent")
@@ -406,131 +423,123 @@ UI.AddPage("versions", L.PAGE_VERSIONS, 30, function(content, page)
     card.mute.tip = { L.UPDATE_MUTE_TIP }
     card:Hide()
 
-    -- officers: remind members with an older version
-    local nudge = UI.Panel(content, "panel", "borderDim")
-    nudge:SetPoint("TOPRIGHT", -ns.Window.SearchReserve(), 0)
-    nudge:SetHeight(72)
-    nudge.stripe = UI.Fill(nudge, "warn", "ARTWORK")
-    nudge.stripe:SetPoint("TOPLEFT"); nudge.stripe:SetPoint("BOTTOMLEFT"); nudge.stripe:SetWidth(3)
-    nudge.badge = UI.Panel(nudge, "input", "warn"); nudge.badge:SetSize(42, 42); nudge.badge:SetPoint("LEFT", 16, 0)
-    nudge.icon = UI.Icon(nudge.badge, "circle-arrow-up", 22, "warn"); nudge.icon:SetPoint("CENTER")
-    nudge.kicker = UI.Text(nudge, 11, "warn", nil, nil, true); nudge.kicker:SetPoint("TOPLEFT", 70, -12)
-    nudge.kicker:SetText(ns.Upper(L.NUDGE_KICKER))
-    nudge.title = UI.Text(nudge, 17, "text", nil, nil, true); nudge.title:SetPoint("TOPLEFT", 70, -26); nudge.title:SetWordWrap(false)
-    nudge.text = UI.Text(nudge, 11, "muted"); nudge.text:SetPoint("TOPLEFT", 70, -48); nudge.text:SetWordWrap(false)
-    nudge.btn = UI.Button(nudge, "", 200, 26, function() Versions.NudgeAll() end, "megaphone")
-    nudge.btn:SetPoint("TOPRIGHT", -14, -14)
-    nudge.hint = UI.Text(nudge, 10, "muted", "RIGHT"); nudge.hint:SetPoint("TOPRIGHT", -14, -46); nudge.hint:SetWordWrap(false)
-    nudge:Hide()
+    ---------------------------------------------------------------------
+    -- four counts: newest, up to date, outdated, no addon (of the players online)
+    ---------------------------------------------------------------------
+    local STATS = { { "newest", "accent" }, { "ok", "good" }, { "old", "warn" }, { "none", "bad" } }
+    local stats = {}
+    for i, s in ipairs(STATS) do
+        local c = UI.Card(body, 3)
+        c:SetHeight(80)
+        c.cap = UI.Text(c, 10, "textDim", "LEFT", nil, true)
+        c.cap:SetPoint("TOPLEFT", 12, -12)
+        c.cap:SetText(ns.Upper(({ L.VERSION_NEWEST, L.VERSION_UP_TO_DATE, L.VERSION_OUTDATED, L.VERSION_NO_ADDON })[i]))
+        c.n = UI.Text(c, 24, s[2], "LEFT", nil, true)
+        c.n:SetPoint("TOPLEFT", 12, -28)
+        c.sub = UI.Text(c, 10.5, "textDim", "LEFT")
+        c.sub:SetPoint("TOPLEFT", 12, -58); c.sub:SetPoint("TOPRIGHT", -12, -58)
+        stats[s[1]] = c
+        stats[i] = c
+    end
+    -- the share of each version as one bar
+    local dist = CreateFrame("Frame", nil, body)
+    dist:SetHeight(7)
+    dist.parts = {}
 
-    local guildBtn = UI.Button(content, L.CHECK_GUILD, 150, 22, function() mode = "guild"; Versions.CheckGuild(); page.OnShow() end)
-    guildBtn:SetPoint("TOPLEFT")
-    local groupBtn = UI.Button(content, L.CHECK_GROUP, 150, 22, function() mode = "group"; Versions.CheckGroup(); page.OnShow() end)
-    groupBtn:SetPoint("LEFT", guildBtn, "RIGHT", 8, 0)
-    local info = UI.Text(content, 11, "muted", "LEFT")
-    info:SetPoint("LEFT", groupBtn, "RIGHT", 12, 0)
-    info:SetWordWrap(false)
-    -- the summary ends before the page search (top right corner)
-    local function fitInfo() info:SetWidth(math.max(40, (content:GetWidth() or 800) - 320 - ns.Window.SearchReserve())) end
-    content:HookScript("OnSizeChanged", fitInfo)
-    fitInfo()
+    ---------------------------------------------------------------------
+    -- a column per version (the oldest grouped), then "No addon"
+    ---------------------------------------------------------------------
+    local NAME_H, NAME_GAP = 22, 4
+    local cols = {}
+    local function nameTag(c)
+        local b = CreateFrame("Button", nil, c.body)
+        UI.Round(b, 3, true)
+        UI.Skin(b, "row", "row")
+        b:SetHeight(NAME_H)
+        b.text = UI.Text(b, 11.5, "text", "LEFT", nil, true)
+        b.text:SetPoint("LEFT", 8, 0); b.text:SetPoint("RIGHT", -8, 0)
+        b:SetScript("OnEnter", function(self)
+            local r = self.row
+            if not r then return end
+            local lines = {}
+            for _, ch in ipairs(r.chars or {}) do
+                local v = ch.v and Theme.HexColor(ns.CompareVersions(ch.v, r.newest) < 0 and "warn" or "good", ch.v) or Theme.HexColor("muted", "–")
+                local on = ch.online and ("  " .. Theme.HexColor("good", L.ONLINE)) or ""
+                lines[#lines + 1] = ns.ColorName(ch.name, ch.class) .. "   " .. v .. on
+            end
+            if self.canRemind then
+                lines[#lines + 1] = " "
+                lines[#lines + 1] = Theme.HexColor("accent", Versions.Nudged(r.key) and L.NUDGE_REMIND_DONE or L.VERSION_CLICK_REMIND)
+            end
+            UI.Tooltip(self, ns.ColorName(r.name, r.class), lines)
+        end)
+        b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+        b:SetScript("OnClick", function(self) if self.canRemind and self.row then Versions.NudgeOne(self.row) end end)
+        return b
+    end
+    local function column(i)
+        local c = UI.Card(body, 3)
+        c.dot = UI.Shape(c:CreateTexture(nil, "ARTWORK"), "circle")
+        c.dot:SetSize(7, 7); c.dot:SetPoint("TOPLEFT", 12, -15)
+        c.title = UI.Text(c, 12, "text", "LEFT", nil, true)
+        c.title:SetPoint("LEFT", c.dot, "RIGHT", 7, 0)
+        c.title:SetPoint("RIGHT", c, "TOPRIGHT", -10, -15)
+        c.scroll, c.body = UI.ScrollArea(c)
+        c.scroll:SetPoint("TOPLEFT", 12, -32)
+        c.scroll:SetPoint("BOTTOMRIGHT", -8, 10)
+        c.items = {}
+        cols[i] = c
+        return c
+    end
+    for i = 1, 4 do column(i) end
 
-    local list = UI.List(content, {
-        sortKey = "v", sortDesc = true,
-        columns = {
-            { key = "name", title = L.COL_NAME, flex = true,
-              text = function(r)
-                  local more = r.chars and #r.chars > 1 and Theme.HexColor("muted", "  " .. L.VERSION_MORE_CHARS:format(#r.chars - 1)) or ""
-                  return ns.ColorName(r.name, r.class) .. more
-              end,
-              sort = function(r) return r.key end,
-              tip = function(r)
-                  if not r.chars or #r.chars < 2 then return end
-                  local lines = {}
-                  for _, c in ipairs(r.chars) do
-                      local v = c.v and Theme.HexColor(ns.CompareVersions(c.v, r.newest) < 0 and "warn" or "good", c.v) or Theme.HexColor("muted", "–")
-                      local on = c.online and ("  " .. Theme.HexColor("good", L.ONLINE)) or ""
-                      lines[#lines + 1] = ns.ColorName(c.name, c.class) .. "   " .. v .. on
-                  end
-                  lines[#lines + 1] = " "
-                  lines[#lines + 1] = Theme.HexColor("muted", L.VERSION_CHARS_HINT)
-                  return L.VERSION_CHARS_TIP, lines
-              end },
-            { key = "v", title = L.COL_VERSION, width = 120,
-              text = function(r)
-                  if not r.v then return Theme.HexColor(r.inGroup and "bad" or "muted", r.inGroup and L.NO_ADDON or "–") end
-                  local cmp = ns.CompareVersions(r.v, r.newest)
-                  return Theme.HexColor(cmp < 0 and "warn" or "good", r.v)
-              end,
-              sort = function(r) return r.v and (r.v:gsub("(%d+)", function(n) return ("%05d"):format(tonumber(n)) end)) or "" end },
-            { key = "t", title = L.COL_LAST_SEEN, width = 120, text = function(r) return Theme.HexColor("muted", r.t and ns.Ago(r.t) or "–") end,
-              sort = function(r) return -(r.t or 0) end },
-            { key = "remind", title = "", width = 34, align = "CENTER", noHighlight = true,
-              text = function(r)
-                  if not Versions.CanNudge() or not r.v or ns.CompareVersions(r.v, r.newest) >= 0 then return "" end
-                  local ready = r.online and not Versions.Nudged(r.key)
-                  return UI.Glyph("bell", ready and "accent" or "muted", 12)
-              end,
-              onClick = function(r) if Versions.CanNudge() and r.v and ns.CompareVersions(r.v, r.newest) < 0 then Versions.NudgeOne(r) end end,
-              tip = function(r)
-                  if not Versions.CanNudge() or not r.v or ns.CompareVersions(r.v, r.newest) >= 0 then return end
-                  if Versions.Nudged(r.key) then return L.NUDGE_REMIND, { L.NUDGE_REMIND_DONE } end
-                  if not r.online then return L.NUDGE_REMIND, { L.NUDGE_REMIND_OFFLINE } end
-                  return L.NUDGE_REMIND, { L.NUDGE_REMIND_TIP:format(r.v, r.newest) }
-              end },
-            { key = "online", title = L.COL_STATUS, width = 170,
-              text = function(r)
-                  if not r.online then return Theme.HexColor("muted", L.OFFLINE) end
-                  if r.onlineAs then return Theme.HexColor("good", L.ONLINE) .. Theme.HexColor("muted", " · " .. L.VERSION_ON_CHAR:format(r.onlineAs)) end
-                  return Theme.HexColor("good", L.ONLINE)
-              end,
-              sort = function(r) return r.online and 0 or 1 end },
-        },
-        -- found by every character's name, not only the main's
-        searchText = function(r)
-            local parts = { r.name or "", r.v or "" }
-            for _, c in ipairs(r.chars or {}) do parts[#parts + 1] = c.name end
-            return table.concat(parts, " ")
-        end,
-    })
-    list:SetPoint("TOPLEFT", guildBtn, "BOTTOMLEFT", 0, -10)
-    list:SetPoint("BOTTOMRIGHT")
+    -- bottom row: remind the outdated (officers), ask again, the rules
+    local remind = UI.Button(body, L.VERSION_REMIND, 150, 24, function() Versions.NudgeAll() end)
+    UI.AccentButton(remind)
+    local askAgain = UI.Button(body, L.VERSION_ASK_AGAIN, 140, 24, function()
+        if mode == "group" then Versions.CheckGroup() else Versions.CheckGuild() end
+        page.OnShow()
+    end)
+    askAgain.tip = { L.VERSION_ASK_TIP }
+    local rules = UI.Text(body, 10.5, "textDim", "LEFT")
+    rules:SetWordWrap(false)
+    remind:SetPoint("BOTTOMLEFT", 0, 0)
+    askAgain:SetPoint("LEFT", remind, "RIGHT", 8, 0)
+    rules:SetPoint("LEFT", askAgain, "RIGHT", 10, 0)
+    rules:SetWidth(420)
 
-    -- the officers' reminder card sits below the update card (or at the top)
-    local function layoutNudge(anchor)
-        local newest = Versions.Newest()
-        local rows, online = Versions.Outdated(newest)
-        local show = Versions.CanNudge() and #rows > 0
-        nudge:SetShown(show)
-        guildBtn:ClearAllPoints()
-        if not show then
-            if anchor then guildBtn:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 0, -12) else guildBtn:SetPoint("TOPLEFT") end
-            return
+    local function layout(top)
+        local W = body:GetWidth() or 800
+        if W <= 0 then W = 800 end
+        local GAP = 10
+        local sw = (W - 3 * GAP) / 4
+        for i, c in ipairs(stats) do
+            c:ClearAllPoints()
+            c:SetPoint("TOPLEFT", (i - 1) * (sw + GAP), -top)
+            c:SetWidth(sw)
         end
-        nudge:ClearAllPoints()
-        if anchor then
-            nudge:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 0, -12); nudge:SetPoint("TOPRIGHT", anchor, "BOTTOMRIGHT", 0, -12)
-        else
-            nudge:SetPoint("TOPLEFT"); nudge:SetPoint("TOPRIGHT", -ns.Window.SearchReserve(), 0)
+        dist:ClearAllPoints()
+        dist:SetPoint("TOPLEFT", 0, -(top + 80 + 13)); dist:SetPoint("TOPRIGHT", 0, -(top + 80 + 13))
+        local y = top + 80 + 13 + 7 + 13
+        -- the shown columns side by side (fewer versions: no gaps between them)
+        local slot = 0
+        for _, c in ipairs(cols) do
+            c:ClearAllPoints()
+            if c.used ~= false then
+                c:SetPoint("TOPLEFT", slot * (sw + GAP), -y)
+                c:SetPoint("BOTTOMLEFT", slot * (sw + GAP), 24 + 12)
+                slot = slot + 1
+            end
+            c:SetWidth(sw)
         end
-        local W = math.max(300, (content:GetWidth() or 800) - (anchor and 8 or ns.Window.SearchReserve()))
-        nudge.title:SetText(L.NUDGE_TITLE:format(#rows, newest))
-        nudge.title:SetWidth(math.max(80, W - 70 - 230))
-        nudge.text:SetText(L.NUDGE_HINT:format(online)); nudge.text:SetWidth(math.max(80, W - 70 - 230))
-        local wait = Versions.NudgeWait()
-        nudge.btn:SetText(L.NUDGE_BUTTON:format(online))
-        nudge.btn:SetEnabled(wait == 0 and online > 0)
-        nudge.btn.tip = { wait > 0 and L.NUDGE_WAIT:format(math.ceil(wait / 60)) or (online == 0 and L.NUDGE_NOBODY or L.NUDGE_BUTTON_TIP) }
-        nudge.hint:SetText(wait > 0 and L.NUDGE_WAIT:format(math.ceil(wait / 60)) or L.NUDGE_RULES:format(Versions.NudgeSettings().cooldown))
-        guildBtn:SetPoint("TOPLEFT", nudge, "BOTTOMLEFT", 0, -12)
     end
 
+    -- the update card on top when there is one
     local function layoutCard()
         local info = Versions.Available()
         card:SetShown(info ~= nil)
-        guildBtn:ClearAllPoints()
-        if not info then layoutNudge(nil); return end
-        local W = math.max(300, (content:GetWidth() or 800) - 8)
+        if not info then return 0 end
+        local W = math.max(300, (body:GetWidth() or 800) - 8)
         local narrow = W < 640
         local tx = 19 + 52 + 16
         local tw = W - tx - 16 - (narrow and 0 or 206)
@@ -547,14 +556,12 @@ UI.AddPage("versions", L.PAGE_VERSIONS, 30, function(content, page)
         local lead = behind > 1 and L.UPDATE_BEHIND_N:format(mine, behind) or L.UPDATE_BEHIND:format(mine)
         card.text:SetText(lead .. " " .. L.UPDATE_CONFIRMED:format(Versions.UsedBy(info)))
         local y = 58 + math.max(14, card.text:GetStringHeight() or 14) + 10
-        -- how to update: one row when wide, stacked when narrow
         local colW = narrow and tw or math.floor((tw - 2 * 12) / 3)
         local rowH = 0
         for i, st in ipairs(card.steps) do
             local x = narrow and tx or (tx + (i - 1) * (colW + 12))
-            local sy = narrow and y or y
-            st.d:ClearAllPoints(); st.d:SetPoint("TOPLEFT", card, "TOPLEFT", x + 2, -(sy + 2))
-            st.s:ClearAllPoints(); st.s:SetPoint("TOPLEFT", card, "TOPLEFT", x + 22, -sy); st.s:SetWidth(colW - 22)
+            st.d:ClearAllPoints(); st.d:SetPoint("TOPLEFT", card, "TOPLEFT", x + 2, -(y + 2))
+            st.s:ClearAllPoints(); st.s:SetPoint("TOPLEFT", card, "TOPLEFT", x + 22, -y); st.s:SetWidth(colW - 22)
             local h = math.max(16, st.s:GetStringHeight() or 14)
             if narrow then y = y + h + 6 else rowH = math.max(rowH, h) end
         end
@@ -574,35 +581,156 @@ UI.AddPage("versions", L.PAGE_VERSIONS, 30, function(content, page)
         end
         local h = math.max(y + 12, 16 + 52 + 16)
         card:SetHeight(h)
-        layoutNudge(card)
+        return h + 12
     end
-    content:HookScript("OnSizeChanged", function() if page.frame and page.frame:IsShown() then ns.Debounce("versions-card", 0.05, layoutCard) end end)
 
-    page.searchHint = L.VERSION_SEARCH
-    page.Search = function(text) page.query = text; page.OnShow(); return list:ShowFirstHit(text) end
-    page.searchList = list
-    page.OnShow = function()
-        layoutCard()
-        local newest = Versions.Newest()
+    -- the players of the tab: guild (online) or the raid group
+    local function currentRows(newest)
         local rows = {}
-        if mode == "group" and IsInGroup() then
-            for _, key, name in ns.GroupUnits() do
-                local h = Versions.heard[key]
-                local v = Names.Same(key, Names.Me()) and ns.version or (raidReplies[key] or (h and h.v))
-                local unit = ns.UnitForKey(key)
-                local _, class = ns.Call(UnitClass, unit or "")
-                rows[#rows + 1] = { key = key, name = name, class = class, v = v, t = h and h.t, online = true,
-                    inGroup = true, newest = newest }
+        if mode == "group" then
+            if IsInGroup() then
+                for _, key, name in ns.GroupUnits() do
+                    local h = Versions.heard[key]
+                    local v = Names.Same(key, Names.Me()) and ns.version or (raidReplies[key] or (h and h.v))
+                    local unit = ns.UnitForKey(key)
+                    local _, class = ns.Call(UnitClass, unit or "")
+                    rows[#rows + 1] = { key = key, name = name, class = class, v = v, t = h and h.t, online = true,
+                        inGroup = true, newest = newest, chars = { { key = key, name = name, class = class, v = v, online = true } } }
+                end
             end
         else
-            rows = Versions.PlayerRows(newest)
+            for _, r in ipairs(Versions.PlayerRows(newest)) do if r.online then rows[#rows + 1] = r end end
         end
-        list:SetRows(rows)
-        local with = 0
-        for _, r in ipairs(rows) do if r.v then with = with + 1 end end
-        local fmt = (mode == "group" and IsInGroup()) and L.VERSION_SUMMARY or L.VERSION_PLAYERS
-        info:SetText(fmt:format(ns.version, newest, with, #rows))
+        return rows
     end
+
+    local function fillColumn(c, rows, q, canRemind)
+        local w = (c.scroll:GetWidth() or 160) - 10
+        if w < 40 then w = 160 end
+        local hits = 0
+        for i, r in ipairs(rows) do
+            local b = c.items[i] or nameTag(c)
+            c.items[i] = b
+            b.row = r
+            b.canRemind = canRemind
+            local text = ns.ColorName(r.name, r.class)
+            if q and ns.SearchAny(r.name or "", q) then text = ns.Highlight(text, q); hits = hits + 1 end
+            b.text:SetText(text)
+            b:SetAlpha((q and not ns.SearchAny(r.name or "", q)) and 0.35 or 1)
+            b:ClearAllPoints()
+            b:SetPoint("TOPLEFT", 0, -(i - 1) * (NAME_H + NAME_GAP))
+            b:SetWidth(w)
+            b:Show()
+        end
+        for i = #rows + 1, #c.items do c.items[i]:Hide() end
+        c.body:SetSize(w, math.max(1, #rows * (NAME_H + NAME_GAP) - NAME_GAP))
+        c.scroll.UpdateBar()
+        return hits
+    end
+
+    local ROLE = { "good", "warn", "tier3", "bad" }
+    local function fill()
+        local top = layoutCard()
+        local newest = Versions.Newest()
+        local rows = currentRows(newest)
+        -- group the players by version, newest first
+        local byV, order, none = {}, {}, {}
+        for _, r in ipairs(rows) do
+            r.newest = newest
+            if r.v then
+                if not byV[r.v] then byV[r.v] = {}; order[#order + 1] = r.v end
+                table.insert(byV[r.v], r)
+            else
+                none[#none + 1] = r
+            end
+        end
+        table.sort(order, function(a, b) return ns.CompareVersions(a, b) > 0 end)
+        local byName = function(a, b) return (a.name or a.key) < (b.name or b.key) end
+        -- three version columns at most: the newest, the next, the rest together
+        local groups = {}
+        for i, v in ipairs(order) do
+            if i <= 2 then
+                groups[#groups + 1] = { title = v, rows = byV[v], v = v }
+            else
+                local g = groups[3]
+                if not g then g = { title = L.VERSION_AND_OLDER:format(v), rows = {}, v = v }; groups[3] = g end
+                g.title = L.VERSION_AND_OLDER:format(order[3])
+                for _, r in ipairs(byV[v]) do table.insert(g.rows, r) end
+            end
+        end
+        local q = page.query and page.query:find("%S") and page.query or nil
+        local hits = 0
+        local up, old = 0, 0
+        for _, r in ipairs(rows) do
+            if r.v and ns.CompareVersions(r.v, newest) >= 0 then up = up + 1 elseif r.v then old = old + 1 end
+        end
+        local canRemind = Versions.CanNudge()
+        for i = 1, 3 do cols[i].used = groups[i] ~= nil end
+        layout(top)
+        for i = 1, 3 do
+            local c, g = cols[i], groups[i]
+            c:SetShown(g ~= nil)
+            if g then
+                table.sort(g.rows, byName)
+                local role = ns.CompareVersions(g.v, newest) >= 0 and "good" or (i == 2 and "warn" or "tier3")
+                c.dot:SetVertexColor(Theme.Color(role))
+                c.role = role
+                c.title:SetText(g.title .. Theme.HexColor("textDim", "  " .. #g.rows))
+                hits = hits + fillColumn(c, g.rows, q, canRemind and ns.CompareVersions(g.v, newest) < 0)
+            end
+        end
+        -- "No addon" always in the last column
+        local nc = cols[4]
+        table.sort(none, byName)
+        nc.dot:SetVertexColor(Theme.Color("bad"))
+        nc.role = "bad"
+        nc.title:SetText(L.VERSION_NO_ADDON .. Theme.HexColor("textDim", "  " .. #none))
+        hits = hits + fillColumn(nc, none, q, false)
+        -- the counts
+        local total = #rows
+        stats.newest.n:SetText(newest)
+        stats.newest.sub:SetText(L.VERSION_YOURS:format(ns.version))
+        stats.ok.n:SetText(tostring(up))
+        stats.ok.sub:SetText(L.VERSION_OF_ONLINE:format(total))
+        stats.old.n:SetText(tostring(old))
+        stats.old.sub:SetText(L.VERSION_ONE_CLICK)
+        stats.none.n:SetText(tostring(#none))
+        stats.none.sub:SetText(L.VERSION_ONLINE_NOW)
+        -- the bar: a part per column, as wide as its share
+        local W = dist:GetWidth() or 800
+        if W <= 0 then W = 800 end
+        local parts = {}
+        for i = 1, 3 do if groups[i] then parts[#parts + 1] = { n = #groups[i].rows, role = cols[i].role } end end
+        parts[#parts + 1] = { n = #none, role = "bad" }
+        local x = 0
+        for i, p in ipairs(parts) do
+            local t = dist.parts[i]
+            if not t then t = dist:CreateTexture(nil, "ARTWORK"); dist.parts[i] = t end
+            t:SetColorTexture(Theme.Color(p.role))
+            local pw = total > 0 and (W * p.n / total) or 0
+            t:ClearAllPoints()
+            t:SetPoint("TOPLEFT", x, 0); t:SetPoint("BOTTOMLEFT", x, 0)
+            t:SetWidth(math.max(0.01, pw - 2))
+            t:SetShown(p.n > 0)
+            x = x + pw
+        end
+        for i = #parts + 1, #dist.parts do dist.parts[i]:Hide() end
+        -- the bottom row
+        remind:SetShown(canRemind)
+        local wait = Versions.NudgeWait()
+        remind:SetEnabled(wait == 0 and old > 0)
+        remind.tip = { wait > 0 and L.NUDGE_WAIT:format(math.ceil(wait / 60)) or (old == 0 and L.NUDGE_NOBODY or L.NUDGE_BUTTON_TIP) }
+        askAgain:ClearAllPoints()
+        if canRemind then askAgain:SetPoint("LEFT", remind, "RIGHT", 8, 0) else askAgain:SetPoint("BOTTOMLEFT", 0, 0) end
+        rules:SetText(L.VERSION_REMIND_RULES)
+        return hits
+    end
+    body:SetScript("OnSizeChanged", function() if page.frame and page.frame:IsShown() then ns.Debounce("versions-layout", 0.05, fill) end end)
+
+    page.searchHint = L.VERSION_SEARCH
+    page.Search = function(text) page.query = text; return fill() end
+    page.OnShow = function() fill() end
+    bar:Select(mode)
 end, { section = "guild", icon = "badge-check", badge = function()
     return Versions.Available() and L.UPDATE_BADGE or nil
 end })

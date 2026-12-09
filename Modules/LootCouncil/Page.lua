@@ -89,7 +89,9 @@ end
 
 local function inFilter(r)
     local ev = shownEvening()
-    if ev ~= "all" and eveningKey(r.t) ~= ev then return false end
+    if ev == "week" then
+        if (r.t or 0) < ns.Now() - 7 * 86400 then return false end
+    elseif ev ~= "all" and eveningKey(r.t) ~= ev then return false end
     if filter.session ~= "all" and sessionKey(r) ~= filter.session then return false end
     return matches(r, filter.query)
 end
@@ -142,6 +144,19 @@ local function badge(rk, text)
 end
 Council.ResponseBadge = badge
 
+-- votes as small bars: green for the winner, red for the others, grey seats left ("5 : 1")
+local function pip(role)
+    local r, g, b = Theme.Color(role)
+    return ("|T%s:14:6:0:0:1:1:0:1:0:1:%d:%d:%d|t"):format(Theme.WHITE, math.floor(r * 255), math.floor(g * 255), math.floor(b * 255))
+end
+local function votePips(rec)
+    local v, o = tonumber(rec.v) or 0, tonumber(rec.vo) or 0
+    local n = math.min(8, math.max(v + o, tonumber(rec.vn) or 0))
+    if n == 0 then return Theme.HexColor("muted", "–") end
+    local out = {}
+    for k = 1, n do out[k] = pip(k <= v and "good" or (k <= v + o and "bad" or "borderDim")) end
+    return table.concat(out, " ") .. "  " .. Theme.HexColor("muted", rec.vo and ("%d : %d"):format(v, o) or tostring(v))
+end
 local function winnerText(r)
     if not r.to then return Theme.HexColor("muted", L.LMB_NO_AWARD) end
     local g = ns.Guild.Find(r.to)
@@ -338,19 +353,20 @@ end
 UI.AddPage("council", L.PAGE_COUNCIL, 40, function(content, page)
     -- top row: Loot | Settings on the left, the actions on the right (before the page search)
     local toolbar = UI.Toolbar(content, {
-        { text = L.LC_OPEN_WINDOW, width = 140, icon = "gem", onClick = function() ns.CouncilWindow.Show() end },
-        { text = L.LC_PREPARE, width = 150, icon = "chevron-right", onClick = function() ns.CouncilWindow.ShowQueue() end, tip = L.LC_PREPARE_TIP },
-        { text = L.LC_TEST, width = 110, icon = "sparkles", onClick = function() Council.Test() end, tip = L.LC_TEST_TIP },
-        { text = "", width = 34, icon = "users", onClick = function() Council.ShareConfig() end, tip = L.LC_SHARE_TIP },
+        -- labelled; on a narrow window the last ones shrink to their icon (name in the tooltip)
+        { text = L.LC_BTN_WINDOW, width = 40, icon = "gem", onClick = function() ns.CouncilWindow.Show() end, tip = L.LC_OPEN_WINDOW },
+        { text = L.LC_BTN_PREPARE, width = 40, icon = "package", onClick = function() ns.CouncilWindow.ShowQueue() end, tip = L.LC_PREPARE .. " – " .. L.LC_PREPARE_TIP },
+        { text = L.LC_BTN_TEST, width = 40, icon = "sparkles", onClick = function() Council.Test() end, tip = L.LC_TEST .. " – " .. L.LC_TEST_TIP },
+        { text = L.LC_BTN_SHARE, width = 40, icon = "share-2", onClick = function() Council.ShareConfig() end, tip = L.LC_SHARE .. " – " .. L.LC_SHARE_TIP },
     })
     toolbar.right = true
-    toolbar:SetPoint("TOPLEFT", content, "TOPLEFT", 190, -6)
+    toolbar:SetPoint("TOPLEFT", content, "TOPLEFT", 330, -6)
     toolbar:SetPoint("TOPRIGHT", content, "TOPRIGHT", -(ns.Window.SearchReserve() + 12), -6)
     toolbar:Fit()
     page.toolbar = toolbar
 
     local holder = CreateFrame("Frame", nil, content)
-    holder:SetPoint("TOPLEFT", 0, -(ns.Window.TAB_ROW_H + 8))
+    holder:SetPoint("TOPLEFT", 0, -(ns.Window.CONTENT_Y))
     holder:SetPoint("BOTTOMRIGHT")
     local tabs = {}
 
@@ -373,7 +389,7 @@ UI.AddPage("council", L.PAGE_COUNCIL, 40, function(content, page)
         filter.query = (text or ""):lower():gsub("^%s+", ""):gsub("%s+$", "")
         ns.Debounce("lc-page-search", 0.15, function() history.Refresh() end)
     end
-    local scope = UI.Segmented(history, 170, { { value = "last", text = L.LCS_LAST_RAID }, { value = "all", text = L.LCS_ALL } },
+    local scope = UI.Segmented(history, 190, { { value = "last", text = L.LCS_THIS_RAID }, { value = "week", text = L.LCS_WEEK }, { value = "all", text = L.LCS_ALL } },
         function() return filter.evening end, function(v)
             filter.evening, filter.session = v, "all"
             if v ~= "all" then exportDays = -1 elseif exportDays == -1 then exportDays = 7 end
@@ -417,7 +433,7 @@ UI.AddPage("council", L.PAGE_COUNCIL, 40, function(content, page)
     local KPIS = { { "items", "textDim", "package" }, { "main", "good", "star" }, { "off", "lapis", "shield" }, { "other", "muted", "layers" } }
     local kpis = {}
     for i, k in ipairs(KPIS) do
-        local c = UI.Card(history, 6)
+        local c = UI.Card(history, 3)
         c:SetHeight(62)
         c.cap = UI.Text(c, 10, k[2], "LEFT", nil, true)
         c.cap:SetPoint("TOPLEFT", c, "TOPLEFT", 16, -12); c.cap:SetPoint("TOPRIGHT", c, "TOPRIGHT", -10, -12)
@@ -454,7 +470,7 @@ UI.AddPage("council", L.PAGE_COUNCIL, 40, function(content, page)
     change:SetScript("OnEnter", function(self) self.text:SetTextColor(Theme.Color("text")) end)
     change:SetScript("OnLeave", function(self) self.text:SetTextColor(Theme.Color("accent")) end)
     eveningHead.rule = UI.Fill(eveningHead, "borderDim", "ARTWORK")
-    eveningHead.rule:SetHeight(1)
+    ns.UI.Hair(eveningHead.rule)
     eveningHead.rule:SetPoint("LEFT", change, "RIGHT", 12, 0)
     eveningHead.rule:SetPoint("RIGHT", eveningHead, "RIGHT", 0, 0)
     page.eveningHead = eveningHead
@@ -492,6 +508,120 @@ UI.AddPage("council", L.PAGE_COUNCIL, 40, function(content, page)
         end
         UI.ContextMenu(entries)
     end)
+    -- the evening as a chip in the filter row (opens the same menu as the link)
+    local raidChip = CreateFrame("Button", nil, history)
+    UI.Round(raidChip, 3)
+    UI.Skin(raidChip, "input", "border")
+    raidChip:SetHeight(24)
+    raidChip.text = UI.Text(raidChip, 11, "text", "LEFT", nil, true)
+    raidChip.text:SetPoint("LEFT", 9, 0)
+    raidChip.arrow = UI.Icon(raidChip, "chevron-down", 9, "textDim")
+    raidChip.arrow:SetPoint("RIGHT", -8, 0)
+    raidChip:SetScript("OnClick", function() change:Click() end)
+    raidChip:SetScript("OnEnter", function(self) self:SetBackdropBorderColor(Theme.Color("textDim")) end)
+    raidChip:SetScript("OnLeave", function(self) self:SetBackdropBorderColor(Theme.Color("border")) end)
+    page.raidChip = raidChip
+    local mlHint = UI.Text(history, 11, "textDim", "RIGHT")
+    mlHint:SetText(L.LCS_ML_HINT)
+
+    -- on the right: what is queued next, start the vote, the council tonight
+    local SIDE_W = 214
+    local side = UI.Card(history, 3)
+    side:SetWidth(SIDE_W)
+    side.cap = UI.Text(side, 10, "textDim", "LEFT", nil, true)
+    side.cap:SetPoint("TOPLEFT", 12, -14)
+    side.cap:SetText(ns.Upper(L.LCS_QUEUED_NEXT))
+    side.count = UI.Text(side, 10, "textDim", "RIGHT", nil, true)
+    side.count:SetPoint("TOPRIGHT", -12, -14)
+    side.items = {}
+    side.empty = UI.Text(side, 10.5, "muted", "LEFT")
+    side.empty:SetWordWrap(true)
+    side.empty:SetPoint("TOPLEFT", 12, -34); side.empty:SetPoint("TOPRIGHT", -12, -34)
+    side.empty:SetHeight(30); side.empty:SetJustifyV("TOP")
+    side.empty:SetText(L.LCS_QUEUE_EMPTY)
+    side.start = UI.Button(side, L.LCS_START_VOTE, SIDE_W - 24, 24, function() ns.CouncilWindow.ShowQueue() end)
+    UI.AccentButton(side.start)
+    side.start.tip = { L.LC_PREPARE_TIP }
+    side.council = UI.Text(side, 10, "textDim", "LEFT", nil, true)
+    side.council:SetText(ns.Upper(L.LCS_COUNCIL_TONIGHT))
+    side.chips = {}
+    side.hint = UI.Text(side, 10.5, "textDim", "LEFT")
+    side.hint:SetWordWrap(true); side.hint:SetJustifyV("BOTTOM")
+    side.hint:SetPoint("BOTTOMLEFT", 12, 12); side.hint:SetPoint("BOTTOMRIGHT", -12, 12)
+    side.hint:SetHeight(40)
+    side.hint:SetText(L.LCS_SIDE_HINT)
+    local function fillSide()
+        local pending = Council.pending or {}
+        side.count:SetText(#pending > 0 and tostring(#pending) or "")
+        local y = -32
+        for i = 1, math.min(6, #pending) do
+            local it = side.items[i]
+            if not it then
+                it = CreateFrame("Button", nil, side)
+                UI.Round(it, 3, true)
+                UI.Skin(it, "row", "row")
+                it:SetHeight(32)
+                it.icon = it:CreateTexture(nil, "ARTWORK")
+                it.icon:SetSize(24, 24); it.icon:SetPoint("LEFT", 4, 0)
+                it.text = UI.Text(it, 11, "text", "LEFT", nil, true)
+                it.text:SetPoint("LEFT", it.icon, "RIGHT", 7, 0); it.text:SetPoint("RIGHT", -6, 0)
+                it:SetScript("OnEnter", function(self) if self.s then Items.ShowTooltip(self, self.s) end end)
+                it:SetScript("OnLeave", function() GameTooltip:Hide() end)
+                it:SetScript("OnClick", function() ns.CouncilWindow.ShowQueue() end)
+                side.items[i] = it
+            end
+            it.s = pending[i]
+            it.icon:SetTexture(Items.Icon(pending[i]) or 134400)
+            local info = Items.Info(pending[i])
+            it.text:SetText(info and info.link or tostring(pending[i]))
+            it:ClearAllPoints()
+            it:SetPoint("TOPLEFT", 12, y); it:SetPoint("TOPRIGHT", -12, y)
+            it:Show()
+            y = y - 36
+        end
+        for i = math.min(6, #pending) + 1, #side.items do side.items[i]:Hide() end
+        side.empty:SetShown(#pending == 0)
+        if #pending == 0 then y = y - 30 - 8 end
+        side.start:ClearAllPoints(); side.start:SetPoint("TOPLEFT", 12, y - 4)
+        y = y - 4 - 24 - 18
+        side.council:ClearAllPoints(); side.council:SetPoint("TOPLEFT", 12, y)
+        y = y - 18
+        -- the council members: in the group (or online) bright, the rest muted
+        local inGroup = {}
+        for _, key in ns.GroupUnits() do inGroup[key] = true end
+        local grouped = IsInGroup and IsInGroup()
+        local x, n = 12, 0
+        for _, m in ipairs(ns.Admin and ns.Admin.CouncilMembers() or {}) do
+            n = n + 1
+            local c = side.chips[n]
+            if not c then
+                c = CreateFrame("Frame", nil, side)
+                UI.Round(c, 3, true)
+                UI.Skin(c, "row", "row")
+                c:SetHeight(19)
+                c.text = UI.Text(c, 10.5, "text", "LEFT", nil, true)
+                c.text:SetPoint("LEFT", 6, 0)
+                side.chips[n] = c
+            end
+            local key = Names.Key(m.name)
+            local here = grouped and inGroup[key] or (not grouped and m.online)
+            local first = (Names.Display(m.name) or ""):match("^(%S+)") or m.name
+            c.text:SetText(here and ns.ColorName(first, m.class) or Theme.HexColor("muted", first .. " · " .. L.LCS_OFFLINE))
+            local w = math.ceil(c.text:GetStringWidth() or 40) + 12
+            if x > 12 and x + w > SIDE_W - 12 then x, y = 12, y - 23 end
+            c:ClearAllPoints(); c:SetPoint("TOPLEFT", x, y); c:SetWidth(w); c:Show()
+            x = x + w + 4
+        end
+        for i = n + 1, #side.chips do side.chips[i]:Hide() end
+        side.council:SetShown(n > 0)
+    end
+    page.councilSide = side
+
+    -- the Item Queue tab: the session and what was looted
+    local qviews = UI.Segmented(history, 200, { { value = "session", text = L.LCS_VIEW_SESSION }, { value = "looted", text = L.LCS_VIEW_LOOTED } },
+        function() return filter.view end, function(v) filter.view = v; history.Refresh() end)
+    qviews:SetHeight(24)
+
     sessionDD = UI.Dropdown(history, 170, function()
         local items = { { value = "all", text = L.LC_ALL_SESSIONS } }
         local e = currentEvening()
@@ -581,7 +711,7 @@ UI.AddPage("council", L.PAGE_COUNCIL, 40, function(content, page)
         return 0.4, 0.4, 0.4
     end
     lists.history = UI.List(history, {
-        sortKey = "t", sortDesc = true, rowHeight = 46, noHeader = true,
+        sortKey = "t", sortDesc = true, rowHeight = 40,
         columns = {
             { key = "item", title = L.COL_ITEM, flex = true, minWidth = 180, icon = itemIcon, iconSize = 34, iconBorder = qualityColor, wrap = true,
               text = function(row)
@@ -601,12 +731,17 @@ UI.AddPage("council", L.PAGE_COUNCIL, 40, function(content, page)
                   return c[1], c[2], c[3]
               end,
               sort = function(row) return row.r.r or "" end },
-            { key = "v", title = L.LC_VOTES, width = 104, optional = 2, meterWidth = 70,
-              meter = function(row) return (row.r.v or 0) / math.max(1, history.maxVotes or 1) end,
-              text = function(row) return Theme.HexColor("textDim", tostring(row.r.v or 0)) end,
+            { key = "v", title = L.LC_VOTES, width = 130, optional = 2,
+              text = function(row) return votePips(row.r) end,
               sort = function(row) return row.r.v or 0 end },
             { key = "trade", title = L.LCS_COL_TRADE, width = 130, align = "RIGHT", optional = 1, text = function(row) return tradeText(row.r, history.where) end,
               sort = function(row) return row.r.tr and 2 or 1 end },
+            { key = "time", title = L.LCS_COL_TIME, width = 58, align = "RIGHT",
+              text = function(row)
+                  local t = row.r.t or 0
+                  return Theme.HexColor("textDim", filter.evening == "last" and date("%H:%M", t) or date("%d.%m.", t))
+              end,
+              sort = function(row) return row.r.t or 0 end },
         },
         onEnter = function(frame, row) Items.ShowTooltip(frame, row.r.i) end,
         onClick = function(row) deleteMenu(row) end,
@@ -680,80 +815,64 @@ UI.AddPage("council", L.PAGE_COUNCIL, 40, function(content, page)
         if w <= 0 then w = 900 end
         local v = filter.view
         local hist, sess, loot = v == "history", v == "session", v == "looted"
+        -- (the views live in the tabs now: Loot = history, Item Queue = session / looted;
+        -- the three-way switch stays for its counts, hidden)
+        views:Hide()
+        for _, c in ipairs(kpis) do c:Hide() end
+        eveningHead:Hide()
+        qviews:SetShown(not hist)
         share:SetShown(hist); export:SetShown(hist)
-        local viewsW = w < 700 and 250 or (w < 960 and 280 or 330)
-        local scopeW = w < 960 and 150 or 170
-        scope:SetWidth(scopeW)
-        views:SetWidth(viewsW)
-        views:ClearAllPoints(); views:SetPoint("TOPLEFT", 0, 0)
-        scope:ClearAllPoints(); searchBox:ClearAllPoints(); share:ClearAllPoints()
-        local buttonsW = hist and (100 + 8 + 150) or 0
-        local oneRow = w >= viewsW + 10 + 140 + 10 + scopeW + 16 + buttonsW
-        local y
-        if oneRow then
-            searchBox:SetPoint("LEFT", views, "RIGHT", 10, 0)
-            searchBox:SetWidth(math.min(240, w - viewsW - 10 - 10 - scopeW - 16 - buttonsW))
-            scope:SetPoint("LEFT", searchBox, "RIGHT", 10, 0)
+        scope:SetShown(hist); raidChip:SetShown(hist); searchBox:SetShown(hist)
+        side:SetShown(hist)
+        scope:ClearAllPoints(); raidChip:ClearAllPoints(); searchBox:ClearAllPoints(); share:ClearAllPoints()
+        mlHint:ClearAllPoints(); sessionDD:ClearAllPoints(); qviews:ClearAllPoints()
+        local listTop, listRight = -36, 0
+        if hist then
+            scope:SetPoint("TOPLEFT", 0, 0)
+            scope:SetHeight(24)
+            raidChip:SetPoint("LEFT", scope, "RIGHT", 8, 0)
+            raidChip:SetWidth(math.min(200, (raidChip.text:GetStringWidth() or 80) + 34))
+            local e = currentEvening()
+            sessionDD:SetShown(e ~= nil and #e.sessions > 1)
+            local last = raidChip
+            if sessionDD:IsShown() then sessionDD:SetPoint("LEFT", raidChip, "RIGHT", 8, 0); last = sessionDD end
+            searchBox:SetPoint("LEFT", last, "RIGHT", 8, 0)
+            searchBox:SetHeight(24)
+            -- the search takes what is left before Export (80 to 150), or steps aside
+            local free = w - (190 + 8 + raidChip:GetWidth() + 8 + (sessionDD:IsShown() and 178 or 0)) - (8 + 100 + 8 + 150) - 8
+            searchBox:SetWidth(math.max(80, math.min(150, free)))
+            searchBox:SetShown(free >= 80)
             share:SetPoint("TOPRIGHT", 0, 0)
-            y = -40
-        elseif w >= viewsW + 10 + scopeW + 16 + buttonsW then
-            scope:SetPoint("LEFT", views, "RIGHT", 10, 0)
-            share:SetPoint("TOPRIGHT", 0, 0)
-            searchBox:SetPoint("TOPLEFT", 0, -34)
-            searchBox:SetWidth(math.min(320, w))
-            y = -74
+            -- the master looter hint when there is room for it
+            local used = 190 + 8 + raidChip:GetWidth() + 8 + (sessionDD:IsShown() and 178 or 0) + 150 + 16 + 100 + 8 + 150 + 16
+            local room = w - used
+            mlHint:SetShown(Council.IsMasterLooter and Council.IsMasterLooter() and room > 120)
+            mlHint:SetPoint("RIGHT", export, "LEFT", -12, 0)
+            mlHint:SetWidth(math.max(10, room))
+            side:ClearAllPoints()
+            side:SetPoint("TOPRIGHT", 0, listTop); side:SetPoint("BOTTOMRIGHT", 0, 0)
+            listRight = -(SIDE_W + 10)
         else
-            scope:SetPoint("LEFT", views, "RIGHT", 10, 0)
-            searchBox:SetPoint("TOPLEFT", 0, -34)
-            searchBox:SetWidth(math.max(120, w - buttonsW - 16))
-            share:SetPoint("TOPRIGHT", 0, -34)
-            y = -74
+            sessionDD:Hide(); mlHint:Hide()
+            qviews:SetPoint("TOPLEFT", 0, 0)
         end
-
-        -- history: the numbers of the raid, the evening as a heading
-        local withKpis = hist and (history:GetHeight() or 600) >= 420
-        local kw = (w - 3 * 12) / 4
-        for i, c in ipairs(kpis) do
-            c:SetShown(withKpis)
-            c:ClearAllPoints()
-            c:SetPoint("TOPLEFT", (i - 1) * (kw + 12), y)
-            c:SetWidth(kw)
-        end
-        if withKpis then y = y - 62 - 16 end
-        eveningHead:SetShown(hist)
-        eveningHead:ClearAllPoints()
-        local e = currentEvening()
-        sessionDD:SetShown(hist and e ~= nil and #e.sessions > 1)
-        sessionDD:ClearAllPoints()
-        if sessionDD:IsShown() then
-            sessionDD:SetPoint("TOPRIGHT", 0, y)
-            eveningHead:SetPoint("TOPLEFT", 0, y); eveningHead:SetPoint("TOPRIGHT", sessionDD, "TOPLEFT", -12, 0)
-        else
-            eveningHead:SetPoint("TOPLEFT", 0, y); eveningHead:SetPoint("TOPRIGHT", 0, y)
-        end
-
         pickDD:SetShown(sess); sessionInfo:SetShown(sess and w >= 760); openWindow:SetShown(sess and Council.session ~= nil)
         lootedInfo:SetShown(loot)
         pickDD:ClearAllPoints(); lootedInfo:ClearAllPoints(); openWindow:ClearAllPoints()
-        local listTop
-        if hist then
-            listTop = y - 34
-        elseif sess then
-            pickDD:SetPoint("TOPLEFT", 0, y)
-            pickDD:SetWidth(math.min(330, math.max(180, w - 170)))
-            openWindow:SetPoint("TOPRIGHT", 0, y)
+        if sess then
+            pickDD:SetPoint("LEFT", qviews, "RIGHT", 10, 0)
+            pickDD:SetWidth(math.min(330, math.max(180, w - 200 - 170)))
+            openWindow:SetPoint("TOPRIGHT", 0, 0)
             sessionInfo:SetPoint("RIGHT", openWindow, "LEFT", -12, 0)
-            listTop = y - 34
-        else
-            lootedInfo:SetPoint("TOPLEFT", 2, y - 4)
-            lootedInfo:SetPoint("TOPRIGHT", -2, y - 4)
-            listTop = y - 26
+        elseif loot then
+            lootedInfo:SetPoint("LEFT", qviews, "RIGHT", 12, 0)
+            lootedInfo:SetPoint("RIGHT", history, "TOPRIGHT", -2, -12)
         end
         for key, list in pairs(lists) do
             list:SetShown(key == v)
             list:ClearAllPoints()
             list:SetPoint("TOPLEFT", 0, listTop)
-            list:SetPoint("BOTTOMRIGHT")
+            list:SetPoint("BOTTOMRIGHT", listRight, 0)
         end
     end
     history:HookScript("OnSizeChanged", function() layoutTop() end)
@@ -810,14 +929,16 @@ UI.AddPage("council", L.PAGE_COUNCIL, 40, function(content, page)
     function history.Refresh()
         -- a deleted evening or session disappears from the filter
         local e = currentEvening()
-        if filter.evening ~= "all" and filter.evening ~= "last" and not e then
+        if filter.evening ~= "all" and filter.evening ~= "last" and filter.evening ~= "week" and not e then
             filter.evening, filter.session = "last", "all"
             e = currentEvening()
         end
         if e and filter.session ~= "all" and not e.byS[filter.session] then filter.session = "all" end
         if not e and filter.session ~= "all" then filter.session = "all" end
         history.where = tradePlan()
-        views:Refresh(); scope:Refresh()
+        views:Refresh(); scope:Refresh(); qviews:Refresh()
+        raidChip.text:SetText(e and (e.zone or date("%a %d.%m.", e.t)) or (filter.evening == "week" and L.LCS_LAST_7 or L.LC_ALL_EVENINGS))
+        fillSide()
         eveningDD:Refresh(); sessionDD:Refresh(); pickDD:Refresh()
         -- what still waits for the trade (the count on "Looted")
         local looted = lootedRows()
@@ -1115,18 +1236,32 @@ UI.AddPage("council", L.PAGE_COUNCIL, 40, function(content, page)
     end
     tabs.setup = setup
 
-    local bar = UI.SubTabs(content, { { key = "history", title = L.LCS_TAB_LOOT }, { key = "setup", title = L.SETTINGS_TAB } }, function(key)
-        for k, t in pairs(tabs) do t:SetShown(k == key) end
-        tabs[key].Refresh()
+    local bar = UI.SubTabs(content, { { key = "history", title = L.LCS_TAB_LOOT }, { key = "queue", title = L.LCS_TAB_QUEUE },
+        { key = "setup", title = L.SETTINGS_TAB } }, function(key)
+        -- Loot and Item Queue are the same frame with a different view
+        if key == "history" then filter.view = "history"
+        elseif key == "queue" and filter.view == "history" then filter.view = "session" end
+        local frameKey = key == "queue" and "history" or key
+        for k, t in pairs(tabs) do t:SetShown(k == frameKey) end
+        tabs[frameKey].Refresh()
     end)
     bar:SetPoint("TOPLEFT", 0, 0)
-    bar:SetPoint("TOPRIGHT", content, "TOPLEFT", 182, 0)
+    bar:SetPoint("TOPRIGHT", content, "TOPLEFT", 322, 0)
     bar:Select("history")
+    -- the buttons start right after the last tab (more room for their names)
+    local lastTab = bar.buttons[#bar.buttons]
+    if lastTab then
+        toolbar:ClearAllPoints()
+        toolbar:SetPoint("LEFT", lastTab, "RIGHT", 16, 0)
+        toolbar:SetPoint("TOP", content, "TOP", 0, -6)
+        toolbar:SetPoint("RIGHT", content, "RIGHT", -(ns.Window.SearchReserve() + 12), 0)
+    end
     ns.CouncilPage = { ShowSetup = function() bar:Select("setup") end, ShowHistory = function() bar:Select("history") end, bar = bar,
         -- one of the loot views: "session", "looted", "history"
         ShowView = function(view)
             filter.view = view
-            if bar.current ~= "history" then bar:Select("history") else history.Refresh() end
+            local want = view == "history" and "history" or "queue"
+            if bar.current ~= want then bar:Select(want) else history.Refresh() end
         end,
         View = function() return filter.view end, Filter = filter,
         Rows = function()
@@ -1141,7 +1276,7 @@ UI.AddPage("council", L.PAGE_COUNCIL, 40, function(content, page)
         -- only the council (rank, names, loot master) may send the setup to the guild
         toolbar.buttons[4]:SetShown(ns.Admin.CanEditLC())
         toolbar:Fit()
-        tabs[bar.current].Refresh()
+        tabs[bar.current == "queue" and "history" or bar.current].Refresh()
     end
 end, { section = "raid", icon = "gem", module = "council", visible = function() return Council.PageAllowed() end })
 

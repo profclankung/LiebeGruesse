@@ -324,7 +324,7 @@ UI.AddPage("tests", L.PAGE_TESTS, 97.5, function(content, page)
     form:Layout()
     refreshTop()
     page.OnShow = function() form:Refresh(); refreshTop() end
-end, { section = "settings", icon = "badge-check", visible = function() return ns.CanTest() end })
+end, { section = "settings", icon = "badge-check", visible = function() return ns.CanTest() end, group = "help" })
 
 ---------------------------------------------------------------------------
 -- Small popup while a test keeps running: which tests, "Stop tests" (no
@@ -334,6 +334,8 @@ end, { section = "settings", icon = "badge-check", visible = function() return n
 local Popup = {}
 ns.TestPopup = Popup
 local frame, ticker
+
+function Popup.Frame() return frame end
 
 function Popup.Running()
     local list = {}
@@ -347,24 +349,26 @@ end
 
 local function create()
     frame = UI.Panel(UIParent, "bg", "accent")
+    -- head (icon, how many, close) above the steel line; below: the tests and Stop
+    frame.lgTitleH = 36
     UI.Float(frame, "DIALOG")
-    frame:SetSize(300, 64)
+    frame:SetSize(320, 84)
     frame:SetClampedToScreen(true)
     frame:EnableMouse(true)
     frame.stripe = UI.Fill(frame, "accent", "ARTWORK")
     frame.stripe:SetPoint("TOPLEFT"); frame.stripe:SetPoint("BOTTOMLEFT"); frame.stripe:SetWidth(3)
-    frame.icon = UI.Icon(frame, "zap", 14, "accent"); frame.icon:SetPoint("TOPLEFT", 12, -10)
+    frame.icon = UI.Icon(frame, "zap", 14, "accent"); frame.icon:SetPoint("LEFT", frame, "TOPLEFT", 14, -18)
     frame.kicker = UI.Text(frame, 11, "accent", nil, nil, true); frame.kicker:SetPoint("LEFT", frame.icon, "RIGHT", 8, 0)
-    frame.names = UI.Text(frame, 12, "text"); frame.names:SetPoint("TOPLEFT", 12, -30)
-    frame.names:SetWidth(170); frame.names:SetWordWrap(false)
+    frame.names = UI.Text(frame, 12, "textDim"); frame.names:SetPoint("LEFT", frame, "BOTTOMLEFT", 14, 24)
+    frame.names:SetWidth(180); frame.names:SetWordWrap(false)
     frame.stop = UI.Button(frame, L.TESTPOP_STOP, 104, 24, function()
         local n = Suite.StopAll()
         ns.Print(L.TESTS_STOPPED:format(n))
         Popup.Check()
     end, "x")
-    frame.stop:SetPoint("BOTTOMRIGHT", -10, 10)
+    frame.stop:SetPoint("RIGHT", frame, "BOTTOMRIGHT", -12, 24)
     frame.stop.tip = { L.TESTPOP_STOP_TIP }
-    UI.CloseX(frame, function() Popup.dismissed = true; frame:Hide() end, 16, -6, -6)
+    UI.CloseX(frame, function() Popup.dismissed = true; frame:Hide() end, 16, -9, -9)
     frame.closeX.tip = L.TESTPOP_HIDE
     ns.Movers.Attach("testPopup", frame)
 end
@@ -383,16 +387,231 @@ function Popup.Check()
     local names = {}
     for _, c in ipairs(list) do names[#names + 1] = (c.cmd:gsub("^test%s*", "")) end
     frame.kicker:SetText(ns.Upper(#list == 1 and L.TESTPOP_ONE or L.TESTPOP_N:format(#list)))
-    frame.names:SetText("/lg test " .. table.concat(names, ", "))
+    frame.names:SetText(table.concat(names, ", "))
     frame:Show()
 end
 
 ns.On("LG_READY", function()
-    ns.Movers.Anchor("testPopup", L.TESTPOP_MOVER, { "TOP", "TOP", 0, -64 }, 300, 64, nil, { icon = "zap", placeholder = false, padlock = false,
+    ns.Movers.Anchor("testPopup", L.TESTPOP_MOVER, { "TOP", "TOP", 0, -64 }, 320, 84, nil, { icon = "zap", placeholder = false, padlock = false,
         preview = function(kit)
             kit:Icon("zap", 12, 9, 13, "accent")
             kit:Rect(32, 13, 90, 5, "accent", 0.85)
-            kit:Rect(12, 34, 160, 4, "text", 0.8)
-            kit:Button(kit.w - 114, kit.h - 34, 104, 24)
+            kit:Rect(14, kit.h - 26, 160, 4, "text", 0.8)
+            kit:Button(kit.w - 116, kit.h - 36, 104, 24)
         end })
 end)
+
+-- /lg test shots (screenshots and pixel record for checking the look)
+do
+-- /lg test shots: the addon looks at itself in the game. Opens every page of
+-- the window (or the popups), takes a lossless screenshot of each and writes a
+-- record to the saved data: where the window sat in screen pixels, the scales,
+-- and a pixel check of every hairline and rounded-corner piece (pieces whose
+-- size is not a whole number of screen pixels come out soft). The screenshots
+-- land in the game's Screenshots folder, the record in the saved variables
+-- after a /reload – both can then be read without guessing.
+local UI = ns.UI
+local Shoot = {}
+ns.Shoot = Shoot
+
+local running
+local WAIT_OPEN, WAIT_SHOT = 0.9, 1.1
+
+local function physPixel()
+    local _, ph = GetPhysicalScreenSize()
+    return 768 / ph
+end
+
+-- a frame's rect in screen pixels (left, top from the top left of the screen, width, height)
+local function rectOf(f)
+    if not f or not f.GetLeft or not f:GetLeft() then return nil end
+    local es = f:GetEffectiveScale()
+    local p = physPixel()
+    local _, ph = GetPhysicalScreenSize()
+    local function P(v) return math.floor(v * es / p * 100 + 0.5) / 100 end
+    return { x = P(f:GetLeft()), y = ph - P(f:GetTop()), w = P(f:GetWidth()), h = P(f:GetHeight()) }
+end
+
+-- every texture under a frame: the pixel pieces (rounded boxes, hairlines) are
+-- checked for whole-pixel sizes
+local function audit(root)
+    local out = { pieces = 0, soft = 0, examples = {} }
+    local p = physPixel()
+    local function checkTex(t)
+        if not t:IsVisible() or not t:GetLeft() then return end
+        if t.lgCov == nil and not (t.GetObjectType and t.lgHair) then return end
+        out.pieces = out.pieces + 1
+        local es = t:GetEffectiveScale()
+        local w, h = t:GetWidth() * es / p, t:GetHeight() * es / p
+        local function frac(v) return math.abs(v - math.floor(v + 0.5)) end
+        if (w < 3 and frac(w) > 0.02) or (h < 3 and frac(h) > 0.02) then
+            out.soft = out.soft + 1
+            if #out.examples < 25 then
+                local par = t:GetParent()
+                out.examples[#out.examples + 1] = ("%s w=%.2f h=%.2f px"):format(
+                    tostring(par and par.GetDebugName and par:GetDebugName() or "?"), w, h)
+            end
+        end
+    end
+    local seen = {}
+    local function walk(f, depth)
+        if not f or seen[f] or depth > 40 then return end
+        seen[f] = true
+        if f.GetRegions then
+            for _, r in ipairs({ f:GetRegions() }) do
+                if r.GetObjectType and r:GetObjectType() == "Texture" then checkTex(r) end
+            end
+        end
+        if f.GetChildren then
+            for _, c in ipairs({ f:GetChildren() }) do
+                if c.IsVisible and c:IsVisible() then walk(c, depth + 1) end
+            end
+        end
+    end
+    walk(root, 0)
+    return out
+end
+
+local function shownChrome()
+    local set = {}
+    for f in pairs(UI.chromeFrames or {}) do
+        local on = f.IsVisible and f:IsVisible() or (not f.IsVisible and f:IsShown())
+        if on then set[f] = true end
+    end
+    return set
+end
+
+-- the popups that can be opened without a group or loot (each in a pcall)
+local POPUPS = {
+    { "whatsnew", function() ns.WhatsNew.Show("1.3.4") end },
+    { "bug", function() ns.Bugs.ShowDialog() end },
+    { "idea", function() ns.Features.ShowDialog() end },
+    { "notifylog", function() ns.NotifyLog.Show() end },
+    { "life", function() ns.LifeWindow.Show() end },
+    { "council", function() ns.CouncilWindow.Show() end },
+    { "blessassign", function() ns.BlessAssign.Show() end },
+    { "readycheck", function() ns.ReadyCheck.Show() end },
+    { "setup", function() ns.Setup.Show(true); ns.Setup.Go("modules") end },
+    { "setupstep", function() ns.Setup.Show(true); ns.Setup.Go("cds") end },
+    { "setupdone", function() ns.Setup.Show(true); ns.Setup.Go("done") end },
+}
+
+local function steps(arg)
+    local list = {}
+    arg = (arg or ""):lower():gsub("^%s+", ""):gsub("%s+$", "")
+    local W = ns.Window
+    if arg == "" or arg == "pages" or arg == "all" then
+        for _, p in ipairs(W.PageList()) do
+            if not W.PageVisible or W.PageVisible(p) or p.group then
+                list[#list + 1] = { name = "page-" .. p.key, page = p.key }
+            end
+        end
+    end
+    if arg == "popups" or arg == "all" then
+        for _, pp in ipairs(POPUPS) do list[#list + 1] = { name = "popup-" .. pp[1], popup = pp[2] } end
+    end
+    if #list == 0 then
+        for _, p in ipairs(W.PageList()) do
+            if p.key:lower() == arg then list[1] = { name = "page-" .. p.key, page = p.key } end
+        end
+        for _, pp in ipairs(POPUPS) do
+            -- a key that is a page and a popup (council): both pictures
+            if pp[1] == arg then list[#list + 1] = { name = "popup-" .. pp[1], popup = pp[2] } end
+        end
+    end
+    return list
+end
+
+function Shoot.Run(arg)
+    if running then ns.Print("shots: already running"); return end
+    if InCombatLockdown() then ns.Print("shots: not in combat"); return end
+    -- "small" / "mid": the window at its smallest / a middle size for the pictures
+    local size
+    arg = (arg or ""):lower()
+    if arg:find("small") then size = { 1040, 680 } elseif arg:find("mid") then size = { 1280, 800 } end
+    arg = arg:gsub("small", ""):gsub("mid", "")
+    local list = steps(arg)
+    if #list == 0 then ns.Print("shots: nothing to take (pages, popups, all or a page key)"); return end
+    local oldFormat, oldQuality = GetCVar("screenshotFormat"), GetCVar("screenshotQuality")
+    SetCVar("screenshotFormat", "png")
+    if GetCVar("screenshotFormat") ~= "png" then SetCVar("screenshotFormat", "tga") end
+    SetCVar("screenshotQuality", "10")
+    local pw, ph = GetPhysicalScreenSize()
+    local rec = {
+        at = date("%Y-%m-%d %H:%M:%S"), format = GetCVar("screenshotFormat"),
+        physW = pw, physH = ph, uiScale = UIParent:GetScale(),
+        windowScale = ns.db and ns.db.theme and ns.db.theme.windowScale,
+        steps = {},
+    }
+    running = rec
+    ns.Print(("shots: %d pictures, about %d s – please do not move the mouse over the window"):format(#list, math.ceil(#list * (WAIT_OPEN + WAIT_SHOT))))
+    if size and not ns.Window.Frame() then pcall(ns.Window.Show) end
+    local win = ns.Window.Frame()
+    local oldW, oldH
+    if size and win then
+        oldW, oldH = win:GetSize()
+        win:SetSize(size[1], size[2])
+        rec.size = size[1] .. "x" .. size[2]
+    end
+    local i = 0
+    local before
+    local function finish()
+        if oldW and win then win:SetSize(oldW, oldH) end
+        SetCVar("screenshotFormat", oldFormat)
+        SetCVar("screenshotQuality", oldQuality)
+        if ns.db then ns.db.devShots = rec end
+        running = nil
+        ns.Print("shots: done – /reload so the record is saved")
+    end
+    local nextStep
+    local function shoot(st)
+        local target
+        if st.page then target = ns.Window.Frame()
+        else
+            -- the biggest new window – never the running-tests strip (it shows up during the shots)
+            local strip, best = ns.TestPopup.Frame(), 0
+            for f in pairs(shownChrome()) do
+                if not before[f] and f ~= strip then
+                    local a = (f:GetWidth() or 0) * (f:GetHeight() or 0)
+                    if a > best then target, best = f, a end
+                end
+            end
+        end
+        local r = { name = st.name, time = date("%H%M%S"), rect = rectOf(target) }
+        if target then
+            local ok, a = pcall(audit, target)
+            r.audit = ok and a or { error = tostring(a) }
+            r.scale = target:GetEffectiveScale()
+        end
+        rec.steps[#rec.steps + 1] = r
+        Screenshot()
+        ns.After(WAIT_SHOT, function()
+            if st.popup then
+                local strip = ns.TestPopup.Frame()
+                for f in pairs(shownChrome()) do if not before[f] and f ~= strip then if f.lgClose then f.lgClose() else f:Hide() end end end
+            end
+            nextStep()
+        end)
+    end
+    function nextStep()
+        i = i + 1
+        local st = list[i]
+        if not st then finish(); return end
+        before = shownChrome()
+        local ok, err
+        if st.page then
+            ok, err = pcall(ns.Window.Show, st.page)
+        else
+            if ns.Window.Frame() and ns.Window.Frame():IsShown() then pcall(ns.Window.Close) end
+            ok, err = pcall(st.popup)
+        end
+        if not ok then
+            rec.steps[#rec.steps + 1] = { name = st.name, error = tostring(err) }
+            nextStep()
+            return
+        end
+        ns.After(WAIT_OPEN, function() shoot(st) end)
+    end
+    nextStep()
+end
+end

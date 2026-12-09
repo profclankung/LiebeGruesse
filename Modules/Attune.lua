@@ -181,6 +181,26 @@ function Attune.AskForeign()
     return true
 end
 
+-- asks every addon user in the guild to send their profile (with the
+-- attunements) again; each answers once after a random wait, at most every 2 min
+local lastAsk, lastAnswer = -1e9, -1e9
+function Attune.AskGuild()
+    local now = GetTime()
+    if now - lastAsk < 60 then return false, math.ceil(60 - (now - lastAsk)) end
+    lastAsk = now
+    if IsInGuild() then ns.Comm.Send("ATTQ", {}, "GUILD") end
+    Attune.AskForeign()
+    ns.After(15, function() Attune.ForgetForeign(); if ns.Window then ns.Window.Refresh("attune") end end)
+    return true
+end
+ns.Comm.Register("ATTQ", function(_, senderKey)
+    if ns.Names.Same(senderKey, Names.Me()) then return end
+    local now = GetTime()
+    if now - lastAnswer < 120 then return end
+    lastAnswer = now
+    ns.After(2 + math.random() * 12, function() if ns.Profile then ns.Profile.Update(true) end end)
+end)
+
 ---------------------------------------------------------------------------
 -- Status of a member for one entry
 --   "done" | "progress" (pct, next step) | "none" (next step) | "unknown"
@@ -286,30 +306,43 @@ local function tell(row, button)
     if button == "RightButton" and ChatFrame_SendTell then ChatFrame_SendTell(row.name) end
 end
 
--- a ring of dots: the track in a dim colour, the share in the accent (clockwise from the top)
-local RING_DOTS = 72
+-- a progress ring: the track in a dim colour, the share in the accent, clockwise
+-- from the top. Smooth: a ring picture for the track, the share from two
+-- half rings that turn inside a clip of their half (sharp at every scale)
 local function ring(parent, size, thick)
     local f = CreateFrame("Frame", nil, parent)
     f:SetSize(size, size)
-    f.dots = {}
-    local rad = (size - thick) / 2
-    for i = 1, RING_DOTS do
-        local a = math.pi / 2 - (i - 1) / RING_DOTS * 2 * math.pi
-        local d = UI.Shape(f:CreateTexture(nil, "ARTWORK"), "circle")
-        d:SetSize(thick, thick)
-        d:SetPoint("CENTER", f, "CENTER", math.cos(a) * rad, math.sin(a) * rad)
-        f.dots[i] = d
+    f.track = UI.Shape(f:CreateTexture(nil, "ARTWORK"), "ring")
+    f.track:SetAllPoints()
+    -- right clip: the left half ring turns into it (0 .. 50 %)
+    -- left clip: the right half ring (the left one turned half way) turns into it (50 .. 100 %)
+    local function half(side)
+        local clip = CreateFrame("Frame", nil, f)
+        clip:SetPoint(side == "RIGHT" and "TOPRIGHT" or "TOPLEFT")
+        clip:SetSize(size / 2, size)
+        if clip.SetClipsChildren then clip:SetClipsChildren(true) end
+        local t = UI.Shape(clip:CreateTexture(nil, "OVERLAY"), "ring-half")
+        t:SetSize(size, size)
+        t:SetPoint("CENTER", f, "CENTER", 0, 0)
+        clip.tex = t
+        return clip
     end
+    f.right, f.left = half("RIGHT"), half("LEFT")
     f.text = UI.Text(f, 17, "text", "CENTER", nil, true)
     f.text:SetPoint("CENTER", 0, 0)
     function f:SetValue(p)
+        p = math.max(0, math.min(1, p or 0))
         self.value = p
-        local n = math.floor(p * RING_DOTS + 0.5)
         local tr, tg, tb = Theme.Color("borderDim")
         local ar, ag, ab = Theme.Color("accent")
-        for i, d in ipairs(self.dots) do
-            if i <= n then d:SetVertexColor(ar, ag, ab, 1) else d:SetVertexColor(tr, tg, tb, 1) end
-        end
+        self.track:SetVertexColor(tr, tg, tb, 1)
+        self.right.tex:SetVertexColor(ar, ag, ab, 1)
+        self.left.tex:SetVertexColor(ar, ag, ab, 1)
+        -- SetRotation turns counter-clockwise: negative = clockwise
+        self.right.tex:SetRotation(-math.min(p, 0.5) * 2 * math.pi)
+        self.right:SetShown(p > 0)
+        self.left.tex:SetRotation(-math.pi - math.max(0, p - 0.5) * 2 * math.pi)
+        self.left:SetShown(p > 0.5)
         self.text:SetText(math.floor(p * 100 + 0.5) .. "%")
     end
     return f
@@ -325,62 +358,71 @@ end
 -- a member as a small name tag (class colour, level behind it when asked for)
 local function pill(parent)
     local b = CreateFrame("Button", nil, parent)
-    UI.Round(b, 4)
-    UI.Skin(b, "input", "borderDim")
-    b:SetHeight(24)
+    UI.Round(b, 3, true)
+    UI.Skin(b, "row", "row")
+    b:SetHeight(22)
     -- name on the left (shortened when long), the level on the right
-    b.sub = UI.Text(b, 11, "muted", "RIGHT")
+    b.sub = UI.Text(b, 10, "textDim", "RIGHT")
     b.sub:SetPoint("RIGHT", -9, 0)
-    b.text = UI.Text(b, 12, "text", "LEFT")
-    b.text:SetPoint("LEFT", 9, 0)
+    b.text = UI.Text(b, 12, "text", "LEFT", nil, true)
+    b.text:SetPoint("LEFT", 8, 0)
     b.text:SetPoint("RIGHT", -34, 0)
     hoverable(b)
     return b
 end
 
 -- a member in progress: name and percent, a bar, the next step
+local PROG_H, PROG_GAP = 50, 8
 local function progRow(parent)
     local f = CreateFrame("Button", nil, parent)
-    f:SetHeight(50)
+    UI.Round(f, 3, true)
+    UI.Skin(f, "row", "row")
+    f:SetHeight(PROG_H)
     f.name = UI.Text(f, 12, "text", "LEFT", nil, true)
-    f.pct = UI.Text(f, 12, "accent", "RIGHT", nil, true)
-    f.pct:SetPoint("TOPRIGHT", f, "TOPRIGHT", -4, -6)
-    f.name:SetPoint("TOPLEFT", f, "TOPLEFT", 4, -6)
-    f.name:SetPoint("TOPRIGHT", f, "TOPRIGHT", -50, -6)
+    f.pct = UI.Text(f, 12, "text", "RIGHT", nil, true)
+    f.pct:SetPoint("TOPRIGHT", f, "TOPRIGHT", -10, -8)
+    f.name:SetPoint("TOPLEFT", f, "TOPLEFT", 10, -8)
+    f.name:SetPoint("TOPRIGHT", f, "TOPRIGHT", -50, -8)
     f.meter = UI.Meter(f, 4, "accent")
-    f.meter:SetPoint("TOPLEFT", 4, -24); f.meter:SetPoint("TOPRIGHT", -4, -24)
-    f.next = UI.Text(f, 11, "muted", "LEFT")
-    f.next:SetPoint("TOPLEFT", f, "TOPLEFT", 4, -33); f.next:SetPoint("TOPRIGHT", f, "TOPRIGHT", -4, -33)
-    f.line = f:CreateTexture(nil, "BACKGROUND")
-    f.line:SetColorTexture(1, 1, 1, 0.04)
-    f.line:SetPoint("BOTTOMLEFT"); f.line:SetPoint("BOTTOMRIGHT"); f.line:SetHeight(1)
+    f.meter:SetPoint("TOPLEFT", 10, -26); f.meter:SetPoint("TOPRIGHT", -10, -26)
+    f.next = UI.Text(f, 10.5, "text", "LEFT")
+    f.next:SetPoint("TOPLEFT", f, "TOPLEFT", 10, -35); f.next:SetPoint("TOPRIGHT", f, "TOPRIGHT", -10, -35)
     hoverable(f)
     return f
 end
 
 -- one of the three columns: a dot, the title with the count, a scrolling body
 local function column(parent, role, icon)
-    local c = UI.Card(parent, 6)
-    c.dot = UI.Icon(c, icon or "dot", 14, role)
-    c.dot:SetPoint("TOPLEFT", 14, -14)
-    c.title = UI.Text(c, 11, "text", "LEFT", nil, true)
-    c.title:SetPoint("LEFT", c.dot, "RIGHT", 8, 0)
+    local c = UI.Card(parent, 3)
+    c.dot = UI.Shape(c:CreateTexture(nil, "ARTWORK"), "circle")
+    c.dot:SetSize(7, 7)
+    c.dot:SetVertexColor(Theme.Color(role))
+    c.dot:SetPoint("TOPLEFT", 13, -16)
+    if icon == "ring" then
+        -- an open ring: the dot with a hole in the card colour
+        local hole = UI.Shape(c:CreateTexture(nil, "ARTWORK", nil, 2), "circle")
+        hole:SetSize(3.4, 3.4); hole:SetPoint("CENTER", c.dot)
+        hole:SetVertexColor(Theme.Color("panel"))
+    end
+    c.title = UI.Text(c, 10, "text", "LEFT", nil, true)
+    c.title:SetPoint("LEFT", c.dot, "RIGHT", 7, 0)
     c.scroll, c.body = UI.ScrollArea(c)
-    c.scroll:SetPoint("TOPLEFT", 14, -36)
-    c.scroll:SetPoint("BOTTOMRIGHT", -8, 12)
+    c.scroll:SetPoint("TOPLEFT", 13, -34)
+    c.scroll:SetPoint("BOTTOMRIGHT", -8, 11)
     c.empty = UI.Text(c, 11, "muted", "LEFT")
-    c.empty:SetPoint("TOPLEFT", 16, -40)
+    c.empty:SetPoint("TOPLEFT", 14, -38)
     c.empty:SetText(L.ATT_NOBODY)
     c.items = {}
     return c
 end
 
 -- the names in two even columns (one when narrow); the card scrolls when they do not fit
-local CELL_H, CELL_GAP = 24, 6
+local CELL_H, CELL_GAP = 22, 4
 local function flow(c, rows, withLevel)
     local w = (c.scroll:GetWidth() or 200) - 12
     if w < 40 then w = 200 end
-    local cols = w >= 220 and 2 or 1
+    -- (not started: one name per line with the level)
+    local cols = (not withLevel and w >= 220) and 2 or 1
     local cw = math.floor((w - (cols - 1) * CELL_GAP) / cols)
     for i, r in ipairs(rows) do
         local b = c.items[i] or pill(c.body)
@@ -405,57 +447,69 @@ end
 UI.AddPage("attune", L.PAGE_ATTUNE, 45, function(content, page)
     page.head = L.HEAD_ATTUNE
     page.searchHint = L.ATT_SEARCH
-    local TOP = ns.Window.TAB_ROW_H + 8
+    local TOP = ns.Window.CONTENT_Y
 
-    -- top row: raids, keys, overview – the filter (and asking the guild) on the right, before the search
-    local filter = UI.Segmented(content, 160, { { value = "all", text = L.ATT_ALL }, { value = "online", text = L.ONLINE } }, function() return state.filter end, function(v) state.filter = v; page.OnShow() end)
-    filter:SetPoint("TOPRIGHT", content, "TOPRIGHT", -(ns.Window.SearchReserve() + 12), -2)
-    local ask = UI.Button(content, L.ATT_ASK, 140, 24, function()
-        if Attune.AskForeign() then ns.Print(L.ATT_ASKED) end
-    end, "rotate-ccw")
-    ask.tip = { L.ATT_ASK_TIP }
-    ask:SetPoint("RIGHT", filter, "LEFT", -8, 0)
+    -- top row: raids, keys, overview
     local bar = UI.SubTabs(content, { { key = "raids", title = L.ATT_RAIDS }, { key = "keys", title = L.ATT_KEYS },
         { key = "overview", title = L.ATT_OVERVIEW } }, function(key) page.SelectView(key) end)
     bar:SetPoint("TOPLEFT")
-    bar:SetPoint("TOPRIGHT", content, "TOPRIGHT", -(ns.Window.SearchReserve() + 12 + 160 + 8 + 140 + 8), 0)
+    bar:SetPoint("TOPRIGHT", content, "TOPRIGHT", -(ns.Window.SearchReserve() + 12), 0)
     page.tabs = bar
+    -- under it: what is shown on the left, who (everyone / online) and asking the guild on the right
+    local ROW_H = 26
+    local ask = UI.Button(content, L.ATT_ASK, 128, ROW_H, function()
+        local ok, wait = Attune.AskGuild()
+        ns.Print(ok and L.ATT_ASKED or L.ATT_ASK_WAIT:format(wait or 60))
+    end, "rotate-ccw")
+    ask.tip = { L.ATT_ASK_TIP }
+    ask:SetPoint("TOPRIGHT", content, "TOPRIGHT", 0, -TOP)
+    local filter = UI.Segmented(content, 150, { { value = "all", text = L.ATT_ALL }, { value = "online", text = UI.TitleCase(L.ONLINE) } }, function() return state.filter end, function(v) state.filter = v; page.OnShow() end)
+    filter:SetPoint("RIGHT", ask, "LEFT", -8, 0)
+    local cap = UI.Text(content, 10, "textDim", "LEFT", nil, true)
+    cap:SetPoint("LEFT", content, "TOPLEFT", 0, -(TOP + ROW_H / 2))
+    cap:SetPoint("RIGHT", filter, "LEFT", -12, 0)
+    cap:SetText(ns.Upper(L.ATT_RAID_CAP))
+    local BODY = TOP + ROW_H + 13
 
     ---------------------------------------------------------------------
     -- Raids: a tile per raid, the selected one as a big card, the members in three columns
     ---------------------------------------------------------------------
     local raids = CreateFrame("Frame", nil, content)
-    raids:SetPoint("TOPLEFT", 0, -TOP)
+    raids:SetPoint("TOPLEFT", 0, -BODY)
     raids:SetPoint("BOTTOMRIGHT")
     local tiles = {}
+    local TILE_H = 66
     local function paintTile(t)
         local on = t.e.key == state.raid
         local r, g, b = Theme.Color("accent")
+        t:SetBackdropColor(Theme.SkinColor(t, on and "row" or "panel"))
         if on then
-            t:SetBackdropColor(r, g, b, 0.12)
-            t:SetBackdropBorderColor(r, g, b, 0.55)
-        else
-            local pr, pg, pb = Theme.Color("panel")
-            t:SetBackdropColor(pr, pg, pb, 1)
-            if t.hot then t:SetBackdropBorderColor(1, 1, 1, 0.25) else t:SetBackdropBorderColor(Theme.Color("borderDim")) end
-        end
-        t.meter.fill:SetAlpha(on and 1 or 0.55)
+            t:SetBackdropBorderColor(r, g, b, 1)
+        elseif t.hot then t:SetBackdropBorderColor(1, 1, 1, 0.25)
+        else t:SetBackdropBorderColor(Theme.Color("borderDim")) end
+        -- the picked raid fills in the accent, the others in a quiet grey
+        if on then t.meter.fill:SetVertexColor(r, g, b, 1) else t.meter.fill:SetVertexColor(0.42, 0.39, 0.39, 1) end
     end
     for _, e in ipairs(Attune.LIST) do
         if e.kind == "attune" then
             local t = CreateFrame("Button", nil, raids)
-            UI.Round(t, 6)
+            UI.Round(t, 3)
             UI.Skin(t, "panel", "borderDim")
-            t:SetHeight(52)
+            t:SetHeight(TILE_H)
             t.e = e
-            t.count = UI.Text(t, 12, "textDim", "RIGHT")
-            t.count:SetPoint("TOPRIGHT", t, "TOPRIGHT", -14, -12)
-            t.name = UI.Text(t, 13, "text", "LEFT", nil, true)
-            t.name:SetPoint("TOPLEFT", t, "TOPLEFT", 14, -11)
+            t.count = UI.Text(t, 11, "muted", "RIGHT")
+            t.count:SetPoint("TOPRIGHT", t, "TOPRIGHT", -12, -14)
+            t.num = UI.Text(t, 14, "text", "RIGHT", nil, true)
+            t.num:SetPoint("BOTTOMRIGHT", t.count, "BOTTOMLEFT", 0, -1)
+            t.name = UI.Text(t, 14, "text", "LEFT", nil, true)
+            t.name:SetPoint("TOPLEFT", t, "TOPLEFT", 12, -11)
             t.name:SetPoint("TOPRIGHT", t, "TOPRIGHT", -64, -11)
             t.name:SetText(e.name)
             t.meter = UI.Meter(t, 4, "accent")
-            t.meter:SetPoint("BOTTOMLEFT", 14, 12); t.meter:SetPoint("BOTTOMRIGHT", -14, 12)
+            t.meter:SetPoint("TOPLEFT", 12, -34); t.meter:SetPoint("TOPRIGHT", -12, -34)
+            t.how = UI.Text(t, 10.5, "muted", "LEFT")
+            t.how:SetPoint("TOPLEFT", t, "TOPLEFT", 12, -46); t.how:SetPoint("TOPRIGHT", t, "TOPRIGHT", -12, -46)
+            t.how:SetText(e.how or "")
             t:SetScript("OnClick", function() page.SelectRaid(e.key) end)
             t:SetScript("OnEnter", function(self) self.hot = true; paintTile(self) end)
             t:SetScript("OnLeave", function(self) self.hot = nil; paintTile(self) end)
@@ -465,7 +519,7 @@ UI.AddPage("attune", L.PAGE_ATTUNE, 45, function(content, page)
     page.raidTiles = tiles
 
     -- the selected raid: ring with the share attuned, name, how to start, the counts
-    local card = UI.Card(raids, 6)
+    local card = UI.Card(raids, 3)
     card:SetHeight(104)
     card.ring = ring(card, 76, 6)
     card.ring:SetPoint("LEFT", 22, 0)
@@ -513,21 +567,20 @@ UI.AddPage("attune", L.PAGE_ATTUNE, 45, function(content, page)
     end)
     cardText(24)
 
-    local cols = { done = column(raids, "accent", "circle-check-big"), progress = column(raids, "tier3", "hourglass"),
-        none = column(raids, "bad", "circle-dashed") }
+    local cols = { done = column(raids, "good"), progress = column(raids, "accent"),
+        none = column(raids, "bad", "ring") }
     page.attuneCols = cols
     -- no data: one line at the foot of "not started" (all names in the tooltip)
     local foot = CreateFrame("Button", nil, cols.none)
-    foot:SetHeight(26)
-    foot:SetPoint("BOTTOMLEFT", 14, 8); foot:SetPoint("BOTTOMRIGHT", -14, 8)
+    foot:SetHeight(38)
+    foot:SetPoint("BOTTOMLEFT", 13, 9); foot:SetPoint("BOTTOMRIGHT", -13, 9)
     foot.rule = foot:CreateTexture(nil, "ARTWORK")
-    foot.rule:SetColorTexture(1, 1, 1, 0.06)
-    foot.rule:SetPoint("TOPLEFT"); foot.rule:SetPoint("TOPRIGHT"); foot.rule:SetHeight(1)
-    foot.dot = UI.Shape(foot:CreateTexture(nil, "ARTWORK"), "circle")
-    foot.dot:SetSize(8, 8); foot.dot:SetPoint("LEFT", 2, -2)
-    foot.dot:SetVertexColor(Theme.Color("muted"))
-    foot.text = UI.Text(foot, 11, "muted", "LEFT")
-    foot.text:SetPoint("LEFT", foot.dot, "RIGHT", 8, 0); foot.text:SetPoint("RIGHT", 0, -2)
+    foot.rule:SetColorTexture(0.188, 0.173, 0.165, 1)
+    foot.rule:SetPoint("TOPLEFT"); foot.rule:SetPoint("TOPRIGHT"); ns.UI.Hair(foot.rule)
+    foot.text = UI.Text(foot, 10.5, "textDim", "LEFT")
+    foot.text:SetWordWrap(true)
+    foot.text:SetJustifyV("TOP")
+    foot.text:SetPoint("TOPLEFT", 0, -8); foot.text:SetPoint("BOTTOMRIGHT")
     foot:SetScript("OnEnter", function(self)
         if not self.rows or #self.rows == 0 then return end
         local lines = {}
@@ -550,15 +603,15 @@ UI.AddPage("attune", L.PAGE_ATTUNE, 45, function(content, page)
             f.name:SetText(ns.ColorName(r.name, r.class))
             f.pct:SetText(r.pct .. "%")
             f.meter:SetValue(r.pct / 100)
-            f.next:SetText(r.nextStep and L.ATT_NEXT:format(r.nextStep) or "")
+            f.next:SetText(r.nextStep and (Theme.HexColor("muted", L.ATT_NEXT_LABEL) .. " " .. r.nextStep) or "")
             f:ClearAllPoints()
-            f:SetPoint("TOPLEFT", 0, -(i - 1) * 54)
+            f:SetPoint("TOPLEFT", 0, -(i - 1) * (PROG_H + PROG_GAP))
             f:SetWidth(w)
             f:Show()
         end
         for i = #rows + 1, #c.items do c.items[i]:Hide() end
         c.empty:SetShown(#rows == 0)
-        c.body:SetSize(math.max(1, w), math.max(1, #rows * 54))
+        c.body:SetSize(math.max(1, w), math.max(1, #rows * (PROG_H + PROG_GAP) - PROG_GAP))
         c.scroll.UpdateBar()
     end
 
@@ -577,18 +630,20 @@ UI.AddPage("attune", L.PAGE_ATTUNE, 45, function(content, page)
         local withCard = H >= 380
         card:SetShown(withCard)
         card:ClearAllPoints()
-        card:SetPoint("TOPLEFT", 0, -(52 + 14)); card:SetPoint("TOPRIGHT", 0, -(52 + 14))
-        local y = 52 + 14 + (withCard and (104 + 14) or 0)
-        local unit = (W - 2 * 14) / 3.25
+        card:SetPoint("TOPLEFT", 0, -(TILE_H + 10)); card:SetPoint("TOPRIGHT", 0, -(TILE_H + 10))
+        local y = TILE_H + 10 + (withCard and (104 + 10) or 0)
+        -- attuned widest (two name columns), in progress, not started narrowest
+        local share = { done = 1.25, progress = 1, none = 0.85 }
+        local unit = (W - 2 * 10) / 3.1
         local x = 0
         for _, k in ipairs({ "done", "progress", "none" }) do
             local c = cols[k]
-            local cw = k == "progress" and unit * 1.25 or unit
+            local cw = unit * share[k]
             c:ClearAllPoints()
             c:SetPoint("TOPLEFT", x, -y)
             c:SetPoint("BOTTOMLEFT", x, 0)
             c:SetWidth(cw)
-            x = x + cw + 14
+            x = x + cw + 10
         end
     end
     raids:SetScript("OnSizeChanged", function() layoutRaids(); if page.raidRows then page.FillRaid() end end)
@@ -597,9 +652,10 @@ UI.AddPage("attune", L.PAGE_ATTUNE, 45, function(content, page)
     -- Keys and overview: one line per member, a column per key / entry
     ---------------------------------------------------------------------
     local lists = {}
-    local desc = UI.Text(content, 12, "muted", "LEFT")
-    desc:SetPoint("TOPLEFT", content, "TOPLEFT", 2, -(TOP + 2))
-    desc:SetPoint("TOPRIGHT", content, "TOPRIGHT", -4, -(TOP + 2))
+    -- (in the row with the filter, where the raids show their caption)
+    local desc = UI.Text(content, 11, "muted", "LEFT")
+    desc:SetPoint("LEFT", content, "TOPLEFT", 0, -(TOP + ROW_H / 2))
+    desc:SetPoint("RIGHT", filter, "LEFT", -12, 0)
     local function gridList(kindFilter)
         local cols2 = {
             { key = "name", title = L.COL_NAME, flex = 1, minWidth = 130, text = nameText, sort = function(r) return r.key end },
@@ -617,7 +673,7 @@ UI.AddPage("attune", L.PAGE_ATTUNE, 45, function(content, page)
         local l = UI.List(content, { sortKey = "level", sortDesc = true, columns = cols2, onClick = tell, onEnter = memberTip })
         l.page = "attune"
         l:SetEmptyText(L.ROSTER_EMPTY)
-        l:SetPoint("TOPLEFT", 0, -(TOP + 26))
+        l:SetPoint("TOPLEFT", 0, -BODY)
         l:SetPoint("BOTTOMRIGHT", -4, 0)
         l:Hide()
         return l
@@ -639,7 +695,8 @@ UI.AddPage("attune", L.PAGE_ATTUNE, 45, function(content, page)
         local e = Attune.BY_KEY[state.raid]
         for _, t in ipairs(tiles) do
             local c = Attune.Counts(rows, t.e)
-            t.count:SetText(c.done .. Theme.HexColor("muted", " / " .. c.known))
+            t.num:SetText(tostring(c.done))
+            t.count:SetText(" / " .. c.known)
             t.meter:SetValue(c.known > 0 and c.done / c.known or 0)
             paintTile(t)
         end
@@ -663,23 +720,18 @@ UI.AddPage("attune", L.PAGE_ATTUNE, 45, function(content, page)
         card.stats.done.n:SetText(c.done .. Theme.HexColor("muted", " / " .. c.known))
         card.stats.none.n:SetText(tostring(c.none))
         card.stats.progress.n:SetText(tostring(c.progress))
-        cols.done.title:SetText(ns.Upper(L.ATT_DONE) .. Theme.HexColor("muted", "  ·  " .. #groups.done))
-        cols.progress.title:SetText(ns.Upper(L.ATT_IN_PROGRESS) .. Theme.HexColor("muted", "  ·  " .. #groups.progress))
-        cols.none.title:SetText(ns.Upper(L.ATT_NOT_STARTED) .. Theme.HexColor("muted", "  ·  " .. #groups.none))
+        cols.done.title:SetText(ns.Upper(L.ATT_DONE) .. Theme.HexColor("textDim", "  " .. #groups.done))
+        cols.progress.title:SetText(ns.Upper(L.ATT_IN_PROGRESS) .. Theme.HexColor("textDim", "  " .. #groups.progress))
+        cols.none.title:SetText(ns.Upper(L.ATT_NOT_STARTED) .. Theme.HexColor("textDim", "  " .. #groups.none))
         flow(cols.done, groups.done)
         fillProgress(cols.progress, groups.progress)
         -- no data at the foot of "not started"
         local unknown = groups.unknown
         foot.rows = unknown
         foot:SetShown(#unknown > 0)
-        cols.none.scroll:SetPoint("BOTTOMRIGHT", -8, #unknown > 0 and 40 or 12)
-        if #unknown > 0 then
-            local names = {}
-            for i = 1, math.min(3, #unknown) do names[i] = unknown[i].name or unknown[i].key end
-            local s = table.concat(names, ", ")
-            if #unknown > 3 then s = s .. "  " .. L.ATT_MORE:format(#unknown - 3) end
-            foot.text:SetText(L.ATT_NO_DATA_LIST:format(s))
-        end
+        cols.none.scroll:SetPoint("BOTTOMRIGHT", -8, #unknown > 0 and 52 or 11)
+        -- (the names are in its tooltip)
+        if #unknown > 0 then foot.text:SetText(L.ATT_NO_DATA_FOOT:format(#unknown)) end
         flow(cols.none, groups.none, true)
         return hits
     end
@@ -693,6 +745,7 @@ UI.AddPage("attune", L.PAGE_ATTUNE, 45, function(content, page)
         state.view = key
         raids:SetShown(key == "raids")
         desc:SetShown(key ~= "raids")
+        cap:SetShown(key == "raids")
         for _, l in pairs(lists) do l:Hide() end
         if key ~= "raids" then
             listFor(key):Show()
@@ -713,7 +766,6 @@ UI.AddPage("attune", L.PAGE_ATTUNE, 45, function(content, page)
 
     page.OnShow = function()
         filter:Refresh()
-        ask:SetShown(Attune.CanAskForeign())
         local rows = Attune.Rows()
         if state.view == "raids" then
             page.raidRows = rows

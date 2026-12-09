@@ -139,6 +139,7 @@ local function create()
     frame.defaultSize = { 700, 220 }
     -- width is free; the height follows the number of items
     UI.Resizable(frame, "lcPopup", 560, 160, 1400, 900, function() if frame:IsShown() then refresh() end end)
+    frame.lgTitleH = HEAD_H   -- the steel line under the header, not through the title
     UI.Float(frame)
     frame:SetMovable(true)
     frame:EnableMouse(true)
@@ -164,7 +165,7 @@ local function create()
     frame.title:SetPoint("LEFT", frame.sep, "RIGHT", 9, 0)
     UI.CloseX(frame, nil, 18, -8, -8)
     frame.headRule = UI.Fill(frame, "borderDim", "ARTWORK")
-    frame.headRule:SetHeight(1)
+    ns.UI.Hair(frame.headRule)
     frame.headRule:SetPoint("TOPLEFT", 0, -HEAD_H); frame.headRule:SetPoint("TOPRIGHT", 0, -HEAD_H)
 
     -- hero: instance, time / items / answered
@@ -205,7 +206,7 @@ local function create()
 
     -- foot: answers, pass all, close
     frame.footRule = UI.Fill(frame, "borderDim", "ARTWORK")
-    frame.footRule:SetHeight(1)
+    ns.UI.Hair(frame.footRule)
     frame.footRule:SetPoint("BOTTOMLEFT", 0, FOOT_H); frame.footRule:SetPoint("BOTTOMRIGHT", 0, FOOT_H)
     frame.answered = UI.Text(frame, 11, "textDim")
     frame.answered:SetPoint("BOTTOMLEFT", 14, 14)

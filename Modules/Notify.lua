@@ -73,7 +73,8 @@ function Notify.Settings()
     if not n.updateOff132 then n.updateOff132 = true; n.update = false end
     if n.grow ~= "up" then n.grow = "down" end
     n.stack = n.stack or {}
-    if n.stack.docked == nil then n.stack.docked = true end
+    -- the quick actions bar and the notifications are two elements (each moved on its own)
+    if n.stack.docked == nil then n.stack.docked = false end
     if n.stack.order ~= "below" then n.stack.order = "above" end
     n.stack.gap = tonumber(n.stack.gap) or 8
     n.kinds = n.kinds or {}
@@ -424,12 +425,6 @@ function Notify.ShowSamples(kinds)
             UI.Toast(o.kicker, text, icon, o)
         end)
     end
-    local QB = ns.QuickBar
-    if QB and QB.Settings().enabled and UI.ToastStackDocked() then
-        local e = QB.SampleLines(1)[1]
-        e.key, e.test, e.ttl = "ntf-sample", true, 20
-        QB.Add(e)
-    end
 end
 
 -- Test: one of each, nothing is saved
@@ -502,9 +497,15 @@ end
 ---------------------------------------------------------------------------
 function Notify.MigrateStack()
     local n = Notify.Settings()
-    if n.stack.migrated then return end
-    n.stack.migrated = true
-    n.stack.docked = not (ns.Movers and ns.Movers.HasPosition("quickBar"))
+    if not n.stack.migrated then
+        n.stack.migrated = true
+        n.stack.docked = not (ns.Movers and ns.Movers.HasPosition("quickBar"))
+    end
+    -- 1.3.5: the bar and the notifications are always apart – each its own spot in Unlock mode
+    if not n.stack.split135 then
+        n.stack.split135 = true
+        if n.stack.docked then Notify.SetDocked(false) end
+    end
 end
 
 function Notify.SetDocked(on)
@@ -908,7 +909,7 @@ UI.AddPage("notifications", L.PAGE_NOTIFY, 91, function(content, page)
     -- the page in tabs (as on the Quality of life page): the notifications with
     -- their live preview, the congratulation messages, the history, bug reports & ideas
     local holder = CreateFrame("Frame", nil, content)
-    holder:SetPoint("TOPLEFT", 0, -38)
+    holder:SetPoint("TOPLEFT", 0, -(ns.Window.CONTENT_Y))
     holder:SetPoint("BOTTOMRIGHT")
     local function newPane() return UI.FormPane(holder) end
     local tabs = { toasts = newPane(), messages = newPane(), history = newPane(), more = newPane() }
@@ -954,7 +955,8 @@ UI.AddPage("notifications", L.PAGE_NOTIFY, 91, function(content, page)
     end
     function pv.Render(replay)
         if n().previewOpen == false then return end
-        local count = pv.stack:Update(Notify.PreviewKinds(sel()), { replay = replay })
+        -- notifications only: quick action lines have their own preview on their page
+        local count = pv.stack:Update(Notify.PreviewKinds(sel()), { replay = replay, qb = false })
         local qbShown = pv.stack.qbShown
         pv.empty:SetShown(count == 0 and not qbShown)
         pv.empty:SetText(not ns.Database.Settings().toasts and L.NTF_PREVIEW_OFF or "")
@@ -1111,14 +1113,7 @@ UI.AddPage("notifications", L.PAGE_NOTIFY, 91, function(content, page)
 
     -- 6. Notifications & quick actions: one anchor
     local stack = form:Section(L.NTF_STACK)
-    local function st() return n().stack end
-    stack:Note(L.NTF_STACK_NOTE, { col = 0, height = 30 })
-    stack:Toggle(L.NTF_DOCK, function() return st().docked end, function(v) Notify.SetDocked(v); pv.Update() end, { tip = L.NTF_DOCK_TIP })
-    stack:Segment(L.NTF_ORDER, { { value = "above", text = L.NTF_ORDER_ABOVE }, { value = "below", text = L.NTF_ORDER_BELOW } },
-        function() return st().order end, function(v) st().order = v; changed() end,
-        { width = 260, tip = L.NTF_ORDER_TIP, show = function() return st().docked end })
-    stack:Slider(L.NTF_STACK_GAP, 0, 40, 1, function() return st().gap end, function(v) st().gap = v; changed() end,
-        { fmt = function(v) return ("%d px"):format(v) end, show = function() return st().docked end })
+    stack:Note(L.NTF_APART_NOTE, { col = 0, height = 30 })
     stack:Buttons({ { L.NTF_PLACE, function() ns.Window.ToggleMovers() end, width = 150, icon = "move", tip = L.NTF_PLACE_TIP },
         { L.NTF_QB_OPTIONS, function() ns.Window.ShowSettings("quick") end, width = 190, icon = ns.Theme.PageIcon("quick") } }, { col = 0 })
 
@@ -1242,4 +1237,4 @@ UI.AddPage("notifications", L.PAGE_NOTIFY, 91, function(content, page)
     end
     page.preview = pv
     layoutPreview()
-end, { section = "settings", icon = "newspaper" })
+end, { section = "settings", icon = "newspaper", group = "general" })

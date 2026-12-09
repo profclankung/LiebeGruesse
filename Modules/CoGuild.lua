@@ -768,106 +768,173 @@ local function menu(row)
     })
 end
 
-UI.AddPage("coguild", L.PAGE_COGUILD, 27, function(content, page)
-    local o = Co.Settings()
-    local guilds = UI.EditBox(content, 220, 26, L.CO_GUILDS_PH)
+UI.AddPage("coguild", L.PAGE_COGUILD, 27, function(root, page)
+    page.head = L.HEAD_COGUILD
+    -- tabs: Online | Everyone Seen | Settings (the switches live in Settings)
+    local content, tabs = UI.PageWithSettings(root, page, L.CO_TAB_ONLINE, function(form)
+        local sec = form:Section(L.PAGE_COGUILD, { wide = true })
+        sec:Edit(L.CO_GUILDS, function() return Co.Settings().guilds or "" end,
+            function(v) Co.Settings().guilds = v or ""; ns.Fire("LG_COGUILD") end, { placeholder = L.CO_GUILDS_PH, width = 260 })
+        sec:Toggle(L.CO_BUND, function() return bundSettings().bund end, function(v)
+            bundSettings().bund = v
+            if v then joinBund() else Co.Leave() end
+        end, { tip = L.CO_BUND_TIP })
+        sec:Toggle(L.CO_AUTO_WHO, function() return Co.Settings().autoWho ~= false end,
+            function(v) Co.Settings().autoWho = v end, { tip = L.CO_AUTO_WHO_TIP })
+        sec:Buttons({ { L.CO_KEY, function() Co.KeyMenu() end, icon = "lock", tip = L.CO_KEY_TIP } })
+    end, { { "seen", L.CO_TAB_SEEN } })
+    -- both list tabs show the same body: it moves to the tab that is open
+    local body = CreateFrame("Frame", nil, content)
+    body:SetAllPoints()
+    local function showIn(f, onlineOnly)
+        body:SetParent(f); body:ClearAllPoints(); body:SetAllPoints(f); body:Show()
+        if Co.Settings().onlineOnly ~= onlineOnly then Co.Settings().onlineOnly = onlineOnly; ns.Fire("LG_COGUILD") end
+    end
+    tabs.extra.seen.OnTab = function() showIn(tabs.extra.seen, false) end
+
+    -- top row: the guild names (who to ask), Who is online?, the count; with addon on the right
+    local guilds = UI.EditBox(body, 180, 26, L.CO_GUILDS_PH)
     guilds:SetPoint("TOPLEFT", 0, 0)
-    guilds:SetText(o.guilds or "")
     guilds.onCommit = function(self) Co.Settings().guilds = self:GetText() or ""; ns.Fire("LG_COGUILD") end
-    local ask = UI.Button(content, L.CO_QUERY, 150, 26, function()
+    local ask = UI.Button(body, L.CO_QUERY, 124, 26, function()
         Co.Settings().guilds = guilds:GetText() or Co.Settings().guilds
         Co.Query(true)
     end, "search")
     ask:SetPoint("LEFT", guilds, "RIGHT", 8, 0)
     ask.tip = { L.CO_QUERY_TIP }
-    local onlineOnly = UI.Check(content, L.ONLY_ONLINE, function() return Co.Settings().onlineOnly end,
-        function(v) Co.Settings().onlineOnly = v; ns.Fire("LG_COGUILD") end)
-    onlineOnly:SetPoint("LEFT", ask, "RIGHT", 16, 0)
-    local bund = UI.Check(content, L.CO_BUND, function() return bundSettings().bund end, function(v)
-        bundSettings().bund = v
-        if v then joinBund() else Co.Leave() end
-    end, L.CO_BUND_TIP)
-    bund:SetPoint("LEFT", onlineOnly, "RIGHT", 16, 0)
-    local keyBtn = UI.IconButton(content, "lock", 26, function() Co.KeyMenu() end)
-    keyBtn:SetPoint("LEFT", bund, "RIGHT", 8, 0)
-    keyBtn.tip, keyBtn.tipLines = L.CO_KEY, { L.CO_KEY_TIP }
-    local autoWho = UI.Check(content, L.CO_AUTO_WHO, function() return Co.Settings().autoWho ~= false end,
-        function(v) Co.Settings().autoWho = v end, L.CO_AUTO_WHO_TIP)
-    autoWho:SetPoint("LEFT", keyBtn, "RIGHT", 16, 0)
-    local status = UI.Text(content, 11, "muted")
-    status:SetPoint("TOPLEFT", guilds, "BOTTOMLEFT", 0, -10)
-    status:SetPoint("RIGHT", content, "RIGHT", 0, 0)
+    UI.AccentButton(ask)
+    -- with addon online: a small chip with a green dot
+    local addon = CreateFrame("Frame", nil, body)
+    UI.Round(addon, 3, true)
+    UI.Skin(addon, "row", "row")
+    addon:SetHeight(20)
+    addon:SetPoint("RIGHT", body, "TOPRIGHT", 0, -13)
+    addon.dot = UI.Shape(addon:CreateTexture(nil, "ARTWORK"), "circle")
+    addon.dot:SetSize(6, 6); addon.dot:SetPoint("LEFT", 8, 0)
+    addon.dot:SetVertexColor(Theme.Color("good"))
+    addon.text = UI.Text(addon, 10, "text", "LEFT", nil, true)
+    addon.text:SetPoint("LEFT", addon.dot, "RIGHT", 6, 0)
+    local status = UI.Text(body, 11, "muted")
+    status:SetPoint("LEFT", ask, "RIGHT", 12, 0)
+    status:SetPoint("RIGHT", addon, "LEFT", -12, 0)
     status:SetJustifyH("LEFT")
     status:SetWordWrap(false)
-    -- the top right corner belongs to the page search: when the row gets too long,
-    -- the last switch moves to the status line, then all switches get their own row
-    local narrow
-    local list
-    local function fit()
-        local w = content:GetWidth() or 0
-        if w <= 0 then return end
-        local room = w - ns.Window.SearchReserve()
-        local mode = room >= 880 and "wide" or (room >= 700 and "mid" or "narrow")
-        if mode == narrow then return end
-        narrow = mode
-        onlineOnly:ClearAllPoints(); autoWho:ClearAllPoints(); status:ClearAllPoints()
-        if mode == "narrow" then
-            onlineOnly:SetPoint("TOPLEFT", guilds, "BOTTOMLEFT", 0, -8)
-            autoWho:SetPoint("LEFT", keyBtn, "RIGHT", 16, 0)
-            status:SetPoint("TOPLEFT", onlineOnly, "BOTTOMLEFT", 0, -10)
-            status:SetPoint("RIGHT", content, "RIGHT", 0, 0)
-        else
-            onlineOnly:SetPoint("LEFT", ask, "RIGHT", 16, 0)
-            status:SetPoint("TOPLEFT", guilds, "BOTTOMLEFT", 0, -10)
-            if mode == "mid" then
-                autoWho:SetPoint("TOPRIGHT", content, "TOPRIGHT", 0, -32)
-                status:SetPoint("RIGHT", autoWho, "LEFT", -12, 0)
-            else
-                autoWho:SetPoint("LEFT", keyBtn, "RIGHT", 16, 0)
-                status:SetPoint("RIGHT", content, "RIGHT", 0, 0)
-            end
-        end
-        if list then
-            list:ClearAllPoints()
-            list:SetPoint("TOPLEFT", 0, mode == "narrow" and -86 or -56)
-            list:SetPoint("BOTTOMRIGHT")
-        end
+    -- the players as cards (design 2.0): class ring with initial, name, zone,
+    -- "LG" chip for addon users, level or last seen on the right. Three columns,
+    -- online first. Click: the menu (whisper, invite, friend, note); Shift: whisper.
+    local scroll, grid = UI.ScrollArea(body)
+    scroll:SetPoint("TOPLEFT", 0, -40)
+    scroll:SetPoint("BOTTOMRIGHT", 0, 22)
+    local hint = UI.Text(body, 11, "muted")
+    hint:SetPoint("BOTTOMLEFT", 0, 2)
+    hint:SetText(L.CO_CARD_HINT)
+    local empty = UI.Text(body, 12, "muted")
+    empty:SetPoint("TOPLEFT", 0, -52)
+    empty:SetText(L.CO_EMPTY)
+    local CARD_H, GAP = 58, 10
+    local cards, shown = {}, {}
+    local function card(i)
+        if cards[i] then return cards[i] end
+        local c = CreateFrame("Button", nil, grid, "BackdropTemplate")
+        UI.Round(c, 3)
+        UI.Skin(c, "panel", "borderDim")
+        c:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+        c.hl = UI.Fill(c, "hover", "HIGHLIGHT"); c.hl:SetAllPoints()
+        c.ring = UI.Shape(c:CreateTexture(nil, "ARTWORK"), "circle")
+        c.ring:SetSize(34, 34); c.ring:SetPoint("LEFT", 12, 0)
+        c.disc = UI.Shape(c:CreateTexture(nil, "ARTWORK", nil, 1), "circle")
+        c.disc:SetSize(30, 30); c.disc:SetPoint("CENTER", c.ring)
+        c.letter = UI.Text(c, 14, "text", "CENTER", nil, true)
+        c.letter:SetPoint("CENTER", c.ring)
+        c.right = UI.Text(c, 11, "muted", "RIGHT")
+        c.right:SetPoint("RIGHT", -14, 0)
+        c.chip = UI.Card(c, 3, "row", "borderDim")
+        c.chip:SetSize(26, 18)
+        c.chip.text = UI.Text(c.chip, 10, "textDim", "CENTER", nil, true)
+        c.chip.text:SetPoint("CENTER"); c.chip.text:SetText("LG")
+        c.name = UI.Text(c, 13, "text", nil, nil, true)
+        c.name:SetPoint("TOPLEFT", c.ring, "TOPRIGHT", 12, -1)
+        c.name:SetWordWrap(false)
+        c.zone = UI.Text(c, 11, "muted")
+        c.zone:SetPoint("TOPLEFT", c.name, "BOTTOMLEFT", 0, -3)
+        c.zone:SetWordWrap(false)
+        c:SetScript("OnClick", function(self, button)
+            if not self.row then return end
+            if button == "LeftButton" and IsShiftKeyDown() and ChatFrame_SendTell then ChatFrame_SendTell(self.row.e.name) return end
+            menu(self.row)
+        end)
+        c:SetScript("OnEnter", function(self)
+            local r = self.row
+            if not r then return end
+            local lines = { ns.ClassName(r.e.class) .. (r.e.level and ("  ·  " .. L.COL_LEVEL .. " " .. r.e.level) or ""),
+                Theme.HexColor("muted", r.e.guild or "") }
+            if r.note then lines[#lines + 1] = Theme.HexColor("textDim", r.note) end
+            lines[#lines + 1] = Theme.HexColor("muted", L.CO_CARD_HINT)
+            UI.Tooltip(self, ns.ColorName(Names.Display(r.e.name), r.e.class), lines)
+        end)
+        c:SetScript("OnLeave", function() GameTooltip:Hide() end)
+        cards[i] = c
+        return c
     end
-    content:HookScript("OnSizeChanged", fit)
-
-    list = UI.List(content, {
-        sortKey = "name",
-        columns = {
-            { key = "level", title = L.COL_LEVEL, width = 40, align = "CENTER", text = function(r) return tostring(r.e.level or "") end,
-              sort = function(r) return r.e.level or 0 end, defaultDesc = true },
-            { key = "name", title = L.COL_NAME, flex = 1, minWidth = 130,
-              text = function(r)
-                  local dot = r.online and UI.Glyph("dot", "good", 10) or UI.Glyph("ring", "muted", 10)
-                  return dot .. " " .. ns.ColorName(Names.Display(r.e.name), r.e.class)
-              end,
-              sort = function(r) return (r.online and "0" or "1") .. r.key end },
-            { key = "zone", title = L.CO_ZONE, flex = 1, minWidth = 120,
-              text = function(r) return r.online and (r.e.zone or "") or Theme.HexColor("muted", r.e.zone or "") end,
-              sort = function(r) return r.e.zone or "" end },
-            { key = "guild", title = L.CO_GUILD, width = 120, text = function(r) return Theme.HexColor("muted", r.e.guild or "") end },
-            { key = "note", title = L.NOTE, flex = 0.8, minWidth = 80, text = function(r) return r.note and Theme.HexColor("textDim", r.note) or "" end },
-            { key = "seen", title = L.COL_LAST_SEEN, width = 100,
-              text = function(r) return r.online and Theme.HexColor("good", L.ONLINE) or Theme.HexColor("muted", ns.Ago(r.e.seen)) end,
-              sort = function(r) return -(r.e.seen or 0) end },
-        },
-        onClick = function(row, button)
-            if button == "RightButton" then menu(row)
-            elseif IsShiftKeyDown() and ChatFrame_SendTell then ChatFrame_SendTell(row.e.name) end
-        end,
-    })
-    list:SetPoint("TOPLEFT", 0, -56)
-    list:SetPoint("BOTTOMRIGHT")
-    list:SetEmptyText(L.CO_EMPTY)
-    narrow = nil; fit()
+    local function fill(c, r, cw)
+        c.row = r
+        local cr, cg, cb = ns.ClassColor(r.e.class)
+        c.ring:SetVertexColor(cr, cg, cb, r.online and 1 or 0.45)
+        c.disc:SetVertexColor(Theme.Color("bg"))
+        c.letter:SetText(ns.Hex(cr, cg, cb, (Names.Display(r.e.name) or "?"):sub(1, 1)))
+        c.name:SetText(ns.ColorName(Names.Display(r.e.name), r.e.class))
+        local zone = r.e.zone or ""
+        if r.note then zone = zone .. (zone ~= "" and "  ·  " or "") .. r.note end
+        c.zone:SetText(zone)
+        c.right:SetText(r.online and (r.e.level and tostring(r.e.level) or "") or ns.Ago(r.e.seen))
+        local lg = r.online and Co.presence[r.key] ~= nil
+        c.chip:SetShown(lg)
+        c.chip:ClearAllPoints()
+        c.chip:SetPoint("RIGHT", c.right, "LEFT", -8, 0)
+        local textW = cw - 12 - 34 - 12 - 14 - (c.right:GetStringWidth() or 0) - (lg and 34 or 0) - 10
+        c.name:SetWidth(math.max(40, textW)); c.zone:SetWidth(math.max(40, textW))
+        c:SetAlpha(r.online and 1 or 0.7)
+    end
+    local function layout()
+        local w = (scroll:GetWidth() or 0) - 12
+        if w < 50 then return end
+        local cols = w >= 640 and 3 or (w >= 400 and 2 or 1)
+        local cw = (w - (cols - 1) * GAP) / cols
+        for i, r in ipairs(shown) do
+            local c = card(i)
+            c:ClearAllPoints()
+            c:SetPoint("TOPLEFT", ((i - 1) % cols) * (cw + GAP), -math.floor((i - 1) / cols) * (CARD_H + GAP))
+            c:SetSize(cw, CARD_H)
+            fill(c, r, cw)
+            c:Show()
+        end
+        for i = #shown + 1, #cards do cards[i]:Hide(); cards[i].row = nil end
+        grid:SetSize(w, math.max(1, math.ceil(#shown / cols) * (CARD_H + GAP)))
+        if scroll.UpdateBar then scroll.UpdateBar() end
+        empty:SetShown(#shown == 0)
+    end
+    scroll:HookScript("OnSizeChanged", layout)
+    local function matches(r, q)
+        if not q or q == "" then return true end
+        q = q:lower()
+        for _, v in ipairs({ r.e.name or "", r.e.zone or "", r.e.guild or "", r.note or "" }) do
+            if v:lower():find(q, 1, true) then return true end
+        end
+        return false
+    end
+    local function setRows(rows)
+        table.sort(rows, function(a, b)
+            if a.online ~= b.online then return a.online end
+            if not a.online and (a.e.seen or 0) ~= (b.e.seen or 0) then return (a.e.seen or 0) > (b.e.seen or 0) end
+            return a.key < b.key
+        end)
+        wipe(shown)
+        for _, r in ipairs(rows) do if matches(r, page.query) then shown[#shown + 1] = r end end
+        layout()
+    end
 
     local function render()
         if not guilds:HasFocus() then guilds:SetText(Co.Settings().guilds or "") end
-        onlineOnly:Refresh(); bund:Refresh(); autoWho:Refresh()
         local parts = {}
         if Co.status then parts[#parts + 1] = Theme.HexColor("warn", Co.status) end
         if Co.lastQuery > 0 then
@@ -878,20 +945,22 @@ UI.AddPage("coguild", L.PAGE_COGUILD, 27, function(content, page)
         end
         local withAddon = 0
         for key in pairs(Co.presence) do if Co.IsOnline(key) then withAddon = withAddon + 1 end end
-        if Co.ChannelId() then parts[#parts + 1] = L.CO_BUND_COUNT:format(withAddon)
+        addon.text:SetText(L.CO_BUND_COUNT:format(withAddon))
+        addon:SetWidth(addon.text:GetStringWidth() + 28)
+        addon:SetShown(Co.ChannelId() ~= nil)
+        if Co.ChannelId() then
         elseif bundSettings().bund and not validKey(bundSettings().key) then parts[#parts + 1] = Theme.HexColor("warn", L.CO_KEY_WAITING) end
         if (C_AddOns and C_AddOns.IsAddOnLoaded and C_AddOns.IsAddOnLoaded("GuildKit")) or (IsAddOnLoaded and IsAddOnLoaded("GuildKit")) then
             parts[#parts + 1] = L.CO_GUILDKIT
         end
         status:SetText(table.concat(parts, "  ·  "))
-        local rows = Co.Rows()
-        list:SetRows(rows)
+        setRows(Co.Rows())
     end
     page.searchHint = L.CO_SEARCH
-    page.Search = function(text) page.query = text; render(); return list:ShowFirstHit(text) end
-    page.searchList = list
+    page.Search = function(text) page.query = text; render(); return #shown end
     page.OnShow = function()
-        fit()
+        -- the main tab is "Online"
+        if tabs.bar.current == "main" then showIn(tabs.main, true) end
         render()
         -- opening the page is a click: a good moment for a fresh /who
         -- (results never open the friends window); not while the stress test
@@ -900,5 +969,6 @@ UI.AddPage("coguild", L.PAGE_COGUILD, 27, function(content, page)
         -- (nor when the guide opens it: /who is blocked there)
         if Co.Settings().autoWho ~= false and not stress and not (ns.Guide and ns.Guide.quiet) then Co.Query(false) end
     end
-    ns.On("LG_COGUILD", function() if content:IsVisible() then render() end end)
+    ns.On("LG_COGUILD", function() if root:IsVisible() then render() end end)
+    tabs.Finish()
 end, { section = "guild", icon = "users", module = "coguild" })

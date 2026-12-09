@@ -212,6 +212,7 @@ end
 local dialog
 local function createDialog()
     dialog = UI.Panel(UIParent, "bg", "border")
+    dialog.lgTitleH = 58   -- below the kicker and title
     UI.Float(dialog, "DIALOG")
     dialog:SetSize(620, 470)
     dialog:SetPoint("CENTER")

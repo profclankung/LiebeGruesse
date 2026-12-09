@@ -2,6 +2,23 @@
 
 All notable changes to Liebe Grüße – Guild Tools. Newest first.
 
+## [1.4.0] – 2026-12-09
+
+- change(window): New design – dark frame with steel lines, map header, see-through panels, sharp edges, new switches, sliders and buttons; popups in the same look
+- change(pages): Every page redone – roster, partner guild, versions, admin, loot council, attunements, macros, statistics, achievements, quality of life, settings and help
+- feat(guide): Guide as a page with chapters per module and a tour that walks once through the window
+- change(setup): New setup – everything starts off, you pick what you use, with the real displays as previews
+- feat(feed): Likes on every entry, this week in numbers and the most liked entry
+- feat(stats): Hours played per week as a bar chart
+- feat(characters): Twinks on another account – name your main once, the main confirms
+- feat(guild): Price check – ask the guild for an item's auction price, one click answers with the price and the age of the scan
+- change(quick actions): Quick actions and notifications are two elements, each moved on its own
+- change(blessings): Assignment window and overview in the new design
+- change(appearance): Expressway as the default font for the addon's own texts
+- fix(items): Items always show their name, never a number – names are remembered across logins
+- fix(search): A setting found in the search scrolls to its line and flashes
+- perf(patchnotes): Patch notes open fast
+
 ## [1.3.4] – 2026-12-08
 
 - feat(attunements): Quest chain progress – who is attuned per raid, everyone's percent and next step

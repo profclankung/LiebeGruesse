@@ -92,7 +92,8 @@ end)
 ---------------------------------------------------------------------------
 -- Cards
 ---------------------------------------------------------------------------
-local CARD_H, GAP, MIN_W = 88, 12, 290
+-- two columns like the V2 mockup (one when narrow)
+local CARD_H, GAP, MIN_W = 98, 12, 340
 local NEW_DAYS = 3
 
 local function progressOf(def, tier, v)
@@ -107,22 +108,29 @@ end
 local function buildCard(parent)
     -- rounded card: icon tile in the tier colour, name and tier, one line of
     -- description, eight steps (one per tier) and the progress below
-    local c = UI.Card(parent, 6)
-    c.tile = UI.Card(c, 6, "input", "borderDim")
-    c.tile:SetSize(40, 40)
-    c.tile:SetPoint("TOPLEFT", 14, -12)
-    c.icon = UI.Icon(c.tile, "star", 20, "muted"); c.icon:SetPoint("CENTER")
+    local c = UI.Card(parent, 3)
+    c.tile = UI.Card(c, 3, "input", "borderDim")
+    c.tile:SetSize(50, 50)
+    c.tile:SetPoint("LEFT", 16, 0)
+    -- unlocked: the tile glows in the tier colour, a stripe in it on the left
+    c.tile.glow = c.tile:CreateTexture(nil, "BORDER")
+    c.tile.glow:SetPoint("TOPLEFT", 1, -1); c.tile.glow:SetPoint("BOTTOMRIGHT", -1, 1)
+    c.tile.glow:SetTexture(Theme.WHITE)
+    c.stripe = UI.Fill(c, "accent", "ARTWORK")
+    c.stripe:SetPoint("TOPLEFT", 1, -1); c.stripe:SetPoint("BOTTOMLEFT", 1, 1); c.stripe:SetWidth(3)
+    c.icon = UI.Icon(c.tile, "star", 24, "muted"); c.icon:SetPoint("CENTER")
     c.name = UI.Text(c, 14, "text", nil, nil, true)
     c.tier = UI.Text(c, 11, "muted", "RIGHT", nil, true)
-    c.tier:SetPoint("TOPRIGHT", c, "TOPRIGHT", -14, -14)
-    c.name:SetPoint("TOPLEFT", c, "TOPLEFT", 66, -12)
+    c.tier:SetPoint("TOPRIGHT", c, "TOPRIGHT", -16, -17)
+    c.name:SetPoint("TOPLEFT", c, "TOPLEFT", 80, -15)
     c.name:SetPoint("RIGHT", c.tier, "LEFT", -8, 0)
     c.desc = UI.Text(c, 11, "muted")
-    c.desc:SetPoint("TOPLEFT", c, "TOPLEFT", 66, -31); c.desc:SetPoint("TOPRIGHT", c, "TOPRIGHT", -14, -31)
+    c.desc:SetPoint("TOPLEFT", c, "TOPLEFT", 80, -36); c.desc:SetPoint("TOPRIGHT", c, "TOPRIGHT", -16, -36)
+    c.desc:SetWordWrap(false)
     c.steps = {}
     for i = 1, Badges.MAX_TIER do c.steps[i] = UI.Fill(c, "borderDim", "ARTWORK") end
     c.count = UI.Text(c, 11, "textDim")
-    c.count:SetPoint("TOPLEFT", c, "TOPLEFT", 66, -62); c.count:SetPoint("TOPRIGHT", c, "TOPRIGHT", -14, -62)
+    c.count:SetPoint("TOPLEFT", c, "TOPLEFT", 80, -70); c.count:SetPoint("TOPRIGHT", c, "TOPRIGHT", -16, -70)
     c:EnableMouse(true)
     c:SetScript("OnEnter", function(self)
         if not self.b then return end
@@ -139,8 +147,16 @@ local function fillCard(c, b, w)
     local def, tier = b.def, b.tier
     local color = tier > 0 and Badges.TIER_COLORS[tier] or "muted"
     Theme.SetIcon(c.icon, def.icon)
-    c.icon:SetVertexColor(Theme.Color(color))
+    local cr, cg, cb = Theme.Color(color)
+    c.icon:SetVertexColor(tier > 0 and 1 or cr, tier > 0 and 0.97 or cg, tier > 0 and 0.94 or cb)
     c.tile:SetBackdropBorderColor(Theme.Color(tier > 0 and color or "borderDim"))
+    c.tile.glow:SetShown(tier > 0)
+    if tier > 0 and c.tile.glow.SetGradient and CreateColor then
+        c.tile.glow:SetGradient("VERTICAL", CreateColor(cr * 0.4, cg * 0.4, cb * 0.4, 1), CreateColor(cr * 0.85, cg * 0.85, cb * 0.85, 1))
+    elseif tier > 0 then c.tile.glow:SetVertexColor(cr * 0.6, cg * 0.6, cb * 0.6, 1) end
+    c.tile:SetAlpha(tier > 0 and 1 or 0.7)
+    c.stripe:SetShown(tier > 0)
+    c.stripe:SetVertexColor(cr, cg, cb, 1)
     c:SetBackdropBorderColor(Theme.Color(tier > 0 and "bronzeDim" or "borderDim"))
     c.name:SetText(ns.Highlight(Badges.Name(def), state.query or ""))
     local u = Badges.Unlocked(def.id)
@@ -152,11 +168,11 @@ local function fillCard(c, b, w)
     c.unlocked = last and L.ACH_UNLOCKED:format(last > 0 and ns.Date(last) or L.ACH_EARLIER) or nil
     -- one step per tier in its colour (dim while not reached)
     local top = #def.tiers
-    local inner = w - 66 - 14
+    local inner = w - 80 - 16
     local sw = (inner - (top - 1) * 3) / top
     for i, s in ipairs(c.steps) do
         s:ClearAllPoints()
-        s:SetPoint("TOPLEFT", c, "TOPLEFT", 66 + (i - 1) * (sw + 3), -51)
+        s:SetPoint("TOPLEFT", c, "TOPLEFT", 80 + (i - 1) * (sw + 3), -56)
         s:SetSize(math.max(1, sw), 5)
         s:SetVertexColor(Theme.Color(tier >= i and Badges.TIER_COLORS[i] or "borderDim"))
         s:SetShown(i <= top)
@@ -209,7 +225,7 @@ UI.AddPage("achievements", L.PAGE_ACHIEVEMENTS, 72, function(content, page)
     bar:SetPoint("TOPRIGHT", content, "TOPRIGHT", -ns.Window.SearchReserve(), 0)
 
     local holder = CreateFrame("Frame", nil, content)
-    holder:SetPoint("TOPLEFT", 0, -(ns.Window.TAB_ROW_H + 6))
+    holder:SetPoint("TOPLEFT", 0, -(ns.Window.CONTENT_Y))
     holder:SetPoint("BOTTOMRIGHT")
 
     -- one view for the three categories
@@ -217,7 +233,7 @@ UI.AddPage("achievements", L.PAGE_ACHIEVEMENTS, 72, function(content, page)
     view:SetAllPoints()
     -- next up: the achievement closest to its next tier
     local TOP_H = 70
-    local nextCard = UI.Card(view, 6)
+    local nextCard = UI.Card(view, 3)
     nextCard:SetHeight(TOP_H)
     nextCard.glow = UI.Gradient(nextCard, "tier3", 0.08, "BORDER")
     nextCard.glow:SetPoint("TOPLEFT", 1, -1); nextCard.glow:SetPoint("BOTTOMLEFT", 1, 1); nextCard.glow:SetWidth(300)
@@ -237,7 +253,7 @@ UI.AddPage("achievements", L.PAGE_ACHIEVEMENTS, 72, function(content, page)
     nextCard.name = line(17, "text", -26, true)
     nextCard.desc = line(12, "muted", -47)
     -- tier points of the category: points / most points, how many at which tier
-    local pts = UI.Card(view, 6)
+    local pts = UI.Card(view, 3)
     pts:SetSize(230, TOP_H)
     pts.cap = UI.Text(pts, 10, "muted", "LEFT", nil, true)
     pts.cap:SetPoint("TOPLEFT", 18, -12)
@@ -278,7 +294,7 @@ UI.AddPage("achievements", L.PAGE_ACHIEVEMENTS, 72, function(content, page)
         scroll:SetPoint("BOTTOMRIGHT")
         local w = (scroll:GetWidth() or W) - 8
         if w < 50 then w = W - 8 end
-        local cols = math.max(1, math.min(3, math.floor((w + GAP) / (MIN_W + GAP))))
+        local cols = math.max(1, math.min(2, math.floor((w + GAP) / (MIN_W + GAP))))
         local cw = (w - (cols - 1) * GAP) / cols
         for i, b in ipairs(shown) do
             local c = cards[i]

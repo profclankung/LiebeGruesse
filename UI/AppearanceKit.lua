@@ -275,7 +275,7 @@ function UI.PreviewStrip(form, height, build, paint)
     strip.bg:SetAllPoints()
     strip.bg:SetColorTexture(1, 1, 1, 0.02)
     strip.line = UI.Fill(strip, "borderDim", "ARTWORK")
-    strip.line:SetPoint("BOTTOMLEFT"); strip.line:SetPoint("BOTTOMRIGHT"); strip.line:SetHeight(1)
+    strip.line:SetPoint("BOTTOMLEFT"); strip.line:SetPoint("BOTTOMRIGHT"); ns.UI.Hair(strip.line)
     strip.groups = {}
     local function add(caption)
         local g = CreateFrame("Frame", nil, strip)

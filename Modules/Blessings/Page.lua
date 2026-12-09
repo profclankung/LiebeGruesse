@@ -77,15 +77,16 @@ local function makeCards(defs, sel, pick)
     f.cards = {}
     for i, d in ipairs(defs) do
         local c = CreateFrame("Button", nil, f, "BackdropTemplate")
-        UI.Skin(c, "panel", "border")
+        UI.Round(c, 3)
+        UI.Skin(c, "panel", "borderDim")
         c.pic = CreateFrame("Frame", nil, c)
         c.pic:SetPoint("TOPLEFT", 1, -1); c.pic:SetPoint("TOPRIGHT", -1, -1)
         c.pic:SetHeight(PIC_H)
         c.picBg = UI.Fill(c.pic, "input", "BACKGROUND"); c.picBg:SetAllPoints()
         c.rule = UI.Fill(c, "borderDim", "ARTWORK")
-        c.rule:SetHeight(1); c.rule:SetPoint("TOPLEFT", c.pic, "BOTTOMLEFT"); c.rule:SetPoint("TOPRIGHT", c.pic, "BOTTOMRIGHT")
+        ns.UI.Hair(c.rule); c.rule:SetPoint("TOPLEFT", c.pic, "BOTTOMLEFT"); c.rule:SetPoint("TOPRIGHT", c.pic, "BOTTOMRIGHT")
         ns.Safe(d.draw, c.pic)
-        c.title = UI.Text(c, 15, "text", nil, nil, true)
+        c.title = UI.Text(c, 14, "text", nil, nil, true)
         c.title:SetPoint("TOPLEFT", c.pic, "BOTTOMLEFT", 12, -10)
         c.title:SetText(d.title)
         c.desc = UI.Text(c, 11, "textDim")
@@ -113,14 +114,14 @@ local function makeCards(defs, sel, pick)
     function f.Paint()
         for _, c in ipairs(f.cards) do
             local on = sel() == c.key
-            c:SetBackdropBorderColor(Theme.Color(on and "accent" or "border"))
+            c:SetBackdropBorderColor(Theme.Color(on and "accent" or "borderDim"))
             if c.toggle then c.toggle:Refresh() end
         end
     end
     local function layout()
         local w = f:GetWidth() or 0
         if w <= 0 then return end
-        local gap = 14
+        local gap = 12
         local cw = math.floor((w - 2 * gap) / 3)
         for i, c in ipairs(f.cards) do
             c:ClearAllPoints()
@@ -154,7 +155,7 @@ UI.AddPage("blessings", L.PAGE_BLESSINGS, 33, function(root, page)
         local function textMore(prefix, opts, after) return Q and Q.TextOptions(store, prefix, nil, after or barUpdate, nil, opts) or nil end
 
         -- the three parts
-        local parts = form:Section(L.BLESS_PARTS)
+        local parts = form:Section(L.BLESS_PARTS, { bare = true })
         cards = makeCards({
             { key = "button", title = L.BLESS_CARD_BUTTON, desc = L.BLESS_CARD_BUTTON_DESC, draw = picButton,
               get = function() if B.IsPaladin() then return o().palIcon ~= false end; return (o().overview or "off") ~= "off" end,
@@ -178,10 +179,10 @@ UI.AddPage("blessings", L.PAGE_BLESSINGS, 33, function(root, page)
         who:Segment(L.BLESS_WHO, { { value = "off", text = L.BLESS_WHO_PALADINS }, { value = "lead", text = L.BLESS_WHO_LEAD },
             { value = "always", text = L.BLESS_WHO_ALL } },
             function() return o().overview or "off" end, function(v) o().overview = v; ovUpdate(); cards.Paint() end,
-            { width = 330, tip = L.BLESS_WHO_TIP,
+            { width = 330, col = 0, tip = L.BLESS_WHO_TIP,
               more = textMore("ovName", { class = true, color = { Theme.Color("text") } }, ovLook), moreTitle = L.BLESS_OV_LOOK_NAMES })
         who:Toggle(L.BLESS_OV_MIN, function() return o().overviewMin ~= false end, function(v) o().overviewMin = v and true or false; ovUpdate() end,
-            { tip = L.BLESS_OV_MIN_TIP, more = textMore("ovBadge", { color = { 1, 1, 1 } }, ovLook), moreTitle = L.BLESS_OV_LOOK_BADGE })
+            { col = 0, tip = L.BLESS_OV_MIN_TIP, more = textMore("ovBadge", { color = { 1, 1, 1 } }, ovLook), moreTitle = L.BLESS_OV_LOOK_BADGE })
 
         -- button
         local btn = form:Section(L.BLESS_CARD_BUTTON, { show = is("button") })

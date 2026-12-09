@@ -1,8 +1,10 @@
 -- Page "Patch notes": the whole changelog, one card per version, newest first.
--- An open card: a version box, "Version x", Installed / Latest, the date with
--- a summary, how much is new / changed / fixed, then the points as cards in
--- two columns (symbol, area, title, one line). Closed cards are one line:
--- version, date, summary, how many points. The page search opens matching versions.
+-- A card's head: the scroll icon, "Liebe Grüße x" with Latest / Installed,
+-- below the date and how much is new / changed / fixed. Open, the points
+-- follow grouped by kind: new ones with title and line, changed and fixed
+-- ones as bullet lines. A point with a page opens it on click. The page
+-- search opens matching versions. A switch over the cards turns the sidebar
+-- dot for unseen versions on or off.
 local _, ns = ...
 local UI, Theme, L = ns.UI, ns.Theme, ns.L
 local WN = ns.WhatsNew
@@ -10,13 +12,20 @@ local WN = ns.WhatsNew
 local PN = {}
 ns.PatchNotes = PN
 
--- measures of a card (pixels at scale 1)
-local OPEN_H = 78      -- the head of an open card
-local CLOSED_H = 44    -- a closed card
-local PAD_L, PAD_R = 22, 20
-local GAP = 8          -- between points
-local CARD_GAP = 10    -- between two cards
-local TWO_COLS = 560   -- narrower cards: one column
+-- measures (mockup px x 0.8)
+local HEAD_H = 53      -- the head of a card, open or closed
+local PAD_X = 14       -- left and right inside a card
+local BODY_T, BODY_B = 10, 13
+local ITEM_GAP = 8     -- between two points
+local CAP_H = 18       -- a kind's caption with its line
+local CARD_GAP = 11    -- between two cards
+local TOP_H = 18       -- the switch row over the cards
+
+local CARD = { 0.114, 0.106, 0.102 }   -- #1d1b1a
+local EDGE = { 0.188, 0.173, 0.165 }   -- #302c2a
+local MUTED = { 0.667, 0.651, 0.639 }  -- #aaa6a3
+local CAPC = { 0.725, 0.714, 0.702 }   -- #b9b6b3
+local CHEV = { 0.604, 0.588, 0.576 }   -- #9a9693
 
 -- an entry's area -> the page it opens on click (areas without a page: none)
 local PAGE_OF = { qol = "qol", cd = "cooldowns", cooldowns = "cooldowns", bless = "blessings",
@@ -30,45 +39,30 @@ local PAGE_OF = { qol = "qol", cd = "cooldowns", cooldowns = "cooldowns", bless 
 function PN.Latest() return ns.CHANGELOG and ns.CHANGELOG[1] and ns.CHANGELOG[1].v or nil end
 function PN.Unseen()
     local latest = PN.Latest()
-    return latest ~= nil and WN.Settings().patchSeen ~= latest
+    local s = WN.Settings()
+    return latest ~= nil and s.patchDot ~= false and s.patchSeen ~= latest
 end
 
-local function hgradient(parent, c, a1, a2, layer)
-    local t = parent:CreateTexture(nil, layer or "BORDER")
-    t:SetColorTexture(1, 1, 1, 1)
-    if t.SetGradient and CreateColor then
-        t:SetGradient("HORIZONTAL", CreateColor(c[1], c[2], c[3], a1), CreateColor(c[1], c[2], c[3], a2))
-    elseif t.SetGradientAlpha then
-        t:SetGradientAlpha("HORIZONTAL", c[1], c[2], c[3], a1, c[1], c[2], c[3], a2)
-    else
-        t:SetVertexColor(c[1], c[2], c[3], a1)
-    end
-    return t
-end
-
--- a count chip: dot and "2 new" in the kind's colours
-local function chip(parent)
-    local c = UI.RoundFill(parent, 8)
-    c:SetHeight(18)
-    c.dot = UI.RoundFill(c, 3)
-    c.dot:SetSize(6, 6)
-    c.dot:SetPoint("LEFT", 9, 0)
-    c.text = UI.Text(c, 10, "text", "LEFT", nil, true)
-    c.text:SetPoint("LEFT", c.dot, "RIGHT", 5, 0)
-    function c:Set(text, fg, bg)
-        self.text:SetText(text)
-        self.text:SetTextColor(fg[1], fg[2], fg[3])
-        self:SetBackdropColor(bg[1], bg[2], bg[3], 1); self:SetBackdropBorderColor(bg[1], bg[2], bg[3], 1)
-        self.dot:SetBackdropColor(fg[1], fg[2], fg[3], 1); self.dot:SetBackdropBorderColor(fg[1], fg[2], fg[3], 1)
-        self:SetWidth(math.ceil((self.text:GetStringWidth() or 30) + 29))
-    end
-    return c
-end
+local function hex(c) return ("|cff%02x%02x%02x"):format(c[1] * 255, c[2] * 255, c[3] * 255) end
 
 UI.AddPage("patchnotes", L.PAGE_PATCHNOTES, 2, function(content, page)
     page.head = L.HEAD_PATCHNOTES
+
+    -- the switch "Dot on new versions", right over the cards
+    local top = CreateFrame("Frame", nil, content)
+    top:SetPoint("TOPLEFT", 0, -8); top:SetPoint("TOPRIGHT", -8, -8)
+    top:SetHeight(TOP_H)
+    top.label = UI.Text(top, 11, "text", "RIGHT", nil, true)
+    top.label:SetPoint("RIGHT", 0, 0)
+    top.label:SetText(L.PN_DOT)
+    top.toggle = UI.Toggle(top, function() return WN.Settings().patchDot ~= false end, function(v)
+        WN.Settings().patchDot = v and true or false
+        if ns.Window.BuildNav then ns.Window.BuildNav() end
+    end)
+    top.toggle:SetPoint("RIGHT", top.label, "LEFT", -8, 0)
+
     local scroll, body = UI.ScrollArea(content)
-    scroll:SetPoint("TOPLEFT", 0, -8)
+    scroll:SetPoint("TOPLEFT", 0, -(8 + TOP_H + 11))
     scroll:SetPoint("BOTTOMRIGHT", -8, 0)
 
     local cards, query = {}, nil
@@ -76,59 +70,118 @@ UI.AddPage("patchnotes", L.PAGE_PATCHNOTES, 2, function(content, page)
     local function card(i, e)
         local c = cards[i]
         if c then return c end
-        c = UI.Card(body, 8)
+        c = CreateFrame("Frame", nil, body, "BackdropTemplate")
+        UI.Round(c, 3)
+        c:SetBackdropColor(CARD[1], CARD[2], CARD[3], 1)
+        c:SetBackdropBorderColor(EDGE[1], EDGE[2], EDGE[3], 1)
         c.e, c.i = e, i
-        c.open = (i == 1)
-        c.points = {}
+        c.items, c.caps = {}, {}
         local head = CreateFrame("Button", nil, c)
         head:SetPoint("TOPLEFT"); head:SetPoint("TOPRIGHT")
-        head:SetScript("OnClick", function() c.open = not c.open; PN.Layout() end)
-        head.hover = UI.Fill(head, "hover", "BACKGROUND")
-        head.hover:SetAllPoints(); head.hover:Hide()
+        head:SetHeight(HEAD_H)
+        head:SetScript("OnClick", function() PN.Toggle(c.i) end)
+        head.hover = head:CreateTexture(nil, "BACKGROUND")
+        head.hover:SetColorTexture(1, 1, 1, 0.03)
+        head.hover:SetPoint("TOPLEFT", 1, -1); head.hover:SetPoint("BOTTOMRIGHT", -1, 0)
+        head.hover:Hide()
         head:SetScript("OnEnter", function(self) self.hover:Show() end)
         head:SetScript("OnLeave", function(self) self.hover:Hide() end)
-        -- the accent along the left edge (teal open, grey closed)
-        c.bar = c:CreateTexture(nil, "OVERLAY")
-        c.bar:SetColorTexture(1, 1, 1, 1)
-        c.bar:SetPoint("TOPLEFT", 1, -1); c.bar:SetPoint("BOTTOMLEFT", 1, 1); c.bar:SetWidth(3)
-        -- open: a faint wash of the accent behind the head
-        c.glow = hgradient(c, { Theme.Color("accent") }, 0.08, 0)
-        c.glow:SetPoint("TOPLEFT", 1, -1)
-        c.glow:SetHeight(OPEN_H - 2)
-        -- open head: version box, title with its chip, date and summary, counts
-        head.box = UI.RoundFill(head, 8)
-        head.box:SetSize(46, 46)
-        head.box:SetPoint("LEFT", PAD_L, 0)
-        head.boxText = UI.Text(head.box, 12, "accent", "CENTER", nil, true)
-        head.boxText:SetPoint("CENTER", 0, 0)
-        head.title = UI.Text(head, 17, "text", "LEFT", nil, true)
-        head.title:SetPoint("TOPLEFT", PAD_L + 46 + 16, -18)
-        head.tag = chip(head)
-        head.tag.dot:Hide()
-        head.tag.text:ClearAllPoints(); head.tag.text:SetPoint("CENTER", 0, 0)
-        head.tag:SetPoint("LEFT", head.title, "RIGHT", 10, 0)
-        head.sub = UI.Text(head, 11, "muted", "LEFT")
-        head.sub:SetPoint("TOPLEFT", head.title, "BOTTOMLEFT", 0, -4)
+        -- open: a 3 px accent edge on the left of the head and a line under it
+        head.bar = UI.Fill(head, "accent", "ARTWORK")
+        head.bar:SetPoint("TOPLEFT", 1, -1); head.bar:SetPoint("BOTTOMLEFT", 1, 0)
+        head.bar:SetWidth(2)
+        head.line = head:CreateTexture(nil, "ARTWORK")
+        head.line:SetColorTexture(EDGE[1], EDGE[2], EDGE[3], 1)
+        head.line:SetPoint("BOTTOMLEFT", 1, 0); head.line:SetPoint("BOTTOMRIGHT", -1, 0)
+        ns.UI.Hair(head.line)
+        head.icon = UI.Icon(head, "scroll-text", 14, "text")
+        head.icon:SetPoint("LEFT", PAD_X, 0)
+        head.title = UI.Text(head, 14, "text", "LEFT", nil, true)
+        head.title:SetPoint("BOTTOMLEFT", head, "LEFT", PAD_X + 14 + 11, 1)
+        head.tag = UI.Text(head, 11, "accent", "LEFT", nil, true)
+        head.tag:SetPoint("LEFT", head.title, "RIGHT", 5, 0)
+        head.sub = UI.Text(head, 10, "text", "LEFT")
+        head.sub:SetTextColor(MUTED[1], MUTED[2], MUTED[3])
+        head.sub:SetPoint("TOPLEFT", head, "LEFT", PAD_X + 14 + 11, -2)
         head.sub:SetWordWrap(false)
-        head.chips = { chip(head), chip(head), chip(head) }
-        -- closed head: version, date, summary, how many points
-        head.v = UI.Text(head, 13, "textDim", "LEFT", nil, true)
-        head.v:SetPoint("LEFT", PAD_L, 0)
-        head.v:SetWidth(52)
-        head.date = UI.Text(head, 11, "muted", "LEFT")
-        head.date:SetPoint("LEFT", PAD_L + 62, 0)
-        head.date:SetWidth(90)
-        head.sum = UI.Text(head, 12, "textDim", "LEFT")
-        head.sum:SetPoint("LEFT", PAD_L + 62 + 100, 0)
-        head.sum:SetWordWrap(false)
-        head.n = UI.Text(head, 11, "muted", "RIGHT")
-        head.chevron = UI.Icon(head, "chevron-down", 10, "muted")
-        head.chevron:SetPoint("RIGHT", -PAD_R, 0)
-        head.n:SetPoint("RIGHT", head.chevron, "LEFT", -12, 0)
-        head.sum:SetPoint("RIGHT", head.n, "LEFT", -16, 0)
+        head.chevron = UI.Icon(head, "chevron-down", 13, "text")
+        head.chevron:SetVertexColor(CHEV[1], CHEV[2], CHEV[3])
+        head.chevron:SetPoint("RIGHT", -PAD_X, 0)
+        head.sub:SetPoint("RIGHT", head.chevron, "LEFT", -11, 0)
         c.head = head
         cards[i] = c
         return c
+    end
+
+    -- a kind's caption: small letters over a thin line
+    local function caption(c, k)
+        local cap = c.caps[k]
+        if cap then return cap end
+        cap = CreateFrame("Frame", nil, c)
+        cap:SetHeight(CAP_H)
+        cap.text = UI.Text(cap, 10, "text", "LEFT", nil, true)
+        cap.text:SetTextColor(CAPC[1], CAPC[2], CAPC[3])
+        cap.text:SetPoint("TOPLEFT", 0, 0)
+        cap.line = cap:CreateTexture(nil, "ARTWORK")
+        cap.line:SetColorTexture(EDGE[1], EDGE[2], EDGE[3], 1)
+        cap.line:SetPoint("BOTTOMLEFT"); cap.line:SetPoint("BOTTOMRIGHT")
+        ns.UI.Hair(cap.line)
+        c.caps[k] = cap
+        return cap
+    end
+
+    -- a point: new ones as title and line, the others as a bullet line
+    local function item(c, n)
+        local p = c.items[n]
+        if p then return p end
+        p = CreateFrame("Button", nil, c)
+        p.title = UI.Text(p, 12, "text", "LEFT", nil, true)
+        p.desc = UI.Text(p, 11, "text", "LEFT")
+        p.desc:SetTextColor(MUTED[1], MUTED[2], MUTED[3])
+        p.bullet = UI.Text(p, 12, "accent", "LEFT", nil, true)
+        p.bullet:SetText("•")
+        p.line = UI.Text(p, 12, "text", "LEFT")
+        for _, t in ipairs({ p.title, p.desc, p.line }) do t:SetWordWrap(true) end
+        p:SetScript("OnEnter", function(self)
+            if not self.pageKey then return end
+            self.title:SetAlpha(0.8); self.line:SetAlpha(0.8)
+            UI.Tooltip(self, self.titleText or "", { Theme.HexColor("muted", L.PN_GO) })
+        end)
+        p:SetScript("OnLeave", function(self) self.title:SetAlpha(1); self.line:SetAlpha(1); GameTooltip:Hide() end)
+        p:SetScript("OnClick", function(self) if self.pageKey then ns.Window.Show(self.pageKey) end end)
+        c.items[n] = p
+        return p
+    end
+
+    local function paint(p, kind, line, w)
+        local _, area, title, desc, scope = WN.Split(line)
+        local key = scope and PAGE_OF[scope:lower()]
+        p.pageKey = (key and ns.Window.Page and ns.Window.Page(key)) and key or nil
+        p.titleText = area and (area .. ": " .. title) or title
+        local q = query
+        local function hl(s) return (q and s) and ns.Highlight(s, q) or s end
+        if kind == "new" then
+            p.bullet:Hide(); p.line:Hide(); p.title:Show(); p.desc:SetShown(desc ~= nil)
+            p.title:ClearAllPoints(); p.title:SetPoint("TOPLEFT", 0, 0); p.title:SetWidth(w)
+            p.title:SetText(hl(p.titleText))
+            local h = p.title:GetStringHeight() or 14
+            if desc then
+                p.desc:ClearAllPoints(); p.desc:SetPoint("TOPLEFT", p.title, "BOTTOMLEFT", 0, -1); p.desc:SetWidth(w)
+                p.desc:SetText(hl(desc))
+                h = h + 1 + (p.desc:GetStringHeight() or 13)
+            end
+            p:SetSize(w, math.ceil(h))
+        else
+            p.title:Hide(); p.desc:Hide(); p.bullet:Show(); p.line:Show()
+            p.bullet:ClearAllPoints(); p.bullet:SetPoint("TOPLEFT", 0, 0)
+            p.line:ClearAllPoints(); p.line:SetPoint("TOPLEFT", 8 + 6, 0); p.line:SetWidth(w - 14)
+            local bold = desc and title or (area or title)
+            local rest = desc or (area and title) or nil
+            local text = "|cffffffff" .. hl(bold) .. (rest and ":|r " .. hex(MUTED) .. hl(rest) .. "|r" or "|r")
+            p.line:SetText(text)
+            p:SetSize(w, math.ceil(p.line:GetStringHeight() or 14))
+        end
+        p:Show()
     end
 
     -- lines of a version that match the search (all without a search)
@@ -144,127 +197,97 @@ UI.AddPage("patchnotes", L.PAGE_PATCHNOTES, 2, function(content, page)
         return n
     end
 
-    -- the head of a card, open or closed
-    local function paintHead(c, open, w)
+    local function paintHead(c, open)
         local e, head = c.e, c.head
-        local ar, ag, ab = Theme.Color("accent")
-        head:SetHeight(open and OPEN_H or CLOSED_H)
-        c.glow:SetShown(open)
-        c.glow:SetWidth(math.max(1, w * 0.6))
-        if open then
-            c.bar:SetColorTexture(ar, ag, ab, 1)
-            c:SetBackdropBorderColor(ar, ag, ab, 0.32)
-        else
-            c.bar:SetColorTexture(1, 1, 1, 0.13)
-            c:SetBackdropBorderColor(Theme.Color("borderDim"))
-        end
-        for _, r in ipairs({ head.box, head.title, head.tag, head.sub }) do r:SetShown(open) end
-        for _, r in ipairs({ head.v, head.date, head.sum, head.n }) do r:SetShown(not open) end
+        head.bar:SetShown(open)
+        head.line:SetShown(open)
+        head.icon:SetAlpha(open and 0.8 or 0.5)
         head.chevron:SetRotation(open and math.pi or 0)
-        local version = query and ns.Highlight(e.v, query) or e.v
-        local date = WN.Date(e.d)
-        if open then
-            head.box:SetBackdropColor(Theme.Color("accentDim"))
-            head.box:SetBackdropBorderColor(ar, ag, ab, 0.45)
-            head.boxText:SetText(e.v:match("^[%d%.]+$") and e.v or "new")
-            head.title:SetText(L.PN_VERSION:format(version))
-            local tag = (e.v == ns.version and L.PN_INSTALLED) or (c.i == 1 and L.PN_LATEST) or nil
-            head.tag:SetShown(tag ~= nil)
-            if tag then
-                head.tag:Set(tag, { ar, ag, ab }, { Theme.Color("accentDim") })
-                head.tag:SetWidth(math.ceil((head.tag.text:GetStringWidth() or 30) + 18))
-            end
-            head.sub:SetText((date and (date .. "  ·  ") or "") .. WN.Summary(e, 2))
-            -- the counts on the right
-            local n = {}
-            for _, line in ipairs(e) do
-                if hit(e, line) then local k = WN.Split(line); n[k] = (n[k] or 0) + 1 end
-            end
-            local prev
-            for j = #WN.KIND_ORDER, 1, -1 do
-                local k = WN.KIND_ORDER[j]
-                local ch = head.chips[j]
-                ch:SetShown(n[k] ~= nil)
-                if n[k] then
-                    local K = WN.KINDS[k]
-                    ch:Set(L["PN_N_" .. k:upper()]:format(n[k]), K.fg, K.bg)
-                    ch:ClearAllPoints()
-                    if prev then ch:SetPoint("RIGHT", prev, "LEFT", -6, 0) else ch:SetPoint("RIGHT", head.chevron, "LEFT", -14, 0) end
-                    prev = ch
-                end
-            end
-            head.sub:SetPoint("RIGHT", prev or head.chevron, "LEFT", -16, 0)
-            -- a narrow card: no counts
-            local room = w - (PAD_L + 62) - 40
-            local chipsW = 0
-            for _, ch in ipairs(head.chips) do if ch:IsShown() then chipsW = chipsW + ch:GetWidth() + 6 end end
-            if room - chipsW < 200 then
-                for _, ch in ipairs(head.chips) do ch:Hide() end
-                head.sub:SetPoint("RIGHT", head.chevron, "LEFT", -16, 0)
-            end
-        else
-            for _, ch in ipairs(head.chips) do ch:Hide() end
-            head.v:SetText(version)
-            head.date:SetText(date or "")
-            head.sum:SetText(WN.Summary(e, 3))
-            local k = matches(e)
-            head.n:SetText(k == 1 and L.PN_N_POINT or L.PN_N_POINTS:format(k))
-            head.date:SetShown(w >= 420)
-            head.sum:SetPoint("LEFT", PAD_L + 62 + (w >= 420 and 100 or 0), 0)
+        head.title:SetText(L.PN_VERSION:format(query and ns.Highlight(e.v, query) or e.v))
+        local tag = (e.v == ns.version and L.PN_INSTALLED) or (c.i == 1 and L.PN_LATEST) or nil
+        head.tag:SetText(tag or "")
+        head.tag:SetShown(tag ~= nil)
+        local n = {}
+        for _, line in ipairs(e) do
+            if hit(e, line) then local k = WN.Split(line); n[k] = (n[k] or 0) + 1 end
         end
+        local parts = { WN.Date(e.d) }
+        for _, k in ipairs(WN.KIND_ORDER) do
+            if n[k] then parts[#parts + 1] = L[WN.KINDS[k].label] .. ": " .. n[k] end
+        end
+        head.sub:SetText(table.concat(parts, " · "))
     end
 
-    function PN.Layout()
-        -- the cards follow the page's width (window size and scale)
-        local w = math.max(300, (scroll:GetWidth() or 800) - 14)
+    -- only the cards in view (plus a margin) are built and painted: ~160 versions
+    -- as frames made the page slow. A closed card is just its head (HEAD_H); an
+    -- open one keeps its measured height until width, search or theme change.
+    local openAt, heights = { [1] = true }, {}
+    local function isOpen(i) return openAt[i] or (query ~= nil) end
+    function PN.Toggle(i) openAt[i] = not openAt[i] or nil; PN.Layout() end
+    function PN.Layout(force)
+        local w = math.max(280, (scroll:GetWidth() or 800) - 14)
+        local inner = w - 2 * PAD_X
+        local top = scroll:GetVerticalScroll() or 0
+        local lo, hi = top - 400, top + (scroll:GetHeight() or 600) + 400
         local y = 0
         for i, e in ipairs(ns.CHANGELOG or {}) do
             local hits = matches(e)
-            local c = (hits > 0 or cards[i]) and card(i, e) or nil
-            if c then
-                c:SetShown(hits > 0)
-                if hits > 0 then
-                    local open = c.open or (query ~= nil)
-                    paintHead(c, open, w)
-                    local h = open and OPEN_H or CLOSED_H
-                    local k = 0
+            local open = hits > 0 and isOpen(i)
+            local key = w .. "|" .. (query or "") .. "|" .. tostring(open)
+            local known = heights[i] and heights[i].key == key and heights[i].h
+            local est = known or (open and nil) or HEAD_H
+            -- in view (or an open card never measured): build and paint it
+            local inView = hits > 0 and (est == nil or (y + est >= lo and y <= hi))
+            local c = inView and card(i, e) or cards[i]
+            if c and not inView then c:Hide() end
+            if hits > 0 and not inView then y = y + est + CARD_GAP end
+            if c and inView then
+                c:Show()
+                c.open = open
+                if hits > 0 and (force or c.paintKey ~= key) then
+                    c.paintKey = key
+                    paintHead(c, open)
+                    local h = HEAD_H
+                    local n = 0
+                    for _, cap in pairs(c.caps) do cap:Hide() end
                     if open then
-                        -- the points: two columns (one when narrow), a row as high as its taller card
-                        local inner = w - PAD_L - PAD_R
-                        local cols = inner >= TWO_COLS and 2 or 1
-                        local cw = (inner - (cols - 1) * GAP) / cols
-                        local yy = h + 4
-                        local rowH, rowStart = 0, nil
-                        for _, line in ipairs(e) do
-                            if hit(e, line) then
-                                k = k + 1
-                                local p = c.points[k] or WN.Point(c, { icon = 30, titleSize = 13, descSize = 11 })
-                                c.points[k] = p
-                                local ph = p:Paint(line, cw, { cap = "area", query = query })
-                                local _, _, _, _, scope = WN.Split(line)
-                                local key = scope and PAGE_OF[scope:lower()]
-                                p.pageKey = (key and ns.Window.Page and ns.Window.Page(key)) and key or nil
-                                local col = (k - 1) % cols
-                                if col == 0 then
-                                    if rowStart then yy = yy + rowH + GAP end
-                                    rowStart, rowH = k, 0
+                        local yy = HEAD_H + BODY_T
+                        local first = true
+                        for _, k in ipairs(WN.KIND_ORDER) do
+                            local any = false
+                            for _, line in ipairs(e) do
+                                if hit(e, line) and WN.Split(line) == k then
+                                    if not any then
+                                        any = true
+                                        local cap = caption(c, k)
+                                        cap.text:SetText(ns.Upper(L[WN.KINDS[k].label]))
+                                        if not first then yy = yy + 5 end
+                                        cap:ClearAllPoints()
+                                        cap:SetPoint("TOPLEFT", c, "TOPLEFT", PAD_X, -yy)
+                                        cap:SetWidth(inner)
+                                        cap:Show()
+                                        yy = yy + CAP_H + ITEM_GAP
+                                        first = false
+                                    end
+                                    n = n + 1
+                                    local p = item(c, n)
+                                    paint(p, k, line, inner)
+                                    p:ClearAllPoints()
+                                    p:SetPoint("TOPLEFT", c, "TOPLEFT", PAD_X, -yy)
+                                    yy = yy + p:GetHeight() + ITEM_GAP
                                 end
-                                rowH = math.max(rowH, ph)
-                                p:ClearAllPoints()
-                                p:SetPoint("TOPLEFT", c, "TOPLEFT", PAD_L + col * (cw + GAP), -yy)
-                                p:Show()
-                                -- a row: all its cards as high as the tallest
-                                for j = rowStart, k do c.points[j]:SetHeight(rowH) end
                             end
                         end
-                        h = yy + rowH + 18
+                        h = yy - ITEM_GAP + BODY_B
                     end
-                    for j = k + 1, #c.points do c.points[j]:Hide() end
-                    c:ClearAllPoints()
-                    c:SetPoint("TOPLEFT", body, "TOPLEFT", 0, -y)
+                    for j = n + 1, #c.items do c.items[j]:Hide() end
                     c:SetSize(w, h)
-                    y = y + h + CARD_GAP
+                    heights[i] = { key = key, h = h }
                 end
+                local h = heights[i] and heights[i].h or HEAD_H
+                c:ClearAllPoints()
+                c:SetPoint("TOPLEFT", body, "TOPLEFT", 0, -y)
+                y = y + h + CARD_GAP
             end
         end
         body:SetHeight(math.max(1, y))
@@ -285,10 +308,13 @@ UI.AddPage("patchnotes", L.PAGE_PATCHNOTES, 2, function(content, page)
     page.searchHint = L.PN_SEARCH
 
     scroll:HookScript("OnSizeChanged", function() ns.Debounce("lg-patchnotes", 0.05, PN.Layout) end)
-    Theme.OnApply(function() if content:IsVisible() then PN.Layout() end end)
+    Theme.OnApply(function() if content:IsVisible() then PN.Layout(true) end end)
+    -- scrolling brings other cards into view (cheap: built ones are not repainted)
+    scroll:HookScript("OnVerticalScroll", function() if content:IsVisible() then PN.Layout() end end)
     page.OnShow = function()
+        top.toggle:Refresh()
         PN.Layout()
-        ns.After(0, PN.Layout)   -- string heights are final one frame later
+        ns.After(0, function() PN.Layout(true) end)   -- string heights are final one frame later
         if PN.Unseen() then
             WN.Settings().patchSeen = PN.Latest()
             if ns.Window.BuildNav then ns.Window.BuildNav() end

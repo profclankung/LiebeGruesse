@@ -295,6 +295,7 @@ local function createDialog()
     local d = UI.Panel(UIParent, "bg", "border")
     dialog = d
     d.draft = {}   -- the widgets read it while being built (ShowDialog sets the real one)
+    d.lgTitleH = 58   -- below the kicker and title
     UI.Float(d, "DIALOG")
     d:SetSize(W, H)
     d:SetPoint("CENTER")

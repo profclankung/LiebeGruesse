@@ -35,8 +35,7 @@ end
 local function itemName(id)
     local info = Items.Info(id)
     if info and info.name then return info.name end
-    local cached = Items.names[id]
-    return cached and cached[1] or nil
+    return (Items.Name(id))
 end
 
 -- where the list goes: "auctionator", "tsm" or "text"
@@ -137,7 +136,7 @@ function Shop.PlainText(rows, title)
     local lines = { title }
     local sum = 0
     for _, r in ipairs(rows) do
-        lines[#lines + 1] = ("%dx %s%s"):format(r.need, r.name or ("item " .. r.id), r.price and ("  (" .. money(r.price * r.need) .. ")") or "")
+        lines[#lines + 1] = ("%dx %s%s"):format(r.need, r.name or Items.NameText(r.id), r.price and ("  (" .. money(r.price * r.need) .. ")") or "")
         if r.price then sum = sum + r.price * r.need end
     end
     if sum > 0 then lines[#lines + 1] = L.SHOP_TOTAL_PLAIN:format(money(sum)) end
@@ -304,7 +303,7 @@ function Shop.RecipeTooltip(owner, id)
     if reagents and next(reagents) then
         GameTooltip:AddLine(" ")
         for item, qty in pairs(reagents) do
-            GameTooltip:AddLine(qty .. "× " .. (itemName(item) or ("item " .. item)), 0.8, 0.8, 0.8)
+            GameTooltip:AddLine(qty .. "× " .. Items.NameText(item), 0.8, 0.8, 0.8)
         end
     end
     GameTooltip:Show()
@@ -363,7 +362,7 @@ function Shop.Build(parent)
               icon = function(r) return Items.Icon(r.id) end,
               text = function(r)
                   local info = Items.Info(r.id)
-                  local name = info and info.link or r.name or ("item " .. r.id)
+                  local name = info and info.link or r.name or Items.NameText(r.id)
                   return r.vendor and (name .. Theme.HexColor("muted", "  " .. L.SHOP_VENDOR)) or name
               end, sort = function(r) return r.name or "" end },
             { key = "need", title = L.SHOP_COL_NEED, width = 60, align = "CENTER",

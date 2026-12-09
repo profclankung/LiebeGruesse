@@ -23,6 +23,12 @@ end
 
 -- Graphite bases (neutral, not too dark); the accent colors headings, toggles, sliders and selection
 local BASES = {
+    -- very dark warm brown (window design 2.0): panels and alternating rows lift off it
+    umber = {
+        bg = "#110f0f", sidebar = "#0d0b0b", header = "#0f0d0d", panel = "#222020", row = "#282625", rowAlt = "#1f1d1d",
+        input = "#121111", border = "#444140", borderDim = "#2e2a29", text = "#f3f1ef", textDim = "#bdb9b6",
+        muted = "#8a8683", button = "#121111", buttonHot = "#1c1a19",
+    },
     charcoal = {
         bg = "#17191d", sidebar = "#121417", header = "#1d2025", panel = "#20242a", row = "#20242a", rowAlt = "#1b1e23",
         input = "#141619", border = "#3d424b", borderDim = "#2d3138", text = "#f0f1f3", textDim = "#b0b5bd",
@@ -63,15 +69,15 @@ end
 
 -- colourways: name + one short line (shown in the theme menu)
 Theme.PRESETS = {
-    { key = "tide", name = "Tide", desc = "Teal on dark stone", colors = build("stone", "#0cd29d") },
-    { key = "ember", name = "Ember", desc = "Glowing coals", colors = build("charcoal", "#ff8f32") },
-    { key = "lg", name = "Liebe Grüße", desc = "The guild's own gold", colors = build("navy", "#e8c27a") },
-    { key = "fel", name = "Emerald", desc = "Dreaming green", colors = build("charcoal", "#95fe32") },
-    { key = "gold", name = "Radiance", desc = "Warm holy light", colors = build("charcoal", "#ffcc48") },
-    { key = "rose", name = "Love Letter", desc = "Rose-pink greetings", colors = build("charcoal", "#ff6fab") },
-    { key = "void", name = "Arcane", desc = "Violet spellfire", colors = build("charcoal", "#8474ff") },
-    { key = "frost", name = "Moonwell", desc = "Cool moonlight", colors = build("charcoal", "#8dabff") },
-    { key = "blood", name = "Crimson", desc = "Deep battle red", colors = build("charcoal", "#fb2132") },
+    { key = "tide", name = "Tide", desc = "Teal on dark umber", colors = build("umber", "#0cd29d") },
+    { key = "ember", name = "Ember", desc = "Glowing coals", colors = build("umber", "#ff8f32") },
+    { key = "lg", name = "Liebe Grüße", desc = "The guild's own gold", colors = build("umber", "#e8c27a") },
+    { key = "fel", name = "Emerald", desc = "Dreaming green", colors = build("umber", "#95fe32") },
+    { key = "gold", name = "Radiance", desc = "Warm holy light", colors = build("umber", "#ffcc48") },
+    { key = "rose", name = "Love Letter", desc = "Rose-pink greetings", colors = build("umber", "#ff6fab") },
+    { key = "void", name = "Arcane", desc = "Violet spellfire", colors = build("umber", "#8474ff") },
+    { key = "frost", name = "Moonwell", desc = "Cool moonlight", colors = build("umber", "#8dabff") },
+    { key = "blood", name = "Crimson", desc = "Deep battle red", colors = build("umber", "#fb2132") },
 }
 local presetByKey = {}
 for _, p in ipairs(Theme.PRESETS) do presetByKey[p.key] = p end
@@ -207,7 +213,8 @@ do
         end
     end
 end
--- "Game": the client's own font (default of a fresh install – nothing changes until a font is picked)
+-- "Game": the client's own font for the addon's texts. Whatever is picked, only
+-- the addon's own texts change – the game's and other addons' fonts never do.
 local GAME_FONT = STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF"
 local FONTS = {
     { key = "Game", path = GAME_FONT },
@@ -362,13 +369,13 @@ end
 -- the client's own font is in use (the addon changes no fonts, tooltips included)
 function Theme.GameFont()
     local s = settings()
-    return (s and s.font or FONTS[1].key) == "Game"
+    return (s and s.font or "Expressway") == "Game"
 end
 
 -- head = true for titles, numbers and small upper-case labels
 function Theme.Font(head)
     local s = settings()
-    local key = s and s.font or FONTS[1].key
+    local key = s and s.font or "Expressway"
     if key == "Game" then return GAME_FONT end
     -- Expressway (when picked); without a copy on this client: Barlow
     if key == "Expressway" and not Theme.HasExpressway() then key = "Barlow" end
@@ -463,6 +470,17 @@ function Theme.Color(name)
     return c[1], c[2], c[3], c[4]
 end
 
+-- glass: boxes, cards, inputs and rows inside the window are a little see-through,
+-- so the window background shows lightly through every page. Frames of their own
+-- on the screen (popups, menus, toasts) stay solid to stay readable
+Theme.GLASS = { panel = 0.62, input = 0.62, row = 0.62, rowAlt = 0.62, header = 0.62 }
+function Theme.SkinColor(frame, role)
+    local r, g, b, a = Theme.Color(role)
+    local glass = Theme.GLASS[role]
+    if glass and not (frame and frame.lgOpaque) then a = (a or 1) * glass end
+    return r, g, b, a
+end
+
 -- opening colour code for search highlights
 function ns.HighlightCode(role)
     local r, g, b = Theme.Color(role or "accent")
@@ -485,6 +503,29 @@ function Theme.Migrate()
     s.fontScale = s.fontScale or 0.95
     s.windowAlpha = s.windowAlpha or 1
     s.windowScale = s.windowScale or 1
+end
+
+-- 1.3.5: Expressway is the default font (was the game's font); the addon
+-- still changes only its own texts
+function Theme.Migrate7()
+    local s = settings()
+    if not s or s.v7 then return end
+    s.v7 = true
+    if s.font == "Game" or not s.font then s.font = "Expressway" end
+end
+-- window design 2.0: the dark umber surfaces as drawn (the former default "warm" tinted them orange)
+-- design 2.0 (09.12.): every theme on the warm umber surfaces of the mockup
+function Theme.Migrate9()
+    local s = settings()
+    if not s or s.v9 then return end
+    s.v9 = true
+    s.tone = "warm"
+end
+function Theme.Migrate8()
+    local s = settings()
+    if not s or s.v8 then return end
+    s.v8 = true
+    if s.tone == "warm" or not s.tone then s.tone = "theme" end
 end
 
 -- v1.0.64: Expressway is the default again (Barlow when the client has no copy)
@@ -529,7 +570,9 @@ end
 -- Surface tone (Appearance › Style): the dark surfaces keep their brightness
 -- and take a tint – "warm": the UI addon's calm warm tone (its panel
 -- 0.069 / 0.058 / 0.047), "neutral": plain grey, "theme": as the theme draws them.
-Theme.TONES = { warm = { 1.19, 1, 0.81 }, neutral = { 1, 1, 1 } }
+-- surfaces: warm = the umber of the design 2.0 under every theme (the UI addon
+-- theme too), neutral = the same in grey, theme = the theme's own base
+Theme.TONES = { warm = "umber", neutral = { 1, 1, 1 } }
 Theme.TONE_DEFAULT = "warm"
 local SURFACES = { "bg", "sidebar", "header", "panel", "row", "rowAlt", "input", "border", "borderDim", "button", "buttonHot" }
 function Theme.Tone()
@@ -547,8 +590,24 @@ function Theme.Load()
         colors[role] = { c[1], c[2], c[3], c[4] or 1 }
     end
     -- surface tone (colours picked by hand stay as they are)
-    local tint = Theme.TONES[Theme.Tone()]
-    if tint then
+    local tone = Theme.Tone()
+    if tone ~= "theme" then
+        local umber = build("umber", "#ffffff")
+        for _, role in ipairs(SURFACES) do
+            if umber[role] and not (s and s.colors and s.colors[role]) then
+                local u = umber[role]
+                colors[role] = { u[1], u[2], u[3], 1 }
+            end
+        end
+        for _, role in ipairs({ "text", "textDim", "muted" }) do
+            if umber[role] and not (s and s.colors and s.colors[role]) then
+                local u = umber[role]
+                colors[role] = { u[1], u[2], u[3], 1 }
+            end
+        end
+    end
+    local tint = Theme.TONES[tone]
+    if type(tint) == "table" then
         for _, role in ipairs(SURFACES) do
             local c = colors[role]
             if c and not (s and s.colors and s.colors[role]) then
@@ -611,11 +670,11 @@ function Theme.Apply(fontOnly)
     if not fontOnly then
         for frame, roles in pairs(skins) do
             if frame.SetBackdropColor then
-                frame:SetBackdropColor(Theme.Color(roles[1]))
+                frame:SetBackdropColor(Theme.SkinColor(frame, roles[1]))
                 frame:SetBackdropBorderColor(Theme.Color(roles[2]))
             end
         end
-        for tex, role in pairs(fills) do tex:SetVertexColor(Theme.Color(role)) end
+        for tex, role in pairs(fills) do tex:SetVertexColor(Theme.SkinColor(nil, role)) end
     end
     for fs, info in pairs(texts) do
         Theme.SetFont(fs, info[4] and headFont or font, Theme.FontSize(info[1]), info[3] or "", info[5])

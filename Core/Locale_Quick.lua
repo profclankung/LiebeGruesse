@@ -3,7 +3,7 @@ local _, ns = ...
 local L = ns.L
 
 for k, v in pairs({
-    HEAD_QUICK = "One-click lines for \"!lg\" and login greetings: what shows up, how long it stays, how it sounds and where it sits.",
+    HEAD_QUICK = "One-click lines for things you type all the time – right-click the bar to send one.",
     QK_OFF = "Quick actions are off", QK_OFF_PRINT = "The quick actions bar is off (Settings › Quick actions).",
     QK_PREVIEW_OFF = "The quick actions bar is off – nothing shows on screen.",
     QK_PREVIEW_NONE = "No kind of line is switched on.",

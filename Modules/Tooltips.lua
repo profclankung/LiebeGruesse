@@ -194,6 +194,56 @@ local function previewMember()
     return SAMPLE, "revo lock", { rank = "Member", note = "Raid main" }, true
 end
 
+-- the sample tooltip as the game shows it (your own character when known,
+-- else a sample): box:Fill() paints it with the current switches and returns
+-- whether it is the sample
+function Tips.PreviewBox(parent)
+    local box = UI.Panel(parent, "bg", "borderDim")
+    box:SetWidth(300)
+    box:SetHeight(80)
+    box.lines = {}
+    local function line(i)
+        local fs = box.lines[i]
+        if not fs then
+            fs = UI.Text(box, i == 1 and 14 or 12, "text")
+            fs:SetWordWrap(false)
+            box.lines[i] = fs
+        end
+        return fs
+    end
+    function box:Fill()
+        local o = Tips.Settings()
+        local m, key, g, sample = previewMember()
+        local class = m.c
+        local r, gg, b = ns.ClassColor(class)
+        -- the game's own lines first (grey), then the addon's
+        local rows = {
+            { ns.Hex(r, gg, b, m.name or Names.Display(key)), 1, 1, 1 },
+            { ("%s [%s]"):format((not sample and ns.Call(GetGuildInfo, "player")) or "Liebe Grüße", (g and g.rank) or "Member"), 1, 1, 1 },
+            { ("%s %s %s"):format(L.LEVEL, m.l or "?", m.r or ""), 1, 1, 1 },
+            { className(class), 1, 1, 1 },
+        }
+        if o.unit then
+            for _, l in ipairs(Tips.Lines(m, key, g, o)) do rows[#rows + 1] = l end
+        end
+        local y = -8
+        for i, row in ipairs(rows) do
+            local fs = line(i)
+            fs:ClearAllPoints()
+            fs:SetPoint("TOPLEFT", 10, y)
+            fs:SetPoint("TOPRIGHT", -10, y)
+            fs:SetText(row[1])
+            fs:SetTextColor(row[2], row[3], row[4])
+            fs:Show()
+            y = y - (i == 1 and 18 or 15)
+        end
+        for i = #rows + 1, #box.lines do box.lines[i]:Hide() end
+        box:SetHeight(-y + 6)
+        return sample
+    end
+    return box
+end
+
 UI.AddPage("tooltips", L.PAGE_TOOLTIPS, 92, function(content, page)
     page.head = L.HEAD_TOOLTIPS
     local o = Tips.Settings
@@ -205,24 +255,26 @@ UI.AddPage("tooltips", L.PAGE_TOOLTIPS, 92, function(content, page)
     page.Search = function(text) return form:Filter(text) end
     page.SearchEnter = function() form:JumpFirst() end
 
-    -- the sample tooltip: filled on a change only, the preview just shows it
-    local box = UI.Panel(content, "bg", "borderDim")
-    box:SetWidth(300)
-    box:SetHeight(80)
-    box.lines = {}
-    local live = UI.LivePreview(function(stage)
-        if box:GetParent() ~= stage then
-            box:SetParent(stage)
-            box:ClearAllPoints()
-            box:SetPoint("TOPLEFT")
-        end
-        return box:GetWidth(), box:GetHeight()
-    end)
-    UI.StickyPreview(form, live)
-    live.note = UI.Text(live, 10, "muted")
-    live.note:SetPoint("LEFT", live.title, "RIGHT", 10, 0)
-    live.note:SetPoint("RIGHT", live, "RIGHT", -10, 0)
-    live.note:SetWordWrap(false)
+    -- the sample tooltip in a column of its own on the right (V2 mockup), the
+    -- switches on the left; filled on a change only
+    local aside = UI.Card(pane, 3, "input", "borderDim")
+    aside:SetPoint("TOPRIGHT", pane, "TOPRIGHT", -8, 0)
+    aside:SetPoint("BOTTOMRIGHT", pane, "BOTTOMRIGHT", -8, 0)
+    aside:SetWidth(380)
+    aside.cap = UI.Text(aside, 10, "muted", nil, nil, true)
+    aside.cap:SetPoint("TOPLEFT", 18, -18)
+    aside.cap:SetText(ns.Upper(L.GUIDE_LIVE_PREVIEW))
+    local box = Tips.PreviewBox(aside)
+    box:SetPoint("TOPLEFT", aside.cap, "BOTTOMLEFT", 0, -12)
+    box:SetWidth(340)
+    local note = UI.Text(aside, 11, "muted")
+    note:SetPoint("TOPLEFT", box, "BOTTOMLEFT", 0, -12)
+    note:SetWidth(340)
+    note:SetWordWrap(true)
+    note:SetJustifyH("LEFT")
+    form.scroll:ClearAllPoints()
+    form.scroll:SetPoint("TOPLEFT", pane, "TOPLEFT", 0, 0)
+    form.scroll:SetPoint("BOTTOMRIGHT", aside, "BOTTOMLEFT", -14, 0)
 
     local function get(k) return function() return o()[k] end end
     local function set(k) return function(v) o()[k] = v; page.Preview() end end
@@ -250,46 +302,10 @@ UI.AddPage("tooltips", L.PAGE_TOOLTIPS, 92, function(content, page)
     other:Toggle(L.SET_TIP_CRAFTERS, get("crafters"), set("crafters"), { tip = L.SET_TIP_CRAFTERS_TIP })
     form:Layout()
 
-    local function line(i)
-        local fs = box.lines[i]
-        if not fs then
-            fs = UI.Text(box, i == 1 and 14 or 12, "text")
-            fs:SetWordWrap(false)
-            box.lines[i] = fs
-        end
-        return fs
-    end
-
     function page.Preview()
-        local m, key, g, sample = previewMember()
-        local class = m.c
-        local r, gg, b = ns.ClassColor(class)
-        -- the game's own lines first (grey), then the addon's
-        local rows = {
-            { ns.Hex(r, gg, b, m.name or Names.Display(key)), 1, 1, 1 },
-            { ("%s [%s]"):format((not sample and ns.Call(GetGuildInfo, "player")) or "Liebe Grüße", (g and g.rank) or "Member"), 1, 1, 1 },
-            { ("%s %s %s"):format(L.LEVEL, m.l or "?", m.r or ""), 1, 1, 1 },
-            { className(class), 1, 1, 1 },
-        }
-        if o().unit then
-            for _, l in ipairs(Tips.Lines(m, key, g, o())) do rows[#rows + 1] = l end
-        end
-        local y = -8
-        for i, row in ipairs(rows) do
-            local fs = line(i)
-            fs:ClearAllPoints()
-            fs:SetPoint("TOPLEFT", 10, y)
-            fs:SetPoint("TOPRIGHT", -10, y)
-            fs:SetText(row[1])
-            fs:SetTextColor(row[2], row[3], row[4])
-            fs:Show()
-            y = y - (i == 1 and 18 or 15)
-        end
-        for i = #rows + 1, #box.lines do box.lines[i]:Hide() end
-        box:SetHeight(-y + 6)
-        live.note:SetText(sample and L.TIPS_PREVIEW_SAMPLE or L.TIPS_PREVIEW_OWN)
+        local sample = box:Fill()
+        note:SetText(sample and L.TIPS_PREVIEW_SAMPLE or L.TIPS_PREVIEW_OWN)
         form:Refresh()
-        live.Paint()
     end
     page.OnShow = function() page.Preview() end
-end, { section = "settings", icon = "message-circle", module = "tooltips" })
+end, { section = "settings", icon = "message-circle", module = "tooltips", group = "general" })

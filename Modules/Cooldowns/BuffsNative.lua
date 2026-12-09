@@ -203,6 +203,11 @@ local function list(i)
         return nil
     end
     l = { container = c, buttons = {} }
+    -- a size from the start: the game reads and lays out the auras only while
+    -- the list is shown and has an area (a bare point left it at 0 x 0, and the
+    -- list stayed empty until a later layout happened to size it)
+    pcall(c.SetPoint, c, "TOPLEFT", frame, "TOPLEFT", 0, 0)
+    pcall(c.SetSize, c, 1, 1)
     pcall(c.SetEnabled, c, false)
     pcall(c.SetAuraProcessingPolicy, c, CustomAuraContainerAuraProcessingPolicy.None)
     pcall(c.EnableMouse, c, false)

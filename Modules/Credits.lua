@@ -64,7 +64,7 @@ UI.AddPage("credits", L.PAGE_CREDITS, 98, function(content, page)
         t.page:SetText(L.CREDITS_MAP_PAGE:format(L[def[2]] or def[2]))
         maps.thumbs[i] = t
     end
-    maps.rule = UI.Fill(maps, "borderDim", "ARTWORK"); maps.rule:SetHeight(1)
+    maps.rule = UI.Fill(maps, "borderDim", "ARTWORK"); ns.UI.Hair(maps.rule)
     maps.star = UI.Icon(maps, "star", 16, "bronze")
     maps.author = UI.Text(maps, 13, "textDim")
     maps.author:SetWordWrap(true)
@@ -172,4 +172,4 @@ UI.AddPage("credits", L.PAGE_CREDITS, 98, function(content, page)
     end
     scroll:HookScript("OnSizeChanged", function() ns.Debounce("credits-layout", 0.05, Credits.Fill) end)
     page.OnShow = function() Credits.Fill() end
-end, { section = "settings", icon = "star" })
+end, { section = "settings", icon = "star", group = "help" })

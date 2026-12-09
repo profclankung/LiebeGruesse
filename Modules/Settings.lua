@@ -28,6 +28,41 @@ UI.AddPage("general", L.PAGE_GENERAL, 1, function(content, page)
     end, { tip = L.SET_HOME_GUILD_TIP })
     chars:Note(L.SET_ACCOUNT_CHARS:format(#ns.Account.Alts() + 1, ns.Names.Display(ns.Account.Main() or ns.Names.Me())),
         { height = 26, show = function() return ns.Account.Settings().autoAlts end })
+    -- twinks on another account: name the main once, he confirms
+    local Acc = ns.Account
+    chars:Edit(L.ALTLINK_MAIN, function() return Acc.Settings().linkMain end, function(v) Acc.SetLinkMain(v) end,
+        { placeholder = L.ALTLINK_MAIN_PH, tip = L.ALTLINK_MAIN_TIP })
+    chars:Info(L.ALTLINK_STATE, function()
+        local state, main = Acc.LinkState(), ns.Names.Display(Acc.Settings().linkMain or "")
+        if state == "ok" then return ns.Theme.HexColor("good", L.ALTLINK_STATE_OK:format(main)) end
+        if state == "no" then return ns.Theme.HexColor("bad", L.ALTLINK_STATE_NO:format(main)) end
+        return ns.Theme.HexColor("warn", L.ALTLINK_STATE_WAIT:format(main))
+    end, { show = function() return Acc.LinkState() ~= nil end })
+    chars:Buttons({ { L.ALTLINK_RESEND, function() if Acc.SendLink() then ns.Print(L.ALTLINK_SENT) end end, width = 170, icon = "rotate-ccw" } },
+        { show = function() return Acc.LinkState() == "wait" end })
+
+    -- main side: other accounts that asked to be your alts
+    local req = form:Section(L.ALTLINK_SECTION, { show = function() return #Acc.LinkList() > 0 end })
+    req:Note(L.ALTLINK_SECTION_NOTE, { height = 30 })
+    local function entry(i) return Acc.LinkList()[i] end
+    for i = 1, 4 do
+        req:Info(L.ALTLINK_ACCOUNT, function()
+            local e = entry(i)
+            if not e then return "" end
+            local names = {}
+            for _, c in ipairs(e.chars) do names[#names + 1] = ns.ColorName(c.name, c.c) end
+            local state = e.state == "ok" and ns.Theme.HexColor("good", L.ALTLINK_LINKED) or ns.Theme.HexColor("warn", L.ALTLINK_ASKS)
+            return state .. "  " .. table.concat(names, ", ")
+        end, { show = function() return entry(i) ~= nil end, labelWidth = 90,
+               tipFn = function() local e = entry(i); return e and L.ALTLINK_FROM:format(e.name) or "" end })
+        req:Buttons({
+            { L.ALTLINK_CONFIRM, function() local e = entry(i); if e then Acc.AnswerLink(e.key, true) end end, width = 140, icon = "check" },
+            { L.ALTLINK_DECLINE, function() local e = entry(i); if e then Acc.AnswerLink(e.key, false) end end, width = 120, icon = "x" } },
+            { show = function() local e = entry(i); return e ~= nil and e.state == "wait" end })
+        req:Buttons({ { L.ALTLINK_REMOVE, function() local e = entry(i); if e then Acc.RemoveLink(e.key) end end, width = 140, icon = "x" } },
+            { show = function() local e = entry(i); return e ~= nil and e.state == "ok" end })
+    end
+    ns.On("LG_ALT_LINKS", function() if content:IsVisible() then form:Refresh() end end)
     -- group role (was its own one-line "Group" section)
     chars:Dropdown(L.ROLE_AUTO, function()
         return { { value = "auto", text = L.ROLE_FROM_TALENTS }, { value = "TANK", text = L.ROLE_TANK },
@@ -59,4 +94,4 @@ UI.AddPage("general", L.PAGE_GENERAL, 1, function(content, page)
 
     form:Layout()
     page.OnShow = function() form:Refresh() end
-end, { section = "top", icon = "settings" })
+end, { section = "top", icon = "settings", group = "general", tab = L.PAGE_GENERAL_TAB })

@@ -624,11 +624,17 @@ Comm.Register("LA", function(data, sender)
     if not s or not i or not s.items[i] or not Names.Same(s.ml, sender) then return end
     local item = s.items[i]
     item.awarded, item.ar = data.c, data.r
-    local votes = 0
+    local votes, others = 0, 0
     for _ in pairs(s.votes[i] and s.votes[i][data.c] or {}) do votes = votes + 1 end
+    -- votes for the other candidates and the council size (the history's vote pips)
+    for cand, list in pairs(s.votes[i] or {}) do
+        if cand ~= data.c then for _ in pairs(list) do others = others + 1 end end
+    end
+    local seats = 0
+    for _ in pairs(type(s.council) == "table" and s.council or {}) do seats = seats + 1 end
     local info = Council.ResponseInfo(data.r, s)
     local zone, _, diff, _, size, _, _, mapID = ns.Call(GetInstanceInfo)
-    local record = { id = s.id .. ":" .. i, t = ns.Now(), i = item.s, to = data.c, r = info.t, rk = data.r, by = s.ml, v = votes, test = s.test,
+    local record = { id = s.id .. ":" .. i, t = ns.Now(), i = item.s, to = data.c, r = info.t, rk = data.r, by = s.ml, v = votes, vo = others, vn = seats > 0 and seats or nil, test = s.test,
         z = zone, d = diff, m = mapID, gs = size, b = Council.LastBoss() }
     if not s.test then historyAdd(record) end
     if Names.Same(data.c, Names.Me()) then
@@ -1076,7 +1082,7 @@ function Council.TestHistory(off)
                 k = k + 1
                 Council.testHistory[#Council.testHistory + 1] = {
                     id = sid .. ":" .. i, t = p.t + i * 300, i = "item:" .. items[(k - 1) % #items + 1], to = names[(k - 1) % #names + 1],
-                    r = (k % 3 == 0) and "Offspec" or "Need", by = Names.Me(), v = (k % 3) + 1, z = p.zone, testOnly = true,
+                    r = (k % 3 == 0) and "Offspec" or "Need", by = Names.Me(), v = (k % 3) + 1, vo = k % 2, vn = 5, z = p.zone, testOnly = true,
                 }
             end
         end

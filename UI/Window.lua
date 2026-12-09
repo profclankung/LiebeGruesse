@@ -9,12 +9,25 @@ ns.Window = Window
 local pages, pageList = {}, {}
 local frame, current
 
-local SIDEBAR_W, HEADER_H, FOOTER_H = 240, 104, 64
-local SEARCH_STRIP_H = 44
+-- sizes of the window design 2.0 (the mockup at 1440 px wide, times 0.8)
+local SIDEBAR_W, HEADER_H, FOOTER_H = 264, 107, 77
+local BRAND_H, TOP_NAV_Y, SEARCH_GAP, SEARCH_STRIP_H, NAV_TOP_GAP, NAV_BOTTOM = 74, 98, 30, 24, 13, 118
+local TAB_GAP, CONTENT_L, CONTENT_R, MAP_H = 5, 37, 32, 106
 local HEADER_SLIDER_W = 96
--- page search: top right of the page area; pages keep this corner free
-Window.SEARCH_W, Window.SEARCH_H = 220, 26
-Window.SEARCH_RESERVE = 220 + 14
+local SHAPES = "Interface\\AddOns\\LiebeGruesse\\Media\\Shapes\\"
+-- page search: right end of the page's tab row; pages keep this corner free
+Window.SEARCH_W, Window.SEARCH_H = 184, 24
+Window.SEARCH_RESERVE = 184 + 14
+
+-- "#rrggbb" -> { r, g, b, 1 } (the frame's own fixed tones)
+local function C(h)
+    h = h:gsub("#", "")
+    return { tonumber(h:sub(1, 2), 16) / 255, tonumber(h:sub(3, 4), 16) / 255, tonumber(h:sub(5, 6), 16) / 255, 1 }
+end
+-- title case for headings ("RAID TOOLS" -> "Raid Tools")
+local function titleCase(s)
+    return (tostring(s or ""):lower():gsub("(%a)([%w']*)", function(a, rest) return a:upper() .. rest end))
+end
 
 Window.SECTIONS = {
     { key = "guild", title = "SECTION_GUILD" },
@@ -28,9 +41,11 @@ Window.SECTIONS = {
 -- runs every time. opts: section, icon
 function UI.AddPage(key, title, order, builder, opts)
     opts = opts or {}
-    local page = { key = key, title = title, order = order or 50, builder = builder,
+    local page = { key = key, title = UI.TitleCase and UI.TitleCase(title) or title, order = order or 50, builder = builder,
         section = opts.section or "guild", icon = Theme.PageIcon(key) or opts.icon or "sparkles", hidden = opts.hidden, module = opts.module,
-        visible = opts.visible, badge = opts.badge, newIn = opts.new }
+        visible = opts.visible, badge = opts.badge, newIn = opts.new,
+        -- group: pages shown as tabs of one entry (the page whose key is the group is the entry)
+        group = opts.group, tab = opts.tab and (UI.TitleCase and UI.TitleCase(opts.tab) or opts.tab) }
     -- "NEW" next to the entry until the page is opened (opts.new = the version
     -- that brought or changed it; a later version can show it again)
     if opts.new then
@@ -77,7 +92,7 @@ end
 function Window.UpdateCPU()
     if not frame or not frame.cpuText then return end
     local ms, pct = Window.CPU()
-    frame.cpuText:SetText(ms and ("CPU %.2f ms · %.1f%%"):format(ms, pct) or "")
+    frame.cpuText:SetText(ms and L.CPU_BLOCK:format(ms, pct) or "")
 end
 
 function Window.SetUpdate(v)
@@ -104,6 +119,7 @@ local function settings() return ns.Database.Settings() end
 -- in the menu: also pages of switched-off modules (dimmed, with the power button)
 function Window.InNav(page)
     if page.hidden then return false end
+    if page.group and page.group ~= page.key then return false end
     if page.visible and not page.visible() then return false end
     return true
 end
@@ -180,6 +196,9 @@ local function setScale(to, pin)
     local function step(s, final)
         frame:SetScale(s)
         if g.px then holdPin(g, final) end
+        if final and Window.LayoutFrame then Window.LayoutFrame() end   -- lines stay one screen pixel
+        if final and UI.RoundRefresh then UI.RoundRefresh() end          -- rounded boxes redraw their pixels
+        if final and frame.tileGrain then frame.tileGrain() end          -- grain stays one texel per pixel
     end
     if not frame:IsShown() or not (UI.Motion and UI.Motion.On and UI.Motion.On()) then
         glide = nil
@@ -254,7 +273,15 @@ end
 local function create()
     local win = settings().window
     frame = UI.Panel(UIParent, "bg", "borderDim")
-    frame:SetSize(win.w or 1160, win.h or 760)
+    -- the window keeps its edge, but no fill of its own: its fill sits on the
+    -- same frame level as the background art (frame.back) and in game hides it
+    do
+        local setColor = frame.SetBackdropColor
+        frame.SetBackdropColor = function(self, r, g, b) setColor(self, r, g, b, 0) end
+        frame:SetBackdropColor(Theme.Color("bg"))
+        frame.lgCoverColor = function() return 0.067, 0.059, 0.059 end
+    end
+    frame:SetSize(math.max(1040, win.w or 1160), math.max(680, win.h or 760))
     frame:SetPoint(win.point or "CENTER", UIParent, win.point or "CENTER", win.x or 0, win.y or 0)
     -- above most HUD elements; addon popups (DIALOG) still open on top
     frame:SetFrameStrata("HIGH")
@@ -273,7 +300,7 @@ local function create()
     -- Shift + wheel over parts without a scroll area (header, sidebar, footer)
     frame:EnableMouseWheel(true)
     frame:SetScript("OnMouseWheel", function(self, delta) Window.ShiftWheel(self, delta) end)
-    if frame.SetResizeBounds then frame:SetResizeBounds(760, 480, 1900, 1300) end
+    if frame.SetResizeBounds then frame:SetResizeBounds(1040, 680, 1900, 1300) end
     frame:Hide()
     tinsert(UISpecialFrames, "LiebeGruesseMainWindow")
     _G.LiebeGruesseMainWindow = frame
@@ -288,56 +315,285 @@ local function create()
         region:EnableMouse(true)
         region:RegisterForDrag("LeftButton")
         region:SetScript("OnDragStart", function() frame:StartMoving() end)
-        region:SetScript("OnDragStop", function() frame:StopMovingOrSizing(); save() end)
+        region:SetScript("OnDragStop", function() frame:StopMovingOrSizing(); save(); if Window.LayoutFrame then Window.LayoutFrame() end end)   -- (kinks on whole pixels again)
     end
+
+    -------------------------------------------------------------------
+    -- background (design 2.0): dark umber with a cool light top right, a warm
+    -- one in the middle, soft dark patches, fine grain and a vignette. On a
+    -- layer of its own, so the folded piece (Window.Collapse) does not show it.
+    -------------------------------------------------------------------
+    local back = CreateFrame("Frame", nil, frame)
+    back:SetAllPoints()
+    back:SetFrameLevel(frame:GetFrameLevel())
+    frame.back = back
+    -- #121010 at the top to #0d0b0b at the bottom: the bottom colour, the top one fading out over it
+    local base = back:CreateTexture(nil, "BACKGROUND", nil, -8)
+    base:SetColorTexture(0.051, 0.043, 0.043, 1)
+    base:SetAllPoints()
+    local baseTop = UI.VGradient(back, { 0.071, 0.063, 0.063, 1 }, { 0.071, 0.063, 0.063, 0 }, "BACKGROUND")
+    baseTop:SetDrawLayer("BACKGROUND", -7)
+    baseTop:SetAllPoints()
+    local function shape(file, layer, sub, color)
+        local t = back:CreateTexture(nil, layer, nil, sub)
+        t:SetTexture(SHAPES .. file)
+        t:SetVertexColor(color[1], color[2], color[3], color[4] or 1)
+        return t
+    end
+    frame.glowCool = shape("soft-radial", "BACKGROUND", -6, { 0.122, 0.141, 0.169, 0.45 })   -- (the mockup has it under an opaque map: only a hint shows)
+    frame.glowWarm = shape("soft-radial", "BACKGROUND", -6, C("#1a1514"))
+    -- (the blotch picture holds the final alpha: .35 n - .12 of the mockup)
+    local mottle = shape("mottle", "BACKGROUND", -5, { 0, 0, 0, 1 })
+    mottle:SetAllPoints()
+    -- grain: one texel per screen pixel, tiled (stretched it turned into blots)
+    local grain = back:CreateTexture(nil, "BACKGROUND", nil, -4)
+    grain:SetTexture(SHAPES .. "grain", "REPEAT", "REPEAT")
+    grain:SetVertexColor(1, 0.9, 0.8, 0.06)
+    grain:SetAllPoints()
+    local function tileGrain()
+        local w, h = back:GetWidth() or 0, back:GetHeight() or 0
+        if w <= 0 or h <= 0 then return end
+        local ph = GetPhysicalScreenSize and select(2, GetPhysicalScreenSize())
+        local px = (ph and ph > 0) and (ph / 768 * (back:GetEffectiveScale() or 1)) or 1
+        grain:SetTexCoord(0, w * px / 256, 0, h * px / 256)
+    end
+    back:HookScript("OnSizeChanged", tileGrain)
+    back:HookScript("OnShow", tileGrain)
+    tileGrain()
+    frame.tileGrain = tileGrain
+    local vignette = shape("vignette", "BORDER", -8, { 0, 0, 0, 0.3 })
+    vignette:SetAllPoints()
 
     -------------------------------------------------------------------
     -- sidebar
     -------------------------------------------------------------------
     local side = CreateFrame("Frame", nil, frame)
-    side:SetPoint("TOPLEFT", 1, -1)
-    side:SetPoint("BOTTOMLEFT", 1, 1)
+    side:SetPoint("TOPLEFT", 0, 0)
+    side:SetPoint("BOTTOMLEFT", 0, 0)
     side:SetWidth(SIDEBAR_W)
-    local sbg = UI.Fill(side, "sidebar")
-    sbg:SetAllPoints()
-    local sline = UI.Fill(side, "borderDim", "ARTWORK")
-    sline:SetPoint("TOPRIGHT"); sline:SetPoint("BOTTOMRIGHT"); sline:SetWidth(1)
+    -- a faint light at the top, darker towards the bottom
+    -- (two ramps: a white light fading out and a shade fading in, as the CSS gradient mixes them)
+    local sTop = UI.VGradient(side, { 0, 0, 0, 0 }, { 0, 0, 0, 0.19 })
+    sTop:SetPoint("TOPLEFT"); sTop:SetPoint("TOPRIGHT")
+    local sLight = UI.VGradient(side, { 1, 1, 1, 0.024 }, { 1, 1, 1, 0 })
+    sLight:SetAllPoints(sTop)
+    local sBottom = UI.VGradient(side, { 0, 0, 0, 0.19 }, { 0, 0, 0, 0.33 })
+    sBottom:SetPoint("TOPLEFT", sTop, "BOTTOMLEFT"); sBottom:SetPoint("BOTTOMRIGHT")
+    side.shadeTop = sTop
+    side:SetScript("OnSizeChanged", function(self, _, h) sTop:SetHeight(math.max(1, (h or 0) * 0.55)) end)
     frame.side = side
 
     local brand = CreateFrame("Frame", nil, side)
     brand:SetPoint("TOPLEFT")
-    brand:SetPoint("TOPRIGHT", -1, 0)
-    brand:SetHeight(HEADER_H)
+    brand:SetPoint("TOPRIGHT")
+    brand:SetHeight(BRAND_H)
     drag(brand)
-    -- faint light from the top
-    local glow = UI.VGradient(brand, { 1, 1, 1, 0.035 }, { 1, 1, 1, 0 })
-    glow:SetAllPoints()
+    local bshade = UI.VGradient(brand, { 0.047, 0.039, 0.039, 0.8 }, { 0, 0, 0, 0.25 })
+    bshade:SetAllPoints()
     local crest = brand:CreateTexture(nil, "OVERLAY")
     crest:SetTexture(ns.media .. "logo")
-    crest:SetSize(60, 60)
-    crest:SetPoint("LEFT", 14, 0)
+    crest:SetSize(46, 46)
+    crest:SetPoint("LEFT", 18, 0)
     frame.crest = crest
-    -- name block centered next to the crest: "Liebe" / "Grüße" stacked tight, version below
-    local name1 = UI.Text(brand, 22, "text", "LEFT")
-    name1:SetPoint("TOPLEFT", crest, "TOPRIGHT", 12, 6)
-    name1:SetText("Liebe")
-    local name2 = UI.Text(brand, 22, "gold", "LEFT")
-    name2:SetPoint("TOPLEFT", name1, "BOTTOMLEFT", 0, 1)
-    name2:SetText("Grüße")
-    local ver = UI.Text(brand, 11, "muted")
-    ver:SetPoint("TOPLEFT", name2, "BOTTOMLEFT", 0, 0)
-    -- the dev build shows when it was copied into the game (which code runs)
+    -- the name on one line, the three status chips below it
+    local name = UI.Text(brand, 18, "text", "LEFT", nil, true)
+    name:SetPoint("TOPLEFT", crest, "TOPRIGHT", 10, -1)
+    name:SetText(ns.title or "Liebe Grüße")
+    frame.brandName = name
+
+    -- status chips: guild online, partner guild, new feed entries
+    local status = CreateFrame("Frame", nil, brand)
+    status:SetPoint("TOPLEFT", name, "BOTTOMLEFT", 0, -5)
+    status:SetPoint("RIGHT", brand, "RIGHT", -10, 0)
+    status:SetHeight(18)
+    frame.status = status
+    -- tint: the chip's own colour (online green, partner blue) for the edge, icon and a hint of the fill
+    local function chip(icon, onClick, isNew, tint)
+        local b = CreateFrame("Button", nil, status)
+        b:SetHeight(18)
+        UI.Round(b, 3)
+        b.icon = b:CreateTexture(nil, "ARTWORK")
+        b.icon:SetSize(10, 10)
+        b.icon:SetPoint("LEFT", 5, 0)
+        Theme.SetIcon(b.icon, icon)
+        b.label = UI.Text(b, 10, "text", "LEFT", nil, true)
+        b.label:SetPoint("LEFT", b.icon, "RIGHT", 4, 0)
+        b.isNew = isNew
+        function b:Paint(hot)
+            UI.painting = true
+            if self.isNew and self.hasNew then
+                local r, g, bl = Theme.Color("accent")
+                local d = C("#161312")
+                self:SetBackdropColor(d[1] + (r - d[1]) * 0.22, d[2] + (g - d[2]) * 0.22, d[3] + (bl - d[3]) * 0.22, 1)
+                self:SetBackdropBorderColor(r * 0.55, g * 0.55, bl * 0.55, 1)
+                self.label:SetTextColor(1, 1, 1)
+            elseif tint then
+                local r, g, bl = tint()
+                local d = C("#161312")
+                local k = hot and 0.26 or 0.16
+                self:SetBackdropColor(d[1] + (r - d[1]) * k, d[2] + (g - d[2]) * k, d[3] + (bl - d[3]) * k, 1)
+                self:SetBackdropBorderColor(r * 0.6, g * 0.6, bl * 0.6, 1)
+                self.label:SetTextColor(1, 1, 1)
+            else
+                local f, e = C(hot and "#1f1b1a" or "#161312"), C(hot and "#6b6563" or "#3a3432")
+                self:SetBackdropColor(f[1], f[2], f[3], 1)
+                self:SetBackdropBorderColor(e[1], e[2], e[3], 1)
+                local t = C("#d6d3d0")
+                self.label:SetTextColor(t[1], t[2], t[3])
+            end
+            UI.painting = false
+            if tint and not (self.isNew and self.hasNew) then
+                local r, g, bl = tint()
+                self.icon:SetVertexColor(r, g, bl, 1)
+            else
+                self.icon:SetVertexColor(1, 1, 1, 0.9)
+            end
+        end
+        b:SetScript("OnEnter", function(self)
+            self:Paint(true)
+            if self.tip then UI.Tooltip(self, self.tipTitle, self.tip) end
+        end)
+        b:SetScript("OnLeave", function(self) self:Paint(false); GameTooltip:Hide() end)
+        b:SetScript("OnClick", function() ns.Safe(onClick) end)
+        function b:SetText(t) self.label:SetText(t) end
+        if isNew then
+            -- new entries: the chip glows softly in the accent colour (a small frame of its own)
+            local pulse = CreateFrame("Frame", nil, b)
+            pulse:SetPoint("TOPLEFT", -8, 8); pulse:SetPoint("BOTTOMRIGHT", 8, -8)
+            pulse:SetFrameLevel(math.max(0, b:GetFrameLevel() - 1))
+            local light = pulse:CreateTexture(nil, "BACKGROUND")
+            light:SetTexture(SHAPES .. "soft-radial")
+            light:SetBlendMode("ADD")
+            light:SetAllPoints()
+            local function tint() light:SetVertexColor(Theme.Color("accent")) end
+            tint()
+            Theme.OnApply(tint)
+            pulse:SetAlpha(0)
+            local ag = pulse:CreateAnimationGroup()
+            local up = ag:CreateAnimation("Alpha")
+            up:SetFromAlpha(0); up:SetToAlpha(0.55); up:SetDuration(1.3)
+            if up.SetSmoothing then up:SetSmoothing("IN_OUT") end
+            ns.Loop(ag, "BOUNCE", "Window.lua: new chip")
+            b.pulse, b.pulseAnim = pulse, ag
+            pulse:Hide()
+        end
+        Theme.OnApply(function() b:Paint(false) end)
+        b:Paint(false)
+        return b
+    end
+    frame.chips = {
+        chip("users", function() Window.Show("roster") end, nil, function() return Theme.Color("good") end),
+        chip(Theme.PageIcon("coguild"), function() Window.Show("coguild") end, nil, function() return 0.33, 0.62, 1 end),
+        chip(Theme.PageIcon("feed"), function() Window.Show("feed") end, true),
+    }
+
+    -- fixed entries below the brand: Unlock mode, the pages of section "top"
+    -- (General settings, Appearance, Patch notes) and the Guide; built in Window.BuildNav
+    local topNav = CreateFrame("Frame", nil, side)
+    topNav:SetPoint("TOPLEFT", side, "TOPLEFT", 0, -TOP_NAV_Y)
+    topNav:SetPoint("TOPRIGHT", side, "TOPRIGHT", 0, -TOP_NAV_Y)
+    ns.UI.Hair(topNav)
+    topNav.items = {}
+    frame.topNav = topNav
+
+    -- search everything (pages, settings, guide, commands, members, recipes):
+    -- below the fixed entries, above the page groups
+    local searchStrip = CreateFrame("Frame", nil, side)
+    searchStrip:SetPoint("TOPLEFT", topNav, "BOTTOMLEFT", 0, -SEARCH_GAP)
+    searchStrip:SetPoint("TOPRIGHT", topNav, "BOTTOMRIGHT", 0, -SEARCH_GAP)
+    searchStrip:SetHeight(SEARCH_STRIP_H)
+    frame.searchStrip = searchStrip
+    local gs = CreateFrame("Button", nil, searchStrip)
+    UI.Round(gs, 3)
+    gs:SetHeight(SEARCH_STRIP_H)
+    local function paintSearch(hot)
+        UI.painting = true
+        local f, e = C("#191818"), hot and { Theme.Color("accent") } or C("#353231")
+        gs:SetBackdropColor(f[1], f[2], f[3], 1)
+        gs:SetBackdropBorderColor(e[1], e[2], e[3], 1)
+        UI.painting = false
+    end
+    paintSearch(false)
+    Theme.OnApply(function() paintSearch(false) end)
+    gs.icon = UI.Icon(gs, "search", 12, "muted")
+    gs.icon:SetPoint("CENTER")
+    gs.text = UI.Text(gs, 10, "muted", "LEFT")
+    gs.text:SetPoint("LEFT", 8, 0)
+    gs.text:SetPoint("RIGHT", -8, 0)
+    gs.text:SetText(L.SEARCH_ALL)
+    gs:SetScript("OnClick", function() Window.OpenSearch() end)
+    gs:SetScript("OnEnter", function(self)
+        paintSearch(true)
+        UI.Tooltip(self, L.SEARCH_ALL_TITLE, { L.SEARCH_ALL_TIP })
+    end)
+    gs:SetScript("OnLeave", function() paintSearch(false); GameTooltip:Hide() end)
+    frame.globalSearch = gs
+    -- the field shows its text; the icon sidebar shows the magnifier instead
+    local function placeSearch(compact)
+        gs:ClearAllPoints()
+        gs:SetPoint("LEFT", searchStrip, "LEFT", compact and 12 or 22, 0)
+        gs:SetPoint("RIGHT", searchStrip, "RIGHT", compact and -12 or -20, 0)
+        gs.text:SetShown(not compact)
+        gs.icon:SetShown(compact)
+    end
+    frame.placeSearch = placeSearch
+    placeSearch(false)
+
+    -- the page list tightens when the window is short and scrolls as a last resort
+    frame.navScroll = CreateFrame("ScrollFrame", nil, side)
+    frame.navScroll:SetPoint("TOPLEFT", searchStrip, "BOTTOMLEFT", 0, -NAV_TOP_GAP)
+    frame.navScroll:SetPoint("BOTTOMRIGHT", side, "BOTTOMRIGHT", -6, NAV_BOTTOM)
+    frame.nav = CreateFrame("Frame", nil, frame.navScroll)
+    frame.nav:SetSize(SIDEBAR_W, 1)
+    frame.navScroll:SetScrollChild(frame.nav)
+    -- thin scrollbar on the right edge, a soft fade and a chevron below when more follows
+    frame.navBar = UI.ScrollBar(frame.navScroll, frame.nav, 3)
+    local navFade = UI.VGradient(side, { 0.04, 0.035, 0.035, 0 }, { 0.04, 0.035, 0.035, 0.95 }, "ARTWORK")
+    navFade:SetPoint("BOTTOMLEFT", frame.navScroll, "BOTTOMLEFT")
+    navFade:SetPoint("BOTTOMRIGHT", frame.navScroll, "BOTTOMRIGHT")
+    navFade:SetHeight(36)
+    navFade:Hide()
+    frame.navFade = navFade
+    frame.navMore = CreateFrame("Button", nil, side)
+    frame.navMore:SetSize(40, 18)
+    frame.navMore:SetPoint("TOP", frame.navScroll, "BOTTOM", 0, -4)
+    frame.navMore.icon = UI.Icon(frame.navMore, "chevron-down", 14, "textDim")
+    frame.navMore.icon:SetPoint("CENTER")
+    frame.navMore:SetScript("OnClick", function()
+        local s = frame.navScroll
+        local max = math.max(0, frame.nav:GetHeight() - s:GetHeight())
+        s:SetVerticalScroll(math.min(max, s:GetVerticalScroll() + 120))
+        frame.navBar.Update()
+    end)
+    frame.navMore:Hide()
+    frame.navBar.onUpdate = function(atEnd, scrollable)
+        frame.navMore:SetShown(scrollable and not atEnd)
+        navFade:SetShown(scrollable and not atEnd)
+    end
+    frame.navScroll:SetScript("OnSizeChanged", function(self, w, h)
+        frame.nav:SetWidth(w)
+        frame.navBar.Update()
+        if math.abs((frame.navBuiltH or 0) - (h or 0)) > 1 then ns.Debounce("lg-nav-fit", 0.05, Window.BuildNav) end
+    end)
+    frame.navItems, frame.navHeads, frame.navLines = {}, {}, {}
+
+    -- below the bottom line: version (dev build: when it was copied into the game)
+    -- on the left, the addon's CPU time on the right (the game's own profiler:
+    -- the recent average per frame and its share of the frame time; read every
+    -- 5 s, only while the window is open; not shown where the game has none)
+    local ver = UI.Text(side, 9, "text", "LEFT")
+    ver:SetPoint("BOTTOMLEFT", side, "BOTTOMLEFT", 18, 21)
+    ver:SetAlpha(0.72)
     ver:SetText("v" .. ns.version .. (ns.devBuild and ns.devStamp and ("  ·  dev " .. ns.devStamp) or ""))
-    -- the addon's CPU time under the version (the game's own profiler: the recent
-    -- average per frame and its share of the frame time); read every 5 s, only
-    -- while the window is open; not shown where the game has no profiler
-    local cpu = UI.Text(brand, 10, "muted", "LEFT")
-    cpu:SetPoint("TOPLEFT", ver, "BOTTOMLEFT", 0, -1)
-    cpu:SetAlpha(0.75)
+    local cpu = UI.Text(side, 9, "text", "RIGHT")
+    cpu:SetPoint("TOPRIGHT", side, "BOTTOMRIGHT", -21, 62)
+    cpu:SetWordWrap(true)
+    if cpu.SetSpacing then cpu:SetSpacing(6) end
+    cpu:SetAlpha(0.72)
     frame.cpuText = cpu
-    frame.brandTexts = { name1, name2, ver, cpu }
+    frame.brandTexts = { name, ver, cpu }
     -- small "update available" chip next to the version (Window.SetUpdate)
-    local upd = CreateFrame("Button", nil, brand, "BackdropTemplate")
+    local upd = CreateFrame("Button", nil, side, "BackdropTemplate")
     UI.Skin(upd, "selected", "accent")
     upd:SetHeight(15)
     upd:SetPoint("LEFT", ver, "RIGHT", 6, 0)
@@ -355,241 +611,65 @@ local function create()
     updDot:SetPoint("TOPRIGHT", crest, "TOPRIGHT", 2, 2)
     updDot:Hide()
     frame.updDot = updDot
-    local bline = UI.Fill(brand, "bronzeDim", "ARTWORK")
-    bline:SetPoint("BOTTOMLEFT"); bline:SetPoint("BOTTOMRIGHT"); bline:SetHeight(1)
-    -- light flash that keeps running along the line while the window is open
-    local flashClip = CreateFrame("Frame", nil, brand)
-    flashClip:SetPoint("BOTTOMLEFT"); flashClip:SetPoint("BOTTOMRIGHT"); flashClip:SetHeight(1)
-    if flashClip.SetClipsChildren then flashClip:SetClipsChildren(true) end
-    local spark = CreateFrame("Frame", nil, flashClip)
-    spark:SetSize(80, 1)
-    spark:SetPoint("RIGHT", flashClip, "LEFT", 0, 0)
-    for i, a in ipairs({ { 0, 1 }, { 1, 0 } }) do
-        local t = spark:CreateTexture(nil, "OVERLAY")
-        t:SetTexture(Theme.WHITE)
-        t:SetSize(40, 1)
-        t:SetPoint("LEFT", (i - 1) * 40, 0)
-        if t.SetGradient and CreateColor then
-            t:SetGradient("HORIZONTAL", CreateColor(1, 0.89, 0.76, a[1]), CreateColor(1, 0.89, 0.76, a[2]))
-        else
-            t:SetVertexColor(1, 0.89, 0.76, 0.6)
-        end
-    end
-    local flash = spark:CreateAnimationGroup()
-    local move = flash:CreateAnimation("Translation")
-    move:SetOffset(SIDEBAR_W + 80, 0)
-    move:SetDuration(1.6)
-    move:SetStartDelay(1.8)
-    if move.SetSmoothing then move:SetSmoothing("IN_OUT") end
-    ns.Loop(flash, "REPEAT", "Window.lua:249")
-    frame.flashAnim = flash
-
-    -- status buttons below the brand: guild online, partner guild, new feed entries
-    local status = CreateFrame("Frame", nil, side)
-    status:SetPoint("TOPLEFT", brand, "BOTTOMLEFT", 0, 0)
-    status:SetPoint("TOPRIGHT", brand, "BOTTOMRIGHT", 0, 0)
-    status:SetHeight(40)
-    frame.status = status
-    local function chip(icon, role, onClick)
-        local b = UI.Button(status, "", 56, 22, onClick, icon)
-        -- the three share the sidebar's width: a long text is cut, the chip never grows over its neighbour
-        b.noFit = true
-        b.label:SetWordWrap(false)
-        UI.Skin(b, "bg", "borderDim")
-        b:HookScript("OnLeave", function(self) self:SetBackdropColor(Theme.Color("bg")); self:SetBackdropBorderColor(Theme.Color("borderDim")) end)
-        Theme.SetFont(b.label, Theme.Font(), Theme.FontSize(11), "")
-        Theme.RegisterText(b.label, 11, "textDim")
-        b.label:SetTextColor(Theme.Color("textDim"))
-        b.icon:SetSize(11, 11)
-        b.icon:SetVertexColor(Theme.Color(role))
-        Theme.RegisterFill(b.icon, role)
-        return b
-    end
-    frame.chips = {
-        chip(Theme.PageIcon("roster"), "good", function() Window.Show("roster") end),
-        chip(Theme.PageIcon("coguild"), "lapis", function() Window.Show("coguild") end),
-        chip(Theme.PageIcon("feed"), "accent", function() Window.Show("feed") end),
-    }
-    -- online share of the guild as a thin bar; fills once when the window opens
-    local rail = UI.Fill(side, "borderDim", "ARTWORK")
-    rail:SetPoint("TOPLEFT", status, "BOTTOMLEFT", 0, 0)
-    rail:SetPoint("TOPRIGHT", status, "BOTTOMRIGHT", 0, 0)
-    rail:SetHeight(2)
-    local railFill = UI.Fill(side, "accent", "OVERLAY")
-    railFill:SetPoint("TOPLEFT", rail, "TOPLEFT")
-    railFill:SetHeight(2)
-    railFill:SetWidth(1)
-    local grow = railFill:CreateAnimationGroup()
-    local scaleAnim = grow:CreateAnimation("Scale")
-    if scaleAnim.SetScaleFrom then scaleAnim:SetScaleFrom(0.01, 1); scaleAnim:SetScaleTo(1, 1)
-    elseif scaleAnim.SetFromScale then scaleAnim:SetFromScale(0.01, 1); scaleAnim:SetToScale(1, 1) end
-    if scaleAnim.SetOrigin then scaleAnim:SetOrigin("LEFT", 0, 0) end
-    scaleAnim:SetDuration(1.0)
-    if scaleAnim.SetSmoothing then scaleAnim:SetSmoothing("OUT") end
-    frame.rail, frame.railFill, frame.railGrow = rail, railFill, grow
-    -- shine that keeps running to the right through the filled part
-    local glintClip = CreateFrame("Frame", nil, side)
-    glintClip:SetPoint("TOPLEFT", railFill, "TOPLEFT")
-    glintClip:SetPoint("BOTTOMRIGHT", railFill, "BOTTOMRIGHT")
-    if glintClip.SetClipsChildren then glintClip:SetClipsChildren(true) end
-    glintClip:SetFrameLevel(side:GetFrameLevel() + 5)
-    local glint = CreateFrame("Frame", nil, glintClip)
-    glint:SetSize(40, 2)
-    glint:SetPoint("RIGHT", glintClip, "LEFT", 0, 0)
-    for i, a in ipairs({ { 0, 0.9 }, { 0.9, 0 } }) do
-        local t = glint:CreateTexture(nil, "OVERLAY")
-        t:SetTexture(Theme.WHITE)
-        t:SetSize(20, 2)
-        t:SetPoint("LEFT", (i - 1) * 20, 0)
-        if t.SetGradient and CreateColor then
-            t:SetGradient("HORIZONTAL", CreateColor(1, 0.89, 0.76, a[1]), CreateColor(1, 0.89, 0.76, a[2]))
-        else
-            t:SetVertexColor(1, 0.89, 0.76, 0.5)
-        end
-    end
-    local shine = glint:CreateAnimationGroup()
-    local shineMove = shine:CreateAnimation("Translation")
-    shineMove:SetDuration(1.4)
-    shineMove:SetStartDelay(1.2)
-    shineMove:SetOffset(SIDEBAR_W, 0)
-    ns.Loop(shine, "REPEAT", "Window.lua:317")
-    frame.shineAnim, frame.shineMove = shine, shineMove
-
-    -- fixed entries below the online bar: Unlock mode, then the pages of section
-    -- "top" (General settings, Patch notes); built in Window.BuildNav
-    local topNav = CreateFrame("Frame", nil, side)
-    topNav:SetPoint("TOPLEFT", rail, "BOTTOMLEFT", 0, -8)
-    topNav:SetPoint("TOPRIGHT", rail, "BOTTOMRIGHT", 0, -8)
-    topNav:SetHeight(1)
-    topNav.items = {}
-    frame.topNav = topNav
-
-    -- search everything (pages, settings, guide, commands, members, recipes):
-    -- below the fixed entries, above the page groups
-    local searchStrip = CreateFrame("Frame", nil, side)
-    searchStrip:SetPoint("TOPLEFT", topNav, "BOTTOMLEFT", 0, -4)
-    searchStrip:SetPoint("TOPRIGHT", topNav, "BOTTOMRIGHT", 0, -4)
-    searchStrip:SetHeight(SEARCH_STRIP_H)
-    frame.searchStrip = searchStrip
-    local gs = CreateFrame("Button", nil, searchStrip, "BackdropTemplate")
-    UI.Skin(gs, "input", "borderDim")
-    gs:SetHeight(26)
-    gs.icon = UI.Icon(gs, "search", 12, "textDim")
-    gs.icon:SetPoint("LEFT", 9, 0)
-    gs.text = UI.Text(gs, 12, "muted", "LEFT")
-    gs.text:SetPoint("LEFT", gs.icon, "RIGHT", 7, 0)
-    gs.text:SetPoint("RIGHT", -8, 0)
-    gs.text:SetText(L.SEARCH_ALL)
-    gs:SetScript("OnClick", function() Window.OpenSearch() end)
-    gs:SetScript("OnEnter", function(self)
-        self:SetBackdropBorderColor(Theme.Color("accent"))
-        UI.Tooltip(self, L.SEARCH_ALL_TITLE, { L.SEARCH_ALL_TIP })
-    end)
-    gs:SetScript("OnLeave", function(self) self:SetBackdropBorderColor(Theme.Color("borderDim")); GameTooltip:Hide() end)
-    frame.globalSearch = gs
-    local function placeSearch(compact)
-        gs:ClearAllPoints()
-        gs:SetPoint("LEFT", searchStrip, "LEFT", compact and 12 or 12, 0)
-        gs:SetPoint("RIGHT", searchStrip, "RIGHT", compact and -12 or -12, 0)
-        gs.text:SetShown(not compact)
-        gs.icon:ClearAllPoints()
-        if compact then gs.icon:SetPoint("CENTER") else gs.icon:SetPoint("LEFT", 9, 0) end
-    end
-    frame.placeSearch = placeSearch
-    placeSearch(false)
-
-    -- the page list tightens when the window is short and scrolls as a last resort
-    frame.navScroll = CreateFrame("ScrollFrame", nil, side)
-    frame.navScroll:SetPoint("TOPLEFT", searchStrip, "BOTTOMLEFT", 0, -2)
-    frame.navScroll:SetPoint("BOTTOMRIGHT", side, "BOTTOMRIGHT", 0, 22)
-    frame.nav = CreateFrame("Frame", nil, frame.navScroll)
-    frame.nav:SetSize(SIDEBAR_W, 1)
-    frame.navScroll:SetScrollChild(frame.nav)
-    -- thin scrollbar on the right edge and a chevron below when more follows
-    frame.navBar = UI.ScrollBar(frame.navScroll, frame.nav, -3)
-    frame.navMore = CreateFrame("Button", nil, side)
-    frame.navMore:SetSize(40, 18)
-    frame.navMore:SetPoint("TOP", frame.navScroll, "BOTTOM", 0, -2)
-    frame.navMore.icon = UI.Icon(frame.navMore, "chevron-down", 14, "textDim")
-    frame.navMore.icon:SetPoint("CENTER")
-    frame.navMore:SetScript("OnClick", function()
-        local s = frame.navScroll
-        local max = math.max(0, frame.nav:GetHeight() - s:GetHeight())
-        s:SetVerticalScroll(math.min(max, s:GetVerticalScroll() + 120))
-        frame.navBar.Update()
-    end)
-    frame.navMore:Hide()
-    frame.navBar.onUpdate = function(atEnd, scrollable) frame.navMore:SetShown(scrollable and not atEnd) end
-    frame.navScroll:SetScript("OnSizeChanged", function(self, w, h)
-        frame.nav:SetWidth(w)
-        frame.navBar.Update()
-        if math.abs((frame.navBuiltH or 0) - (h or 0)) > 1 then ns.Debounce("lg-nav-fit", 0.05, Window.BuildNav) end
-    end)
-    frame.navItems, frame.navHeads, frame.navLines = {}, {}, {}
 
     -------------------------------------------------------------------
     -- header
     -------------------------------------------------------------------
     local header = CreateFrame("Frame", nil, frame)
     header:SetPoint("TOPLEFT", side, "TOPRIGHT", 0, 0)
-    header:SetPoint("TOPRIGHT", -1, -1)
+    header:SetPoint("TOPRIGHT", 0, 0)
     header:SetHeight(HEADER_H)
     drag(header)
-    local hbg = UI.Fill(header, "header")
-    hbg:SetAllPoints()
-    hbg:SetDrawLayer("BACKGROUND", -8)
-    -- map strip behind the page title, fading out to the right
+    if header.SetClipsChildren then header:SetClipsChildren(true) end
+    local hshade = UI.VGradient(header, { 0.043, 0.035, 0.035, 0.69 }, { 0, 0, 0, 0.125 })
+    hshade:SetDrawLayer("BACKGROUND", -8)
+    hshade:SetAllPoints()
+    -- map strip: the files fade out to the right (alpha); here darker on the left
+    -- and at the bottom, so title and line under it stay readable
     local map = header:CreateTexture(nil, "BACKGROUND", nil, -4)
-    map:SetPoint("TOPLEFT"); map:SetPoint("BOTTOMLEFT")
-    -- the strip files carry their own fade to the right (alpha channel)
-    local mapShade = UI.Gradient(header, "header", 0.55)
-    mapShade:SetDrawLayer("BACKGROUND", 0)
-    mapShade:SetPoint("TOPLEFT"); mapShade:SetPoint("BOTTOMLEFT")
-    mapShade:SetWidth(260)
-    frame.map, frame.mapShade = map, mapShade
-    -- the map runs on under the controls; a long, soft shade keeps the sliders readable
-    local ctrlBg = header:CreateTexture(nil, "BACKGROUND", nil, 2)
-    ctrlBg:SetTexture(Theme.WHITE)
-    ctrlBg:SetPoint("TOPRIGHT"); ctrlBg:SetPoint("BOTTOMRIGHT")
-    local ctrlFade = header:CreateTexture(nil, "BACKGROUND", nil, 2)
-    ctrlFade:SetTexture(Theme.WHITE)
-    ctrlFade:SetPoint("TOPRIGHT", ctrlBg, "TOPLEFT"); ctrlFade:SetPoint("BOTTOMRIGHT", ctrlBg, "BOTTOMLEFT")
-    ctrlFade:SetWidth(220)
-    local function fadeColors()
-        local r, g, b = Theme.Color("header")
-        if ctrlFade.SetGradient and CreateColor then
-            ctrlFade:SetGradient("HORIZONTAL", CreateColor(r, g, b, 0), CreateColor(r, g, b, 0.45))
-            ctrlBg:SetGradient("HORIZONTAL", CreateColor(r, g, b, 0.45), CreateColor(r, g, b, 0.8))
+    map:SetPoint("TOPLEFT")
+    map:SetHeight(MAP_H)
+    map:SetVertexColor(0.85, 0.85, 0.85)
+    map:SetAlpha(0.7)
+    local function shadeH(a1, a2)
+        local t = header:CreateTexture(nil, "BACKGROUND", nil, 0)
+        t:SetTexture(Theme.WHITE)
+        local c = C("#0d0b0b")
+        if t.SetGradient and CreateColor then
+            t:SetGradient("HORIZONTAL", CreateColor(c[1], c[2], c[3], a1), CreateColor(c[1], c[2], c[3], a2))
         else
-            ctrlFade:SetVertexColor(r, g, b, 0.25)
-            ctrlBg:SetVertexColor(r, g, b, 0.6)
+            t:SetVertexColor(c[1], c[2], c[3], (a1 + a2) / 2)
         end
+        return t
     end
-    fadeColors()
-    Theme.OnApply(fadeColors)
-    frame.ctrlBg, frame.ctrlFade = ctrlBg, ctrlFade
-    frame.mapCredit = UI.Text(header, 9, "muted")
-    frame.mapCredit:SetPoint("BOTTOMLEFT", 22, 5)
-    frame.mapCredit:SetAlpha(0.7)
-    -- big page title, below it what the page is for
-    frame.title = UI.Text(header, 32, "text", nil, nil, true)
-    frame.title:SetPoint("TOPLEFT", 32, -26)
-    frame.sub = UI.Text(header, 13, "textDim")
-    frame.sub:SetPoint("TOPLEFT", frame.title, "BOTTOMLEFT", 1, -8)
+    frame.mapShades = { shadeH(0.92, 0.52), shadeH(0.52, 0.1), shadeH(0.1, 0) }
+    local mapBottom = UI.VGradient(header, { 0.051, 0.043, 0.043, 0 }, { 0.051, 0.043, 0.043, 0.565 })
+    mapBottom:SetDrawLayer("BACKGROUND", 1)
+    mapBottom:SetPoint("BOTTOMLEFT"); mapBottom:SetPoint("BOTTOMRIGHT")
+    mapBottom:SetHeight(HEADER_H * 0.45)
+    frame.map, frame.mapBottom = map, mapBottom
+    -- big page title, below it what the page is for; both fade in on a page switch
+    local titleBox = CreateFrame("Frame", nil, header)
+    titleBox:SetPoint("TOPLEFT")
+    titleBox:SetPoint("BOTTOMRIGHT")
+    frame.titleBox = titleBox
+    frame.title = UI.Text(titleBox, 33, "text", nil, nil, true)
+    frame.title:SetPoint("TOPLEFT", 37, -27)
+    frame.sub = UI.Text(titleBox, 12, "text")
+    frame.sub:SetAlpha(0.85)
+    frame.sub:SetPoint("TOPLEFT", 38, -70)
     frame.sub:SetPoint("RIGHT", header, "RIGHT", -24, 0)
-    -- search in this page only (pages that offer page.Search): placed in the page area, see below
+    -- search in this page only (pages that offer page.Search): placed in the tab row, see below
     local ps = UI.EditBox(frame, Window.SEARCH_W, Window.SEARCH_H, "")
-    ps:SetTextInsets(28, 26, 0, 0)
-    ps.icon = UI.Icon(ps, "search", 12, "textDim")
-    ps.icon:SetPoint("LEFT", 10, 0)
+    ps:SetTextInsets(10, 26, 0, 0)
     ps.placeholder:ClearAllPoints()
-    ps.placeholder:SetPoint("LEFT", 28, 0)
+    ps.placeholder:SetPoint("LEFT", 10, 0)
     ps.placeholder:SetPoint("RIGHT", -26, 0)
     -- number of hits, right inside the field
     ps.count = UI.Text(ps, 10, "muted", "RIGHT", nil, true)
     ps.count:SetPoint("RIGHT", -26, 0)
     ps.clear = UI.IconButton(ps, "x", 20, function() ps:SetText(""); ps:ClearFocus() end)
-    ps.clear:SetPoint("RIGHT", -3, 0)
+    ps.clear:SetPoint("RIGHT", -2, 0)
     ps.clear.tip = L.SEARCH_CLEAR
     ps.clear:Hide()
     -- Enter: jump to the first match and mark it
@@ -611,54 +691,66 @@ local function create()
         ns.Debounce("lg-page-search", 0.12, function() if current == page then Window.RunPageSearch(page) end end)
     end
     frame.pageSearch = ps
-    -- the light edge under the header (the addon's own border: accent light rising from a thin line)
-    frame.headerEdge = UI.GlowEdge(header, "BOTTOM", 0.3)
 
-    -- window buttons in the top right corner (Unlock mode lives in the sidebar)
-    local close = UI.IconButton(header, "x", 34, function() Window.Close() end, true)
-    close:SetPoint("TOPRIGHT", -14, -14)
+    -- window buttons in the top right corner: minimise (fold) and close
+    local function winButton(icon, onClick)
+        local b = CreateFrame("Button", nil, header)
+        b:SetSize(32, 32)
+        UI.Round(b, 3)
+        b.icon = UI.Icon(b, icon, 14, "text")
+        b.icon:SetPoint("CENTER")
+        function b:Paint(hot)
+            UI.painting = true
+            local f = C("#1d1b1a")
+            local e = hot and { Theme.Color("accent") } or C("#6b6866")
+            self:SetBackdropColor(f[1], f[2], f[3], 1)
+            self:SetBackdropBorderColor(e[1], e[2], e[3], 1)
+            UI.painting = false
+            local t = C("#e6e3e0")
+            self.icon:SetVertexColor(t[1], t[2], t[3])
+        end
+        b:SetScript("OnEnter", function(self) self:Paint(true); if self.tip then UI.Tooltip(self, self.tip) end end)
+        b:SetScript("OnLeave", function(self) self:Paint(false); GameTooltip:Hide() end)
+        b:SetScript("OnClick", function() ns.Safe(onClick) end)
+        Theme.OnApply(function() b:Paint(false) end)
+        b:Paint(false)
+        return b
+    end
+    local close = winButton("x", function() Window.Close() end)
+    close:SetPoint("TOPRIGHT", -18, -10)
     close.tip = L.CLOSE
     frame.closeBtn = close
-    local minimize = UI.IconButton(header, "arrow-down-left", 34, function() Window.Collapse(not frame.collapsed) end)
-    minimize:SetPoint("RIGHT", close, "LEFT", -6, 0)
+    local minimize = winButton("arrow-down-left", function() Window.Collapse(not frame.collapsed) end)
+    minimize:SetPoint("RIGHT", close, "LEFT", -11, 0)
     minimize.tip = L.WIN_COLLAPSE
-    -- refresh: asks the guild for fresh data (profiles, versions, roster) and redraws
-    local refreshBtn = UI.IconButton(header, "rotate-ccw", 34, function() if ns.RefreshData then ns.RefreshData() end end)
-    refreshBtn:SetPoint("RIGHT", minimize, "LEFT", -6, 0)
-    refreshBtn.tip = L.REFRESH
-    refreshBtn.tipLines = { L.REFRESH_TIP }
-    frame.refresh = refreshBtn
-    -- the sliders sit left of the window buttons
-    frame.headerMore = refreshBtn
+    frame.minimizeBtn = minimize
+    -- the guild under the buttons
+    frame.guildText = UI.Text(header, 10, "text", "RIGHT", nil, true)
+    frame.guildText:SetAlpha(0.72)
+    frame.guildText:SetPoint("TOPRIGHT", -17, -50)
 
-    -- three slim sliders: opacity, window scale, font size of every addon text
-    local theme = settings().theme
-    local function pct(v) return ("%d%%"):format(v * 100 + 0.5) end
-    local function headerSlider(labelText, minV, maxV, get, set)
-        local sld = UI.Slider(header, nil, minV, maxV, 0.05, get, set, pct)
-        sld:SetSize(HEADER_SLIDER_W, 16)
-        Theme.RegisterText(sld.value, 10, "text")
-        Theme.SetFont(sld.value, Theme.Font(), Theme.FontSize(10), "")
-        sld.value:SetWidth(32)
-        local lbl = UI.Text(header, 10, "textDim", "RIGHT")
-        lbl:SetText(labelText)
-        return sld, lbl
-    end
-    local fontS, fontL = headerSlider(L.HEADER_FONT, 0.8, 1.4, function() return theme.fontScale or 1 end, function(v)
-        theme.fontScale = v
-        ns.Debounce("theme-font", 0.3, function() Theme.Apply(true) end)
-    end)
-    fontS.defer = true
     -- window scale (as the UI addon does it): a drag shows its value and
     -- applies on release, every wheel notch is a 5 % step at once, each change
-    -- glides with the slider pinned so it stays under the cursor
-    local scale, scaleLabel
-    scale, scaleLabel = headerSlider(L.HEADER_SCALE, 0.75, 2, function() return theme.windowScale or 1 end, function(v)
+    -- glides with the slider pinned so it stays under the cursor. Opacity and
+    -- font size live in Appearance.
+    local theme = settings().theme
+    local function pct(v) return ("%d%%"):format(v * 100 + 0.5) end
+    local scale
+    scale = UI.Slider(header, nil, 0.75, 2, 0.05, function() return theme.windowScale or 1 end, function(v)
         theme.windowScale = v
         applyLook(scale)
-    end)
+    end, pct)
+    scale:SetSize(HEADER_SLIDER_W, 16)
+    Theme.RegisterText(scale.value, 10, "text", nil, true)
+    Theme.SetFont(scale.value, Theme.Font(true), Theme.FontSize(10), "")
+    scale.value:SetWidth(32)
     scale.defer = "drag"
-    frame.scaleSlider = scale
+    scale:SetPoint("RIGHT", minimize, "LEFT", -12, 0)
+    local scaleLabel = UI.Text(header, 10, "text", "RIGHT", nil, true)
+    scaleLabel:SetText(titleCase(L.HEADER_SCALE))
+    scaleLabel:SetAlpha(0.92)
+    scaleLabel:SetPoint("RIGHT", scale, "LEFT", -12, 0)
+    frame.scaleSlider, frame.scaleLabel = scale, scaleLabel
     -- an accent outline round it lights up and fades (Shift + wheel elsewhere)
     local flash = CreateFrame("Frame", nil, scale, "BackdropTemplate")
     flash:SetPoint("TOPLEFT", scaleLabel, "TOPLEFT", -8, 6)
@@ -671,94 +763,78 @@ local function create()
     fa:SetFromAlpha(1); fa:SetToAlpha(0); fa:SetDuration(0.9); fa:SetStartDelay(0.3)
     flash.anim:SetScript("OnFinished", function() flash:Hide() end)
     frame.scaleFlash = flash
-    local alpha, alphaLabel = headerSlider(L.OPACITY, 0.3, 1, function() return theme.windowAlpha or 1 end, function(v)
-        theme.windowAlpha = v
-        applyLook()
-    end)
-    -- right to left: font size, scale, opacity (Window.Responsive places them)
-    frame.headerSliders = { fontS, scale, alpha }
-    frame.headerParts = { { fontS, fontL }, { scale, scaleLabel }, { alpha, alphaLabel } }
+    frame.headerSliders = { scale }
     -- texts change width with the font size: lay the header out again
     Theme.OnApply(function() if frame and frame:IsShown() then Window.Responsive() end end)
-    -- a new accent: the active entry's glow takes it
-    Theme.OnApply(function() if frame then Window.BuildNav(); Window.UpdateNav() end end)
+    -- a new accent: the active entry and the guild name take it
+    Theme.OnApply(function() if frame then Window.BuildNav(); Window.UpdateNav(); Window.UpdateGuild() end end)
+
+    -------------------------------------------------------------------
+    -- tab row: a dark strip across the page area behind the page's top tabs
+    -------------------------------------------------------------------
+    local strip = CreateFrame("Frame", nil, frame)
+    strip:SetPoint("TOPLEFT", header, "BOTTOMLEFT", 0, -TAB_GAP)
+    strip:SetPoint("TOPRIGHT", header, "BOTTOMRIGHT", 0, -TAB_GAP)
+    strip:SetHeight(Window.TAB_ROW_H)
+    local sshade = UI.VGradient(strip, { 0, 0, 0, 0.31 }, { 0, 0, 0, 0.19 })
+    sshade:SetAllPoints()
+    -- the gap above the strip in the same shade (it showed as a light bar under the raised line)
+    local gapShade = strip:CreateTexture(nil, "BACKGROUND")
+    gapShade:SetColorTexture(0, 0, 0, 0.31)
+    gapShade:SetPoint("BOTTOMLEFT", strip, "TOPLEFT")
+    gapShade:SetPoint("BOTTOMRIGHT", strip, "TOPRIGHT")
+    gapShade:SetHeight(TAB_GAP)
+    local sl1 = strip:CreateTexture(nil, "BORDER")
+    sl1:SetTexture(Theme.WHITE)
+    local c1 = C("#0b0a0a")
+    sl1:SetVertexColor(c1[1], c1[2], c1[3], 1)
+    sl1:SetPoint("BOTTOMLEFT"); sl1:SetPoint("BOTTOMRIGHT"); ns.UI.Hair(sl1)
+    local sl2 = strip:CreateTexture(nil, "BORDER")
+    sl2:SetTexture(Theme.WHITE)
+    local c2 = C("#3a3431")
+    sl2:SetVertexColor(c2[1], c2[2], c2[3], 1)
+    sl2:SetPoint("TOPLEFT", sl1, "BOTTOMLEFT"); sl2:SetPoint("TOPRIGHT", sl1, "BOTTOMRIGHT"); ns.UI.Hair(sl2)
+    strip:Hide()
+    frame.tabStrip = strip
 
     -------------------------------------------------------------------
     -- footer
     -------------------------------------------------------------------
     local footer = CreateFrame("Frame", nil, frame)
     footer:SetPoint("BOTTOMLEFT", side, "BOTTOMRIGHT", 0, 0)
-    footer:SetPoint("BOTTOMRIGHT", -1, 1)
+    footer:SetPoint("BOTTOMRIGHT", 0, 0)
     footer:SetHeight(FOOTER_H)
-    local fbg = UI.Fill(footer, "header")
-    fbg:SetAllPoints()
-    frame.footerEdge = UI.GlowEdge(footer, "TOP", 0.7)
-    -- Reload UI on the left, Close (accent edge and text) on the right, the hint between
-    local reload = UI.Button(footer, L.RELOAD_UI, 170, 34, function() ReloadUI() end)
-    reload:SetPoint("LEFT", 24, 0)
-    local closeBtn = UI.Button(footer, L.CLOSE, 160, 34, function() Window.Close() end)
-    closeBtn:SetPoint("RIGHT", -24, 0)
+    local fshade = UI.VGradient(footer, { 0, 0, 0, 0.25 }, { 0, 0, 0, 0.46 })
+    fshade:SetAllPoints()
+    -- Reload UI on the left, Close (accent edge and text) on the right, the small icons before it
+    local reload = UI.Button(footer, L.RELOAD_UI, 157, 32, function() ReloadUI() end)
+    reload:SetPoint("TOPLEFT", 20, -19)
+    local closeBtn = UI.Button(footer, L.CLOSE, 141, 32, function() Window.Close() end)
+    closeBtn:SetPoint("TOPRIGHT", -27, -19)
     UI.AccentButton(closeBtn)
-    -- "Suggest a feature" next to Reload UI (module "features"; hidden when it is off)
-    local idea = UI.Button(footer, L.FEAT_FOOTER, 170, 34, function() if ns.Features then ns.Features.ShowDialog() end end, "sparkles")
-    idea:SetPoint("LEFT", reload, "RIGHT", 8, 0)
-    idea.tip = { L.FEAT_FOOTER_TIP }
-    -- the links (Guide · Commands · What's new) right of the hint, centred together
-    local links = CreateFrame("Frame", nil, footer)
-    links:SetHeight(20)
-    local linkDefs = {
-        { L.FOOT_GUIDE, function() if ns.Guide then ns.Guide.Open() end end },
-        { L.FOOT_COMMANDS, function() Window.Show("help") end },
-        { L.FOOT_NEWS, function() Window.Show("patchnotes") end },
-    }
-    local lx = 0
-    for i, d in ipairs(linkDefs) do
-        if i > 1 then
-            local dot = UI.Text(links, 11, "muted", "LEFT")
-            dot:SetPoint("LEFT", lx, 0)
-            dot:SetText("·")
-            lx = lx + 12
-        end
-        local b = CreateFrame("Button", nil, links)
-        b.text = UI.Text(b, 11, "accent", "LEFT", nil, true)
-        b.text:SetPoint("LEFT")
-        b.text:SetText(d[1])
-        local w = math.max(30, (b.text:GetStringWidth() or 40) + 2)
-        b:SetSize(w, 20)
-        b:SetPoint("LEFT", lx, 0)
-        b:SetScript("OnEnter", function(self) self.text:SetTextColor(Theme.Color("text")) end)
-        b:SetScript("OnLeave", function(self) self.text:SetTextColor(Theme.Color("accent")) end)
-        b:SetScript("OnClick", function() ns.Safe(d[2]) end)
-        lx = lx + w + 12
+    local function footIcon(icon, title, tip, onClick)
+        local b = CreateFrame("Button", nil, footer)
+        b:SetSize(27, 27)
+        b.icon = b:CreateTexture(nil, "ARTWORK")
+        b.icon:SetAllPoints()
+        Theme.SetIcon(b.icon, icon)
+        b.icon:SetAlpha(0.6)
+        b:SetScript("OnEnter", function(self) self.icon:SetAlpha(1); UI.Tooltip(self, title, tip and { tip } or nil) end)
+        b:SetScript("OnLeave", function(self) self.icon:SetAlpha(0.6); GameTooltip:Hide() end)
+        b:SetScript("OnClick", function() ns.Safe(onClick) end)
+        return b
     end
-    links:SetWidth(lx - 12)
-    local hint = UI.Text(footer, 11, "muted", "RIGHT")
-    hint:SetText(L.FOOTER_HINT .. "  ·")
-    -- the hint gives way first when the footer gets narrow, then the idea button; the links stay
+    -- right to left: Commands, What's new (the popup that comes once per version),
+    -- Suggest a feature (module "features"; hidden when it is off). The guide is in the sidebar.
+    local fCommands = footIcon(Theme.PageIcon("help"), L.FOOT_COMMANDS, nil, function() Window.Show("help") end)
+    fCommands:SetPoint("RIGHT", closeBtn, "LEFT", -29, 0)
+    local fNews = footIcon(Theme.PageIcon("patchnotes"), L.FOOT_NEWS, L.FOOT_NEWS_TIP, function() if ns.WhatsNew then ns.WhatsNew.Show() end end)
+    fNews:SetPoint("RIGHT", fCommands, "LEFT", -19, 0)
+    local idea = footIcon(Theme.PageIcon("modules"), L.FEAT_FOOTER, L.FEAT_FOOTER_TIP, function() if ns.Features then ns.Features.ShowDialog() end end)
+    idea:SetPoint("RIGHT", fNews, "LEFT", -19, 0)
     local function fitFooter()
-        local w = footer:GetWidth() or 0
-        local lw = links:GetWidth() or 160
-        local showIdea = ns.Features and ns.Features.On() and w >= 24 + 170 + 8 + 170 + 16 + lw + 16 + 160 + 24
-        idea:SetShown(showIdea and true or false)
-        local left = showIdea and idea or reload
-        local room = w - 24 - 170 - (showIdea and 178 or 0) - 32 - 160 - 24
-        local hw = (hint:GetStringWidth() or 180) + 8
-        local withHint = room >= lw + hw + 20
-        hint:SetShown(withHint)
-        links:ClearAllPoints()
-        if withHint then
-            -- centred as one line between the buttons
-            local x = (room - lw - hw) / 2
-            hint:ClearAllPoints()
-            hint:SetPoint("LEFT", left, "RIGHT", 16 + x, 0)
-            hint:SetWidth(hw)
-            links:SetPoint("LEFT", hint, "RIGHT", 4, 0)
-        else
-            links:SetPoint("LEFT", left, "RIGHT", 16 + math.max(0, (room - lw) / 2), 0)
-        end
+        idea:SetShown(ns.Features and ns.Features.On() and true or false)
     end
-    -- hooked, not set: the light edge above listens to the size as well
-    footer:HookScript("OnSizeChanged", fitFooter)
     footer:HookScript("OnShow", fitFooter)
     ns.On("LG_MODULES", fitFooter)
     fitFooter()
@@ -767,20 +843,76 @@ local function create()
     frame.footerIdea = idea
 
     -------------------------------------------------------------------
-    -- content
+    -- content: the page area (its top tab row sits in the strip above)
     -------------------------------------------------------------------
     local content = CreateFrame("Frame", nil, frame)
-    content:SetPoint("TOPLEFT", header, "BOTTOMLEFT", 30, -10)
-    content:SetPoint("BOTTOMRIGHT", footer, "TOPRIGHT", -28, 12)
+    content:SetPoint("TOPLEFT", header, "BOTTOMLEFT", CONTENT_L, -TAB_GAP)
+    content:SetPoint("BOTTOMRIGHT", footer, "TOPRIGHT", -CONTENT_R, 16)
     -- pages never draw outside their area when the window gets small
     if content.SetClipsChildren then content:SetClipsChildren(true) end
     frame.content = content
+    -- the crest as a faint grey watermark in the middle of the page area
+    local mark = frame.back:CreateTexture(nil, "ARTWORK")
+    mark:SetTexture(ns.media .. "logo")
+    if mark.SetDesaturated then mark:SetDesaturated(true) end
+    mark:SetVertexColor(1, 1, 1, 0.07)
+    -- (bigger and in the middle of the page area)
+    mark:SetSize(280, 280)
+    mark:SetPoint("CENTER", content, "CENTER", 0, 10)
+    frame.watermark = mark
     ps:SetParent(content)
     ps:SetFrameLevel(content:GetFrameLevel() + 200)
+
+    -------------------------------------------------------------------
+    -- frame lines: thin steel lines with a small kink and a light that runs
+    -- along them, the edge round the window (Window.LayoutFrame places them)
+    -------------------------------------------------------------------
+    local over = CreateFrame("Frame", nil, frame)
+    over:SetAllPoints()
+    over:SetFrameLevel(frame:GetFrameLevel() + 30)
+    over:EnableMouse(false)
+    frame.over = over
+    frame.linePieces = {}
+    frame.lights = {}
+    local function edge(color)
+        local list = {}
+        for i = 1, 4 do
+            local t = over:CreateTexture(nil, "OVERLAY", nil, 7)
+            t:SetTexture(Theme.WHITE)
+            t:SetVertexColor(color[1], color[2], color[3], 1)
+            list[i] = t
+        end
+        return list
+    end
+    frame.rings = {}
+    local function ring(list, inset)
+        frame.rings[#frame.rings + 1] = { list = list, inset = inset }
+        for _, t in ipairs(list) do if t.SetSnapToPixelGrid then t:SetSnapToPixelGrid(false); t:SetTexelSnappingBias(0) end end
+        list[1]:SetPoint("TOPLEFT", inset, -inset); list[1]:SetPoint("TOPRIGHT", -inset, -inset); ns.UI.Hair(list[1])
+        list[2]:SetPoint("BOTTOMLEFT", inset, inset); list[2]:SetPoint("BOTTOMRIGHT", -inset, inset); ns.UI.Hair(list[2])
+        list[3]:SetPoint("TOPLEFT", inset, -inset); list[3]:SetPoint("BOTTOMLEFT", inset, inset); ns.UI.Hair(list[3], "v")
+        list[4]:SetPoint("TOPRIGHT", -inset, -inset); list[4]:SetPoint("BOTTOMRIGHT", -inset, inset); ns.UI.Hair(list[4], "v")
+    end
+    ring(edge({ 0, 0, 0 }), 0)
+    ring(edge(C("#2a2524")), 1)
+    -- the edge between sidebar and page area: a dark groove and a fine steel line
+    local groove = over:CreateTexture(nil, "ARTWORK")
+    groove:SetTexture(Theme.WHITE)
+    local gc = C("#050404")
+    groove:SetVertexColor(gc[1], gc[2], gc[3], 1)
+    groove:SetPoint("TOPRIGHT", side, "TOPRIGHT", 0, 0); groove:SetPoint("BOTTOMRIGHT", side, "BOTTOMRIGHT", 0, 0); groove:SetWidth(2)
+    local steelV = over:CreateTexture(nil, "ARTWORK")
+    steelV:SetTexture(Theme.WHITE)
+    local vc = C("#2c3036")
+    steelV:SetVertexColor(vc[1], vc[2], vc[3], 1)
+    steelV:SetPoint("TOPLEFT", side, "TOPRIGHT", 0, 0); steelV:SetPoint("BOTTOMLEFT", side, "BOTTOMRIGHT", 0, 0); ns.UI.Hair(steelV, "v")
+    frame.groove, frame.steelV = groove, steelV
+    for _, t in ipairs({ groove, steelV }) do if t.SetSnapToPixelGrid then t:SetSnapToPixelGrid(false); t:SetTexelSnappingBias(0) end end
 
     local grip = CreateFrame("Button", nil, frame)
     grip:SetSize(16, 16)
     grip:SetPoint("BOTTOMRIGHT", -2, 2)
+    grip:SetFrameLevel(over:GetFrameLevel() + 1)
     local gt = grip:CreateTexture(nil, "OVERLAY")
     gt:SetTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Up")
     gt:SetAllPoints()
@@ -791,7 +923,8 @@ local function create()
     frame:HookScript("OnSizeChanged", function() Window.Responsive() end)
     -- the looping animations only run while the window is open
     frame:HookScript("OnHide", function()
-        frame.flashAnim:Stop(); frame.shineAnim:Stop(); Window.ClearMark()
+        Window.Lights(false)
+        Window.ClearMark()
         if frame.cpuTicker then frame.cpuTicker:Cancel(); frame.cpuTicker = nil end
     end)
     frame:SetScript("OnShow", function()
@@ -799,10 +932,11 @@ local function create()
         if Theme.EUI and Theme.EUIAvailable() then ns.Safe(Theme.EUI.Refresh) end
         for _, s in ipairs(frame.headerSliders) do s:Refresh() end
         Window.UpdateStatus(true)
-        frame.flashAnim:Play()
-        frame.shineAnim:Play()
+        Window.UpdateGuild()
+        Window.LayoutFrame()   -- (kinks on whole screen pixels where the window now sits)
+        Window.Lights(true)
         Window.UpdateMoveButton()
-        -- CPU under the version: now and every 5 s while open
+        -- CPU at the bottom of the sidebar: now and every 5 s while open
         Window.UpdateCPU()
         if not frame.cpuTicker and Window.CPUAvailable() then
             frame.cpuTicker = ns.NewTicker("Window.lua: cpu", 5, Window.UpdateCPU)
@@ -824,20 +958,40 @@ end
 -- colour, pages indented with their icon. Open page: accent bar on the left and
 -- a soft accent fade. Compact sidebar: icons only.
 -- (rows a little taller, like the UI addon's menu; they shrink to fit a short window)
-local NAV_ITEM_MAX, NAV_ITEM_MIN, NAV_HEAD_H, NAV_GAP, NAV_INDENT = 30, 27, 30, 12, 22
-local TOP_ITEM_H = 38
+local NAV_ITEM_MAX, NAV_ITEM_MIN, NAV_HEAD_H, NAV_GAP = 25, 21, 24, 10
+local NAV_ICON_X, NAV_TEXT_X = 34, 54
+local TOP_ITEM_MAX, TOP_ITEM_MIN = 35, 28
 
+-- the open entry: a fade from the accent into the sidebar, a 3 px accent edge on
+-- the left, faint accent lines above and below and a light that slowly pulses
 local function selectable(b)
-    b.sel = UI.Gradient(b, "accent", 0.15, "BACKGROUND")
+    b.sel = b:CreateTexture(nil, "BACKGROUND")
+    b.sel:SetTexture(Theme.WHITE)
     b.sel:SetAllPoints()
     b.bar = UI.Fill(b, "accent", "ARTWORK")
     b.bar:SetPoint("TOPLEFT"); b.bar:SetPoint("BOTTOMLEFT"); b.bar:SetWidth(3)
-    b.hl = UI.Fill(b, "hover", "HIGHLIGHT")
+    b.lineT = UI.Fill(b, "accent", "ARTWORK")
+    b.lineT:SetPoint("TOPLEFT"); b.lineT:SetPoint("TOPRIGHT"); ns.UI.Hair(b.lineT)
+    b.lineB = UI.Fill(b, "accent", "ARTWORK")
+    b.lineB:SetPoint("BOTTOMLEFT"); b.lineB:SetPoint("BOTTOMRIGHT"); ns.UI.Hair(b.lineB)
+    -- the pulse: a small frame of its own (an alpha animation on a gradient texture would flash)
+    b.pulse = CreateFrame("Frame", nil, b)
+    b.pulse:SetPoint("TOPLEFT", 3, 0); b.pulse:SetPoint("BOTTOMLEFT", 3, 0); b.pulse:SetWidth(64)
+    b.pulse:SetFrameLevel(b:GetFrameLevel())
+    b.pulseTex = b.pulse:CreateTexture(nil, "BORDER")
+    b.pulseTex:SetTexture(Theme.WHITE)
+    b.pulseTex:SetBlendMode("ADD")
+    b.pulseTex:SetAllPoints()
+    b.pulse:SetAlpha(0)
+    b.pulseAnim = b.pulse:CreateAnimationGroup()
+    local up = b.pulseAnim:CreateAnimation("Alpha")
+    up:SetFromAlpha(0); up:SetToAlpha(1); up:SetDuration(1.6)
+    if up.SetSmoothing then up:SetSmoothing("IN_OUT") end
+    ns.Loop(b.pulseAnim, "BOUNCE", "Window.lua: nav pulse")
+    b.hl = b:CreateTexture(nil, "HIGHLIGHT")
+    b.hl:SetTexture(Theme.WHITE)
+    b.hl:SetVertexColor(1, 1, 1, 0.043)
     b.hl:SetAllPoints()
-    -- the icon's halo in the accent colour while the entry is active (paintItem)
-    b.glow = b:CreateTexture(nil, "BORDER")
-    b.glow:SetBlendMode("ADD")
-    b.glow:Hide()
     -- small badge on the right (e.g. NEW for a page not opened yet) or a dot
     b.badge = CreateFrame("Frame", nil, b, "BackdropTemplate")
     UI.Skin(b.badge, "sidebar", "accentDim")
@@ -850,14 +1004,10 @@ local function selectable(b)
     b.dot:SetPoint("RIGHT", -16, 0)
     b.dot:Hide()
     b:SetScript("OnEnter", function(self)
-        if not self.on then self.text:SetTextColor(Theme.Color("text")) end
         if frame.compact and self.tipTitle then UI.Tooltip(self, self.tipTitle, self.tipLines) end
         if not frame.compact and self.tipLines then UI.Tooltip(self, self.tipTitle, self.tipLines) end
     end)
-    b:SetScript("OnLeave", function(self)
-        if not self.on then self.text:SetTextColor(Theme.Color("textDim")) end
-        GameTooltip:Hide()
-    end)
+    b:SetScript("OnLeave", function() GameTooltip:Hide() end)
 end
 
 -- badge of a page: a string shows as a small badge, "dot" as an accent dot
@@ -881,14 +1031,14 @@ local function navItem(i)
     b:SetHeight(NAV_ITEM_MAX)
     selectable(b)
     b.icon = b:CreateTexture(nil, "ARTWORK")
-    b.icon:SetSize(16, 16)
-    b.text = UI.Text(b, 14, "textDim")
-    b.text:SetPoint("LEFT", NAV_INDENT + 25, 0)
+    b.icon:SetSize(13, 13)
+    b.text = UI.Text(b, 12, "text", nil, nil, true)
+    b.text:SetPoint("LEFT", NAV_TEXT_X, 0)
     b.text:SetPoint("RIGHT", -34, 0)
-    -- power button (the UI addon's menu): module on = white, off = the row dims
+    -- power button (the UI addon's menu): module on = bright, off = the row dims
     b.power = CreateFrame("Button", nil, b)
     b.power:SetSize(18, 18)
-    b.power:SetPoint("RIGHT", -10, 0)
+    b.power:SetPoint("RIGHT", -9, 0)
     b.power.icon = UI.Icon(b.power, "power", 13)
     b.power.icon:SetPoint("CENTER")
     b.power.icon:SetVertexColor(1, 1, 1)
@@ -897,12 +1047,14 @@ local function navItem(i)
         local on = Window.ModuleOn(b.page)
         UI.Tooltip(self, b.page and b.page.title or "", { on and L.NAV_POWER_OFF or L.NAV_POWER_ON })
     end)
-    b.power:SetScript("OnLeave", function(self) self.icon:SetAlpha(self.rest or 0.5); GameTooltip:Hide() end)
+    b.power:SetScript("OnLeave", function(self) self.icon:SetAlpha(self.rest or 0.95); GameTooltip:Hide() end)
     b.power:SetScript("OnClick", function() Window.ToggleModule(b.page) end)
     b.power:Hide()
     b:SetScript("OnEnter", function(self)
         if self.page and not Window.ModuleOn(self.page) then
             UI.Tooltip(self, self.page.title, { L.NAV_MODULE_OFF })
+        elseif frame.compact and self.tipTitle then
+            UI.Tooltip(self, self.tipTitle)
         end
     end)
     b:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -915,24 +1067,15 @@ local function topItem(i)
     local b = items[i]
     if b then return b end
     b = CreateFrame("Button", nil, frame.topNav)
-    b:SetHeight(TOP_ITEM_H)
+    b:SetHeight(TOP_ITEM_MAX)
     selectable(b)
     b.icon = b:CreateTexture(nil, "ARTWORK")
-    b.icon:SetSize(18, 18)
-    b.text = UI.Text(b, 14, "textDim", nil, nil, true)
-    b.text:SetPoint("LEFT", 50, 0)
-    b.text:SetPoint("RIGHT", -30, 0)
-    -- Unlock mode: a ring on the right that fills while elements are unlocked
-    b.state = UI.Icon(b, "ring", 14, "accent")
-    b.state:SetPoint("RIGHT", -14, 0)
-    b.state:Hide()
+    b.icon:SetSize(22, 22)
+    b.text = UI.Text(b, 12, "text", nil, nil, true)
+    b.text:SetPoint("LEFT", 69, 0)
+    b.text:SetPoint("RIGHT", -20, 0)
     items[i] = b
     return b
-end
-
--- title case for the group headings ("RAID TOOLS" -> "Raid Tools")
-local function titleCase(s)
-    return (tostring(s or ""):lower():gsub("(%a)([%w']*)", function(a, rest) return a:upper() .. rest end))
 end
 
 function Window.BuildNav()
@@ -941,26 +1084,31 @@ function Window.BuildNav()
     for _, h in ipairs(frame.navHeads) do h:Hide() end
     for _, l in ipairs(frame.navLines) do l:Hide() end
     local compact = frame.compact
+    local grow = UI.FontGrow()
 
-    -- fixed entries: Unlock mode + pages of section "top"
+    -- fixed entries: Unlock mode, the pages of section "top", the Guide; a
+    -- short window gives them less height (down to 28)
+    local topH = math.floor(TOP_ITEM_MAX * grow + 0.5)
+    local winH = frame:GetHeight() or 760
+    if winH < 700 then topH = math.max(math.floor(TOP_ITEM_MIN * grow + 0.5), topH - math.ceil((700 - winH) / 25)) end
     local ty, k = 0, 0
     local function top(b)
         b:ClearAllPoints()
         b:SetPoint("TOPLEFT", 0, -ty)
-        b:SetPoint("TOPRIGHT", -1, -ty)
+        b:SetPoint("TOPRIGHT", 0, -ty)
+        b:SetHeight(topH)
         b.icon:ClearAllPoints()
-        if compact then b.icon:SetPoint("CENTER", 1, 0) else b.icon:SetPoint("LEFT", 22, 0) end
+        if compact then b.icon:SetPoint("CENTER", 0, 0) else b.icon:SetPoint("LEFT", 29, 0) end
         b.text:SetShown(not compact)
         b:Show()
-        ty = ty + TOP_ITEM_H
+        ty = ty + topH
     end
     k = k + 1
     local unlock = topItem(k)
-    unlock.page = nil
-    unlock.isUnlock = true
-    unlock.text:SetText(L.NAV_UNLOCK)
+    unlock.page, unlock.action = nil, "unlock"
+    unlock.text:SetText(UI.TitleCase(L.NAV_UNLOCK))
     unlock.tipTitle, unlock.tipLines = L.NAV_UNLOCK, { L.NAV_UNLOCK_TIP }
-    Theme.SetIcon(unlock.icon, "move")
+    Theme.SetIcon(unlock.icon, "lock")
     unlock:SetScript("OnClick", function() Window.ToggleMovers() end)
     setBadge(unlock, nil)
     top(unlock)
@@ -969,10 +1117,9 @@ function Window.BuildNav()
         if page.section == "top" and Window.PageVisible(page) then
             k = k + 1
             local b = topItem(k)
-            b.page, b.isUnlock = page, nil
+            b.page, b.action = page, nil
             b.text:SetText(page.title)
             b.tipTitle, b.tipLines = page.title, nil
-            b.state:Hide()
             Theme.SetIcon(b.icon, page.icon)
             b:SetScript("OnClick", function() Window.Show(page.key) end)
             setBadge(b, page)
@@ -982,7 +1129,7 @@ function Window.BuildNav()
     for j = k + 1, #frame.topNav.items do frame.topNav.items[j]:Hide() end
     frame.topNav:SetHeight(math.max(1, ty))
 
-    -- groups; density: full size when it fits, tighter rows (down to 21 px) when the window is short
+    -- groups; density: full size when it fits, tighter rows (down to 21) when the window is short
     local avail = frame.navScroll:GetHeight() or 0
     frame.navBuiltH = avail
     local count, groups = 0, 0
@@ -991,18 +1138,17 @@ function Window.BuildNav()
         for _, page in ipairs(pageList) do if page.section == section.key and Window.InNav(page) then n = n + 1 end end
         if n > 0 then count = count + n; groups = groups + 1 end
     end
-    -- bigger text (header "Font size"): taller rows and headings
-    local grow = UI.FontGrow()
+    -- bigger text (Appearance › Text size): taller rows and headings
     local itemMax, itemMin = math.floor(NAV_ITEM_MAX * grow + 0.5), math.floor(NAV_ITEM_MIN * grow + 0.5)
     local headH = compact and 0 or math.floor(NAV_HEAD_H * grow + 0.5)
     local gap = compact and 8 or NAV_GAP
-    local fixed = 4 + groups * headH + math.max(0, groups - 1) * gap
+    local fixed = 2 + groups * headH + math.max(0, groups - 1) * gap
     local itemH = itemMax
     if avail > 50 and count > 0 then
         local fit = math.floor((avail - fixed) / count)
         itemH = math.max(itemMin, math.min(itemMax, fit))
     end
-    local y, n, heads = 4, 0, 0
+    local y, n, heads = 2, 0, 0
     for _, section in ipairs(Window.SECTIONS) do
         local any = false
         for _, page in ipairs(pageList) do if page.section == section.key and Window.InNav(page) then any = true end end
@@ -1014,7 +1160,7 @@ function Window.BuildNav()
                     local line = frame.navLines[heads]
                     if not line then
                         line = UI.Fill(frame.nav, "borderDim", "ARTWORK")
-                        line:SetHeight(1)
+                        ns.UI.Hair(line)
                         frame.navLines[heads] = line
                     end
                     line:ClearAllPoints()
@@ -1026,11 +1172,11 @@ function Window.BuildNav()
             heads = heads + 1
             local head = frame.navHeads[heads]
             if not head then
-                head = UI.Text(frame.nav, 15, "accent", nil, nil, true)
+                head = UI.Text(frame.nav, 14, "accent", nil, nil, true)
                 frame.navHeads[heads] = head
             end
             head:ClearAllPoints()
-            head:SetPoint("LEFT", frame.nav, "TOPLEFT", 20, -y - headH / 2)
+            head:SetPoint("TOPLEFT", frame.nav, "TOPLEFT", 19, -y)
             head:SetText(titleCase(L[section.title]))
             head:SetShown(not compact)
             y = y + headH
@@ -1040,13 +1186,13 @@ function Window.BuildNav()
                     local b = navItem(n)
                     b:ClearAllPoints()
                     b:SetPoint("TOPLEFT", 0, -y)
-                    b:SetPoint("TOPRIGHT", -1, -y)
+                    b:SetPoint("TOPRIGHT", 0, -y)
                     b.text:SetText(page.title)
                     b.text:SetShown(not compact)
                     b.tipTitle, b.tipLines = page.title, nil
                     setBadge(b, page)
                     b.icon:ClearAllPoints()
-                    if compact then b.icon:SetPoint("CENTER", 1, 0) else b.icon:SetPoint("LEFT", NAV_INDENT, 0) end
+                    if compact then b.icon:SetPoint("CENTER", 0, 0) else b.icon:SetPoint("LEFT", NAV_ICON_X, 0) end
                     Theme.SetIcon(b.icon, page.icon)
                     b.page = page
                     b:SetScript("OnClick", function()
@@ -1054,11 +1200,10 @@ function Window.BuildNav()
                     end)
                     -- modules that can be switched off: power button on the right
                     b.power:SetShown(page.module ~= nil and not compact)
+                    b.badge:ClearAllPoints()
                     if page.module and not compact then
-                        b.badge:ClearAllPoints()
                         b.badge:SetPoint("RIGHT", b.power, "LEFT", -6, 0)
                     else
-                        b.badge:ClearAllPoints()
                         b.badge:SetPoint("RIGHT", -12, 0)
                     end
                     b:SetHeight(itemH)
@@ -1075,26 +1220,45 @@ function Window.BuildNav()
     Window.UpdateNav()
 end
 
+-- colours of an entry: open (white text, full icon, accent look), normal, or a
+-- switched-off module (dim; the power button stays clickable)
 local function paintItem(b, on)
     b.on = on
+    local modOn = Window.ModuleOn(b.page)
+    local r, g, bl = Theme.Color("accent")
+    if on then
+        local d = C("#1c1b1b")
+        local function mixA(t) return d[1] + (r - d[1]) * t, d[2] + (g - d[2]) * t, d[3] + (bl - d[3]) * t end
+        local r1, g1, b1 = mixA(0.3)
+        local r2, g2, b2 = mixA(0.12)
+        if b.sel.SetGradient and CreateColor then
+            b.sel:SetGradient("HORIZONTAL", CreateColor(r1, g1, b1, 1), CreateColor(r2, g2, b2, 1))
+        else
+            b.sel:SetVertexColor(r2, g2, b2, 1)
+        end
+        if b.pulseTex.SetGradient and CreateColor then
+            b.pulseTex:SetGradient("HORIZONTAL", CreateColor(r, g, bl, 0.35), CreateColor(r, g, bl, 0))
+        else
+            b.pulseTex:SetVertexColor(r, g, bl, 0.15)
+        end
+        b.lineT:SetAlpha(0.3); b.lineB:SetAlpha(0.3)
+    end
     b.sel:SetShown(on)
     b.bar:SetShown(on)
-    b.text:SetTextColor(Theme.Color(on and "text" or "textDim"))
-    -- active: the icon in the accent colour
+    b.lineT:SetShown(on); b.lineB:SetShown(on)
+    b.pulse:SetShown(on)
     if on then
-        b.icon:SetVertexColor(Theme.Color("accent"))
+        if not b.pulseAnim:IsPlaying() and frame:IsShown() then b.pulseAnim:Play() end
     else
-        b.icon:SetVertexColor(Theme.Color(on and "text" or "textDim"))
+        b.pulseAnim:Stop()
     end
-    b.icon:SetAlpha(on and 1 or 0.7)
-    -- no halo: the accent icon with the row fade and the bar is enough (like the UI addon)
-    b.glow:Hide()
-    -- switched-off module: the row dims, the power button stays clickable
-    local modOn = Window.ModuleOn(b.page)
-    b.text:SetAlpha(modOn and 1 or 0.35)
-    if not modOn then b.icon:SetAlpha(0.3) end
+    local isTop = b.action ~= nil or (b.page and b.page.section == "top")
+    b.text:SetTextColor(1, 1, 1)
+    b.text:SetAlpha(on and 1 or (modOn and (isTop and 0.9 or 0.88) or 0.35))
+    b.icon:SetVertexColor(1, 1, 1)
+    b.icon:SetAlpha(on and 1 or (not modOn and 0.2 or (isTop and 0.72 or 0.55)))
     if b.power then
-        b.power.rest = modOn and 0.55 or 0.3
+        b.power.rest = modOn and 0.95 or 0.3
         b.power.icon:SetAlpha(b.power:IsMouseOver() and 1 or b.power.rest)
     end
 end
@@ -1102,20 +1266,21 @@ end
 function Window.UpdateNav()
     if not frame then return end
     for _, b in ipairs(frame.navItems) do
-        if b.page then paintItem(b, b.page == current) end
+        if b.page then paintItem(b, b.page == current or (current ~= nil and current.group == b.page.key)) end
     end
     for _, b in ipairs(frame.topNav.items) do
-        if b.isUnlock then
-            local active = Window.MoversActive()
+        if b.action then
             paintItem(b, false)
-            b.state:SetShown(active)
-            if active then b.icon:SetVertexColor(Theme.Color("accent")); b.icon:SetAlpha(1) end
+            if b.action == "unlock" and Window.MoversActive() then
+                b.icon:SetVertexColor(Theme.Color("accent")); b.icon:SetAlpha(1)
+            end
         elseif b.page then
-            paintItem(b, b.page == current)
+            paintItem(b, b.page == current or (current ~= nil and current.group == b.page.key))
         end
     end
     if current then
-        frame.title:SetText(current.title)
+        local head = current.group and pages[current.group]
+        frame.title:SetText(head and head.title or current.title)
         frame.sub:SetText(Window.Subtitle(current))
     end
     Window.UpdateMap()
@@ -1149,6 +1314,14 @@ local function miniLayer()
     local m = CreateFrame("Frame", nil, frame)
     m:SetAllPoints()
     m:SetFrameLevel(frame:GetFrameLevel() + 20)
+    -- its own fill and edge (the window has no fill of its own since design 2.0)
+    local fill = m:CreateTexture(nil, "BACKGROUND")
+    fill:SetAllPoints()
+    fill:SetColorTexture(0.067, 0.059, 0.059, 1)
+    local edge = CreateFrame("Frame", nil, m, "BackdropTemplate")
+    edge:SetAllPoints()
+    edge:SetBackdrop({ edgeFile = Theme.WHITE, edgeSize = 1 })
+    edge:SetBackdropBorderColor(Theme.Color("borderDim"))
     -- the piece is dragged like the window
     m:EnableMouse(true)
     m:RegisterForDrag("LeftButton")
@@ -1225,8 +1398,8 @@ function Window.Collapse(on, close, key)
     -- moved by as much as the piece was dragged
     local mx = (frame:GetRight() or rs.right or 0) - (rs.right or 0)
     local my = (frame:GetTop() or rs.top or 0) - (rs.top or 0)
-    if frame.SetResizeBounds then frame:SetResizeBounds(760, 480, 1900, 1300) end
-    frame:SetSize(rs.w or win.w or 1160, rs.h or win.h or 760)
+    if frame.SetResizeBounds then frame:SetResizeBounds(1040, 680, 1900, 1300) end
+    frame:SetSize(math.max(1040, rs.w or win.w or 1160), math.max(680, rs.h or win.h or 760))
     frame:ClearAllPoints()
     frame:SetPoint(rs.point or "CENTER", rs.rel or UIParent, rs.relPoint or rs.point or "CENTER", (rs.x or 0) + mx, (rs.y or 0) + my)
     local point, _, relPoint, x, y = frame:GetPoint(1)
@@ -1237,7 +1410,8 @@ function Window.Collapse(on, close, key)
     if close then frame:Hide() end
 end
 
--- Responsive layout: narrow windows get an icon sidebar and a slimmer header
+-- Responsive layout: narrow windows get an icon sidebar; the header drops the
+-- scale control and the guild name when the title needs the room
 local COMPACT_SIDEBAR = 60
 function Window.Responsive()
     if not frame or frame.collapsed then return end
@@ -1250,55 +1424,302 @@ function Window.Responsive()
         frame.compact = compact
         frame.side:SetWidth(compact and COMPACT_SIDEBAR or SIDEBAR_W)
         for _, t in ipairs(frame.brandTexts) do t:SetShown(not compact) end
+        frame.status:SetShown(not compact)
         Window.SetUpdate(pendingUpdate)
-        frame.status:SetHeight(compact and 0.1 or 40)
-        for _, b in ipairs(frame.chips) do b:SetShown(not compact) end
-        frame.crest:SetSize(compact and 40 or 60, compact and 40 or 60)
+        frame.crest:SetSize(compact and 40 or 46, compact and 40 or 46)
         frame.crest:ClearAllPoints()
-        if compact then frame.crest:SetPoint("CENTER", 0, 0) else frame.crest:SetPoint("LEFT", 14, 0) end
+        if compact then frame.crest:SetPoint("CENTER", 0, 0) else frame.crest:SetPoint("LEFT", 18, 0) end
         frame.placeSearch(compact)
+        Window.BuildNav()
+    end
+    if (frame.navBuiltWinH or 0) ~= math.floor(frame:GetHeight() or 0) then
+        frame.navBuiltWinH = math.floor(frame:GetHeight() or 0)
+        -- a short window: the gaps round the fixed entries and the search shrink
+        -- step by step (full mockup sizes from 835 high, tightest at 480)
+        local t = math.max(0, math.min(1, (835 - frame.navBuiltWinH) / 355))
+        local topY, gapS, bottom = TOP_NAV_Y - 14 * t, SEARCH_GAP - 18 * t, NAV_BOTTOM - 34 * t
+        frame.topNav:ClearAllPoints()
+        frame.topNav:SetPoint("TOPLEFT", frame.side, "TOPLEFT", 0, -topY)
+        frame.topNav:SetPoint("TOPRIGHT", frame.side, "TOPRIGHT", 0, -topY)
+        frame.searchStrip:ClearAllPoints()
+        frame.searchStrip:SetPoint("TOPLEFT", frame.topNav, "BOTTOMLEFT", 0, -gapS)
+        frame.searchStrip:SetPoint("TOPRIGHT", frame.topNav, "BOTTOMRIGHT", 0, -gapS)
+        frame.navScroll:SetPoint("BOTTOMRIGHT", frame.side, "BOTTOMRIGHT", -6, bottom)
         Window.BuildNav()
     end
     local headerW = w - (compact and COMPACT_SIDEBAR or SIDEBAR_W)
     Window.LayoutStatus()
     Window.CropMap(headerW)
     Window.UpdateStatus()
+    Window.LayoutFrame()
     local function lw(fs) return ((fs.GetUnboundedStringWidth and fs:GetUnboundedStringWidth()) or fs:GetStringWidth() or 60) end
-    local small = headerW < 640
-    local ctrlW = 14 + 34 * 3 + 12
-    -- room left of the controls: title and page search come first, then the sliders (full, slim, or hidden)
-    local titleW = (frame.title.GetUnboundedStringWidth and frame.title:GetUnboundedStringWidth()) or frame.title:GetStringWidth() or 120
-    local wantSearch = 0
-    local room = headerW - 22 - titleW - 18 - ctrlW - (wantSearch > 0 and (wantSearch + 22) or 0)
-    -- as many sliders as fit (font size first, opacity last), each 96 px, else 72 px
-    local parts = frame.headerParts
-    local shown, sliderW = 0, HEADER_SLIDER_W
-    for _, sw in ipairs({ HEADER_SLIDER_W, 72 }) do
-        local need, n = 0, 0
-        for _, p in ipairs(parts) do
-            local add = 14 + sw + 6 + lw(p[2])
-            if room >= need + add then need, n = need + add, n + 1 else break end
-        end
-        if n > shown then shown, sliderW = n, sw end
-        if n == #parts then break end
-    end
-    local anchor = frame.headerMore
-    for i, p in ipairs(parts) do
-        local on = i <= shown
-        p[1]:SetShown(on); p[2]:SetShown(on)
-        if on then
-            if math.abs((p[1]:GetWidth() or 0) - sliderW) > 0.5 then p[1]:SetWidth(sliderW); p[1]:Refresh() end
-            p[1]:ClearAllPoints()
-            p[1]:SetPoint("RIGHT", anchor, "LEFT", -14, 0)
-            p[2]:ClearAllPoints()
-            p[2]:SetPoint("RIGHT", p[1], "LEFT", -6, 0)
-            anchor = p[2]
-            ctrlW = ctrlW + 14 + sliderW + 6 + lw(p[2])
-        end
-    end
-    frame.ctrlBg:SetWidth(math.min(headerW - 120, ctrlW + 12))
-    frame.headerW, frame.ctrlW = headerW, ctrlW
+    -- right of the title: the two window buttons, then (if it fits) the scale control
+    local titleW = lw(frame.title)
+    local buttonsW = 18 + 32 + 11 + 32
+    local scaleW = 12 + HEADER_SLIDER_W + 12 + lw(frame.scaleLabel)
+    local showScale = headerW - CONTENT_L - titleW - 24 - buttonsW >= scaleW
+    frame.scaleSlider:SetShown(showScale)
+    frame.scaleLabel:SetShown(showScale)
+    -- the guild line sits under the buttons, right of the title
+    local gw = frame.guildText:GetText() and lw(frame.guildText) or 0
+    frame.guildText:SetShown(gw > 0 and headerW - CONTENT_L - titleW - 24 - 17 >= gw)
+    frame.headerW = headerW
     Window.LayoutPageSearch()
+end
+
+-- the steel lines of the frame: kinks at fixed distances from the sidebar's
+-- right end and from the window's right edge, so they keep their place at any size
+local STEEL_DARK, STEEL_MID, STEEL_SOFT = C("#3a4048"), C("#566676"), C("#4a5562")
+local LIGHT = C("#9fb6cf")
+local function lineTex(layer, sub)
+    local over = frame.over
+    local t = over:CreateTexture(nil, layer or "ARTWORK", nil, sub or 0)
+    t:SetTexture(Theme.WHITE)
+    if t.SetSnapToPixelGrid then t:SetSnapToPixelGrid(false); t:SetTexelSnappingBias(0) end
+    return t
+end
+-- one screen pixel in the window's units (lines are exactly one pixel high
+-- and sit on whole pixels, so they stay sharp at every window scale)
+local function onePixel()
+    local ph = GetPhysicalScreenSize and select(2, GetPhysicalScreenSize())
+    local s = frame:GetEffectiveScale() or 1
+    if not ph or ph <= 0 or s <= 0 then return 1 end
+    return 768 / ph / s
+end
+local function snap(v, px) return math.floor(v / px + 0.5) * px end
+-- a window x / y (from its top left) put on a whole screen pixel: counted from
+-- the screen, so pieces line up even when the window sits at a half pixel
+local function onX(v, px) local L = frame:GetLeft() or 0; return math.floor((L + v) / px + 0.5) * px - L end
+local function onY(v, px) local T = frame:GetTop() or 0; return T - math.floor((T - v) / px + 0.5) * px end
+-- a straight piece from x1 to x2 at y (from the top), coloured c1 -> c2 (alpha a1 -> a2), with its shadow
+local function piece(i, x1, x2, y, c1, a1, c2, a2)
+    local p = frame.linePieces[i]
+    if not p then
+        p = { shadow = lineTex("ARTWORK", 1), line = lineTex("ARTWORK", 3) }
+        p.shadow:SetVertexColor(0, 0, 0, 1)
+        frame.linePieces[i] = p
+    end
+    local wdt = math.max(0, x2 - x1)
+    p.shadow:SetShown(wdt > 0); p.line:SetShown(wdt > 0)
+    if wdt <= 0 then return end
+    local px = onePixel()
+    local yy, xa, xb = onY(y, px), onX(x1, px), onX(x2, px)
+    p.shadow:ClearAllPoints(); p.shadow:SetPoint("TOPLEFT", frame, "TOPLEFT", xa, -(yy + px)); p.shadow:SetSize(math.max(px, xb - xa), px)
+    p.line:ClearAllPoints(); p.line:SetPoint("TOPLEFT", frame, "TOPLEFT", xa, -yy); p.line:SetSize(math.max(px, xb - xa), px)
+    if p.line.SetGradient and CreateColor then
+        p.line:SetGradient("HORIZONTAL", CreateColor(c1[1], c1[2], c1[3], a1), CreateColor(c2[1], c2[2], c2[3], a2))
+    else
+        p.line:SetVertexColor(c1[1], c1[2], c1[3], (a1 + a2) / 2)
+    end
+end
+-- the kink: rises from (x, yLow) to (x + 10, yLow - 6) as a clean 1-pixel
+-- line, exactly one lit screen pixel per column (on the screen grid, so it
+-- stays sharp wherever the window sits). kinkRuns gives the steps as runs
+-- { x1, x2, y } in whole pixels; the drawing and the lights both use them
+local function kinkRuns(x, yLow)
+    local px = onePixel()
+    local x0, y0 = onX(x, px), onY(yLow, px)
+    local n = math.max(1, math.floor((onX(x + 10, px) - x0) / px + 0.5))
+    local rise = math.max(1, math.floor((y0 - onY(yLow - 6, px)) / px + 0.5))
+    local runs, last = {}, nil
+    for col = 0, n - 1 do
+        local lift = math.min(rise, math.floor(rise * (col + 0.5) / n + 0.5))
+        if last and last.lift == lift then
+            last.x2 = x0 + (col + 1) * px
+        else
+            last = { x1 = x0 + col * px, x2 = x0 + (col + 1) * px, y = y0 - lift * px, lift = lift }
+            runs[#runs + 1] = last
+        end
+    end
+    return runs
+end
+local function kink(i, x, yLow, c, a)
+    local k = frame.linePieces["k" .. i]
+    if not k then
+        k = { lines = {}, shadows = {} }
+        frame.linePieces["k" .. i] = k
+    end
+    local px = onePixel()
+    local runs = x >= 0 and kinkRuns(x, yLow) or {}
+    for j, r in ipairs(runs) do
+        local l, sh = k.lines[j], k.shadows[j]
+        if not l then
+            l, sh = lineTex("ARTWORK", 3), lineTex("ARTWORK", 1)
+            k.lines[j], k.shadows[j] = l, sh
+        end
+        l:SetVertexColor(c[1], c[2], c[3], a)
+        sh:SetVertexColor(0, 0, 0, a)
+        l:ClearAllPoints(); l:SetPoint("TOPLEFT", frame, "TOPLEFT", r.x1, -r.y); l:SetSize(r.x2 - r.x1, px)
+        -- the shadow right under the run (the next run sits higher, so they never overlap)
+        sh:ClearAllPoints(); sh:SetPoint("TOPLEFT", frame, "TOPLEFT", r.x1, -(r.y + px)); sh:SetSize(r.x2 - r.x1, px)
+        l:Show(); sh:Show()
+    end
+    for j = #runs + 1, #k.lines do k.lines[j]:Hide(); k.shadows[j]:Hide() end
+    for _, t in ipairs(k.dots or {}) do t:Hide() end
+    for _, t in ipairs(k.shades or {}) do t:Hide() end
+end
+-- the parts a light runs along, on the same screen pixels as the drawn lines:
+-- the line before the kink, the kink steps, the line after
+local function withKink(x1, kx, yLow, x2, yHigh)
+    local px = onePixel()
+    local parts = { { x1 = onX(x1, px), x2 = onX(kx, px), y = onY(yLow, px) } }
+    for _, r in ipairs(kinkRuns(kx, yLow)) do parts[#parts + 1] = r end
+    parts[#parts + 1] = { x1 = onX(kx + 10, px), x2 = onX(x2, px), y = onY(yHigh, px) }
+    return parts
+end
+local function straight(x1, x2, y)
+    local px = onePixel()
+    return { { x1 = onX(x1, px), x2 = onX(x2, px), y = onY(y, px) } }
+end
+
+-- a light that runs along a line: one spark per straight part (each clipped
+-- to its part), all moving the same way at the same time, so they read as one
+local function lights(key, parts, len, dash, alpha, dur, period, back, fade)
+    local set = frame.lights[key]
+    if not set then
+        set = { parts = {} }
+        frame.lights[key] = set
+    end
+    for i, part in ipairs(parts) do
+        local s = set.parts[i]
+        if not s then
+            s = {}
+            s.clip = CreateFrame("Frame", nil, frame.over)
+            if s.clip.SetClipsChildren then s.clip:SetClipsChildren(true) end
+            s.spark = CreateFrame("Frame", nil, s.clip)
+            s.half1 = s.spark:CreateTexture(nil, "OVERLAY")
+            s.half2 = s.spark:CreateTexture(nil, "OVERLAY")
+            for j, t in ipairs({ s.half1, s.half2 }) do
+                t:SetTexture(Theme.WHITE)
+                if t.SetGradient and CreateColor then
+                    local a1, a2 = j == 1 and 0 or alpha, j == 1 and alpha or 0
+                    t:SetGradient("HORIZONTAL", CreateColor(LIGHT[1], LIGHT[2], LIGHT[3], a1), CreateColor(LIGHT[1], LIGHT[2], LIGHT[3], a2))
+                else
+                    t:SetVertexColor(LIGHT[1], LIGHT[2], LIGHT[3], alpha / 2)
+                end
+            end
+            s.anim = s.spark:CreateAnimationGroup()
+            s.move = s.anim:CreateAnimation("Translation")
+            if fade then
+                s.fin = s.anim:CreateAnimation("Alpha")
+                s.fin:SetFromAlpha(0); s.fin:SetToAlpha(1)
+                s.fout = s.anim:CreateAnimation("Alpha")
+                s.fout:SetFromAlpha(1); s.fout:SetToAlpha(0)
+            end
+            ns.Loop(s.anim, "REPEAT", "Window.lua: frame light")
+            set.parts[i] = s
+        end
+        -- exactly the one screen-pixel row of the drawn line (part.y is on the grid)
+        local px = onePixel()
+        s.clip:ClearAllPoints()
+        s.clip:SetPoint("TOPLEFT", frame, "TOPLEFT", part.x1, -part.y)
+        s.clip:SetSize(math.max(px, part.x2 - part.x1), px)
+        s.spark:SetSize(dash, px)
+        s.half1:ClearAllPoints(); s.half1:SetPoint("LEFT"); s.half1:SetSize(dash / 2, px)
+        s.half2:ClearAllPoints(); s.half2:SetPoint("RIGHT"); s.half2:SetSize(dash / 2, px)
+        s.spark:ClearAllPoints()
+        -- the line starts at x = parts[1].x1; each spark starts left of it (right of its end when it runs back)
+        local startX = back and (parts[#parts].x2 - part.x1) or (parts[1].x1 - part.x1 - dash)
+        s.spark:SetPoint("TOPLEFT", s.clip, "TOPLEFT", startX, 0)
+        s.move:SetOffset(back and -(len + dash) or (len + dash), 0)
+        s.move:SetDuration(dur)
+        local delay = math.max(0, period - dur)
+        s.move:SetStartDelay(delay)
+        -- fades in over the first tenth of its way, out over the last
+        if s.fin then
+            s.fin:SetDuration(dur * 0.1); s.fin:SetStartDelay(delay)
+            s.fout:SetDuration(dur * 0.1); s.fout:SetStartDelay(delay + dur * 0.9)
+        end
+        s.clip:Show()
+    end
+    for i = #parts + 1, #set.parts do set.parts[i].clip:Hide() end
+    set.count = #parts
+end
+
+function Window.LayoutFrame()
+    if not frame or not frame.over then return end
+    -- the edge rings and the sidebar line exactly one screen pixel (1 unit came out soft)
+    do
+        local px = onePixel()
+        for _, r in ipairs(frame.rings or {}) do
+            local l, o = r.list, r.inset * px
+            l[1]:ClearAllPoints(); l[1]:SetPoint("TOPLEFT", o, -o); l[1]:SetPoint("TOPRIGHT", -o, -o); l[1]:SetHeight(px)
+            l[2]:ClearAllPoints(); l[2]:SetPoint("BOTTOMLEFT", o, o); l[2]:SetPoint("BOTTOMRIGHT", -o, o); l[2]:SetHeight(px)
+            l[3]:ClearAllPoints(); l[3]:SetPoint("TOPLEFT", o, -o); l[3]:SetPoint("BOTTOMLEFT", o, o); l[3]:SetWidth(px)
+            l[4]:ClearAllPoints(); l[4]:SetPoint("TOPRIGHT", -o, -o); l[4]:SetPoint("BOTTOMRIGHT", -o, o); l[4]:SetWidth(px)
+        end
+        if frame.steelV then frame.steelV:SetWidth(px); frame.groove:SetWidth(2 * px) end
+    end
+    local W, H = frame:GetWidth() or 1160, frame:GetHeight() or 760
+    local sw = frame.side:GetWidth() or SIDEBAR_W
+    local kx = sw - 69        -- sidebar kink: 69 from the sidebar's right end
+    local hk = W - 112        -- header kink: 112 from the window's right edge
+    local sideKink = kx > 40
+    -- sidebar, top: 75 below the top, rising to 69 before the page area
+    if sideKink then
+        piece(1, 0, kx, 75, STEEL_DARK, 0.4, STEEL_MID, 1)
+        kink(1, kx, 75, STEEL_MID, 1)
+        piece(2, kx + 10, sw, 69, STEEL_MID, 1, STEEL_SOFT, 1)
+    else
+        piece(1, 0, 0, 75, STEEL_DARK, 0, STEEL_DARK, 0)
+        kink(1, -100, 75, STEEL_MID, 0)
+        piece(2, 0, sw, 69, STEEL_DARK, 0.4, STEEL_SOFT, 1)
+    end
+    -- header, bottom: 109 below the top, rising to 102 at the right
+    local L = W - sw
+    local p30, p86 = sw + L * 0.3, math.min(hk, sw + L * 0.86)
+    piece(3, sw, p30, 109, STEEL_SOFT, 1, STEEL_DARK, 0.5)
+    piece(4, p30, p86, 109, STEEL_DARK, 0.5, STEEL_MID, 1)
+    piece(5, p86, hk, 109, STEEL_MID, 1, STEEL_MID, 1)
+    kink(2, hk, 109, STEEL_MID, 1)
+    piece(6, hk + 10, W, 102, STEEL_MID, 1, STEEL_DARK, 0.5)
+    -- footer, top: 78 above the bottom
+    local fy = H - 78
+    local p15 = sw + L * 0.15
+    piece(7, sw, p15, fy, STEEL_MID, 1, STEEL_DARK, 0.6)
+    piece(8, p15, W, fy, STEEL_DARK, 0.6, STEEL_DARK, 0.6)
+    -- sidebar, bottom: 72 above the bottom, rising to the footer line before the page area
+    if sideKink then
+        local p60 = math.min(kx, sw * 0.6)
+        piece(9, 0, p60, H - 72, STEEL_MID, 1, STEEL_DARK, 1)
+        piece(10, p60, kx, H - 72, STEEL_DARK, 1, STEEL_DARK, 0.85)
+        kink(3, kx, H - 72, STEEL_DARK, 0.85)
+        piece(11, kx + 10, sw, fy, STEEL_DARK, 0.85, STEEL_DARK, 0.6)
+    else
+        piece(9, 0, sw, fy, STEEL_MID, 1, STEEL_DARK, 0.6)
+        piece(10, 0, 0, fy, STEEL_DARK, 0, STEEL_DARK, 0)
+        kink(3, -100, fy, STEEL_DARK, 0)
+        piece(11, 0, 0, fy, STEEL_DARK, 0, STEEL_DARK, 0)
+    end
+    -- the lights: sidebar top (6 s, to the right), header (10 s, fades in and out), sidebar bottom (7 s, to the left)
+    if sideKink then
+        lights("sideTop", withKink(0, kx, 75, sw, 69), sw, 40, 0.5, sw / 60, 6)
+        lights("sideBottom", withKink(0, kx, H - 72, sw, fy), sw, 40, 0.4, sw / 51, 7, true)
+    else
+        lights("sideTop", straight(0, sw, 69), sw, 40, 0.5, sw / 60, 6)
+        lights("sideBottom", straight(0, sw, fy), sw, 40, 0.4, sw / 51, 7, true)
+    end
+    lights("header", withKink(sw, hk, 109, W, 102), L, 72, 0.55, (L + 72) / 127, 10, false, true)
+    -- the background lights: a cool one top right, a warm one in the middle
+    frame.glowCool:ClearAllPoints()
+    frame.glowCool:SetPoint("CENTER", frame, "TOPLEFT", W * 0.88, -H * 0.05)
+    frame.glowCool:SetSize(W * 0.7, H * 0.4)
+    frame.glowWarm:ClearAllPoints()
+    frame.glowWarm:SetPoint("CENTER", frame, "TOPLEFT", W * 0.62, -H * 0.55)
+    frame.glowWarm:SetSize(W * 1.1, H * 0.9)
+    -- a new size: the lights start again with their new paths
+    if frame:IsShown() then Window.Lights(true) end
+end
+
+-- the running lights play only while the window is open
+function Window.Lights(on)
+    if not frame or not frame.lights then return end
+    for _, set in pairs(frame.lights) do
+        for i, s in ipairs(set.parts) do
+            s.anim:Stop()
+            if on and i <= (set.count or 0) and UI.Motion.On and UI.Motion.On() then s.anim:Play() end
+        end
+    end
 end
 
 ---------------------------------------------------------------------------
@@ -1329,50 +1750,63 @@ function Window.UpdateMap()
     if name then
         frame.map:SetTexture(ns.media .. "Maps\\" .. key)
         frame.map:Show()
-        frame.mapShade:Show()
-        frame.mapCredit:Hide()
     else
         frame.map:Hide()
-        frame.mapShade:Hide()
-        frame.mapCredit:Hide()
     end
 end
 
--- the strip keeps (roughly) its proportions: wide headers show a thinner slice, narrow ones less of the width
+-- the strip spans the whole header; it keeps (roughly) its proportions: wide
+-- headers show a thinner slice, narrow ones less of the width
 function Window.CropMap(headerW)
-    -- full header width: the strip's own alpha fade then runs out under the controls
     local mw = math.max(200, headerW or 900)
     frame.map:SetWidth(mw)
-    local aspect = mw / HEADER_H
+    local aspect = mw / MAP_H
     if aspect >= MAP_ASPECT then
         local vh = math.max(0.7, MAP_ASPECT / aspect) -- slight stretch instead of a too thin slice
         frame.map:SetTexCoord(0, 1, (1 - vh) / 2, (1 + vh) / 2)
     else
         frame.map:SetTexCoord(0, aspect / MAP_ASPECT, 0, 1)
     end
-end
-
----------------------------------------------------------------------------
--- Sidebar status: online members, partner guild, new feed entries
----------------------------------------------------------------------------
-function Window.LayoutStatus()
-    if not frame or frame.compact then return end
-    local w = frame.side:GetWidth() - 1
-    local gap, pad = 4, 10
-    local bw = math.floor((w - pad * 2 - gap * 2) / 3)
-    for i, b in ipairs(frame.chips) do
-        b:ClearAllPoints()
-        b:SetWidth(bw)
-        b:SetPoint("LEFT", frame.status, "LEFT", pad + (i - 1) * (bw + gap), 0)
-        -- label + icon stay inside: the label is cut ("…") when it is too long
-        local room = bw - 10 - (b.icon and 17 or 0)
-        b.label:SetWidth(0)
-        local tw = b.label:GetStringWidth() or 0
-        b.label:SetWidth(math.min(tw + 1, room))
+    -- the dark fade from the left: 0–30 %, 30–60 %, 60–70 % of the header
+    local x = 0
+    for i, part in ipairs({ 0.3, 0.3, 0.1 }) do
+        local t = frame.mapShades[i]
+        t:ClearAllPoints()
+        t:SetPoint("TOPLEFT", frame.map, "TOPLEFT", x, 0)
+        t:SetPoint("BOTTOMLEFT", frame.map:GetParent(), "BOTTOMLEFT", x, 0)
+        t:SetWidth(math.max(1, mw * part))
+        x = x + mw * part
     end
 end
 
-function Window.UpdateStatus(animate)
+---------------------------------------------------------------------------
+-- Sidebar status: online members, partner guild, new feed entries; guild and CPU
+---------------------------------------------------------------------------
+function Window.LayoutStatus()
+    if not frame or frame.compact then return end
+    local avail = (frame.status:GetWidth() or 180)
+    local gap = 4
+    local need, widths = 0, {}
+    for i, b in ipairs(frame.chips) do
+        b.label:SetWidth(0)
+        widths[i] = math.ceil(5 + 10 + 4 + (b.label:GetStringWidth() or 30) + 6)
+        need = need + widths[i]
+    end
+    need = need + gap * (#frame.chips - 1)
+    -- too little room: each chip gives up the same share (its label is cut "…")
+    local cut = need > avail and math.ceil((need - avail) / #frame.chips) or 0
+    local x = 0
+    for i, b in ipairs(frame.chips) do
+        local bw = math.max(24, widths[i] - cut)
+        b:ClearAllPoints()
+        b:SetWidth(bw)
+        b:SetPoint("LEFT", frame.status, "LEFT", x, 0)
+        b.label:SetWidth(math.max(1, bw - 5 - 10 - 4 - 4))
+        x = x + bw + gap
+    end
+end
+
+function Window.UpdateStatus()
     if not frame or not frame:IsShown() then return end
     local total, online = 0, 0
     for _, m in pairs(ns.Guild and ns.Guild.members or {}) do
@@ -1388,22 +1822,29 @@ function Window.UpdateStatus(animate)
     local new = ns.Feed and ns.Feed.NewCount and ns.Feed.NewCount() or 0
     c3:SetText(L.STATUS_NEW:format(new))
     c3.tipTitle, c3.tip = L.PAGE_FEED, { L.STATUS_NEW_TIP }
-    Window.LayoutStatus()
-    local w = frame.rail:GetWidth() or 0
-    local frac = total > 0 and online / total or 0
-    local fillW = math.max(1, w * frac)
-    frame.railFill:SetShown(online > 0)
-    -- opening: the bar grows in once; later changes glide (Motion; off = no animation)
-    if animate then
-        UI.Motion.Stop(frame.railFill, "glide")
-        frame.railFill.lgFrac = frac
-        frame.railFill:SetWidth(fillW)
-        frame.railGrow:Stop()
-        if UI.Motion.Time("glide") then frame.railGrow:Play() end
+    -- new entries: the chip in the accent colour, softly glowing
+    c3.hasNew = new > 0
+    c3:Paint(false)
+    c3.pulse:SetShown(c3.hasNew)
+    if c3.hasNew and UI.Motion.On and UI.Motion.On() then
+        if not c3.pulseAnim:IsPlaying() then c3.pulseAnim:Play() end
     else
-        UI.Motion.GlideWidth(frame.railFill, frac, w, 1)
+        c3.pulseAnim:Stop()
     end
-    frame.shineMove:SetOffset(fillW + 40, 0)
+    Window.LayoutStatus()
+end
+
+-- "Guild: <name>" under the window buttons (the name in the accent colour)
+function Window.UpdateGuild()
+    if not frame or not frame.guildText then return end
+    local g = IsInGuild and IsInGuild() and GetGuildInfo and GetGuildInfo("player")
+    if g and g ~= "" then
+        local r, gg, b = Theme.Color("accent")
+        frame.guildText:SetText(L.HEADER_GUILD:format(("|cff%02x%02x%02x%s|r"):format(r * 255, gg * 255, b * 255, g)))
+    else
+        frame.guildText:SetText("")
+    end
+    if frame:IsShown() then Window.Responsive() end
 end
 
 ns.On("LG_ROSTER", function() ns.Debounce("lg-status", 1, Window.UpdateStatus) end)
@@ -1471,7 +1912,9 @@ function Window.LayoutPageSearch()
     -- always the same width, so the pages can keep exactly this corner free
     ps:SetWidth(Window.SEARCH_W)
     ps:ClearAllPoints()
-    ps:SetPoint("TOPRIGHT", frame.content, "TOPRIGHT", 0, -(page.searchY or 1))
+    -- in the page's top tab row: centred in it; else where the page wants it
+    local y = page.tabBar and page.tabBar.topRow and math.floor((Window.TAB_ROW_H - Window.SEARCH_H) / 2) or (page.searchY or 1)
+    ps:SetPoint("TOPRIGHT", frame.content, "TOPRIGHT", 0, -y)
     ps:Show()
 end
 
@@ -1771,7 +2214,9 @@ end
 ---------------------------------------------------------------------------
 -- pages with a description (page.head) and no tabs of their own get a tab bar
 -- with just the page name, like the pages with tabs; the page search sits on its right
-Window.TAB_ROW_H = 40
+Window.TAB_ROW_H = 45
+-- the page under the tab row starts 18 below its line (22 px in the mockup)
+Window.CONTENT_Y = Window.TAB_ROW_H + 18
 function Window.PageTabs(page)
     local bar = UI.SubTabs(frame.content, { { key = page.key, title = page.title } }, function() end)
     bar:Select(page.key)
@@ -1791,22 +2236,48 @@ local function build(page)
         local _, _, _, _, y = own:GetPoint(1)
         if not y or math.abs(y) > 1 then own = nil end
     end
-    if own then
-        -- the page's own tabs are the top row (the page search on its right, one line under both)
-        page.tabBar = own
-        if own.divider then
-            own.divider:ClearAllPoints()
-            own.divider:SetPoint("BOTTOMLEFT", own, "BOTTOMLEFT")
-            own.divider:SetPoint("RIGHT", frame.content, "RIGHT")
+    if page.group then
+        -- a page of a group: the group's pages are the top row, the page's own tabs a small segment below
+        local list = {}
+        for _, p in ipairs(pageList) do
+            if p.group == page.group and Window.PageVisible(p) then
+                local t = { key = p.key, title = p.tab or p.title }
+                if p.key == page.group then table.insert(list, 1, t) else list[#list + 1] = t end
+            end
         end
-    elseif page.head then
-        local bar = Window.PageTabs(page)
+        local bar = UI.SubTabs(frame.content, list, function(k)
+            if k ~= page.key then ns.After(0, function() Window.Show(k) end) end
+        end)
+        bar:Select(page.key)
         page.frame:ClearAllPoints()
-        page.frame:SetPoint("TOPLEFT", 0, -Window.TAB_ROW_H)
+        -- (with a segment: the page moves up a little, the segment sits where the content starts on other pages)
+        local top = own and (Window.TAB_ROW_H - 9) or Window.CONTENT_Y
+        page.frame:SetPoint("TOPLEFT", 0, -top)
         page.frame:SetPoint("BOTTOMRIGHT")
         bar:SetParent(page.frame)
         bar:SetPoint("TOPLEFT", frame.content, "TOPLEFT")
         bar:SetPoint("TOPRIGHT", frame.content, "TOPRIGHT", -Window.SearchReserve(), 0)
+        bar:TopRow(Window.TAB_ROW_H)
+        page.tabBar = bar
+        if own then
+            own:SegmentRow(24)
+            own:ClearAllPoints()
+            own:SetPoint("TOPLEFT", page.frame, "TOPLEFT", 0, -(Window.CONTENT_Y - top))
+            own:SetPoint("TOPRIGHT", page.frame, "TOPRIGHT", 0, -(Window.CONTENT_Y - top))
+        end
+    elseif own then
+        -- the page's own tabs are the top row (the page search on its right, one line under both)
+        page.tabBar = own
+        own:TopRow(Window.TAB_ROW_H)
+    elseif page.head then
+        local bar = Window.PageTabs(page)
+        page.frame:ClearAllPoints()
+        page.frame:SetPoint("TOPLEFT", 0, -Window.CONTENT_Y)
+        page.frame:SetPoint("BOTTOMRIGHT")
+        bar:SetParent(page.frame)
+        bar:SetPoint("TOPLEFT", frame.content, "TOPLEFT")
+        bar:SetPoint("TOPRIGHT", frame.content, "TOPRIGHT", -Window.SearchReserve(), 0)
+        bar:TopRow(Window.TAB_ROW_H)
         page.tabBar = bar
     -- pages without a top row of their own give the page search a row above them
     elseif page.searchRow then
@@ -1874,7 +2345,9 @@ function Window.Show(key)
         if p ~= page and p.frame and p.frame:IsShown() then p.frame:Hide() end
     end
     page.frame:Show()
-    if switching then UI.Motion.FadeIn(page.frame, "page") end
+    -- the dark strip behind a top tab row
+    frame.tabStrip:SetShown(page.tabBar ~= nil)
+    if switching then UI.Motion.FadeIn(page.frame, "page"); UI.Motion.FadeIn(frame.titleBox, "page") end
     Window.UpdateNav()
     Window.Responsive()
     Window.UpdatePageSearch()
@@ -1906,6 +2379,9 @@ function Window.ShowSettings(key, label)
 end
 
 -- closes the window with a short fade (Escape still closes it at once)
+-- the pages in nav order and the window (for /lg test shots)
+function Window.PageList() return pageList end
+function Window.Frame() return frame end
 function Window.Close()
     if frame then UI.Motion.Close(frame) end
 end
@@ -1961,3 +2437,6 @@ end
 -- another screen size or UI scale: the largest window scale follows
 ns.On("DISPLAY_SIZE_CHANGED", function() if Window.FitScale then Window.FitScale() end end)
 ns.On("UI_SCALE_CHANGED", function() if Window.FitScale then Window.FitScale() end end)
+-- (rounded boxes draw screen pixels: they redraw for the new size of a pixel)
+ns.On("UI_SCALE_CHANGED", function() ns.After(0.1, function() if UI.RoundRefresh then UI.RoundRefresh() end end) end)
+ns.On("DISPLAY_SIZE_CHANGED", function() ns.After(0.1, function() if UI.RoundRefresh then UI.RoundRefresh() end end) end)

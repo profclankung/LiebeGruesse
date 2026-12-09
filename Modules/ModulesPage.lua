@@ -50,18 +50,31 @@ UI.AddPage("modules", L.PAGE_MODULES, 89, function(content, page)
         end
     end
 
-    -- every module: icon, name, switch (two columns); what it does in the tooltip.
+    -- every module: icon, name, a short line, switch (two columns, by group); what it does in the tooltip.
     -- The settings of a module are in its own page (tab "Settings", gear button).
-    local mods = form:Section(L.SET_MODULES, { wide = true, grid = true })
+    local groups = {}
+    for _, g in ipairs({ "guild", "raid", "extras" }) do
+        groups[g] = form:Section(L["MOD_GROUP_" .. g:upper()], { wide = true, grid = true })
+    end
     for _, m in ipairs(MODULES) do
+        local mods = groups[m.group or "extras"]
         local name = L["PAGE_" .. m.key:upper()] or m.key
         local toggle, row = mods:Toggle(name, isOn(m.key), function(v) ns.Database.SetModule(m.key, v); updateGears(); form:Refresh() end,
-            { tip = L["MOD_" .. m.key:upper() .. "_TEXT"] })
+            { tip = L["MOD_" .. m.key:upper() .. "_TEXT"], height = 44 })
         -- the same icon as the page in the menu
         row.icon = UI.Icon(row, Theme.PageIcon(m.key) or m.icon, 19, "textDim")
         row.icon:SetPoint("LEFT", 20, 0)
         row.labelLeft = 48
-        row.label:SetPoint("LEFT", 48, 0)
+        local sub = L["MOD_" .. m.key:upper() .. "_SUB"]
+        if sub then
+            -- (placed with the name by the row's Fit: both centred as one block)
+            row.sub = UI.Text(row, 10.5, "textDim", "LEFT")
+            row.sub:SetPoint("TOPLEFT", row.label, "BOTTOMLEFT", 0, -3)
+            row.sub:SetWordWrap(false)
+            row.sub:SetText(sub)
+        else
+            row.label:SetPoint("LEFT", 48, 0)
+        end
         row.searchText = L["MOD_" .. m.key:upper() .. "_TEXT"] or ""
         if m.settings then
             local gear = UI.IconButton(row, "settings", 24, function() ns.Window.ShowSettings(m.page, m.section and L[m.section]) end)
@@ -88,4 +101,4 @@ UI.AddPage("modules", L.PAGE_MODULES, 89, function(content, page)
         updateGears()
         form:Refresh()
     end
-end, { section = "settings", icon = "badge-check" })
+end, { section = "settings", icon = "badge-check", group = "general" })

@@ -174,7 +174,7 @@ local function miniWindow(parent, w, h)
     local sw = math.floor(w * 0.26)
     local side = part("sidebar", tex("BORDER")); side:SetPoint("TOPLEFT"); side:SetPoint("BOTTOMLEFT"); side:SetWidth(sw)
     local head = part("header", tex("BORDER")); head:SetPoint("TOPLEFT", sw, 0); head:SetPoint("TOPRIGHT"); head:SetHeight(math.floor(h * 0.18))
-    local line = part("accent", tex()); line:SetPoint("TOPLEFT", head, "BOTTOMLEFT"); line:SetPoint("TOPRIGHT", head, "BOTTOMRIGHT"); line:SetHeight(1)
+    local line = part("accent", tex()); line:SetPoint("TOPLEFT", head, "BOTTOMLEFT"); line:SetPoint("TOPRIGHT", head, "BOTTOMRIGHT"); ns.UI.Hair(line)
     local title = part("text", tex()); title:SetPoint("LEFT", head, "LEFT", 6, 0); title:SetSize(math.floor(w * 0.22), 3)
     -- sidebar entries, the second one active
     for i = 1, 4 do
@@ -272,7 +272,7 @@ UI.AddPage("appearance", L.PAGE_APPEARANCE, 1.5, function(content, page)
     local theme = settings().theme
     local TD = ns.Database.DEFAULTS and ns.Database.DEFAULTS.settings.theme or {}
     local holder = CreateFrame("Frame", nil, content)
-    holder:SetPoint("TOPLEFT", 0, -38)
+    holder:SetPoint("TOPLEFT", 0, -(ns.Window.CONTENT_Y))
     holder:SetPoint("BOTTOMRIGHT")
     local tabs = {}
     -- the rows know their default (a dot marks changed ones)
@@ -312,7 +312,7 @@ UI.AddPage("appearance", L.PAGE_APPEARANCE, 1.5, function(content, page)
         for _, key in ipairs({ "off", "relaxed", "snappy" }) do
             local up = key:upper()
             local card = CreateFrame("Frame", nil, row, "BackdropTemplate")
-            UI.Round(card, 4)
+            UI.Round(card, 3)
             card.inUse = UI.Text(row, 11, "accent", "CENTER", nil, true)
             card.inUse:SetPoint("BOTTOM", card, "TOP", 0, 6)
             card.inUse:SetText(ns.Upper(L.MOTION_IN_USE))
@@ -403,7 +403,7 @@ UI.AddPage("appearance", L.PAGE_APPEARANCE, 1.5, function(content, page)
         local CARD_W_MIN, CARD_H, GAP = 190, 218, 14
         local function themeCard(p)
             local card = CreateFrame("Button", nil, grid, "BackdropTemplate")
-            UI.Round(card, 4)
+            UI.Round(card, 3)
             card.inUse = UI.Text(card, 10, "accent", "CENTER", nil, true)
             card.inUse:SetPoint("TOP", 0, -8)
             card.inUse:SetText(ns.Upper(L.MOTION_IN_USE))

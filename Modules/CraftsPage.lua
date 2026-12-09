@@ -308,7 +308,7 @@ local function treeColumns(refresh, compact)
                   local info = Items.Info(row.item)
                   local have = ns.Call(GetItemCount, row.item, true) or 0
                   return ("     %s %s%s"):format(Theme.HexColor("text", row.qty .. "×"),
-                      info and info.link or ("item " .. row.item),
+                      Items.LinkText(row.item),
                       have > 0 and Theme.HexColor("muted", "  (" .. L.CRAFT_HAVE:format(have) .. ")") or "")
               end
               if row.kind == "crafter" then
@@ -373,7 +373,7 @@ local function treeColumns(refresh, compact)
               for item, qty in pairs(meta and meta.r or {}) do
                   local info = Items.Info(item)
                   local price = P.Price(item)
-                  lines[#lines + 1] = ("%dx %s: %s"):format(qty, info and info.name or ("item " .. item), price and P.Money(price * qty) or "?")
+                  lines[#lines + 1] = ("%dx %s: %s"):format(qty, Items.NameText(item), price and P.Money(price * qty) or "?")
               end
               local out = meta and meta.o and P.Price(meta.o)
               if out then lines[#lines + 1] = L.CRAFT_VALUE:format(P.Money(out * (meta.y or 1))) end

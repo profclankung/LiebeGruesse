@@ -56,6 +56,78 @@ local function index()
     return byId
 end
 
+---------------------------------------------------------------------------
+-- Likes: everyone may like an entry once (click the star on its line). Kept
+-- per guild ([id] = { [who] = true }), shared in the guild chat channel of
+-- the addon; likes of entries that left the feed are dropped at login.
+---------------------------------------------------------------------------
+local function likes()
+    local g = ns.Database.Guild()
+    g.feedLikes = type(g.feedLikes) == "table" and g.feedLikes or {}
+    return g.feedLikes
+end
+-- count, whether you liked it
+function Feed.Likes(id)
+    local l = likes()[id]
+    local n = 0
+    for _ in pairs(l or {}) do n = n + 1 end
+    return n, (l and l[Names.Me()]) and true or false
+end
+local function applyLike(id, who, on)
+    if type(id) ~= "string" or #id > 160 or type(who) ~= "string" then return end
+    local all = likes()
+    local l = all[id] or {}
+    l[who] = on and true or nil
+    all[id] = next(l) and l or nil
+    ns.Debounce("feed-redraw", 0.3, function() ns.Window.Refresh("feed") end)
+end
+function Feed.ToggleLike(e)
+    if type(e) ~= "table" or type(e.id) ~= "string" then return end
+    local _, mine = Feed.Likes(e.id)
+    applyLike(e.id, Names.Me(), not mine)
+    if IsInGuild() then Comm.Send("FL", { i = e.id, on = (not mine) or nil }, "GUILD", { priority = "normal" }) end
+end
+Comm.Register("FL", function(data, sender, channel)
+    if channel ~= "GUILD" then return end
+    applyLike(data.i, sender, data.on)
+end)
+ns.On("LG_READY", function()
+    ns.After(20, function()
+        local byId, all = index(), likes()
+        for id in pairs(all) do if not byId[id] then all[id] = nil end end
+    end)
+end)
+
+-- the last seven days in numbers: boss kills, level 60, epic items, new members
+function Feed.Week(now)
+    now = now or ns.Now()
+    local w = { boss = 0, ding = 0, epic = 0, join = 0 }
+    for _, e in ipairs(feed()) do
+        if e.t and now - e.t < 7 * 86400 and not Feed.IsDungeonBoss(e) then
+            local d = type(e.d) == "table" and e.d or {}
+            if e.k == "boss" then w.boss = w.boss + 1
+            elseif e.k == "lvl" and tonumber(d.l) == MAX_LEVEL then w.ding = w.ding + 1
+            elseif e.k == "loot" and (tonumber(d.q) or 0) >= 4 then w.epic = w.epic + 1
+            elseif e.k == "join" then w.join = w.join + 1 end
+        end
+    end
+    return w
+end
+-- the entry with the most likes (newest wins a tie), its count
+function Feed.MostLiked()
+    local byId, list = index(), feed()
+    local best, bestN
+    for id in pairs(likes()) do
+        local i = byId[id]
+        if i then
+            local n = Feed.Likes(id)
+            if n > 0 and (not best or n > bestN or (n == bestN and list[i].t > best.t)) then best, bestN = list[i], n end
+        end
+    end
+    return best, bestN
+end
+
+
 local function today(t) return date("%Y%m%d", t or ns.Now()) end
 
 -- Entries deleted by officers: [id@author] = { t = when, by = officer key }.
@@ -839,13 +911,13 @@ UI.AddPage("feed", L.PAGE_FEED, 20, function(root, page)
 
     -- highlight card: icon tile in the quality colour, caption, the line, small tags
     local card = CreateFrame("Button", nil, content)
-    UI.Round(card, 6)
+    UI.Round(card, 3)
     UI.Skin(card, "panel", "borderDim")
     card:SetHeight(84)
     card.glow = UI.Gradient(card, "tier3", 0.10, "BORDER")
     card.glow:SetPoint("TOPLEFT", 1, -1); card.glow:SetPoint("BOTTOMLEFT", 1, 1); card.glow:SetWidth(360)
     card.tile = CreateFrame("Frame", nil, card)
-    UI.Round(card.tile, 6)
+    UI.Round(card.tile, 3)
     card.tile:SetSize(48, 48)
     card.tile:SetPoint("LEFT", 16, 0)
     card.icon = card.tile:CreateTexture(nil, "ARTWORK")
@@ -866,7 +938,7 @@ UI.AddPage("feed", L.PAGE_FEED, 20, function(root, page)
     card.tags = {}
     for i = 1, 3 do
         local t = CreateFrame("Frame", nil, card)
-        UI.Round(t, 8, true)
+        UI.Round(t, 3, true)
         t:SetBackdropColor(1, 1, 1, 0.07)
         t:SetHeight(17)
         t.text = UI.Text(t, 10, "textDim", "CENTER")
@@ -936,9 +1008,32 @@ UI.AddPage("feed", L.PAGE_FEED, 20, function(root, page)
             if not line.dayRule then
                 line.dayRule = line:CreateTexture(nil, "ARTWORK")
                 line.dayRule:SetColorTexture(1, 1, 1, 0.06)
-                line.dayRule:SetHeight(1)
+                ns.UI.Hair(line.dayRule)
             end
             line.dayRule:SetShown(r.day ~= nil)
+            -- the like star with its count (right end of the line)
+            if not line.like then
+                local b = CreateFrame("Button", nil, line)
+                b:SetSize(52, 22)
+                b:SetPoint("RIGHT", line, "RIGHT", -10, 0)
+                b:SetFrameLevel(line:GetFrameLevel() + 5)
+                b.text = UI.Text(b, 11, "muted", "RIGHT", nil, true)
+                b.text:SetPoint("RIGHT", -2, 0)
+                b:SetScript("OnClick", function(self) if self.e then Feed.ToggleLike(self.e) end end)
+                b:SetScript("OnEnter", function(self)
+                    local n, mine = Feed.Likes(self.e and self.e.id or "")
+                    UI.Tooltip(self, mine and L.FEED_UNLIKE or L.FEED_LIKE, { L.FEED_LIKES:format(n) })
+                end)
+                b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+                line.like = b
+            end
+            line.like:SetShown(r.day == nil)
+            if not r.day then
+                local n, mine = Feed.Likes(r.id)
+                line.like.e = r
+                line.like.text:SetText(UI.Glyph(mine and "star-filled" or "star", mine and "accent" or "muted", 13) .. " "
+                    .. Theme.HexColor(mine and "accent" or "muted", tostring(n)))
+            end
             if line.div then line.div:SetShown(not r.day) end
             if r.day then
                 local cell = line.cells[1]
@@ -963,23 +1058,98 @@ UI.AddPage("feed", L.PAGE_FEED, 20, function(root, page)
               text = function(r) return r.day and "" or Theme.HexColor("muted", Feed.Sub(r)) end },
             { key = "t", title = L.COL_WHEN, width = 70, align = "RIGHT",
               text = function(r) return r.day and "" or Theme.HexColor("muted", ns.Ago(r.t)) end },
+            -- room for the like star (drawn in decorate)
+            { key = "like", title = "", width = 62, text = function() return "" end },
         },
         onEnter = function(frame, row) if row.day then return end frame.feedRow = true; Feed.ShowTooltip(frame, row) end,
         onClick = function(row) if not row.day and Feed.CanDelete() then Feed.Menu(row) end end,
     })
     list:SetEmptyText(L.FEED_EMPTY)
 
+    -- right column (V2 mockup): this week in numbers, the most liked entry, pop-ups
+    local aside = CreateFrame("Frame", nil, content)
+    aside:SetWidth(300)
+    local function asideCard(h)
+        local c = UI.Card(aside, 3)
+        c:SetHeight(h)
+        c.cap = UI.Text(c, 10, "muted", nil, nil, true)
+        c.cap:SetPoint("TOPLEFT", 16, -14)
+        return c
+    end
+    local week = asideCard(150)
+    week.cap:SetText(ns.Upper(L.FEED_WEEK))
+    week:SetPoint("TOPLEFT"); week:SetPoint("TOPRIGHT")
+    week.nums = {}
+    for i, key in ipairs({ "boss", "ding", "epic", "join" }) do
+        local x, y = ((i - 1) % 2) * 134 + 16, -36 - math.floor((i - 1) / 2) * 54
+        local n = UI.Text(week, 24, "text", nil, nil, true)
+        n:SetPoint("TOPLEFT", x, y)
+        local cap = UI.Text(week, 11, "muted")
+        cap:SetPoint("TOPLEFT", n, "BOTTOMLEFT", 0, -2)
+        cap:SetText(L["FEED_WEEK_" .. key:upper()])
+        week.nums[key] = n
+    end
+    local liked = asideCard(84)
+    liked.cap:SetText(ns.Upper(L.FEED_MOST_LIKED))
+    liked:SetPoint("TOPLEFT", week, "BOTTOMLEFT", 0, -12); liked:SetPoint("TOPRIGHT", week, "BOTTOMRIGHT", 0, -12)
+    liked.text = UI.Text(liked, 13, "text")
+    liked.text:SetPoint("TOPLEFT", 16, -34); liked.text:SetPoint("TOPRIGHT", -16, -34)
+    liked.text:SetWordWrap(false)
+    liked.sub = UI.Text(liked, 11, "muted")
+    liked.sub:SetPoint("TOPLEFT", liked.text, "BOTTOMLEFT", 0, -6)
+    liked:EnableMouse(true)
+    liked:SetScript("OnEnter", function(self) if self.e then Feed.ShowTooltip(self, self.e) end end)
+    liked:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    local pops = asideCard(160)
+    pops.cap:SetText(ns.Upper(L.FEED_POPUPS))
+    pops:SetPoint("TOPLEFT", liked, "BOTTOMLEFT", 0, -12); pops:SetPoint("TOPRIGHT", liked, "BOTTOMRIGHT", 0, -12)
+    pops.toggles = {}
+    for i, def in ipairs({ { "loot", L.FEED_POP_LOOT }, { "level", L.FEED_POP_LEVEL }, { "boss", L.FEED_POP_BOSS } }) do
+        local t = UI.Text(pops, 12, "text", nil, nil, true)
+        t:SetPoint("TOPLEFT", 16, -36 - (i - 1) * 36)
+        t:SetText(def[2])
+        local tg = UI.Toggle(pops, function() return ns.Notify.Settings()[def[1]] end,
+            function(v) ns.Notify.Settings()[def[1]] = v and true or false end)
+        tg:SetPoint("RIGHT", pops, "TOPRIGHT", -16, -44 - (i - 1) * 36)
+        pops.toggles[i] = tg
+    end
+    local newText = UI.Text(content, 11, "muted", "RIGHT")
+    newText:SetPoint("RIGHT", chips, "RIGHT", 0, 0)
+    local function fillAside()
+        local w = Feed.Week()
+        for key, fs in pairs(week.nums) do fs:SetText(tostring(w[key] or 0)) end
+        local e, n = Feed.MostLiked()
+        liked.e = e
+        if e then
+            liked.text:SetText(Feed.Text(e))
+            liked.sub:SetText(UI.Glyph("star-filled", "accent", 12) .. " " .. n .. "  ·  " .. ns.Ago(e.t))
+        else
+            liked.text:SetText(Theme.HexColor("muted", L.FEED_NO_LIKES))
+            liked.sub:SetText("")
+        end
+        for _, tg in ipairs(pops.toggles) do tg:Refresh() end
+        local nNew = page.newCount or 0
+        newText:SetText(nNew > 0 and L.FEED_NEW_SINCE:format(nNew) or "")
+    end
+
     -- the card only on "All" with something worth it, and only when the page is high enough
     local function layout()
         local show = card.e ~= nil and (content:GetHeight() or 0) >= 260
         card:SetShown(show)
         card:ClearAllPoints()
+        -- the right column only when there is room for it next to the list
+        local wide = (content:GetWidth() or 0) >= 900
+        aside:SetShown(wide)
+        aside:ClearAllPoints()
+        aside:SetPoint("TOPRIGHT", chips, "BOTTOMRIGHT", 0, -14)
+        aside:SetPoint("BOTTOMRIGHT", content, "BOTTOMRIGHT", 0, 0)
+        local right = wide and -(300 + 14) or 0
         card:SetPoint("TOPLEFT", chips, "BOTTOMLEFT", 0, -14)
-        card:SetPoint("TOPRIGHT", chips, "BOTTOMRIGHT", 0, -14)
+        card:SetPoint("RIGHT", content, "RIGHT", right, 0)
         list:ClearAllPoints()
         if show then list:SetPoint("TOPLEFT", card, "BOTTOMLEFT", 0, -14)
         else list:SetPoint("TOPLEFT", chips, "BOTTOMLEFT", 0, -14) end
-        list:SetPoint("BOTTOMRIGHT")
+        list:SetPoint("BOTTOMRIGHT", content, "BOTTOMRIGHT", right, 0)
     end
     content:HookScript("OnSizeChanged", layout)
 
@@ -987,6 +1157,8 @@ UI.AddPage("feed", L.PAGE_FEED, 20, function(root, page)
     page.Search = function(text) page.query = text; page.OnShow(); return list:ShowFirstHit(text) end
     page.searchList = list
     page.OnShow = function()
+        -- (counted before this visit marks everything as seen)
+        if not page.newCounted then page.newCount = Feed.NewCount(); page.newCounted = true end
         ns.Database.Char().feedSeen = ns.Now()
         ns.Window.UpdateStatus()
         local now = ns.Now()
@@ -1007,6 +1179,7 @@ UI.AddPage("feed", L.PAGE_FEED, 20, function(root, page)
         for _, k in ipairs(KINDS) do chips:SetCount(k, counts[k] or 0) end
         chips:Refresh()
         list:SetEmptyText(filter == "all" and L.FEED_EMPTY or L.FEED_EMPTY_KIND:format(L["FEED_KIND_" .. filter]))
+        fillAside()
         -- highlight
         local h = filter == "all" and Feed.Highlight(all, now) or nil
         card.e = h
@@ -1023,6 +1196,8 @@ UI.AddPage("feed", L.PAGE_FEED, 20, function(root, page)
         end
         layout()
     end
+    -- the next visit counts the new entries again
+    root:HookScript("OnHide", function() page.newCounted = nil end)
     page.OnShow()
     tabs.Finish()
 end, { section = "guild", icon = "newspaper", module = "feed" })

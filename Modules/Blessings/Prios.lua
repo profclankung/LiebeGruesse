@@ -243,6 +243,7 @@ local dialog
 local ROW_H = 22
 local function createDialog()
     dialog = UI.Panel(UIParent, "bg", "border")
+    dialog.lgTitleH = 58   -- below the kicker and title
     UI.Float(dialog, "DIALOG")
     dialog:SetSize(560, 128 + #P.ROWS * ROW_H + 52)
     dialog:SetPoint("CENTER", 0, 80)

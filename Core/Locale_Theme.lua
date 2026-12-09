@@ -46,7 +46,7 @@ for k, v in pairs({
     GLOW_BUTTON = "Action Button Glow", GLOW_AUTOCAST = "Auto-Cast Shine", GLOW_PROC = "Modern WoW Glow", GLOW_ASSIST = "GCD",
     GLOW_ANTS = "Classic WoW Glow", GLOW_SHINE = "Shine", GLOW_BLACKOUT = "Blackout",
     SET_TONE = "Surfaces", SET_TONE_WARM = "Warm", SET_TONE_NEUTRAL = "Neutral", SET_TONE_THEME = "Theme",
-    SET_TONE_TIP = "Tint of the dark surfaces (backgrounds, panels, rows, borders). Warm: a calm warm tone (default). Neutral: plain grey. Theme: as the theme draws them. Colours you picked by hand stay.",
+    SET_TONE_TIP = "Tint of the dark surfaces (backgrounds, panels, rows, borders). Warm: the dark umber of the addon (default, every theme). Neutral: the same in grey. Theme: as the theme draws them (your UI addon: its own panel colour). Colours you picked by hand stay.",
     SET_MOTION_TIP = "How the interface moves. Relaxed: windows rise softly, pages and tabs fade, menus unroll, bars glide and numbers count – slow in, slow out. Snappy: short and crisp – windows pop open with a small bounce, menus snap down, bars overshoot a touch. Off: everything appears at once.",
     MOTION_OFF = "Off",
     MOTION_RELAXED = "Relaxed",
