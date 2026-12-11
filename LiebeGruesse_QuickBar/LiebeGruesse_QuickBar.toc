@@ -1,0 +1,15 @@
+## Interface: 16001
+## Title: Liebe Grüße |cffe8c27aQuick actions|r
+## Category: Guild
+## Group: LiebeGruesse
+## Notes: Quick action bar and login greetings.
+## Author: Liebe Grüße
+## Version: 1.5.0
+## Dependencies: LiebeGruesse
+## IconTexture: Interface\AddOns\LiebeGruesse\Media\icon
+## X-LG-Module: quickbar
+
+Init.lua
+QuickBar.lua
+QuickPage.lua
+Greet.lua

@@ -24,7 +24,7 @@ local QUICK = {
     { icon = "book-open", title = "HELP_CARD_GUIDE", sub = "HELP_CARD_GUIDE_SUB", go = function() if ns.Guide and ns.Guide.Open then ns.Guide.Open() end end },
     { icon = "bug", title = "HELP_CARD_BUG", sub = "HELP_CARD_BUG_SUB", go = function() if ns.Bugs and ns.Bugs.ShowDialog then ns.Bugs.ShowDialog() end end },
     { icon = "sparkles", title = "HELP_CARD_IDEA", sub = "HELP_CARD_IDEA_SUB", go = function() ns.Features.ShowDialog() end,
-      shown = function() return ns.Features.On() end },
+      shown = function() return ns.Features ~= nil and ns.Features.On() end },
 }
 
 local ROW_H = 32
@@ -385,7 +385,7 @@ UI.AddPage("help", L.PAGE_HELP, 97, function(content, page)
         supportCard.credits:ClearAllPoints()
         if canTest then supportCard.credits:SetPoint("LEFT", supportCard.test, "RIGHT", 6, 0)
         else supportCard.credits:SetPoint("TOPLEFT", 12, -sh) end
-        local ideaOn = ns.Features.On()
+        local ideaOn = ns.Features ~= nil and ns.Features.On()
         supportCard.idea:SetShown(ideaOn)
         supportCard.idea:ClearAllPoints(); supportCard.idea:SetPoint("TOPLEFT", 12, -(sh + 32))
         place(supportCard, sh + 38 + (ideaOn and 32 or 0))

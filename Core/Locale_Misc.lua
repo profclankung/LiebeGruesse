@@ -97,6 +97,7 @@ for k, v in pairs({
 for k, v in pairs({
     PAGE_QUICKBAR = "Quick actions",
     MOD_QUICKBAR_TEXT = "The quick actions bar: craft requests, greetings and other lines that wait for a click. Off by default.",
+    MOD_QOL_TEXT = "The quality of life helpers: Righteous Fury and aggro warnings, texts, target debuffs, healer mana, auto need, item manager, time to kill, lava jump. Each one has its own switch on its page.",
     MOD_TOOLTIPS_TEXT = "Extra lines in tooltips: item level, enchants, spec, professions, main/alts of guild members and who can craft an item.",
     MOD_ATTUNE_TEXT = "Attunements of the guild: who has which raid attunement.",
     MOD_COGUILD_TEXT = "Partner guild: who of the partner guild is online, and the shared channel.",

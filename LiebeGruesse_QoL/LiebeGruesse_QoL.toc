@@ -1,0 +1,24 @@
+## Interface: 16001
+## Title: Liebe Grüße |cffe8c27aQuality of life|r
+## Category: Guild
+## Group: LiebeGruesse
+## Notes: Quality of life helpers: warnings, texts, debuffs, mana, items, time to kill.
+## Author: Liebe Grüße
+## Version: 1.5.0
+## Dependencies: LiebeGruesse
+## IconTexture: Interface\AddOns\LiebeGruesse\Media\icon
+## X-LG-Module: qol
+
+Init.lua
+QoL.lua
+RighteousFury.lua
+Texts.lua
+Debuffs.lua
+Lava.lua
+AutoNeed.lua
+HealerMana.lua
+TTK.lua
+ItemBuffs.lua
+Items.lua
+Page.lua
+ItemsPage.lua

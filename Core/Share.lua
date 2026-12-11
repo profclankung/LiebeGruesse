@@ -54,7 +54,8 @@ Share.PARTS = {
         end,
     },
     council = {
-        get = function() return copy(ns.Council.Config()) end,
+        -- (nothing to export while the loot council module is switched off)
+        get = function() return ns.Council and copy(ns.Council.Config()) or nil end,
         set = function(v)
             v.t = ns.Now()
             ns.Database.Guild().lc = v
@@ -145,8 +146,11 @@ local function create()
     dialog.title:SetPoint("TOPLEFT", 16, -14)
     dialog.hint = UI.Text(dialog, 11, "muted")
     dialog.hint:SetPoint("TOPLEFT", dialog.title, "BOTTOMLEFT", 0, -6)
-    local close = UI.IconButton(dialog, "x", 24, function() dialog:Hide() end, true)
-    close:SetPoint("TOPRIGHT", -10, -10)
+    -- (title and hint above the window's steel line; its square close button)
+    dialog.lgTitleH = 52
+    local close = UI.IconButton(dialog, "x", 22, function() dialog:Hide() end)
+    close:SetPoint("TOPRIGHT", -10, -11)
+    dialog.closeX = close
     local box = UI.Panel(dialog, "input", "border")
     box:SetPoint("TOPLEFT", 16, -60)
     box:SetPoint("BOTTOMRIGHT", -16, 56)

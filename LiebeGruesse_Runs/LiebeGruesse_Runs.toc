@@ -1,0 +1,19 @@
+## Interface: 16001
+## Title: Liebe Grüße |cffe8c27aSpeedruns|r
+## Category: Guild
+## Group: LiebeGruesse
+## Notes: Dungeon speedruns: timer, records, sync.
+## Author: Liebe Grüße
+## Version: 1.5.0
+## Dependencies: LiebeGruesse
+## SavedVariables: LiebeGruesse_RunsDB
+## IconTexture: Interface\AddOns\LiebeGruesse\Media\icon
+## X-LG-Module: runs
+
+Init.lua
+Data.lua
+Runs.lua
+Sync.lua
+Timer.lua
+Art.lua
+Page.lua

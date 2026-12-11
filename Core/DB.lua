@@ -87,7 +87,7 @@ function Database.Init()
     for _, c in pairs(ns.db.chars or {}) do
         if type(c) == "table" then c.dungeonPost = nil end
     end
-    if fresh then Database.AllOff() end
+    if fresh then Database.AllOff(); Database.fresh = true end
     -- each character its own profile (Modules/Profiles.lua), before anything reads the settings
     if ns.Profiles and ns.Profiles.Init then ns.Safe(ns.Profiles.Init) end
     ns.Theme.Load()
@@ -101,7 +101,8 @@ function Database.AllOff()
     st.allOffAt = time and time() or 0
     for _, m in ipairs(ns.MODULE_LIST or {}) do
         local sw = Database.MODULE_SWITCH[m.key]
-        if sw then pcall(sw.set, false) else st.modules[m.key] = false end
+        if Database.MODULE_REQUIRED[m.key] then -- (always on)
+        elseif sw then pcall(sw.set, false) else st.modules[m.key] = false end
     end
     st.toasts = false
     st.craft.answer = false
@@ -110,31 +111,150 @@ end
 
 function Database.Settings() return ns.db.settings end
 
--- Module switches (Modules page, setup step 1): settings.modules[key], on
--- unless switched off. A module that keeps its switch in its own settings
--- registers get/set here (Database.MODULE_SWITCH[key]), so every place reads
--- and writes the same value.
+-- Module switches (Modules page, setup step 1). Every module is an addon folder of
+-- its own (LiebeGruesse_Runs …), like the parts of a UI suite: switched off, the
+-- game does not load it at all – no code, no data, no time. A switch changes the
+-- folder's state in the game's addon list and needs a reload; until then the
+-- module stays loaded but idle (settings.modules[key] = false).
+-- settings.modules[key] follows the addon list at every login.
+-- A module that keeps its switch in its own settings registers get/set here
+-- (Database.MODULE_SWITCH[key]), so every place reads and writes the same value.
 -- A module that only works through another one (MODULE_NEEDS) counts as off
 -- while that one is off; switching it on switches that one on too.
 Database.MODULE_SWITCH = {}
-Database.MODULE_NEEDS = { greet = "quickbar" }   -- greetings wait as quick action lines
+Database.MODULE_NEEDS = { greet = "quickbar" }
+-- always on: folders of their own, but without a switch (no switch on the Modules
+-- page, in the setup, the guide or the menu); switched off in the addon list, the
+-- next login switches them back on and asks for a reload
+Database.MODULE_REQUIRED = { council = true, professions = true }
+function Database.ModuleRequired(key) return Database.MODULE_REQUIRED[key] == true end   -- greetings wait as quick action lines
+Database.MODULE_ADDON = {
+    cooldowns = "LiebeGruesse_Cooldowns", council = "LiebeGruesse_Council", blessings = "LiebeGruesse_Blessings",
+    readycheck = "LiebeGruesse_ReadyCheck", macros = "LiebeGruesse_Macros", attune = "LiebeGruesse_Attune",
+    community = "LiebeGruesse_Community", professions = "LiebeGruesse_Professions", feed = "LiebeGruesse_Feed",
+    stats = "LiebeGruesse_Stats", runs = "LiebeGruesse_Runs", achievements = "LiebeGruesse_Achievements",
+    coguild = "LiebeGruesse_CoGuild", quickbar = "LiebeGruesse_QuickBar", greet = "LiebeGruesse_QuickBar",
+    tooltips = "LiebeGruesse_Tooltips", notifylog = "LiebeGruesse_NotifyLog", features = "LiebeGruesse_Features",
+    qol = "LiebeGruesse_QoL",
+}
+
+local function addonLoaded(name)
+    local fn = (C_AddOns and C_AddOns.IsAddOnLoaded) or IsAddOnLoaded
+    if not fn then return true end
+    local ok, loaded = pcall(fn, name)
+    return ok and loaded and true or false
+end
+Database.AddonLoaded = addonLoaded
+
+-- the folder of the module is loaded in this session
+function Database.ModuleLoaded(key)
+    local addon = Database.MODULE_ADDON[key]
+    return addon == nil or addonLoaded(addon)
+end
+
+-- the folder's state in the game's addon list (from the next reload on);
+-- (no character: for all characters, as the switches are for the account)
+local function setAddon(addon, on)
+    local api = C_AddOns or {}
+    local fn = on and (api.EnableAddOn or EnableAddOn) or (api.DisableAddOn or DisableAddOn)
+    if fn then pcall(fn, addon) end
+end
+
+-- a reload is needed when a folder's switch differs from what is loaded
+function Database.ReloadNeeded()
+    for key, addon in pairs(Database.MODULE_ADDON) do
+        if key ~= "greet" and Database.ModuleWanted(key) ~= addonLoaded(addon) then return true end
+    end
+    return false
+end
+
+-- the module folders whose switch differs from what is loaded: on, off (keys)
+function Database.PendingChanges()
+    local on, off = {}, {}
+    for key, addon in pairs(Database.MODULE_ADDON) do
+        if key ~= "greet" and not Database.MODULE_REQUIRED[key] then
+            local want, loaded = Database.ModuleWanted(key), addonLoaded(addon)
+            if want and not loaded then on[#on + 1] = key elseif loaded and not want then off[#off + 1] = key end
+        end
+    end
+    table.sort(on); table.sort(off)
+    return on, off
+end
+
+-- the switch as set (true while switched on but not loaded yet)
+function Database.ModuleWanted(key)
+    if Database.MODULE_REQUIRED[key] then return true end
+    local sw = Database.MODULE_SWITCH[key]
+    if sw and Database.ModuleLoaded(key) then return sw.get() and true or false end
+    return not (ns.db and ns.db.settings.modules[key] == false)
+end
+
 function Database.ModuleOn(key)
     local need = Database.MODULE_NEEDS[key]
     if need and not Database.ModuleOn(need) then return false end
+    if not Database.ModuleLoaded(key) then return false end
+    if Database.MODULE_REQUIRED[key] then return true end
     local sw = Database.MODULE_SWITCH[key]
     if sw then return sw.get() and true or false end
     return not (ns.db and ns.db.settings.modules[key] == false)
 end
+
 function Database.SetModule(key, on)
     on = on and true or false
+    if Database.MODULE_REQUIRED[key] and not on then return end
     local need = Database.MODULE_NEEDS[key]
     if on and need and not Database.ModuleOn(need) then Database.SetModule(need, true) end
     local sw = Database.MODULE_SWITCH[key]
-    if sw then sw.set(on) else ns.db.settings.modules[key] = on end
+    if sw and Database.ModuleLoaded(key) then sw.set(on) end
+    ns.db.settings.modules[key] = on
+    local addon = Database.MODULE_ADDON[key]
+    -- (greetings share the quick actions' folder: only the quick actions switch it)
+    if addon and key ~= "greet" then setAddon(addon, on) end
     if ns.Window and ns.Window.BuildNav then ns.Window.BuildNav() end
     ns.Fire("LG_COOLDOWNS")
     ns.Fire("LG_MODULES")
 end
+
+-- at login: the switches follow the addon list. Once (1.5): a module switched
+-- off before the split is switched off in the addon list too.
+ns.On("PLAYER_LOGIN", function()
+    local st = ns.db and ns.db.settings
+    if not st then return end
+    st.modules = st.modules or {}
+    -- a first start: the module folders' own switches exist only now
+    if Database.fresh then Database.AllOff() end
+    for key, addon in pairs(Database.MODULE_ADDON) do
+        if Database.MODULE_REQUIRED[key] then
+            st.modules[key] = nil
+            if not addonLoaded(addon) then
+                setAddon(addon, true)
+                Database.requiredMissing = Database.requiredMissing or {}
+                table.insert(Database.requiredMissing, key)
+            end
+        elseif key ~= "greet" then
+            local loaded = addonLoaded(addon)
+            if not st.modulesSplit then
+                if loaded and st.modules[key] == false then setAddon(addon, false) end
+            else
+                st.modules[key] = loaded
+            end
+        end
+    end
+    st.modulesSplit = true
+    -- a part that is always on was switched off in the addon list: back on, after a reload
+    if Database.requiredMissing then
+        ns.After(3, function()
+            local names = {}
+            for _, key in ipairs(Database.requiredMissing) do names[#names + 1] = ns.L["PAGE_" .. key:upper()] or key end
+            local text = ns.L.MOD_REQUIRED_TEXT:format(table.concat(names, ", "))
+            if ns.UI and ns.UI.Confirm and not InCombatLockdown() then
+                ns.UI.Confirm({ title = ns.L.MOD_REQUIRED_TITLE, text = text, confirmText = ns.L.MOD_RELOAD_NOW, onConfirm = ReloadUI })
+            else
+                ns.Print(text)
+            end
+        end)
+    end
+end)
 
 function Database.Char()
     local key = ns.Names.Me() or "_"
@@ -174,3 +294,72 @@ function Database.Member(key, create)
     end
     return m
 end
+
+---------------------------------------------------------------------------
+-- Module data in the module's own saved file (LiebeGruesse_RunsDB …): a module
+-- switched off is not loaded, and neither is its data.
+-- paths: "runRooms", "guilds.*.runs", "chars.*.runs" (* = every guild / character).
+-- At the module folder's load its file's values go into ns.db (they win over values
+-- still there from before the split), so every part of the addon finds them where
+-- it always did; at logout (and reload) they move out of ns.db into the module's file.
+---------------------------------------------------------------------------
+local own = {}   -- [addon] = { sv = name, paths = { { seg … } } }
+
+function Database.OwnData(addon, sv, paths)
+    local list = {}
+    for _, p in ipairs(paths) do
+        local segs = {}
+        for s in p:gmatch("[^%.]+") do segs[#segs + 1] = s end
+        list[#list + 1] = segs
+    end
+    own[addon] = { sv = sv, paths = list }
+end
+
+-- walks one path in both trees: fn(ownParent, dbParent, key) at its last part
+local function walk(o, d, segs, i, fn, fromDb)
+    local seg = segs[i]
+    if i == #segs then fn(o, d, seg); return end
+    if seg == "*" then
+        local keys = {}
+        for k, v in pairs(d) do if type(v) == "table" then keys[k] = true end end
+        if not fromDb then for k, v in pairs(o) do if type(v) == "table" then keys[k] = true end end end
+        for k in pairs(keys) do
+            if type(o[k]) ~= "table" then o[k] = {} end
+            if type(d[k]) ~= "table" then d[k] = {} end
+            walk(o[k], d[k], segs, i + 1, fn, fromDb)
+        end
+        return
+    end
+    if type(o[seg]) ~= "table" then o[seg] = {} end
+    if type(d[seg]) ~= "table" then
+        if fromDb then return end
+        d[seg] = {}
+    end
+    walk(o[seg], d[seg], segs, i + 1, fn, fromDb)
+end
+
+local function detach(spec)
+    local saved = _G[spec.sv]
+    if type(saved) ~= "table" or not ns.db then return end
+    for _, segs in ipairs(spec.paths) do
+        walk(saved, ns.db, segs, 1, function(o, d, k)
+            if d[k] ~= nil then o[k] = d[k]; d[k] = nil end
+        end, true)
+    end
+end
+
+function Database.AttachOwn(addon)
+    local spec = own[addon]
+    if not spec or spec.attached or not ns.db then return end
+    spec.attached = true
+    if type(_G[spec.sv]) ~= "table" then _G[spec.sv] = {} end
+    local saved = _G[spec.sv]
+    for _, segs in ipairs(spec.paths) do
+        walk(saved, ns.db, segs, 1, function(o, d, k)
+            if o[k] ~= nil then d[k] = o[k] end
+        end)
+    end
+    -- (registered now: after the module's own logout work, which may still write)
+    ns.On("PLAYER_LOGOUT", function() detach(spec) end)
+end
+Database.Detach = function(addon) if own[addon] then detach(own[addon]) end end

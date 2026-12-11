@@ -10,3 +10,25 @@ ignore:
   - .github
   - .pkgmeta
   - .gitignore
+
+# module folders: each one an addon of its own (written by release_prep.js)
+move-folders:
+  LiebeGruesse/LiebeGruesse_Achievements: LiebeGruesse_Achievements
+  LiebeGruesse/LiebeGruesse_Attune: LiebeGruesse_Attune
+  LiebeGruesse/LiebeGruesse_Blessings: LiebeGruesse_Blessings
+  LiebeGruesse/LiebeGruesse_CoGuild: LiebeGruesse_CoGuild
+  LiebeGruesse/LiebeGruesse_Community: LiebeGruesse_Community
+  LiebeGruesse/LiebeGruesse_Cooldowns: LiebeGruesse_Cooldowns
+  LiebeGruesse/LiebeGruesse_Council: LiebeGruesse_Council
+  LiebeGruesse/LiebeGruesse_Features: LiebeGruesse_Features
+  LiebeGruesse/LiebeGruesse_Feed: LiebeGruesse_Feed
+  LiebeGruesse/LiebeGruesse_Guide: LiebeGruesse_Guide
+  LiebeGruesse/LiebeGruesse_Macros: LiebeGruesse_Macros
+  LiebeGruesse/LiebeGruesse_NotifyLog: LiebeGruesse_NotifyLog
+  LiebeGruesse/LiebeGruesse_Professions: LiebeGruesse_Professions
+  LiebeGruesse/LiebeGruesse_QoL: LiebeGruesse_QoL
+  LiebeGruesse/LiebeGruesse_QuickBar: LiebeGruesse_QuickBar
+  LiebeGruesse/LiebeGruesse_ReadyCheck: LiebeGruesse_ReadyCheck
+  LiebeGruesse/LiebeGruesse_Runs: LiebeGruesse_Runs
+  LiebeGruesse/LiebeGruesse_Stats: LiebeGruesse_Stats
+  LiebeGruesse/LiebeGruesse_Tooltips: LiebeGruesse_Tooltips

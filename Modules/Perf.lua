@@ -500,3 +500,139 @@ ns.On("PLAYER_LOGIN", function()
     ns.db.perfFight = nil
     if Perf.BarOn() then Perf.Refresh() end
 end)
+
+---------------------------------------------------------------------------
+-- /lg perf mem: where the addon's memory goes. Memory before and after a full
+-- clean-up (the rest is garbage waiting to be freed), then the saved data and
+-- the running tables per part, estimated by walking them a few milliseconds
+-- per frame (a whole walk at once would stutter). Whatever is left is the code.
+---------------------------------------------------------------------------
+local memWalk
+local function addonKB()
+    if UpdateAddOnMemoryUsage then pcall(UpdateAddOnMemoryUsage) end
+    local getMem = (C_AddOns and C_AddOns.GetAddOnMemoryUsage) or GetAddOnMemoryUsage
+    local ok, kb = pcall(getMem or function() return 0 end, ns.name or "LiebeGruesse")
+    return ok and tonumber(kb) or 0
+end
+
+function Perf.MemoryRunning() return memWalk ~= nil end
+
+function Perf.Memory(onDone)
+    if memWalk then return end
+    local before, luaBefore = addonKB(), luaKB()
+    pcall(collectgarbage, "collect")
+    local after, luaAfter = addonKB(), luaKB()
+    local seen, rows = { [_G] = true }, {}
+    local budget = (debugprofilestop and 4) or nil
+    local clock = debugprofilestop or function() return 0 end
+    local t0 = clock()
+    local function pause()
+        if budget and clock() - t0 > budget then coroutine.yield(); t0 = clock() end
+    end
+    -- rough Lua sizes: a table head, its array and hash slots, each string once
+    local function size(root)
+        local bytes, frames, stack = 0, 0, { root }
+        local steps = 0
+        while #stack > 0 do
+            local v = table.remove(stack)
+            local t = type(v)
+            if t == "string" then
+                if not seen[v] then seen[v] = true; bytes = bytes + 25 + #v end
+            elseif t == "function" then
+                if not seen[v] then seen[v] = true; bytes = bytes + 40 end
+            elseif t == "table" and not seen[v] then
+                seen[v] = true
+                if type(rawget(v, 0)) == "userdata" then frames = frames + 1 end
+                local n = #v
+                bytes = bytes + 56 + n * 16
+                for k, x in next, v do
+                    if not (type(k) == "number" and k >= 1 and k <= n and k % 1 == 0) then bytes = bytes + 40 end
+                    if type(k) ~= "number" then stack[#stack + 1] = k end
+                    stack[#stack + 1] = x
+                end
+            end
+            steps = steps + 1
+            if steps % 500 == 0 then pause() end
+        end
+        return bytes / 1024, frames
+    end
+    local co = coroutine.create(function()
+        local db = ns.db or {}
+        seen[db] = true
+        local guilds = type(db.guilds) == "table" and db.guilds or {}
+        seen[guilds] = true
+        for gname, g in pairs(guilds) do
+            if type(g) == "table" then
+                seen[g] = true
+                for k, v in pairs(g) do
+                    local kb = size(v)
+                    rows[#rows + 1] = { group = "saved", label = "guild " .. tostring(gname) .. " > " .. tostring(k), kb = kb }
+                end
+            end
+        end
+        for k, v in pairs(db) do
+            if k ~= "guilds" then rows[#rows + 1] = { group = "saved", label = tostring(k), kb = (size(v)) } end
+        end
+        -- the running parts: tables of each part of the addon (frames counted, the
+        -- saved data above not again)
+        for k, v in pairs(ns) do
+            if type(v) == "table" and k ~= "db" then
+                local kb, frames = size(v)
+                rows[#rows + 1] = { group = "running", label = tostring(k), kb = kb, frames = frames }
+            end
+        end
+    end)
+    local ticker
+    memWalk = true
+    local function finish()
+        if ticker then ticker:Cancel() end
+        memWalk = nil
+        local sum = { saved = 0, running = 0 }
+        for _, r in ipairs(rows) do sum[r.group] = sum[r.group] + r.kb end
+        table.sort(rows, function(a, b) return a.kb > b.kb end)
+        local out = {}
+        local function add(s) out[#out + 1] = s end
+        local function mb(kb) return ("%.1f MB"):format(kb / 1024) end
+        add(("LG memory %s"):format(ns.version or "?"))
+        add(("addon now: %s, after a clean-up: %s (garbage waiting: %s)"):format(mb(before), mb(after), mb(math.max(0, before - after))))
+        add(("all addons (Lua): %s, after the clean-up: %s"):format(mb(luaBefore), mb(luaAfter)))
+        add(("estimate: saved data %s, running tables %s, code and the rest %s"):format(mb(sum.saved), mb(sum.running),
+            mb(math.max(0, after - sum.saved - sum.running))))
+        local s = Perf.Snapshot()
+        add(("frames in the game: %s (%s shown)"):format(tostring(s.frames), tostring(s.shownFrames)))
+        local main = _G.LiebeGruesseMainWindow
+        local built = {}
+        for _, key in ipairs(ns.Window and ns.Window.PageKeys and ns.Window.PageKeys() or {}) do
+            local pg = ns.Window.Page(key)
+            if pg and pg.frame then built[#built + 1] = key end
+        end
+        add(("main window %s, built pages (%d): %s"):format(main and "built" or "not built", #built, table.concat(built, ", ")))
+        for _, group in ipairs({ "saved", "running" }) do
+            add("")
+            add(group == "saved" and "saved data (biggest):" or "running tables (biggest, frames):")
+            local n = 0
+            for _, r in ipairs(rows) do
+                if r.group == group and n < 20 and r.kb >= 1 then
+                    n = n + 1
+                    add(("  %8.0f KB  %s%s"):format(r.kb, r.label, r.frames and r.frames > 0 and (" (" .. r.frames .. " frames)") or ""))
+                end
+            end
+        end
+        local text = table.concat(out, "\n")
+        Perf.lastMemory = text
+        if onDone then onDone(text) else copyWindow(text) end
+    end
+    local function step()
+        t0 = clock()
+        local ok, err = coroutine.resume(co)
+        if not ok then memWalk = nil; if ticker then ticker:Cancel() end; ns.Print("perf mem: " .. tostring(err)); return end
+        if coroutine.status(co) == "dead" then finish() end
+    end
+    if C_Timer and C_Timer.NewTicker and budget then
+        ns.Print(L.PERF_MEM_START)
+        ticker = C_Timer.NewTicker(0, step)
+    else
+        budget = nil
+        step()
+    end
+end

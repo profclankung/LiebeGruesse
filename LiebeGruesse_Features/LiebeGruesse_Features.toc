@@ -1,0 +1,15 @@
+## Interface: 16001
+## Title: Liebe Grüße |cffe8c27aIdeas|r
+## Category: Guild
+## Group: LiebeGruesse
+## Notes: Ideas and feature requests for the officers.
+## Author: Liebe Grüße
+## Version: 1.5.0
+## Dependencies: LiebeGruesse
+## SavedVariables: LiebeGruesse_FeaturesDB
+## IconTexture: Interface\AddOns\LiebeGruesse\Media\icon
+## X-LG-Module: features
+
+Init.lua
+Features.lua
+FeatureInbox.lua

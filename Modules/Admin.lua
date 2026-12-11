@@ -212,7 +212,7 @@ Comm.Register("GSQ", function(data, sender, channel)
     end
     local cfg = ns.Council and ns.Council.Config()
     if cfg and Admin.CanEditLC() and (cfg.t or 0) > (tonumber(data.lt) or 0) then
-        Comm.ReplyOnce("lcc", 1, 5, function() ns.Council.ShareConfig(true) end)
+        Comm.ReplyOnce("lcc", 1, 5, function() if ns.Council then ns.Council.ShareConfig(true) end end)
     end
 end)
 
@@ -266,7 +266,7 @@ function Admin.CouncilMembers()
 end
 
 local function councilText()
-    local cfg = ns.Council.Config()
+    local cfg = ns.Council and ns.Council.Config() or {}
     local base = (cfg.minRank or 1) < 0 and L.LC_ONLY_NAMES
         or L.LC_RANK_AND_ABOVE:format(Admin.RankName(cfg.minRank or 1) or L.ADM_RANK_N:format(cfg.minRank or 1))
     local n = #(cfg.names or {})
@@ -413,7 +413,8 @@ UI.AddPage("admin", L.PAGE_ADMIN, 32, function(root, page)
     local form = UI.Form(content)
     page.SearchEnter = function() form:JumpFirst() end
     page.head = L.HEAD_ADMIN
-    local function cfg() return ns.Council.Config() end
+    -- (the loot council module may be switched off: its parts hide)
+    local function cfg() return ns.Council and ns.Council.Config() or {} end
     local function rules() return Admin.Rules() end
 
     -- top: four numbers as cards; below them "You" on the left, the settings on the right
@@ -573,7 +574,7 @@ UI.AddPage("admin", L.PAGE_ADMIN, 32, function(root, page)
     end, { unlocked = true, col = 0 })
 
     -- loot council: summary of the shared setup
-    local lc = form:Section(L.ADM_LC_SECTION)
+    local lc = form:Section(L.ADM_LC_SECTION, { show = function() return ns.Council ~= nil end })
     lc:Info(L.ADM_LC_COUNCIL, councilText)
     lc:Info(L.ADM_LC_MEMBERS, function() return membersText(6) end, { tipFn = function() return membersText() end })
     lc:Info(L.ADM_LC_LOOTMASTER, function()
@@ -611,8 +612,10 @@ UI.AddPage("admin", L.PAGE_ADMIN, 32, function(root, page)
 
     local inbox = ns.BugInbox.Build(holder)
     inbox:SetAllPoints()
-    local ideas = ns.FeatureInbox.Build(holder)
+    -- (the ideas module may be switched off: an empty tab that never shows)
+    local ideas = ns.FeatureInbox and ns.FeatureInbox.Build(holder) or CreateFrame("Frame", nil, holder)
     ideas:SetAllPoints()
+    ideas.Refresh = ideas.Refresh or function() end
     -- manual announcement to the guild (guild master and officers)
     local announce = ns.Notify.BuildAnnounceTab(holder)
     announce:SetPoint("TOPLEFT", 0, -4)
@@ -623,19 +626,19 @@ UI.AddPage("admin", L.PAGE_ADMIN, 32, function(root, page)
     content.SearchApply = function(q) form:Filter(q) end
     inbox.SearchHits = function(q) inbox.Refresh(); return inbox.list:SearchHits(q) end
     inbox.SearchApply = function(q) inbox.list:ShowFirstHit(q) end
-    ideas.SearchHits = function(q) ideas.Refresh(); return ideas.list:SearchHits(q) end
-    ideas.SearchApply = function(q) ideas.list:ShowFirstHit(q) end
+    ideas.SearchHits = function(q) ideas.Refresh(); return ideas.list and ideas.list:SearchHits(q) or 0 end
+    ideas.SearchApply = function(q) if ideas.list then ideas.list:ShowFirstHit(q) end end
     local function bugTitle()
         local n = ns.BugInbox.Count("new")
         return L.BUG_TAB, n
     end
     local function featureTitle()
-        local n = ns.FeatureInbox.Count("new")
+        local n = ns.FeatureInbox and ns.FeatureInbox.Count("new") or 0
         return L.FEAT_TAB, n
     end
     local function tabAllowed(key)
         if key == "bugs" then return ns.Bugs.IsReceiver() end
-        if key == "features" then return ns.Features.IsReceiver() and ns.Features.On() end
+        if key == "features" then return ns.Features ~= nil and ns.Features.IsReceiver() and ns.Features.On() end
         if key == "announce" then return ns.Notify.CanAnnounce() end
         return true
     end
@@ -669,7 +672,7 @@ UI.AddPage("admin", L.PAGE_ADMIN, 32, function(root, page)
     titles()
     bar:Select("overview")
     ns.BugInbox.ShowTab = function() if ns.Bugs.IsReceiver() then bar:Select("bugs") end end
-    ns.FeatureInbox.ShowTab = function() if tabAllowed("features") then titles(); bar:Select("features") end end
+    if ns.FeatureInbox then ns.FeatureInbox.ShowTab = function() if tabAllowed("features") then titles(); bar:Select("features") end end end
     Admin.ShowAnnounce = function() if tabAllowed("announce") then titles(); bar:Select("announce") end end
     page.Search = function(text)
         page.query = text

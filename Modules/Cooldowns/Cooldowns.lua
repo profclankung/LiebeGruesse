@@ -602,7 +602,8 @@ Comm.Listen(PREFIX, function(text, channel, sender)
                 if t and t ~= "" then target = t end
                 secs = tonumber(d)
             end
-            ns.Safe(ns.CooldownBuffs.FromComm, spellId, sender, duration - remaining, tonumber(id), target, secs)
+            -- (the active buffs belong to the cooldown displays module)
+            if ns.CooldownBuffs then ns.Safe(ns.CooldownBuffs.FromComm, spellId, sender, duration - remaining, tonumber(id), target, secs) end
         end
     end
 end)

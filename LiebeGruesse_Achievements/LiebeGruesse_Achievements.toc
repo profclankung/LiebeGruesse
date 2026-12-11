@@ -1,0 +1,15 @@
+## Interface: 16001
+## Title: Liebe Grüße |cffe8c27aAchievements|r
+## Category: Guild
+## Group: LiebeGruesse
+## Notes: Guild achievements and badges.
+## Author: Liebe Grüße
+## Version: 1.5.0
+## Dependencies: LiebeGruesse
+## SavedVariables: LiebeGruesse_AchievementsDB
+## IconTexture: Interface\AddOns\LiebeGruesse\Media\icon
+## X-LG-Module: achievements
+
+Init.lua
+Badges.lua
+Achievements.lua

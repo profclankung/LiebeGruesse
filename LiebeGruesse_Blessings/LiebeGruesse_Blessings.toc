@@ -1,0 +1,20 @@
+## Interface: 16001
+## Title: Liebe Grüße |cffe8c27aBlessings|r
+## Category: Guild
+## Group: LiebeGruesse
+## Notes: Paladin blessing assignments, bar and overview.
+## Author: Liebe Grüße
+## Version: 1.5.0
+## Dependencies: LiebeGruesse
+## IconTexture: Interface\AddOns\LiebeGruesse\Media\icon
+## X-LG-Module: blessings
+
+Init.lua
+Blessings.lua
+Prios.lua
+Bar.lua
+Players.lua
+Assign.lua
+Native.lua
+Overview.lua
+Page.lua

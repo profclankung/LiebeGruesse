@@ -68,8 +68,10 @@ UI.AddPage("general", L.PAGE_GENERAL, 1, function(content, page)
     chars:Dropdown(L.ROLE_AUTO, function()
         return { { value = "auto", text = L.ROLE_FROM_TALENTS }, { value = "TANK", text = L.ROLE_TANK },
             { value = "HEALER", text = L.ROLE_HEALER }, { value = "DAMAGER", text = L.ROLE_DAMAGE }, { value = "off", text = L.OFF } }
-    end, function() return ns.QoL.Setting() end, function(v) ns.Database.Char().role = v; ns.QoL.Resume(); ns.QoL.ApplyRole(true) end,
-        { tip = L.ROLE_AUTO_TIP })
+    end, function() return ns.QoL and ns.QoL.Setting() or ns.Database.Char().role or "off" end, function(v)
+        ns.Database.Char().role = v
+        if ns.QoL then ns.QoL.Resume(); ns.QoL.ApplyRole(true) end
+    end, { tip = L.ROLE_AUTO_TIP })
 
     local s = form:Section(L.SET_INTERFACE)
     s:Toggle(L.SET_MINIMAP, function() return not settings.minimap.hide end,
@@ -83,6 +85,21 @@ UI.AddPage("general", L.PAGE_GENERAL, 1, function(content, page)
     s:Buttons({ { L.WN_OPEN, function() ns.Window.Show("patchnotes") end, width = 170, icon = "scroll-text" },
         { L.PAGE_MODULES, function() ns.Window.Show("modules") end, width = 150, icon = "badge-check", tip = L.SET_MODULES_MOVED },
         { L.TIPS_OPEN, function() ns.Window.Show("tooltips") end, width = 170, icon = "message-circle" } })
+
+    -- the clown when you die in a raid
+    local ds = form:Section(L.DS_SECTION)
+    local function dsSet(field) return function(v) ns.DeathScreensaver.Settings()[field] = v; ns.DeathScreensaver.Refresh() end end
+    local function dsGet(field) return function() return ns.DeathScreensaver.Settings()[field] end end
+    local function dsOn() return ns.DeathScreensaver.Settings().enabled end
+    ds:Toggle(L.DS_ENABLED, dsGet("enabled"), dsSet("enabled"), { tip = L.DS_ENABLED_TIP })
+    ds:Toggle(L.DS_RAID_ONLY, dsGet("raidOnly"), dsSet("raidOnly"), { show = dsOn })
+    ds:Toggle(L.DS_GHOST, dsGet("showAsGhost"), dsSet("showAsGhost"), { show = dsOn })
+    ds:Toggle(L.DS_COLORS, dsGet("colorSwap"), dsSet("colorSwap"), { show = dsOn })
+    ds:Toggle(L.DS_SOUND, dsGet("sound"), dsSet("sound"), { show = dsOn })
+    ds:Slider(L.DS_OPACITY, 0.2, 1, 0.05, dsGet("opacity"), dsSet("opacity"), { show = dsOn, percent = true })
+    ds:Slider(L.DS_SIZE, 80, 260, 10, dsGet("size"), dsSet("size"), { show = dsOn })
+    ds:Slider(L.DS_SPEED, 50, 400, 10, dsGet("speed"), dsSet("speed"), { show = dsOn })
+    ds:Buttons({ { L.DS_TEST, function() ns.DeathScreensaver.Test(15) end, width = 170, icon = "sparkles" } }, { show = dsOn })
 
     local share = form:Section(L.SET_SHARE)
     share:Note(L.SET_SHARE_HINT)

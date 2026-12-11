@@ -4,7 +4,7 @@ local L = ns.L
 
 local strings = {
     PAGE_READYCHECK = "Ready check",
-    MOD_READYCHECK_TEXT = "Ready check window: every group member with ready state, food, flask or elixirs, weapon oil, missing enchants, raid buffs, durability and consumables.",
+    MOD_READYCHECK_TEXT = "Ready check window: every group member with ready state, food, flask, weapon oil or sharpening stone, raid buffs, durability and consumables.",
     RK_TITLE = "Ready check", RK_TAB = "Last check",
     RK_READY_N = "%d/%d ready", RK_BY = "started by %s", RK_FINISHED = "Finished", RK_SNAPSHOT = "Current group (no check running)",
     RK_SECONDS = "%ds", RK_AGO = "Last check: %s",

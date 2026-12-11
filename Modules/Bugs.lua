@@ -75,13 +75,16 @@ end
 -- only errors that come from this addon's files
 function Bugs.IsOwn(msg, stack)
     local hay = (tostring(msg or "") .. "\n" .. tostring(stack or "")):lower():gsub("\\", "/")
-    return hay:find("addons/liebegruesse/", 1, true) ~= nil or hay:find("liebegruesse/", 1, true) ~= nil
+    -- (the main folder and the module folders, LiebeGruesse_Runs …)
+    return hay:find("addons/liebegruesse", 1, true) ~= nil or hay:find("liebegruesse[%w_]*/") ~= nil
 end
 
 -- short "file:line" of the error for lists
 function Bugs.Where(msg, stack)
     local s = tostring(msg or "") .. "\n" .. tostring(stack or "")
-    local file, line = s:gsub("\\", "/"):match("LiebeGruesse/([%w_/]+%.lua)%]?:(%d+)")
+    local folder, file, line = s:gsub("\\", "/"):match("LiebeGruesse([%w_]*)/([%w_/]+%.lua)%]?:(%d+)")
+    -- a module folder in front (Runs/Sync.lua:212), the main folder without
+    if file and folder ~= "" then file = folder:gsub("^_", "") .. "/" .. file end
     return file and (file .. ":" .. line) or "?"
 end
 

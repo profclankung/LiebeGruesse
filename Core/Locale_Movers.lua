@@ -9,6 +9,7 @@ for k, v in pairs({
     COLOR_PICKER = "Color Picker", COLOR_NEW = "New", COLOR_PREV = "Prev", COLOR_CANCEL = "cancel", COLOR_RECENT = "Recent Colors",
     NAV_POWER_OFF = "Switch this module off (only for you).", NAV_POWER_ON = "Switch this module on.",
     NAV_MODULE_OFF = "Switched off – the power button on the right switches it on.",
+    PERF_MEM_START = "Measuring memory – a few seconds …",
     PERF_REC_TITLE = "Performance recording", PERF_REC_COPY = "Ctrl+A, Ctrl+C – then paste it where you report the problem.",
     PERF_REC_START = "Recording %d s – use the game as usual (open the window, switch pages, …). The report opens by itself.",
     PERF_REC_BUSY = "A recording is already running.",

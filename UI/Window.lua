@@ -128,8 +128,14 @@ function Window.ModuleOn(page)
 end
 -- power button: switches the page's module on or off
 function Window.ToggleModule(page)
-    if not (page and page.module and ns.db) then return end
+    if not (page and page.module and ns.db) or ns.Database.ModuleRequired(page.module) then return end
     local on = ns.Database.ModuleOn(page.module)
+    -- a module in its own folder: asked first, then a reload
+    local own = ns.Database.MODULE_ADDON[page.module] ~= nil and page.module ~= "greet"
+    if own and (not on) ~= ns.Database.ModuleLoaded(page.module) then
+        UI.ConfirmModule(page.module, not on)
+        return
+    end
     if on and current == page then
         if page.frame then page.frame:Hide() end
         current = nil
@@ -1352,7 +1358,7 @@ function Window.BuildNav()
                         if Window.ModuleOn(page) then Window.Show(page.key) end
                     end)
                     -- modules that can be switched off: power button on the right
-                    b.power:SetShown(page.module ~= nil and not compact)
+                    b.power:SetShown(page.module ~= nil and not ns.Database.ModuleRequired(page.module) and not compact)
                     b.badge:ClearAllPoints()
                     if page.module and not compact then
                         b.badge:SetPoint("RIGHT", b.power, "LEFT", -6, 0)

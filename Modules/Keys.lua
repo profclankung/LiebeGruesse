@@ -27,13 +27,13 @@ Keys.LIST = {
     { key = "PULL30", group = "raid", run = function() countdown(30) end },
     { key = "PULLCANCEL", group = "raid", run = function() countdown(0) end },
     { key = "READY", group = "raid", run = function() if DoReadyCheck then DoReadyCheck() end end },
-    { key = "READYWINDOW", group = "raid", run = function() ns.ReadyCheck.Open() end },
-    { key = "COUNCIL", group = "loot", run = function() ns.CouncilWindow.Toggle() end },
-    { key = "ASSIGN", group = "loot", run = function() ns.BlessAssign.Toggle() end },
-    { key = "SMART", group = "loot", run = function()
+    { key = "READYWINDOW", group = "raid", needs = "readycheck", run = function() ns.ReadyCheck.Open() end },
+    { key = "COUNCIL", group = "loot", needs = "council", run = function() ns.CouncilWindow.Toggle() end },
+    { key = "ASSIGN", group = "loot", needs = "blessings", run = function() ns.BlessAssign.Toggle() end },
+    { key = "SMART", group = "loot", needs = "blessings", run = function()
         if ns.Blessings.Suggest() then ns.Print(L.BLESS_SUGGESTED) else ns.Print(L.BLESS_CANT_EDIT) end
     end },
-    { key = "BLESSBAR", group = "loot", run = function() ns.BlessingsBar.ToggleShown() end },
+    { key = "BLESSBAR", group = "loot", needs = "blessings", run = function() ns.BlessingsBar.ToggleShown() end },
 }
 local BY = {}
 for _, a in ipairs(Keys.LIST) do BY[a.key] = a end
@@ -43,9 +43,14 @@ BINDING_HEADER_LIEBEGRUESSE = "Liebe Grüße"
 for _, a in ipairs(Keys.LIST) do _G["BINDING_NAME_LG_" .. a.key] = L["KEY_" .. a.key] end
 
 -- called by Bindings.xml
+-- an action of a module folder that is not loaded does nothing
+function Keys.Available(a)
+    return a ~= nil and (a.needs == nil or ns.Database.ModuleLoaded(a.needs))
+end
+
 function LiebeGruesse_Binding(key)
     local a = BY[key]
-    if a then ns.Safe(a.run) end
+    if Keys.Available(a) then ns.Safe(a.run) end
 end
 
 function Keys.Command(key) return "LG_" .. key end
@@ -217,9 +222,12 @@ UI.AddPage("keys", L.PAGE_KEYS, 88.5, function(content, page)
         function() return Keys.Where() end, function(v) Keys.SetWhere(v) end, { width = 240 })
 
     for _, g in ipairs(GROUPS) do
-        local sec = form:Section(L[g[2]])
+        -- (actions of a module that is switched off are hidden, an empty group too)
+        local any = false
+        for _, a in ipairs(Keys.LIST) do if a.group == g[1] and Keys.Available(a) then any = true end end
+        local sec = form:Section(L[g[2]], { show = function() return any end })
         for _, a in ipairs(Keys.LIST) do
-            if a.group == g[1] then
+            if a.group == g[1] and Keys.Available(a) then
                 sec:Control(L["KEY_" .. a.key], function(row, changed)
                     return Keys.Box(row, a.key, changed)
                 end, { width = 150 })

@@ -1,0 +1,14 @@
+## Interface: 16001
+## Title: Liebe Grüße |cffe8c27aMacros|r
+## Category: Guild
+## Group: LiebeGruesse
+## Notes: Shared raid macros.
+## Author: Liebe Grüße
+## Version: 1.5.0
+## Dependencies: LiebeGruesse
+## IconTexture: Interface\AddOns\LiebeGruesse\Media\icon
+## X-LG-Module: macros
+
+Init.lua
+Macros.lua
+Page.lua

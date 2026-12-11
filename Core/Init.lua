@@ -437,7 +437,7 @@ ns.On("ENCOUNTER_END", function() ns.After(1, flushAfterCombat) end)
 -- the game blocked an action of this addon (e.g. a chat line it did not allow):
 -- automatic chat pauses for two minutes instead of failing again
 local function onBlocked(event, addon, fn)
-    if addon ~= "LiebeGruesse" then return end
+    if type(addon) ~= "string" or not addon:find("^LiebeGruesse") then return end
     if not ns.blockedAt then ns.Print(ns.L.CHAT_BLOCKED_ONCE) end
     ns.blockedAt = GetTime()
     ns.blockCount = (ns.blockCount or 0) + 1
@@ -540,17 +540,41 @@ end
 
 function ns.GetModule(key) return byKey[key] end
 
-ns.On("ADDON_LOADED", function(_, name)
-    if name ~= ADDON then return end
-    ns.Database.Init()
-    for _, mod in ipairs(ns.modules) do
+-- The modules live in their own addon folders (LiebeGruesse_Runs …), which the game
+-- loads after this one: a module made then gets its start when its folder has
+-- loaded (and, loaded after the login, its login part at once).
+local started, loggedIn = 0, false
+local function startModules()
+    for i = started + 1, #ns.modules do
+        local mod = ns.modules[i]
         if mod.OnInit then ns.Safe(mod.OnInit, mod) end
+        if loggedIn and mod.OnLogin then ns.Safe(mod.OnLogin, mod) end
+    end
+    started = #ns.modules
+end
+
+ns.On("ADDON_LOADED", function(_, name)
+    if name == ADDON then
+        ns.Database.Init()
+        ns.initDone = true
+        startModules()
+    elseif ns.initDone and type(name) == "string" and name:find("^" .. ADDON .. "_") then
+        -- its own saved data first (Database.OwnData), then its start
+        ns.Database.AttachOwn(name)
+        startModules()
     end
 end)
 
 ns.On("PLAYER_LOGIN", function()
+    -- (in case a module folder's own load event came before its modules were made)
+    for i = started + 1, #ns.modules do
+        local mod = ns.modules[i]
+        if mod.OnInit then ns.Safe(mod.OnInit, mod) end
+    end
+    started = #ns.modules
     for _, mod in ipairs(ns.modules) do
         if mod.OnLogin then ns.Safe(mod.OnLogin, mod) end
     end
+    loggedIn = true
     ns.Fire("LG_READY")
 end)

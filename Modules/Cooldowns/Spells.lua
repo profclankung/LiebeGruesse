@@ -152,7 +152,99 @@ local DEFAULT_COLUMN = { util = 1, immune = 2, external = 3, tank = 4, raid = 5 
 local CLASS_COLUMN = { WARRIOR = 1, PALADIN = 2, DRUID = 3, PRIEST = 4, SHAMAN = 5, MAGE = 6, WARLOCK = 7, ROGUE = 8, HUNTER = 9 }
 Spells.CLASS_COLUMN = CLASS_COLUMN
 
--- Raid cooldowns display: four columns, top to bottom – tank cooldowns,
+-- Default layout of the three built-in displays (1.5: the layout of the addon's
+-- author): [spell] = { raid / kick / party = { column, row [, hidden] } }, and who
+-- a spell shows for when that is not everybody (tank / healer / damage = false).
+-- Group icons: one column per class (CLASS_COLUMN). A spell listed with no place
+-- is in no display by default. Spells not listed here at all (added later) go by
+-- the rule below: interrupts at the end of the interrupts column, raid and class
+-- spells by RAID / PARTY.
+local LAYOUT = {
+    [20707] = { party = { 7, 1 } },   -- WARLOCK
+    [6346] = { raid = { 3, 3 }, party = { 4, 3 } },   -- PRIEST
+    [633] = { raid = { 4, 3 }, party = { 2, 6 } },   -- PALADIN
+    [19752] = { party = { 2, 7, true } },   -- PALADIN
+    [11958] = { party = { 6, 2 } },   -- MAGE
+    [642] = { raid = { 1, 4 }, party = { 2, 1 } },   -- PALADIN
+    [1044] = { party = { 2, 8 } },   -- PALADIN
+    [1022] = { raid = { 2, 1 }, party = { 2, 3 } },   -- PALADIN
+    [29166] = { raid = { 3, 1 }, party = { 3, 4 } },   -- DRUID
+    [16190] = { raid = { 3, 2 }, party = { 5, 2 } },   -- SHAMAN
+    [10060] = { raid = { 3, 4 }, party = { 4, 1 } },   -- PRIEST
+    [871] = { raid = { 1, 1 }, party = { 1, 1 } },   -- WARRIOR
+    [12975] = { raid = { 1, 2 }, party = { 1, 3 } },   -- WARRIOR
+    [22812] = { raid = { 1, 6 }, party = { 3, 2 }, healer = false, damage = false },   -- DRUID
+    [22842] = { raid = { 1, 5 }, party = { 3, 6 }, healer = false, damage = false },   -- DRUID
+    [6940] = {  },   -- PALADIN
+    [1311015] = { raid = { 1, 3 }, party = { 2, 5 } },   -- PALADIN
+    [5209] = { raid = { 2, 3 }, party = { 3, 1 }, healer = false, damage = false },   -- DRUID
+    [1161] = { raid = { 2, 2 }, party = { 1, 2 } },   -- WARRIOR
+    [20484] = { raid = { 4, 1 }, party = { 3, 8 } },   -- DRUID
+    [740] = { raid = { 4, 2 }, party = { 3, 7 }, tank = false, damage = false },   -- DRUID
+    [1766] = { kick = { 1, 1 }, party = { 8, 6, true } },   -- ROGUE
+    [6552] = { kick = { 1, 2 }, party = { 1, 8, true } },   -- WARRIOR
+    [72] = { kick = { 1, 3 } },   -- WARRIOR
+    [2139] = { kick = { 1, 4 } },   -- MAGE
+    [15487] = { kick = { 1, 5 }, party = { 4, 7 } },   -- PRIEST
+    [8042] = { kick = { 1, 6 } },   -- SHAMAN
+    [19263] = { party = { 9, 1 } },   -- HUNTER
+    [5384] = { party = { 9, 2 } },   -- HUNTER
+    [11426] = { party = { 6, 1 } },   -- MAGE
+    [13908] = { party = { 4, 2, true } },   -- PRIEST
+    [5277] = { party = { 8, 1 } },   -- ROGUE
+    [1856] = { party = { 8, 2 } },   -- ROGUE
+    [20230] = { party = { 1, 4 } },   -- WARRIOR
+    [17116] = { party = { 3, 3 } },   -- DRUID
+    [3045] = { party = { 9, 3 } },   -- HUNTER
+    [19574] = { party = { 9, 4 } },   -- HUNTER
+    [12042] = { party = { 6, 3 } },   -- MAGE
+    [11129] = { party = { 6, 4 } },   -- MAGE
+    [12043] = { party = { 6, 5 } },   -- MAGE
+    [1310994] = { party = { 2, 2, true } },   -- PALADIN
+    [14751] = { party = { 4, 4 } },   -- PRIEST
+    [13750] = { party = { 8, 3 } },   -- ROGUE
+    [13877] = { party = { 8, 4 } },   -- ROGUE
+    [16188] = { party = { 5, 1 } },   -- SHAMAN
+    [16166] = { party = { 5, 3 } },   -- SHAMAN
+    [425336] = { party = { 5, 4 } },   -- SHAMAN
+    [18288] = { party = { 7, 2 } },   -- WARLOCK
+    [17877] = { party = { 7, 3 } },   -- WARLOCK
+    [17962] = { party = { 7, 4 } },   -- WARLOCK
+    [1719] = { party = { 1, 5, true } },   -- WARRIOR
+    [12328] = { party = { 1, 6, true } },   -- WARRIOR
+    [12472] = { party = { 6, 6 } },   -- MAGE
+    [12051] = { party = { 6, 7 } },   -- MAGE
+    [1277370] = { party = { 4, 5 } },   -- PRIEST
+    [1277462] = { party = { 4, 6 } },   -- PRIEST
+    [1277326] = { party = { 4, 8 } },   -- PRIEST
+    [2983] = { party = { 8, 5 } },   -- ROGUE
+    [14185] = { party = { 8, 7 } },   -- ROGUE
+    [8177] = { party = { 5, 5 } },   -- SHAMAN
+    [437009] = { party = { 5, 6 } },   -- SHAMAN
+    [18708] = { party = { 7, 5 } },   -- WARLOCK
+    [5211] = { party = { 3, 5 } },   -- DRUID
+    [19577] = { party = { 9, 5 } },   -- HUNTER
+    [1499] = { party = { 9, 6 } },   -- HUNTER
+    [13809] = { party = { 9, 7 } },   -- HUNTER
+    [122] = { party = { 6, 8 } },   -- MAGE
+    [853] = { party = { 2, 4 } },   -- PALADIN
+    [8122] = { party = { 4, 9 } },   -- PRIEST
+    [1277455] = { party = { 4, 10 } },   -- PRIEST
+    [2094] = { party = { 8, 8 } },   -- ROGUE
+    [408] = { party = { 8, 9 } },   -- ROGUE
+    [6789] = { party = { 7, 6 } },   -- WARLOCK
+    [5484] = { party = { 7, 7 } },   -- WARLOCK
+    [5246] = { party = { 1, 7 } },   -- WARRIOR
+    [1238122] = { kick = { 1, 7 } },   -- DRUID
+    [355] = {  },   -- WARRIOR
+    [694] = {  },   -- WARRIOR
+    [6795] = {  },   -- DRUID
+    [20216] = {  },   -- PALADIN
+    [20608] = {  },   -- SHAMAN
+    [498] = {  },   -- PALADIN
+}
+
+-- (for spells not in LAYOUT) Raid cooldowns display: four columns, top to bottom – tank cooldowns,
 -- protection and taunts, mana and support, raid saves. Spells not listed here
 -- are not in it by default (add them from the list).
 local RAID = {
@@ -195,10 +287,23 @@ do
             rowsByKey[key .. col] = (rowsByKey[key .. col] or 0) + 1
             places[key] = { col = col, row = rowsByKey[key .. col] }
         end
-        if raidAt[spell.id] then places.raid = { col = raidAt[spell.id].col, row = raidAt[spell.id].row } end
-        if spell.group == "kick" then add("kick", 1) end
-        if partyAt[spell.id] then places.party = { col = partyAt[spell.id].col, row = partyAt[spell.id].row } end
-        spell.defaults = { places = places }
+        local own = LAYOUT[spell.id]
+        local roles = {}
+        if own then
+            for _, key in ipairs({ "raid", "kick", "party" }) do
+                local p = own[key]
+                if p then
+                    places[key] = { col = p[1], row = p[2], hidden = p[3] or nil }
+                    if key == "kick" then rowsByKey["kick" .. p[1]] = math.max(rowsByKey["kick" .. p[1]] or 0, p[2]) end
+                end
+            end
+            roles.tank, roles.healer, roles.damage = own.tank, own.healer, own.damage
+        else
+            if raidAt[spell.id] then places.raid = { col = raidAt[spell.id].col, row = raidAt[spell.id].row } end
+            if spell.group == "kick" then add("kick", 1) end
+            if partyAt[spell.id] then places.party = { col = partyAt[spell.id].col, row = partyAt[spell.id].row } end
+        end
+        spell.defaults = { places = places, roles = roles }
         -- the single placement before 1.1 (only to carry old settings over)
         local display = (spell.group == "raid" and "raid") or (spell.group == "kick" and "kick")
             or (spell.group == "none" and "off") or "party"
@@ -360,7 +465,8 @@ function Spells.SetPlace(spell, key, col, row, hidden)
     o.places = o.places or {}
     local d = spell.defaults.places[key]
     if col then
-        if d and d.col == col and d.row == row and not hidden then o.places[key] = nil
+        -- (the default spot, shown or hidden as by default: nothing to store)
+        if d and d.col == col and d.row == row and (hidden or false) == (d.hidden or false) then o.places[key] = nil
         else o.places[key] = { col = col, row = row, hidden = hidden or nil } end
     else
         -- a default place is switched off with false, any other is just dropped
@@ -419,9 +525,11 @@ function Spells.Config(spell)
         tank = o.tank, healer = o.healer, damage = o.damage, color = o.color, label = o.label,
     }
     c.cd = c.cd or spell.cd
-    if c.tank == nil then c.tank = true end
-    if c.healer == nil then c.healer = true end
-    if c.damage == nil then c.damage = true end
+    -- (who it shows for: the player's choice, else the spell's default, else everybody)
+    local roles = spell.defaults and spell.defaults.roles or {}
+    if c.tank == nil then c.tank = roles.tank ~= false end
+    if c.healer == nil then c.healer = roles.healer ~= false end
+    if c.damage == nil then c.damage = roles.damage ~= false end
     return c
 end
 

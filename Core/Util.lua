@@ -860,3 +860,18 @@ function ns.IsGroupLead(unit)
     if IsInRaid() and ns.Call(UnitIsGroupAssistant, unit) then return true end
     return false
 end
+
+-- gold, silver and copper as text (colored: + / - in front)
+function ns.Money(copper, colored)
+    local Theme = ns.Theme
+    if not copper then return Theme.HexColor("muted", "–") end
+    local neg = copper < 0
+    copper = math.floor(math.abs(copper) + 0.5)
+    local g, s, c = math.floor(copper / 10000), math.floor(copper / 100) % 100, copper % 100
+    local text
+    if g > 0 then text = ("%d|cffffd700g|r %02d|cffc7c7cfs|r"):format(g, s)
+    elseif s > 0 then text = ("%d|cffc7c7cfs|r %02d|cffeda55fc|r"):format(s, c)
+    else text = ("%d|cffeda55fc|r"):format(c) end
+    if colored then return Theme.HexColor(neg and "bad" or "good", neg and "-" or "+") .. text end
+    return (neg and "-" or "") .. text
+end

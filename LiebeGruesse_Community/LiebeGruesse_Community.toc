@@ -1,0 +1,17 @@
+## Interface: 16001
+## Title: Liebe Grüße |cffe8c27aCommunity|r
+## Category: Guild
+## Group: LiebeGruesse
+## Notes: Guild community: events, posts, raid night counters.
+## Author: Liebe Grüße
+## Version: 1.5.0
+## Dependencies: LiebeGruesse
+## SavedVariables: LiebeGruesse_CommunityDB
+## IconTexture: Interface\AddOns\LiebeGruesse\Media\icon
+## X-LG-Module: community
+
+Init.lua
+Community.lua
+CommunityRaid.lua
+CommunityFun.lua
+CommunityDaily.lua

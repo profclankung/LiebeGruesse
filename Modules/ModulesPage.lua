@@ -22,6 +22,7 @@ local MODULES = {
     { key = "achievements", settings = true, icon = "trophy", page = "achievements", group = "guild" },
     { key = "coguild", icon = "users", page = "coguild", group = "guild" },
     { key = "quickbar", settings = true, icon = "zap", page = "quick", group = "extras" },
+    { key = "qol", settings = true, icon = "sparkles", page = "qol", group = "extras" },
     { key = "tooltips", settings = true, icon = "message-circle", page = "tooltips", group = "extras" },
     { key = "notifylog", settings = true, icon = "bell", page = "notifications", section = "NLOG_SECTION", group = "extras" },
     { key = "greet", settings = true, icon = "message-circle", page = "quick", section = "QK_K_GREET", group = "extras" },
@@ -41,7 +42,18 @@ UI.AddPage("modules", L.PAGE_MODULES, 89, function(content, page)
     form.scroll:SetPoint("TOPLEFT")
     form.scroll:SetPoint("BOTTOMRIGHT", -8, 0)
     local st = settings()
-    local function isOn(key) return function() return ns.Database.ModuleOn(key) end end
+    -- (the switch as set: a module switched on here loads only after the reload)
+    local function isOn(key)
+        return function()
+            local DB, need = ns.Database, ns.Database.MODULE_NEEDS[key]
+            return DB.ModuleWanted(key) and (need == nil or DB.ModuleWanted(need))
+        end
+    end
+    -- several at once: the switches only mark the change, the bar on top
+    -- reloads once for all of them (or takes them back)
+    local function switch(key, v)
+        ns.Database.SetModule(key, v)
+    end
     local gears = {}
     local function updateGears()
         for _, g in ipairs(gears) do
@@ -52,14 +64,34 @@ UI.AddPage("modules", L.PAGE_MODULES, 89, function(content, page)
 
     -- every module: icon, name, a short line, switch (two columns, by group); what it does in the tooltip.
     -- The settings of a module are in its own page (tab "Settings", gear button).
+    -- switched in the setup (or the addon list) but not loaded / unloaded yet
+    local function names(list)
+        local t = {}
+        for _, key in ipairs(list) do t[#t + 1] = L["PAGE_" .. key:upper()] or key end
+        return table.concat(t, ", ")
+    end
+    local pending = form:Section(L.MOD_PENDING, { show = function() return ns.Database.ReloadNeeded() end })
+    pending:Info(L.MOD_PENDING_OFF, function() local _, off = ns.Database.PendingChanges(); return names(off) end,
+        { col = 0, show = function() local _, off = ns.Database.PendingChanges(); return #off > 0 end })
+    pending:Info(L.MOD_PENDING_ON, function() local on = ns.Database.PendingChanges(); return names(on) end,
+        { col = 0, show = function() local on = ns.Database.PendingChanges(); return #on > 0 end })
+    pending:Buttons({ { L.MOD_RELOAD_NOW, function() ReloadUI() end, width = 170, icon = "rotate-ccw" },
+        { L.MOD_PENDING_UNDO, function()
+            local on, off = ns.Database.PendingChanges()
+            for _, key in ipairs(on) do ns.Database.SetModule(key, false) end
+            for _, key in ipairs(off) do ns.Database.SetModule(key, true) end
+            form:Refresh()
+        end, width = 140, icon = "x" } }, { col = 0 })
     local groups = {}
     for _, g in ipairs({ "guild", "raid", "extras" }) do
         groups[g] = form:Section(L["MOD_GROUP_" .. g:upper()], { wide = true, grid = true })
     end
     for _, m in ipairs(MODULES) do
+      -- (loot council and professions are always on: no switch)
+      if not ns.Database.ModuleRequired(m.key) then
         local mods = groups[m.group or "extras"]
         local name = L["PAGE_" .. m.key:upper()] or m.key
-        local toggle, row = mods:Toggle(name, isOn(m.key), function(v) ns.Database.SetModule(m.key, v); updateGears(); form:Refresh() end,
+        local toggle, row = mods:Toggle(name, isOn(m.key), function(v) switch(m.key, v); updateGears(); form:Refresh() end,
             { tip = L["MOD_" .. m.key:upper() .. "_TEXT"], height = 44 })
         -- the same icon as the page in the menu
         row.icon = UI.Icon(row, Theme.PageIcon(m.key) or m.icon, 19, "textDim")
@@ -83,6 +115,7 @@ UI.AddPage("modules", L.PAGE_MODULES, 89, function(content, page)
             gear.key, gear.page = m.key, m.page
             gears[#gears + 1] = gear
         end
+      end
     end
 
     -- who sees the loot council page (stays here: a hidden page cannot switch itself back on)
@@ -95,7 +128,7 @@ UI.AddPage("modules", L.PAGE_MODULES, 89, function(content, page)
     end, { tip = L.SET_COUNCIL_ONLY_TIP })
     -- the page is hidden for you: your popup option lives here
     council:Toggle(L.LC_AUTOPASS, function() return st.lcAutoPass end, function(v) st.lcAutoPass = v end,
-        { col = 2, tip = L.LC_AUTOPASS_TIP, show = function() return not ns.Council.PageAllowed() end })
+        { col = 2, tip = L.LC_AUTOPASS_TIP, show = function() return ns.Council ~= nil and not ns.Council.PageAllowed() end })
 
     page.OnShow = function()
         updateGears()

@@ -50,11 +50,15 @@ local GROUPS = {
           run = function() ns.Perf.ToggleBar() end },
         { cmd = "perf fight", desc = "Fight test on/off: records every fight, live line with the addon's share of the frame time and the fps without it",
           run = function() ns.Perf.ToggleFight() end },
+        { cmd = "dvd test", desc = "Death screensaver: the clown for 15 seconds, without dying",
+          run = function() ns.DeathScreensaver.Test(15) end },
+        { cmd = "perf mem", desc = "Where the addon's memory goes: garbage, saved data and running tables per part (to copy)",
+          run = function() ns.Perf.Memory() end },
         { cmd = "perf last", desc = "Full report of the last recorded fight (to copy)",
           run = function() ns.Perf.ShowLastFight() end },
         { cmd = "perf", args = "[seconds]", desc = "Records 15 s what the addon spends time on and shows a report to copy (when the game feels slow)",
           run = function(rest) ns.Perf.Record(tonumber((rest or ""):match("%d+"))) end },
-        { cmd = "itembuff", args = "<item> <buff ids>", desc = "Item manager: adds an item to the effect catalogue (shift-click the item, then the buff spell ids)",
+        { cmd = "itembuff", needs = { "qol" }, args = "<item> <buff ids>", desc = "Item manager: adds an item to the effect catalogue (shift-click the item, then the buff spell ids)",
           run = function(rest)
               local id, r = ns.QoLItems.AddBuffEntry(rest)
               if id then ns.Print(("Effect catalogue: #%d › %s"):format(id, table.concat(r, ", "))) else ns.Print(L.QOL_IT_CAT_ADD_TIP) end
@@ -95,7 +99,7 @@ local GROUPS = {
           run = function() ns.Versions.CheckGroup() end },
         { cmd = "nudge", desc = "Guild master/officers: remind every online member with an older addon version (cooldown)",
           run = function() ns.Versions.NudgeAll() end },
-        { cmd = "log", desc = "Notification history: everything the addon showed you, with unread ones on top",
+        { cmd = "log", needs = { "notifylog" }, desc = "Notification history: everything the addon showed you, with unread ones on top",
           run = function() ns.NotifyLog.Show() end, aliases = { "notifications" } },
         { cmd = "bug", desc = "Report the last error of this addon (opens the bug report)",
           run = function()
@@ -103,9 +107,9 @@ local GROUPS = {
           end },
         { cmd = "bugs", desc = "Guild master/officers: bug reports from the guild (Guild admin › Bug reports)",
           run = function() ns.BugInbox.Open() end },
-        { cmd = "idea", desc = "Suggest a feature: your idea goes to the guild master and officers",
+        { cmd = "idea", needs = { "features" }, desc = "Suggest a feature: your idea goes to the guild master and officers",
           run = function() ns.Features.ShowDialog() end, aliases = { "feature", "suggest", "request" } },
-        { cmd = "ideas", desc = "Guild master/officers: feature requests from the guild (Guild admin › Feature requests)",
+        { cmd = "ideas", needs = { "features" }, desc = "Guild master/officers: feature requests from the guild (Guild admin › Feature requests)",
           run = function() ns.FeatureInbox.Open() end, aliases = { "features", "requests" } },
         { cmd = "download", desc = "Copy the CurseForge link of the addon (install once from the website, then the CurseForge app updates it)",
           run = function() ns.ShowDownloadLink(); ns.Print(ns.L.DL_CMD_DONE:format(ns.DOWNLOAD_URL)) end, aliases = { "curseforge", "link" } },
@@ -125,9 +129,9 @@ local GROUPS = {
           run = function() ns.Window.Show("admin") end },
         { cmd = "feed", desc = "Guild feed (loot, kills, level-ups …)",
           run = function() ns.Window.Show("feed") end },
-        { cmd = "life", desc = "Life statistics window (yours)",
+        { cmd = "life", needs = { "stats" }, desc = "Life statistics window (yours)",
           run = function() ns.LifeStats.Inspect("player") end, aliases = { "irs" } },
-        { cmd = "life target", desc = "Life statistics of your target",
+        { cmd = "life target", needs = { "stats" }, desc = "Life statistics of your target",
           run = function() ns.LifeStats.Inspect("target") end },
         { cmd = "stats", desc = "Statistics: life statistics, guild, addon records",
           run = function() ns.Window.Show("stats") end },
@@ -135,16 +139,16 @@ local GROUPS = {
           run = function() ns.Window.Show("achievements") end, aliases = { "ach" } },
     } },
     { key = "lc", title = "Loot Council", module = "council", commands = {
-        { cmd = "lc", desc = "Open / close the council window",
+        { cmd = "lc", needs = { "council" }, desc = "Open / close the council window",
           run = function() ns.CouncilWindow.Toggle() end },
-        { cmd = "lc add all", desc = "Queue every tradeable loot item from your bags",
+        { cmd = "lc add all", needs = { "council" }, desc = "Queue every tradeable loot item from your bags",
           run = function() ns.CouncilQueue.AddAll(); ns.CouncilWindow.ShowQueue() end, aliases = { "bags" } },
-        { cmd = "lc queue", desc = "Open the queue (drag items in, Alt-click items)",
+        { cmd = "lc queue", needs = { "council" }, desc = "Open the queue (drag items in, Alt-click items)",
           run = function() ns.CouncilWindow.ShowQueue() end, aliases = { "items" } },
         { cmd = "lc add", args = "[item links]",
           desc = "Queue items for the next session (shift-click items into the command)",
           run = lcAdd },
-        { cmd = "lc list", desc = "Show queued items",
+        { cmd = "lc list", needs = { "council" }, desc = "Show queued items",
           run = function()
               ns.Print(("Queued items: %d"):format(#ns.Council.pending))
               for i, s in ipairs(ns.Council.pending) do
@@ -152,18 +156,18 @@ local GROUPS = {
                   print(("  %d. %s"):format(i, info and info.link or s))
               end
           end },
-        { cmd = "lc clear", desc = "Remove all queued items",
+        { cmd = "lc clear", needs = { "council" }, desc = "Remove all queued items",
           run = function() wipe(ns.Council.pending); ns.Print("Queue cleared.") end },
-        { cmd = "lc start", desc = "Start a session with the queued items (loot master)",
+        { cmd = "lc start", needs = { "council" }, desc = "Start a session with the queued items (loot master)",
           run = function() ns.Council.Start(ns.Council.pending, false) end },
-        { cmd = "lc end", desc = "End the running session", run = function() ns.Council.End() end },
-        { cmd = "lc test", desc = "Test session with sample items – nothing is really handed out",
+        { cmd = "lc end", needs = { "council" }, desc = "End the running session", run = function() ns.Council.End() end },
+        { cmd = "lc test", needs = { "council" }, desc = "Test session with sample items – nothing is really handed out",
           run = function() ns.Council.Test() end },
         { cmd = "lc config", desc = "Council settings: roles, buttons, reasons",
           run = function() ns.Window.Show("council"); if ns.CouncilPage then ns.CouncilPage.ShowSetup() end end },
         { cmd = "lc history", desc = "Loot history",
           run = function() ns.Window.Show("council"); if ns.CouncilPage then ns.CouncilPage.ShowHistory() end end },
-        { cmd = "lc export", args = "[rclc|gargul|nota|csv|tsv|discord|bbcode|json]", desc = "Export the loot history (last 30 days, default rclc)",
+        { cmd = "lc export", needs = { "council" }, args = "[rclc|gargul|nota|csv|tsv|discord|bbcode|json]", desc = "Export the loot history (last 30 days, default rclc)",
           run = function(rest)
               local fmt = (rest or ""):lower():match("%a+")
               local known = false
@@ -172,23 +176,23 @@ local GROUPS = {
               local text, n = ns.Council.HistoryExport(fmt, 30)
               ns.Share.ShowText(L.LC_EXPORT_TITLE:format(n or 0), L.LC_EXPORT_HINT, text)
           end },
-        { cmd = "lc share", desc = "Send your loot history to the guild",
+        { cmd = "lc share", needs = { "council" }, desc = "Send your loot history to the guild",
           run = function() ns.Council.ShareHistory(30) end },
-        { cmd = "lc bar", desc = "Loot master bar on / off",
+        { cmd = "lc bar", needs = { "council" }, desc = "Loot master bar on / off",
           run = function() local b = ns.CouncilBar.Settings(); b.enabled = not b.enabled; ns.CouncilBar.Layout() end },
     } },
     { key = "raid", title = "Raid tools", commands = {
         { cmd = "bless", desc = "Blessings: paladin assignments and the blessing bar",
           run = function() ns.Window.Show("blessings") end, aliases = { "blessings" } },
-        { cmd = "pp", desc = "Blessings on screen on / off: paladins the blessing bar, everyone else the overview",
+        { cmd = "pp", needs = { "blessings" }, desc = "Blessings on screen on / off: paladins the blessing bar, everyone else the overview",
           run = function() ns.BlessingsBar.ToggleShown() end },
-        { cmd = "assign", desc = "Blessings: quick assign window (every paladin and class)",
+        { cmd = "assign", needs = { "blessings" }, desc = "Blessings: quick assign window (every paladin and class)",
           run = function() ns.BlessAssign.Toggle() end },
         { cmd = "attune", desc = "Attunements and dungeon keys of the guild",
           run = function() ns.Window.Show("attune") end, aliases = { "keys" } },
         { cmd = "runs", desc = "Speedruns: guild records, your runs, boss pulls and wipes",
           run = function() ns.Window.Show("runs") end, aliases = { "speedrun", "speedruns" } },
-        { cmd = "ready", desc = "Ready check window with the last check (food, flask, buffs, enchants, durability)",
+        { cmd = "ready", needs = { "readycheck" }, desc = "Ready check window with the last check (food, flask, buffs, enchants, durability)",
           run = function() ns.ReadyCheck.Open() end, aliases = { "rc", "readycheck" } },
     } },
     { key = "cd", title = "Cooldowns", module = "cooldowns", commands = {
@@ -197,14 +201,14 @@ local GROUPS = {
         { cmd = "cd preview", desc = "Preview bars on / off (to style them)",
           run = function() ns.Cooldowns.SetPreview(not ns.Cooldowns.IsPreview()) end },
         { cmd = "cd test", desc = "Test bars for 2 minutes", run = function() ns.Cooldowns.Test() end },
-        { cmd = "cd lock", desc = "Lock / unlock the bars",
+        { cmd = "cd lock", needs = { "achievements", "attune", "blessings", "coguild", "community", "cooldowns", "council", "features", "notifylog", "professions", "qol", "quickbar", "readycheck", "runs", "stats", "tooltips" }, desc = "Lock / unlock the bars",
           run = function()
               local s = cdSettings()
               s.locked = not s.locked
               ns.CooldownBars.Layout()
               ns.Print(s.locked and L.CD_NOW_LOCKED or L.CD_NOW_UNLOCKED)
           end },
-        { cmd = "cd toggle", desc = "Cooldown bars on / off",
+        { cmd = "cd toggle", needs = { "achievements", "attune", "blessings", "coguild", "community", "cooldowns", "council", "features", "notifylog", "professions", "qol", "quickbar", "readycheck", "runs", "stats", "tooltips" }, desc = "Cooldown bars on / off",
           run = function()
               local s = cdSettings()
               s.enabled = not s.enabled
@@ -214,32 +218,32 @@ local GROUPS = {
     { key = "crafts", title = "Professions & crafting", module = "professions", commands = {
         { cmd = "professions", desc = "Professions page (guild crafting, my professions, shopping list, cooldowns)",
           run = function() ns.Window.Show("professions") end, aliases = { "prof", "crafts" } },
-        { cmd = "craft", args = "<recipe or item>",
+        { cmd = "craft", needs = { "professions" }, args = "<recipe or item>",
           desc = "Search the guild crafting list",
           run = function(rest) showCraftSearch(rest) end, aliases = { "search" } },
-        { cmd = "post", desc = "Posts the last \"!lg\" answer from your chat window to guild chat (also: [Post] in the line)",
+        { cmd = "post", needs = { "professions" }, desc = "Posts the last \"!lg\" answer from your chat window to guild chat (also: [Post] in the line)",
           run = function() ns.CraftQuery.PostAnswer() end },
-        { cmd = "who", args = "<recipe or item>",
+        { cmd = "who", needs = { "professions" }, args = "<recipe or item>",
           desc = "Who can craft it? Answer only for you in chat",
           run = function(rest)
               if (rest or "") == "" then ns.Print("Usage: /lg who <recipe>"); return end
               ns.Print(ns.CraftQuery.Reply(rest))
           end },
-        { cmd = "price", args = "<recipe or item>",
+        { cmd = "price", needs = { "professions" }, args = "<recipe or item>",
           desc = "Material cost of a recipe – answer only for you in chat (like !lg price)",
           run = function(rest)
               if (rest or "") == "" then ns.Print("Usage: /lg price <recipe>"); return end
               ns.Print(ns.CraftQuery.Reply("price " .. rest))
           end, aliases = { "cost" } },
-        { cmd = "shop", desc = "Your shopping list (Professions › Shopping list)",
+        { cmd = "shop", needs = { "professions" }, desc = "Your shopping list (Professions › Shopping list)",
           run = function() ns.Window.Show("professions"); ns.Professions.ShowTab("shop") end, aliases = { "shopping", "cart" } },
-        { cmd = "shop clear", desc = "Empties your shopping list (and the Auctionator list)",
+        { cmd = "shop clear", needs = { "professions" }, desc = "Empties your shopping list (and the Auctionator list)",
           run = function() ns.Shopping.Clear() end },
     } },
     { key = "partner", title = "Partner guild", commands = {
-        { cmd = "partner", desc = "Who of the partner guild is online (asks /who)",
+        { cmd = "partner", needs = { "coguild" }, desc = "Who of the partner guild is online (asks /who)",
           run = function() ns.Window.Show("coguild"); ns.CoGuild.Query(true) end, aliases = { "coguild" } },
-        { cmd = "bund", args = "[key|newkey]", desc = "Bund channel status; key: show or paste the key; newkey: new key (officers)",
+        { cmd = "bund", needs = { "coguild" }, args = "[key|newkey]", desc = "Bund channel status; key: show or paste the key; newkey: new key (officers)",
           run = function(rest)
               rest = (rest or ""):lower()
               if rest:find("new") then ns.CoGuild.NewKey()
@@ -250,7 +254,7 @@ local GROUPS = {
     { key = "community", title = "Community", module = "community", commands = {
         { cmd = "community", desc = "Boards, pin wall and history",
           run = function() ns.Window.Show("community") end },
-        { cmd = "awards", desc = "Tonight's awards of the last raid night (post them to the guild with the button on the community page)",
+        { cmd = "awards", needs = { "community" }, desc = "Tonight's awards of the last raid night (post them to the guild with the button on the community page)",
           run = function()
               local R = ns.CommunityRaid
               if not R.ShowAwardsToast(R.LastNight(7)) then ns.Print(ns.L.AWARDS_NONE) end
@@ -261,63 +265,63 @@ local GROUPS = {
           run = function() ns.Test.All() end },
         { cmd = "test list", desc = "Lists every test command in the chat (also: /lg tests – the test suite page)",
           run = function(rest) ns.TestListAll = (rest or ""):lower() == "all"; ns.PrintTests(); ns.TestListAll = nil end, suite = false },
-        { cmd = "test mispull", desc = "How a mispull report looks", run = function() ns.Test.Mispull() end },
-        { cmd = "test debuffs", desc = "Lists what the game tells about your target's debuffs (hidden values, which icon they light)",
+        { cmd = "test mispull", needs = { "community", "readycheck" }, desc = "How a mispull report looks", run = function() ns.Test.Mispull() end },
+        { cmd = "test debuffs", needs = { "qol" }, desc = "Lists what the game tells about your target's debuffs (hidden values, which icon they light)",
           run = function() ns.QoLDebuffs.Diag() end },
-        { cmd = "test items", desc = "Item manager: equipped trinkets, their spell, the learned effect and your buffs (when the effect time does not show)",
+        { cmd = "test items", needs = { "qol" }, desc = "Item manager: equipped trinkets, their spell, the learned effect and your buffs (when the effect time does not show)",
           run = function() if ns.QoLItems then ns.QoLItems.Report() end end },
         { cmd = "test qol", desc = "Righteous Fury warning, debuffs on the target, the lava bar, healer mana and time to kill with sample content (20 s)",
           toggle = true, duration = 20,
           active = function() local Q = ns.QoLKit; return Q.PreviewOn("rf") or Q.PreviewOn("debuffs") or Q.PreviewOn("lava") end,
           stop = function() for _, k in ipairs({ "rf", "debuffs", "lava", "mana", "ttk" }) do ns.QoLKit.SetPreview(k, false) end end,
           run = function() for _, k in ipairs({ "rf", "debuffs", "lava", "mana", "ttk" }) do ns.QoLKit.SetPreview(k, true) end end },
-        { cmd = "test death", desc = "How a pepega death looks", run = function() ns.Test.Death() end },
-        { cmd = "test consum", desc = "Scans your own flask, elixirs and food like at a ready check",
+        { cmd = "test death", needs = { "community", "readycheck" }, desc = "How a pepega death looks", run = function() ns.Test.Death() end },
+        { cmd = "test consum", needs = { "community", "readycheck" }, desc = "Scans your own flask, elixirs and food like at a ready check",
           run = function() ns.Test.Consumables() end },
-        { cmd = "test ready", important = true, brief = "Ready check window: sample players answer, buffs and gear checked", desc = "Ready check window with sample players answering for 20 s (nothing sent)",
+        { cmd = "test ready", needs = { "readycheck" }, important = true, brief = "Ready check window: sample players answer, buffs and gear checked", desc = "Ready check window with sample players answering for 20 s (nothing sent)",
           run = function() ns.ReadyCheck.Test() end, area = "raidnight",
           toggle = true, active = function() return ns.ReadyCheck.TestActive() end, stop = function() ns.ReadyCheck.StopTest() end, duration = 30 },
-        { cmd = "test lc", important = true, brief = "Loot council flow: popup, votes and award with test raiders", desc = "Loot council session with test raiders", run = function() ns.Test.Council() end,
+        { cmd = "test lc", needs = { "community", "council" }, important = true, brief = "Loot council flow: popup, votes and award with test raiders", desc = "Loot council session with test raiders", run = function() ns.Test.Council() end,
           toggle = true, active = function() return ns.Test.CouncilActive() end, stop = function() ns.Council.End() end },
-        { cmd = "test cd", important = true, brief = "Cooldown displays fill with test players and running timers", desc = "Cooldown bars with test players (2 min)", run = function() ns.Test.Cooldowns() end,
+        { cmd = "test cd", needs = { "community", "council" }, important = true, brief = "Cooldown displays fill with test players and running timers", desc = "Cooldown bars with test players (2 min)", run = function() ns.Test.Cooldowns() end,
           toggle = true, active = function() return ns.Cooldowns.IsPreview() end, stop = function() ns.Cooldowns.SetPreview(false) end, duration = 120 },
-        { cmd = "test cdkicks", desc = "Interrupts at five sample party frames – ready bright, on cooldown dark with seconds (30 s)",
+        { cmd = "test cdkicks", needs = { "cooldowns" }, desc = "Interrupts at five sample party frames – ready bright, on cooldown dark with seconds (30 s)",
           run = function() ns.CooldownBars.TestPartyInterrupts(30) end,
           toggle = true, active = function() return ns.CooldownBars.PartyTestActive() end, stop = function() ns.CooldownBars.StopPartyTest() end, duration = 30 },
-        { cmd = "test cdfade", desc = "Cooldowns while addon messages are blocked: test players fade, timers keep counting (20 s)",
+        { cmd = "test cdfade", needs = { "cooldowns" }, desc = "Cooldowns while addon messages are blocked: test players fade, timers keep counting (20 s)",
           run = function() ns.CooldownBars.TestFade(20) end,
           toggle = true, active = function() return ns.CooldownBars.FadeTestActive() end, stop = function() ns.CooldownBars.StopFadeTest() end, duration = 20 },
-        { cmd = "test cdinfo", important = true, brief = "Prints what the tracker knows about each group member", desc = "What the cooldown tracker knows about each group member and why each display shows what it shows",
+        { cmd = "test cdinfo", needs = { "cooldowns" }, important = true, brief = "Prints what the tracker knows about each group member", desc = "What the cooldown tracker knows about each group member and why each display shows what it shows",
           run = function() ns.CooldownBars.Report() end },
         { cmd = "test talents", desc = "What the game's talent and cooldown APIs return for your character (talent spell ids, ranks, base cooldowns) – raw, in a window to copy; nothing is changed or sent",
           run = function() ns.TalentReport.Show() end },
         { cmd = "test spellids", desc = "Searches the game's spell data for the WoW: Forever ids of the tracked cooldowns, active buffs and reminders (a few seconds); buff ids are learned at once, the list opens in a window to copy",
           run = function() if not ns.SpellScan.Start() then ns.Print(ns.L.SPELLSCAN_BUSY) end end },
-        { cmd = "test auras", desc = "Records for 20 minutes what the game hands out about buffs and casts of the group – in boss fights, other combat and out of combat; run it again for the report (nothing is sent)",
+        { cmd = "test auras", needs = { "cooldowns" }, desc = "Records for 20 minutes what the game hands out about buffs and casts of the group – in boss fights, other combat and out of combat; run it again for the report (nothing is sent)",
           run = function() ns.CooldownBuffs.ToggleDiag() end,
           toggle = true, active = function() return ns.CooldownBuffs.DiagActive() end, stop = function() ns.CooldownBuffs.StopDiag() end },
         { cmd = "test shots", args = "[pages|popups|all|page] [small|mid]", desc = "Takes a screenshot of every page (or popup), optionally with the window at its smallest or a middle size, and records the pixel geometry for checking the look (saved with the next /reload)",
           run = function(rest) ns.Shoot.Run(rest) end, suite = false },
-        { cmd = "test rf", desc = "Records for 10 minutes what the game still tells about the paladins' Righteous Fury in and out of fights (switch it off in a fight while it runs); run it again for the report (nothing is sent)",
+        { cmd = "test rf", needs = { "qol" }, desc = "Records for 10 minutes what the game still tells about the paladins' Righteous Fury in and out of fights (switch it off in a fight while it runs); run it again for the report (nothing is sent)",
           run = function() ns.RF.ToggleProbe() end, suite = false,
           toggle = true, active = function() return ns.RF.ProbeActive() end, stop = function() ns.RF.StopProbe() end },
-        { cmd = "test aurareport", desc = "Opens the last report of /lg test auras again (kept over a reload)",
+        { cmd = "test aurareport", needs = { "cooldowns" }, desc = "Opens the last report of /lg test auras again (kept over a reload)",
           run = function() ns.CooldownBuffs.ShowReport() end, suite = false },
-        { cmd = "test cdtemplates", desc = "The template picker for new cooldown displays (picking one creates it)",
+        { cmd = "test cdtemplates", needs = { "cooldowns" }, desc = "The template picker for new cooldown displays (picking one creates it)",
           run = function() ns.CooldownsPage.ShowTemplates() end, suite = false },
-        { cmd = "test craft", args = "[recipe]", desc = "The answer to a guild chat craft question, only for you",
+        { cmd = "test craft", needs = { "professions" }, args = "[recipe]", desc = "The answer to a guild chat craft question, only for you",
           run = function(rest) ns.Test.Craft(rest) end },
-        { cmd = "test stats", desc = "Reads your life statistics now and opens them", run = function() ns.Test.Life() end },
-        { cmd = "test blesslive", desc = "Blessing bar: shows whether the live status strip (drawn by the game, also in combat) is available and active",
+        { cmd = "test stats", needs = { "stats" }, desc = "Reads your life statistics now and opens them", run = function() ns.Test.Life() end },
+        { cmd = "test blesslive", needs = { "blessings" }, desc = "Blessing bar: shows whether the live status strip (drawn by the game, also in combat) is available and active",
           run = function() if ns.BlessNative then ns.Print(ns.BlessNative.Report()) end end },
-        { cmd = "test blessspells", desc = "Blessings: which normal and greater blessings you know (by id or by name) and which spell ids were learned from buffs",
+        { cmd = "test blessspells", needs = { "blessings" }, desc = "Blessings: which normal and greater blessings you know (by id or by name) and which spell ids were learned from buffs",
           run = function() ns.Blessings.SpellReport() end },
-        { cmd = "test blessoverview", args = "[off]", desc = "Blessing overview for raid leaders (no paladin needed) with made-up paladins and raiders (2 min, nothing is sent)",
+        { cmd = "test blessoverview", needs = { "blessings" }, args = "[off]", desc = "Blessing overview for raid leaders (no paladin needed) with made-up paladins and raiders (2 min, nothing is sent)",
           run = function(rest) ns.BlessOverview.Test((rest or ""):lower():find("off") ~= nil) end,
           toggle = true, active = function() return ns.BlessOverview.testing ~= nil end, stop = function() ns.BlessOverview.Test(true) end, duration = 120 },
-        { cmd = "test blessoath", desc ="Blessing bar: whether you know Oath of Light (by id or by name), on whom the button casts it and whether he has it",
+        { cmd = "test blessoath", needs = { "blessings" }, desc ="Blessing bar: whether you know Oath of Light (by id or by name), on whom the button casts it and whether he has it",
           run = function() ns.BlessingsBar.OathReport() end },
-        { cmd = "test blessflyout", desc = "Blessings quick window with made-up raiders: the warrior cell of another paladin unfolds its players (wheel = his single, Shift + wheel on a cell = whole row)",
+        { cmd = "test blessflyout", needs = { "blessings" }, desc = "Blessings quick window with made-up raiders: the warrior cell of another paladin unfolds its players (wheel = his single, Shift + wheel on a cell = whole row)",
           run = function()
               local B = ns.Blessings
               B.Test(); ns.BlessAssign.Show()
@@ -327,34 +331,34 @@ local GROUPS = {
                   end
               end
           end },
-        { cmd = "test blesssmart", desc = "Blessings: smart assign on the made-up raid (one paladin without the addon) – prints what every paladin gives and the whisper to the guest (3 min, nothing is sent or cast)",
+        { cmd = "test blesssmart", needs = { "blessings" }, desc = "Blessings: smart assign on the made-up raid (one paladin without the addon) – prints what every paladin gives and the whisper to the guest (3 min, nothing is sent or cast)",
           run = function()
               local B = ns.Blessings
               B.Test(); B.Suggest(); B.Announce()
           end },
-        { cmd = "test blessprio", desc = "Blessings: an offer of smart assign priorities from a made-up paladin (accept or decline – nothing is sent)",
+        { cmd = "test blessprio", needs = { "blessings" }, desc = "Blessings: an offer of smart assign priorities from a made-up paladin (accept or decline – nothing is sent)",
           run = function() ns.BlessPrios.Test() end },
-        { cmd = "test runsinvalid", desc = "Speedruns: adds a made-up invalid run (bosses missing) to your runs and opens the leaderboard with Show invalid",
+        { cmd = "test runsinvalid", needs = { "runs" }, desc = "Speedruns: adds a made-up invalid run (bosses missing) to your runs and opens the leaderboard with Show invalid",
           run = function() ns.Runs.TestInvalid() end },
-        { cmd = "test blesscompact", desc = "Blessing bar: switches between the full and the compact view (with made-up raiders, 3 min)",
+        { cmd = "test blesscompact", needs = { "blessings" }, desc = "Blessing bar: switches between the full and the compact view (with made-up raiders, 3 min)",
           run = function()
               local B = ns.Blessings
               if not B.test then B.Test() end
               local o = B.Settings(); o.compact = not o.compact
               ns.BlessingsBar.Update()
           end },
-        { cmd = "test blessspec", desc = "Blessings: what every group member plays (talents, group role or class), which blessings he wants and what you give him",
+        { cmd = "test blessspec", needs = { "blessings" }, desc = "Blessings: what every group member plays (talents, group role or class), which blessings he wants and what you give him",
           run = function() ns.Blessings.SpecReport() end },
-        { cmd = "test blesswindow", desc = "Blessings quick assign window with made-up paladins and raiders (3 min, nothing is sent or cast)",
+        { cmd = "test blesswindow", needs = { "blessings" }, desc = "Blessings quick assign window with made-up paladins and raiders (3 min, nothing is sent or cast)",
           run = function() ns.Blessings.Test(); ns.BlessAssign.Show() end },
-        { cmd = "test blesspick", desc = "Blessings: the single blessing picker (every paladin's blessings as icons) for a made-up warrior, with the quick window (3 min, nothing is sent or cast)",
+        { cmd = "test blesspick", needs = { "blessings" }, desc = "Blessings: the single blessing picker (every paladin's blessings as icons) for a made-up warrior, with the quick window (3 min, nothing is sent or cast)",
           run = function()
               local B = ns.Blessings
               B.Test(); ns.BlessAssign.Show()
               local key = B.unitKey["lgtest-warrior-1"]
               if key and _G.LiebeGruesseBlessAssign then ns.BlessPlayers.Picker(_G.LiebeGruesseBlessAssign, key) end
           end },
-        { cmd = "test blessjoin", desc = "Blessings: a mage and a priest join the made-up raid – the classes you do not bless yet get a blessing from you (3 min, nothing is sent or cast)",
+        { cmd = "test blessjoin", needs = { "blessings" }, desc = "Blessings: a mage and a priest join the made-up raid – the classes you do not bless yet get a blessing from you (3 min, nothing is sent or cast)",
           run = function()
               local B = ns.Blessings
               B.Test()
@@ -363,12 +367,12 @@ local GROUPS = {
               if not B.FillNew({ MAGE = true, PRIEST = true }) then ns.Print(ns.L.BLESS_NEW_NONE) end
               if ns.BlessingsBar then ns.BlessingsBar.Update() end
           end },
-        { cmd = "test bless", important = true, brief = "Blessings page and bar with sample paladins and raiders", args = "[off]", desc = "Blessings page and bar with made-up paladins and raiders (3 min, nothing is sent or cast)",
+        { cmd = "test bless", needs = { "blessings" }, important = true, brief = "Blessings page and bar with sample paladins and raiders", args = "[off]", desc = "Blessings page and bar with made-up paladins and raiders (3 min, nothing is sent or cast)",
           run = function(rest) if (rest or ""):lower():find("off") then ns.Blessings.StopTest() else ns.Blessings.Test() end end,
           toggle = true, active = function() return ns.Blessings.test ~= nil end, stop = function() ns.Blessings.StopTest() end, duration = 180 },
         { cmd = "test changelog", desc = "The \"what's new\" window with the last versions",
           run = function() ns.WhatsNew.Test() end },
-        { cmd = "test tooltip", desc = "Your player tooltip lines at the mouse cursor (8 s)",
+        { cmd = "test tooltip", needs = { "tooltips" }, desc = "Your player tooltip lines at the mouse cursor (8 s)",
           run = function() ns.Tooltips.Test() end },
         { cmd = "test armory", desc = "Prints the raw talent and stat values of your character (armory check)",
           run = function() ns.Test.Armory() end },
@@ -387,7 +391,7 @@ local GROUPS = {
           run = function() ns.Armory.DisplayTest() end, suite = false },
         { cmd = "test compare", desc = "Opens the armory compare: first guild member with gear vs. you",
           run = function() ns.Test.Compare() end },
-        { cmd = "test attune", desc = "Prints which attunements and keys your addon reads for you and opens the page",
+        { cmd = "test attune", needs = { "attune" }, desc = "Prints which attunements and keys your addon reads for you and opens the page",
           run = function() ns.Attune.Test() end },
         { cmd = "test search", args = "[text]", desc = "Opens the search with a sample text (default: \"blessing\")",
           run = function(rest) ns.Window.OpenSearch((rest or "") ~= "" and rest or "blessing") end },
@@ -398,7 +402,7 @@ local GROUPS = {
           end },
         { cmd = "test offline", desc = "Players skipped for addon whispers because they are offline (no \"No player named\" lines)",
           run = function() ns.Comm.OfflineReport() end },
-        { cmd = "test role", desc = "Why your group role is (not) set automatically (nothing is changed)",
+        { cmd = "test role", needs = { "qol" }, desc = "Why your group role is (not) set automatically (nothing is changed)",
           run = function() ns.QoL.Test() end },
         { cmd = "test font", desc = "Shows which font files load (font weight check)",
           run = function() ns.Theme.FontReport() end },
@@ -416,7 +420,7 @@ local GROUPS = {
           run = function() ns.Admin.Test() end },
         { cmd = "test announce", args = "[text]", desc = "How an officer announcement looks (only for you, nothing sent)",
           run = function(rest) ns.Notify.TestAnnounce(rest) end },
-        { cmd = "test quick", important = true, brief = "Quick actions with sample questions and suggestions", args = "[off|samples|guild|whisper|answer|picks|greet]",
+        { cmd = "test quick", needs = { "quickbar" }, important = true, brief = "Quick actions with sample questions and suggestions", args = "[off|samples|guild|whisper|answer|picks|greet]",
           desc = "Sample lines in the quick actions bar (a click only prints, nothing is sent); samples = one of every kind that is on, <kind> = that kind with its own time, sound and click",
           run = function(rest)
               rest = (rest or ""):lower():gsub("^%s+", ""):gsub("%s+$", "")
@@ -426,51 +430,51 @@ local GROUPS = {
               else ns.QuickBar.Test() end
           end,
           toggle = true, active = function() return ns.Test.QuickActive() end, stop = function() ns.QuickBar.Clear() end, duration = 120 },
-        { cmd = "test quicklayout", desc = "Four sample lines in the quick actions bar's current look, plus its direction, style and what it shows",
+        { cmd = "test quicklayout", needs = { "quickbar" }, desc = "Four sample lines in the quick actions bar's current look, plus its direction, style and what it shows",
           run = function() ns.QuickBar.TestLayout() end },
-        { cmd = "test quickkinds", desc = "Quick actions: prints every kind of line with its settings (on, time, sound, click, suggestions at most)",
+        { cmd = "test quickkinds", needs = { "quickbar" }, desc = "Quick actions: prints every kind of line with its settings (on, time, sound, click, suggestions at most)",
           run = function() ns.QuickBar.TestKinds() end },
-        { cmd = "test quickcombat", desc = "Quick actions: pretends a fight for 8 seconds (with \"Show in combat\" off the bar hides)",
+        { cmd = "test quickcombat", needs = { "quickbar" }, desc = "Quick actions: pretends a fight for 8 seconds (with \"Show in combat\" off the bar hides)",
           run = function() ns.QuickBar.TestCombat() end },
         { cmd = "test messages", desc = "Every message text with sample values (only for you)",
           run = function() ns.Messages.Test() end },
-        { cmd = "test feed", desc = "A guild feed notification", run = function() ns.Test.Feed() end },
-        { cmd = "test feeddel", desc = "Adds a sample feed entry (only for you) to try deleting it (officers)",
+        { cmd = "test feed", needs = { "feed" }, desc = "A guild feed notification", run = function() ns.Test.Feed() end },
+        { cmd = "test feeddel", needs = { "feed" }, desc = "Adds a sample feed entry (only for you) to try deleting it (officers)",
           run = function() ns.Test.FeedDelete() end },
-        { cmd = "test shopping", args = "[recipe]", desc = "Shopping list for a known recipe as text (nothing goes to Auctionator or TSM)",
+        { cmd = "test shopping", needs = { "professions" }, args = "[recipe]", desc = "Shopping list for a known recipe as text (nothing goes to Auctionator or TSM)",
           run = function(rest) ns.Shopping.Test(rest) end },
-        { cmd = "test price", args = "<item>", desc = "The \"!lg price\" answer, only for you (nothing sent)",
+        { cmd = "test price", needs = { "professions" }, args = "<item>", desc = "The \"!lg price\" answer, only for you (nothing sent)",
           run = function(rest) ns.CraftQuery.TestPrice(rest) end },
         { cmd = "test setup", important = true, brief = "Setup assistant opens with every step", desc = "The setup assistant with every row open (buttons do nothing)",
           run = function() ns.Setup.Show(true) end },
-        { cmd = "test lchistory", args = "[off]", desc = "Sample loot history of two raid evenings (only for you, not stored) – try the evening filter and deleting",
+        { cmd = "test lchistory", needs = { "council" }, args = "[off]", desc = "Sample loot history of two raid evenings (only for you, not stored) – try the evening filter and deleting",
           run = function(rest) ns.Council.TestHistory((rest or ""):lower():find("off") ~= nil) end,
           toggle = true, active = function() return #ns.Council.testHistory > 0 end, stop = function() ns.Council.TestHistory(true) end },
-        { cmd = "test assign", desc = "Loot master list with sample raiders – a click only says who would get the item, nothing is given",
+        { cmd = "test assign", needs = { "council" }, desc = "Loot master list with sample raiders – a click only says who would get the item, nothing is given",
           run = function() ns.CouncilAssign.Test() end, area = "council" },
-        { cmd = "test handover", args = "[off]", desc = "Trade hand-over list with sample awards (2 min) – \"Add to trade\" only names the bag slot, nothing is traded",
+        { cmd = "test handover", needs = { "council" }, args = "[off]", desc = "Trade hand-over list with sample awards (2 min) – \"Add to trade\" only names the bag slot, nothing is traded",
           run = function(rest) ns.CouncilTrade.Test((rest or ""):lower():find("off") ~= nil) end, area = "council",
           toggle = true, active = function() return ns.CouncilTrade.TestActive() end, stop = function() ns.CouncilTrade.Test(true) end, duration = 120 },
-        { cmd = "test lcsession", important = true, brief = "Session view and loot master list with sample loot", desc = "Test session with sample raiders, shown in the Session view of the Loot Council page and the loot master list",
+        { cmd = "test lcsession", needs = { "council" }, important = true, brief = "Session view and loot master list with sample loot", desc = "Test session with sample raiders, shown in the Session view of the Loot Council page and the loot master list",
           run = function() ns.Council.Test(); ns.Window.Show("council"); if ns.CouncilPage then ns.CouncilPage.ShowView("session") end end,
           area = "council" },
-        { cmd = "test profsync", desc = "The profession sync hint window and chat lines with sample professions (nothing stored)",
+        { cmd = "test profsync", needs = { "professions" }, desc = "The profession sync hint window and chat lines with sample professions (nothing stored)",
           run = function() ns.ProfSync.Test() end },
-        { cmd = "test boards", desc = "Sample entries on all community leaderboards and the quote of the week (2 min, nothing stored or sent)",
+        { cmd = "test boards", needs = { "community" }, desc = "Sample entries on all community leaderboards and the quote of the week (2 min, nothing stored or sent)",
           run = function() ns.CommunityFun.Test() end,
           toggle = true, active = function() return ns.Test.BoardsActive() end, stop = function() ns.Test.StopBoards() end, duration = 120 },
-        { cmd = "test badge", desc = "The notification for a new achievement (nothing stored)", run = function() ns.Badges.Test() end,
+        { cmd = "test badge", needs = { "achievements" }, desc = "The notification for a new achievement (nothing stored)", run = function() ns.Badges.Test() end,
           area = "achievements" },
-        { cmd = "test raidnight", desc = "Raid night boards: raid instance, guild raid, recorder, potions known, last night's awards (nothing sent)",
+        { cmd = "test raidnight", needs = { "community" }, desc = "Raid night boards: raid instance, guild raid, recorder, potions known, last night's awards (nothing sent)",
           run = function() ns.CommunityRaid.Report() end, area = "community" },
-        { cmd = "test awards", desc = "Tonight's awards with sample winners (only for you, nothing stored or sent)",
+        { cmd = "test awards", needs = { "community" }, desc = "Tonight's awards with sample winners (only for you, nothing stored or sent)",
           run = function() ns.Test.Awards() end, area = "community",
           toggle = true, active = function() return ns.Test.BoardsActive() end, stop = function() ns.Test.StopBoards() end, duration = 120 },
-        { cmd = "test runs", args = "[ids]", desc = "Speedruns: instance, run in progress, splits; ids: encounter IDs seen and learned end bosses (nothing sent)",
+        { cmd = "test runs", needs = { "runs" }, args = "[ids]", desc = "Speedruns: instance, run in progress, splits; ids: encounter IDs seen and learned end bosses (nothing sent)",
           run = function(rest) ns.Runs.Report(rest) end, area = "runs" },
-        { cmd = "test runtimer", desc = "The speedrun timer with sample splits (30 s)", run = function() ns.RunsTimer.Test() end, area = "runs",
+        { cmd = "test runtimer", needs = { "runs" }, desc = "The speedrun timer with sample splits (30 s)", run = function() ns.RunsTimer.Test() end, area = "runs",
           toggle = true, active = function() return ns.RunsTimer.test ~= nil end, stop = function() ns.RunsTimer.Test(true) end, duration = 30 },
-        { cmd = "test runshare", desc = "The Discord copy box and chat line for a sample record (nothing sent)",
+        { cmd = "test runshare", needs = { "runs" }, desc = "The Discord copy box and chat line for a sample record (nothing sent)",
           run = function() ns.Test.RunShare() end, area = "runs" },
         { cmd = "test bug", desc = "A sample error of this addon: the report button and dialog (nothing sent or stored)",
           run = function() ns.Bugs.Test() end, area = "bugs" },
@@ -479,36 +483,36 @@ local GROUPS = {
         { cmd = "test buginbox", desc = "Officers: two sample reports in the bug inbox (removed after 2 min)",
           run = function() ns.BugInbox.Test() end, area = "bugs",
           toggle = true, active = function() return ns.BugInbox.HasTest() end, stop = function() ns.BugInbox.ClearTest() end, duration = 120 },
-        { cmd = "test idea", desc = "The feature request dialog in test mode (nothing sent or stored)",
+        { cmd = "test idea", needs = { "features" }, desc = "The feature request dialog in test mode (nothing sent or stored)",
           run = function() ns.Features.Test() end, area = "features" },
-        { cmd = "test ideas", desc = "Feature requests: sent, queue, officers online, inbox (nothing sent)",
+        { cmd = "test ideas", needs = { "features" }, desc = "Feature requests: sent, queue, officers online, inbox (nothing sent)",
           run = function() ns.Features.Report() end, area = "features" },
-        { cmd = "test ideatoast", desc = "The form as it opens by itself once (test draft, nothing sent, the flag stays)",
+        { cmd = "test ideatoast", needs = { "features" }, desc = "The form as it opens by itself once (test draft, nothing sent, the flag stays)",
           run = function() ns.Features.TestAnnounce() end, area = "features" },
-        { cmd = "test ideainbox", desc = "Officers: three sample requests in the feature inbox (removed after 2 min)",
+        { cmd = "test ideainbox", needs = { "features" }, desc = "Officers: three sample requests in the feature inbox (removed after 2 min)",
           run = function() ns.FeatureInbox.Test() end, area = "features",
           toggle = true, active = function() return ns.FeatureInbox.HasTest() end, stop = function() ns.FeatureInbox.ClearTest() end, duration = 120 },
         { cmd = "test nudge", desc = "The update reminder an officer can send (only for you, nothing sent)",
           run = function() ns.Versions.ShowNudge(ns.Test.NextVersion(), ns.Names.Me(), true) end, area = "versions" },
-        { cmd = "test notifylog", desc = "Three sample notifications and the notification history (marked as test)",
+        { cmd = "test notifylog", needs = { "notifylog" }, desc = "Three sample notifications and the notification history (marked as test)",
           run = function() ns.NotifyLog.Test() end, area = "notify" },
-        { cmd = "test greet", desc = "Lists the login greetings and shows a sample greeting line in the quick actions bar (a click only prints, nothing sent)",
+        { cmd = "test greet", needs = { "quickbar" }, desc = "Lists the login greetings and shows a sample greeting line in the quick actions bar (a click only prints, nothing sent)",
           run = function() ns.Greet.Test() end },
-        { cmd = "test trade", important = true, brief = "Trade timers on sample items", args = "[raw]", desc = "Trade expiration timers with sample items (1 min); raw: prints the tooltip lines of your bags",
+        { cmd = "test trade", needs = { "community", "council" }, important = true, brief = "Trade timers on sample items", args = "[raw]", desc = "Trade expiration timers with sample items (1 min); raw: prints the tooltip lines of your bags",
           run = function(rest) if (rest or ""):lower():find("raw") then ns.TradeTimers.Debug() else ns.Test.Trade() end end,
           toggle = true, active = function() return ns.Test.TradeActive() end, stop = function() ns.Test.StopTrade() end, duration = 60 },
-        { cmd = "test who", desc = "Partner /who: which windows listen and what was closed (after the who window popped up)",
+        { cmd = "test who", needs = { "coguild" }, desc = "Partner /who: which windows listen and what was closed (after the who window popped up)",
           run = function() ns.CoGuild.WhoReport() end },
-        { cmd = "test partner", desc = "Partner guild page with sample members",
+        { cmd = "test partner", needs = { "coguild" }, desc = "Partner guild page with sample members",
           run = function() ns.CoGuild.Test(); ns.Window.Show("coguild") end,
           toggle = true, active = function() return ns.CoGuild.HasTest() end, stop = function() ns.CoGuild.ClearTest() end },
-        { cmd = "test security", desc = "Runs forged feed, loot history and Bund messages through the checks (nothing stored or sent)",
+        { cmd = "test security", needs = { "coguild", "council", "feed" }, desc = "Runs forged feed, loot history and Bund messages through the checks (nothing stored or sent)",
           run = function() ns.Test.Security() end },
-        { cmd = "test bar", desc = "Shows the loot master list with sample items (2 min)", run = function() ns.Test.Bar() end,
+        { cmd = "test bar", needs = { "community", "council" }, desc = "Shows the loot master list with sample items (2 min)", run = function() ns.Test.Bar() end,
           toggle = true, active = function() return ns.Test.BarActive() end, stop = function() ns.Test.StopBar() end, duration = 120 },
-        { cmd = "test move", important = true, brief = "Unlock mode: every element can be moved", desc = "Unlock mode for all elements (like \"Move elements\" at the top)", run = function() ns.Test.Unlock() end,
+        { cmd = "test move", needs = { "community", "council" }, important = true, brief = "Unlock mode: every element can be moved", desc = "Unlock mode for all elements (like \"Move elements\" at the top)", run = function() ns.Test.Unlock() end,
           toggle = true, active = function() return ns.Movers.active end, stop = function() ns.Test.Lock() end },
-        { cmd = "test controls", desc = "Control strip (minimise, options, lock, close) on the sample run timer – hover any element for its own (30 s)",
+        { cmd = "test controls", needs = { "runs" }, desc = "Control strip (minimise, options, lock, close) on the sample run timer – hover any element for its own (30 s)",
           run = function() ns.Movers.TestControls() end,
           toggle = true, active = function() return ns.RunsTimer.test ~= nil end, stop = function() ns.RunsTimer.Test(true) end, duration = 30 },
     } },
@@ -523,6 +527,28 @@ local GROUPS = {
     } },
 }
 ns.Commands = GROUPS
+
+-- a command needs the module folders in its `needs`: those of folders that are not
+-- loaded are left out at login (chat help, help page, test suite, search)
+function ns.CommandAvailable(c)
+    for _, key in ipairs(c.needs or {}) do
+        if not ns.Database.ModuleLoaded(key) then return false end
+    end
+    return true
+end
+ns.On("PLAYER_LOGIN", function()
+    for _, g in ipairs(GROUPS) do
+        for i = #(g.commands or {}), 1, -1 do
+            local c = g.commands[i]
+            if c.parts then
+                for j = #c.parts, 1, -1 do
+                    if not ns.CommandAvailable(c.parts[j]) then table.remove(c.parts, j) end
+                end
+            end
+            if not ns.CommandAvailable(c) or (c.parts and #c.parts == 0) then table.remove(g.commands, i) end
+        end
+    end
+end)
 
 -- The test module (test suite page and every /lg test command) is only for the
 -- guild master and officers.
@@ -590,6 +616,8 @@ do
                 end
                 local parts = {}
                 for _, cmd in ipairs(m.runs) do if byCmd[cmd] then parts[#parts + 1] = byCmd[cmd] end end
+                -- (parts of module folders that are not loaded are dropped at login)
+                c.parts = parts
                 local function anyToggle() for _, t in ipairs(parts) do if t.toggle then return true end end end
                 c.toggle = anyToggle()
                 if c.toggle then

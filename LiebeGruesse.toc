@@ -4,8 +4,10 @@
 ## Notes-enUS: Guild tools for Liebe Grüße: roster, inspect, feed, loot council, cooldowns, speedruns, achievements and version check.
 ## Author: Liebe Grüße
 ## X-Curse-Project-ID: 1828767
-## Version: 1.4.2
+## Version: 1.5.0
 ## SavedVariables: LiebeGruesseDB
+## X-LG-Modules: LiebeGruesse_Cooldowns, LiebeGruesse_Council, LiebeGruesse_Blessings, LiebeGruesse_ReadyCheck, LiebeGruesse_Macros, LiebeGruesse_Attune, LiebeGruesse_Community, LiebeGruesse_Professions, LiebeGruesse_Feed, LiebeGruesse_Stats, LiebeGruesse_Runs, LiebeGruesse_Achievements, LiebeGruesse_CoGuild, LiebeGruesse_QuickBar, LiebeGruesse_Tooltips, LiebeGruesse_NotifyLog, LiebeGruesse_Features, LiebeGruesse_QoL
+## X-LG-Parts: LiebeGruesse_Guide
 ## OptionalDeps: PriceGraphForever, Auctionator, TradeSkillMaster, LibSharedMedia-3.0, EllesmereUI
 ## IconTexture: Interface\AddOns\LiebeGruesse\Media\icon
 ## Category: Guild
@@ -43,106 +45,39 @@ UI\Window.lua
 UI\SettingsTab.lua
 UI\Minimap.lua
 UI\Toast.lua
+UI\Confirm.lua
 UI\Movers.lua
 UI\Glows.lua
 UI\AppearanceKit.lua
-UI\QuickBar.lua
 
 Modules\Bugs.lua
-Modules\Features.lua
 Modules\Profile.lua
 Modules\Inspect.lua
 Modules\ArmoryTalents.lua
 Modules\ArmoryCompare.lua
 Modules\Armory.lua
 Modules\RosterPage.lua
-Modules\Tooltips.lua
-Modules\Feed.lua
 Modules\Notify.lua
-Modules\NotifyLog.lua
-Modules\QuickPage.lua
 Modules\Versions.lua
-Modules\QoL.lua
 Modules\QoL\Common.lua
-Modules\QoL\RighteousFury.lua
-Modules\QoL\Texts.lua
-Modules\QoL\Debuffs.lua
-Modules\QoL\Lava.lua
-Modules\QoL\AutoNeed.lua
-Modules\QoL\HealerMana.lua
-Modules\QoL\TTK.lua
-Modules\QoL\ItemBuffs.lua
-Modules\QoL\Items.lua
-Modules\QoL\Page.lua
-Modules\QoL\ItemsPage.lua
-Modules\Macros\Macros.lua
-Modules\Macros\Page.lua
-Modules\Greet.lua
-Modules\RaidCheck.lua
-Modules\ReadyCheck.lua
 Modules\DeathWatch.lua
-Modules\Community.lua
-Modules\CommunityRaid.lua
-Modules\CommunityFun.lua
-Modules\CommunityDaily.lua
-Modules\Badges.lua
-Modules\Achievements.lua
-Modules\CoGuild.lua
-Modules\LootCouncil\Council.lua
-Modules\LootCouncil\ItemQueue.lua
-Modules\LootCouncil\Popup.lua
-Modules\LootCouncil\CouncilWindow.lua
-Modules\LootCouncil\Page.lua
-Modules\LootCouncil\Handover.lua
-Modules\LootCouncil\Assign.lua
-Modules\LootCouncil\Companion.lua
 Modules\BugInbox.lua
-Modules\FeatureInbox.lua
 Modules\Admin.lua
-Modules\TradeTimers.lua
-Modules\AttuneData.lua
-Modules\Attune.lua
-Modules\Blessings\Blessings.lua
-Modules\Blessings\Prios.lua
-Modules\Blessings\Bar.lua
-Modules\Blessings\Players.lua
-Modules\Blessings\Assign.lua
-Modules\Blessings\Native.lua
-Modules\Blessings\Overview.lua
-Modules\Blessings\Page.lua
 Modules\Cooldowns\Spells.lua
 Modules\Cooldowns\Cooldowns.lua
-Modules\Cooldowns\Bars.lua
-Modules\Cooldowns\Buffs.lua
-Modules\Cooldowns\BuffsNative.lua
-Modules\Cooldowns\Page.lua
 Modules\Cooldowns\TalentReport.lua
 Modules\Cooldowns\SpellScan.lua
-Modules\Professions.lua
 Modules\Crafts.lua
-Modules\CraftsPage.lua
-Modules\Shopping.lua
-Modules\CraftQuery.lua
-Modules\ProfSync.lua
 Modules\Setup.lua
-Modules\LifeData.lua
-Modules\LifeStats.lua
-Modules\LifeWindow.lua
-Modules\Stats.lua
-Modules\Runs\Data.lua
-Modules\Runs\Runs.lua
-Modules\Runs\Sync.lua
-Modules\Runs\Timer.lua
-Modules\Runs\Art.lua
-Modules\Runs\Page.lua
 Modules\ModulesPage.lua
 Modules\Settings.lua
 Modules\Keys.lua
+Modules\DeathScreensaver.lua
 Modules\RaidMenu.lua
 Modules\Profiles.lua
 Modules\Appearance.lua
 Modules\AppearanceGlows.lua
-Modules\Guide.lua
+Modules\GuideLoader.lua
 Modules\Help.lua
 Modules\TestSuite.lua
 Modules\Credits.lua

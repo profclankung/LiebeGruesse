@@ -452,13 +452,16 @@ local function pickDef(key)
             get = function() return settings().toasts and true or false end,
             set = function(v) settings().toasts = v and true or false end }
     end
+    -- (loot council and professions are always on: not picked)
+    if ns.Database.ModuleRequired(key) then return nil end
     local m
     for _, x in ipairs(ns.MODULE_LIST or {}) do if x.key == key then m = x end end
     if not m then return nil end
     local up = key:upper()
     return { key = key, name = L["PAGE_" .. up] or L["MOD_" .. up] or key, desc = L["SETUP_MOD_" .. up .. "_SUB"] or "",
         tip = L["MOD_" .. up .. "_TEXT"], icon = (m.page and Theme.PageIcon(m.page)) or Theme.PageIcon(key) or m.icon,
-        get = function() return modOn(key) end, set = function(v) ns.Database.SetModule(key, v) end }
+        -- (the switch as picked: a module in its own folder loads after the reload at the end)
+        get = function() return ns.Database.ModuleWanted(key) end, set = function(v) ns.Database.SetModule(key, v) end }
 end
 
 function Setup.ApplyPreset(key)
@@ -1665,9 +1668,26 @@ function Setup.Next()
     if cur.summary then
         if not frame.test then state().finished = true end
         frame:Hide()
+        -- module folders switched on or off: the game loads them after a reload
+        if not frame.test and ns.Database.ReloadNeeded() then
+            UI.Confirm({ title = L.SETUP_RELOAD_TITLE, text = L.SETUP_RELOAD_TEXT, confirmText = L.MOD_RELOAD_NOW,
+                onConfirm = function() ReloadUI() end })
+        end
         return
     end
     if not frame.test then state().done[cur.key] = true end
+    -- module folders switched on or off in the first step: the steps of a module
+    -- switched on exist only once it is loaded – reload now, the assistant goes
+    -- on after it with the next step
+    if cur.key == "modules" and not frame.test and ns.Database.ReloadNeeded() then
+        UI.Confirm({ title = L.SETUP_RELOAD_TITLE, text = L.SETUP_RELOAD_GO_ON, confirmText = L.MOD_RELOAD_NOW,
+            onConfirm = function()
+                state().resume = true
+                ReloadUI()
+            end })
+        Setup.Step(1)
+        return
+    end
     Setup.Step(1)
 end
 
@@ -1772,6 +1792,18 @@ function Setup.Auto()
 end
 
 ns.On("LG_READY", function()
+    -- back from the reload of the first step: on with the next step
+    local st = state()
+    if st.resume then
+        st.resume = nil
+        ns.After(2, function()
+            ns.AfterCombat("setup-resume", function()
+                Setup.Show()
+                if frame and frame.step == "modules" then Setup.Step(1) end
+            end)
+        end)
+        return
+    end
     -- professions are read a few seconds after login
     ns.After(14, function() ns.AfterCombat("setup-auto", Setup.Auto) end)
 end)

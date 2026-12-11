@@ -2,6 +2,23 @@
 
 All notable changes to Liebe Grüße – Guild Tools. Newest first.
 
+## [1.5.0] – 2026-12-11
+
+- feat(modules): Every module is an addon of its own (Liebe Grüße folders in the AddOns list) – switched off, the game does not load it at all: no code, no data, no memory; switching asks for a reload (Modules page, the power button in the menu, the guide). Loot council and professions are always on; the cooldown sync of the guild always runs, even with the cooldown displays off
+- feat(quality of life): Power button in the menu, like the other modules
+- change(cooldowns): New defaults for a first start – layout of raid cooldowns, interrupts and group icons, sizes, scale and fill; Barkskin, Frenzied Regeneration and Challenging Roar for tanks only, Tranquility for healers; active buffs as rows of four 41 px icons, AoE taunts, Divine Protection, Evasion and Retaliation on
+- fix(cooldowns): Bars with a border – icon and bar sit inside the frame and on whole screen pixels, so every border is equally thin at any scale
+- change(cooldowns): Bars touch – neighbours share one thin border line instead of a gap (the old default gap of 1 goes once; a gap you chose stays)
+- feat(death screensaver): Dead in a raid and out of combat, a clown flies over the screen like the old DVD screensaver – gone at once in combat (battle rez, Ankh); a click plays a horn and a line, corners are counted (General settings, /lg dvd test)
+- feat(modules): Switch several modules on the Modules page at once – a bar on top lists the changes, one reload for all (or undo); the setup reloads after its first step and goes on with the modules switched on
+- change(ready check): No enchant column any more – the window shows what can be fixed before the pull
+- fix(ready check): The flask column counts only real flasks (Flask of the Titans …) – elixirs like Noggenfogger no longer count; weapon counts only sharpening stones, weightstones and oils – not a shaman's weapon imbue or a rogue's poison
+- fix(windows): Question popups – the title line no longer runs through the close button
+- perf(modules): The data of statistics, speedruns, community, loot council, achievements, feature ideas and co-guilds lives in their own saved files – switched off, none of it is loaded
+- perf(guide): The guide loads when you open it
+- perf(memory): Less saved data – the character sheets keep the last two visits instead of twelve (only those are shown); guild events from a sync no longer sort the whole list each time
+- feat(perf): /lg perf mem – where the addon's memory goes: garbage, saved data and running parts, to copy
+
 ## [1.4.2] – 2026-12-11
 
 - feat(keys): Own keys for the addon – new tab Keys in General settings: window, move elements, pull timer 10/15/30 and cancel, ready check, council window, blessings; also in the game's key bindings under AddOns
