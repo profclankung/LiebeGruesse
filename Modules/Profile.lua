@@ -438,7 +438,11 @@ function Account.SendLink()
     if not target or st.linkState == "no" or Names.Same(target, Names.Me()) then return false end
     -- one of my own characters is no other account
     if ns.db.chars and ns.db.chars[Names.Key(target)] then return false end
-    return Comm.Send("ALQ", { c = packAll() }, "WHISPER", { target = target, priority = "normal" }) and true or false
+    local data = { c = packAll() }
+    -- the main is not online (or not in the guild list): a letter waits for him
+    local m = ns.Guild.Find(Names.Key(target))
+    if not (m and m.online) and Account.PostLetter then Account.PostLetter({ Names.Key(target) }, "ALQ", data) end
+    return Comm.Send("ALQ", data, "WHISPER", { target = target, priority = "normal" }) and true or false
 end
 
 function Account.SetLinkMain(name)
@@ -449,7 +453,10 @@ function Account.SetLinkMain(name)
     local old = st.linkMain
     st.linkMain, st.linkState = name, name and "wait" or nil
     -- tell the old main: no longer his
-    if old and old ~= "" then Comm.Send("ALQ", { off = true }, "WHISPER", { target = old, priority = "normal" }) end
+    if old and old ~= "" then
+        Comm.Send("ALQ", { off = true }, "WHISPER", { target = old, priority = "normal" })
+        if Account.PostLetter then Account.PostLetter({ Names.Key(old) }, "ALQ", { off = true }) end
+    end
     if name then Account.SendLink() end
     ns.Profile.Update(true)
     ns.Fire("LG_ALT_LINKS")
@@ -473,6 +480,8 @@ function Account.AnswerLink(key, ok)
     if not e then return end
     if ok then e.s = "ok" else links()[key] = nil end
     Comm.Send("ALA", { ok = ok and true or nil }, "WHISPER", { target = e.n or Names.Display(key), priority = "normal" })
+    -- the twink may be offline: the answer waits for any character of that account
+    if Account.PostLetter then Account.PostLetter(Account.AccountKeys(e, key), "ALA", { ok = ok and true or nil }) end
     ns.Profile.Update(true)
     ns.Fire("LG_ALT_LINKS")
 end
@@ -490,7 +499,109 @@ function Account.LinkedAlts()
     return list
 end
 
-Comm.Register("ALQ", function(data, sender, _, senderName)
+---------------------------------------------------------------------------
+-- Hidden mailbox: request (ALQ) and answer (ALA) also reach a player who is
+-- offline. They go by whisper to up to 3 online guild members who run the
+-- addon ("carriers"); a carrier keeps the letter quietly (nothing shown, no
+-- chat) and hands it over when the addressee asks at login. Only that empty
+-- question goes to the guild – the letters themselves are only whispered.
+--   ALM  letter → carrier (WHISPER): { to = { keys }, m = "ALQ"/"ALA", d = data }
+--   ALP  "anything for me?" (GUILD, at login, empty)
+--   ALD  carrier → addressee (WHISPER): { f = key, n = name, m, d }
+---------------------------------------------------------------------------
+local MAIL_MAX, MAIL_DAYS, CARRIERS = 30, 21, 3
+local function mailbox()
+    ns.db.altMail = type(ns.db.altMail) == "table" and ns.db.altMail or {}
+    return ns.db.altMail
+end
+
+local function isMine(key)
+    return Names.Same(key, Names.Me()) or (ns.db.chars and ns.db.chars[key] ~= nil)
+end
+
+-- online guild members with the addon (heard this session), never my own characters
+local function carriers(skip)
+    local out = {}
+    for key in pairs(ns.Versions and ns.Versions.heard or {}) do
+        local m = ns.Guild.Find(key)
+        if m and m.online and not isMine(key) and not skip[key] then out[#out + 1] = m.name or key end
+    end
+    for i = #out, 2, -1 do
+        local j = math.random(i)
+        out[i], out[j] = out[j], out[i]
+    end
+    while #out > CARRIERS do table.remove(out) end
+    return out
+end
+
+-- to = list of keys (one of them collects it), kind = "ALQ" / "ALA"
+local function post(to, kind, data)
+    if not IsInGuild() or #to == 0 then return end
+    local skip = {}
+    for _, k in ipairs(to) do skip[k] = true end
+    for _, name in ipairs(carriers(skip)) do
+        Comm.Send("ALM", { to = to, m = kind, d = data }, "WHISPER", { target = name, priority = "bulk" })
+    end
+end
+
+Comm.Register("ALM", function(data, sender, channel, senderName)
+    if channel ~= "WHISPER" or type(data.to) ~= "table" or (data.m ~= "ALQ" and data.m ~= "ALA") then return end
+    if type(data.d) ~= "table" or not ns.Guild.IsMember(sender) then return end
+    local to = {}
+    for i = 1, math.min(#data.to, 16) do
+        if type(data.to[i]) == "string" then to[#to + 1] = data.to[i] end
+    end
+    if #to == 0 then return end
+    local box = mailbox()
+    -- one letter per sender and kind (a newer one replaces it)
+    for i = #box, 1, -1 do
+        if box[i].f == sender and box[i].m == data.m then table.remove(box, i) end
+    end
+    box[#box + 1] = { to = to, f = sender, n = senderName, m = data.m, d = data.d, t = ns.Now() }
+    while #box > MAIL_MAX do table.remove(box, 1) end
+end)
+
+Comm.Register("ALP", function(_, sender, channel, senderName)
+    if channel ~= "GUILD" or isMine(sender) then return end
+    -- he just asked: online, even if the guild list is older
+    Comm.Heard(sender)
+    local box = mailbox()
+    for i = #box, 1, -1 do
+        local e = box[i]
+        local mine = false
+        for _, k in ipairs(type(e.to) == "table" and e.to or {}) do
+            if Names.Same(k, sender) then mine = true; break end
+        end
+        if type(e.t) ~= "number" or ns.Now() - e.t > MAIL_DAYS * 86400 then
+            table.remove(box, i)
+        elseif mine then
+            Comm.Send("ALD", { f = e.f, n = e.n, m = e.m, d = e.d }, "WHISPER", { target = senderName or Names.Display(sender), priority = "bulk" })
+            table.remove(box, i)
+        end
+    end
+end)
+
+local onRequest, onAnswer
+Comm.Register("ALD", function(data, sender, channel)
+    if channel ~= "WHISPER" or type(data.f) ~= "string" or type(data.d) ~= "table" or not ns.Guild.IsMember(sender) then return end
+    if data.m == "ALQ" then onRequest(data.d, data.f, type(data.n) == "string" and data.n or nil, true)
+    elseif data.m == "ALA" then onAnswer(data.d, data.f) end
+end)
+
+-- the keys of every character of an alt account (from its request)
+local function accountKeys(e, fallback)
+    local keys = { fallback }
+    for _, c in ipairs(Account.Unpack(e and e.c)) do
+        local k = Names.Key(c.name)
+        if k and not Names.Same(k, fallback) then keys[#keys + 1] = k end
+    end
+    return keys
+end
+Account.PostLetter = post
+Account.AccountKeys = accountKeys
+
+-- letter = true: it came through the mailbox (the twink may be offline by now)
+onRequest = function(data, sender, senderName, letter)
     if type(sender) ~= "string" or Names.Same(sender, Names.Me()) then return end
     local all = links()
     if data.off then
@@ -504,20 +615,34 @@ Comm.Register("ALQ", function(data, sender, _, senderName)
         if e.c ~= chars then e.c = chars; ns.Profile.Update(true) end
         if type(senderName) == "string" then e.n = senderName end
         Comm.Send("ALA", { ok = true }, "WHISPER", { target = e.n or Names.Display(sender), priority = "normal" })
+        if letter then post(accountKeys(e, sender), "ALA", { ok = true }) end
         return
     end
     local fresh = not e
     all[sender] = { c = chars, s = "wait", t = ns.Now(), n = type(senderName) == "string" and senderName or nil }
     ns.Fire("LG_ALT_LINKS")
-    if fresh and ns.UI.Toast then
-        local n = #Account.Unpack(chars)
-        ns.UI.Toast(L.ALTLINK_TOAST_TITLE, L.ALTLINK_TOAST:format(senderName or Names.Display(sender), n), "users",
-            { kind = "system", page = "general", action = function() ns.Window.ShowSettings("general", L.ALTLINK_SECTION) end,
-              actionText = L.ALTLINK_TOAST_CLICK })
-    end
-end)
+    if fresh then Account.RemindLinks(true) end
+end
 
-Comm.Register("ALA", function(data, sender)
+-- main side: a waiting request shows as a notification – when it arrives and
+-- once per login while it is not answered
+local reminded = false
+function Account.RemindLinks(force)
+    if (reminded and not force) or not ns.UI.Toast then return end
+    for _, e in ipairs(Account.LinkList()) do
+        if e.state == "wait" then
+            reminded = true
+            ns.UI.Toast(L.ALTLINK_TOAST_TITLE, L.ALTLINK_TOAST:format(e.name, #e.chars), "users",
+                { kind = "system", page = "general", action = function() ns.Window.ShowSettings("general", L.ALTLINK_SECTION) end,
+                  actionText = L.ALTLINK_TOAST_CLICK })
+            return
+        end
+    end
+end
+
+Comm.Register("ALQ", function(data, sender, _, senderName) onRequest(data, sender, senderName) end)
+
+onAnswer = function(data, sender)
     local st = Account.Settings()
     if not (type(st.linkMain) == "string" and Names.Same(Names.Key(st.linkMain), sender)) then return end
     local state = data.ok and "ok" or "no"
@@ -526,11 +651,20 @@ Comm.Register("ALA", function(data, sender)
     ns.Print(data.ok and L.ALTLINK_CONFIRMED:format(Names.Display(sender)) or L.ALTLINK_DECLINED:format(Names.Display(sender)))
     ns.Profile.Update(true)
     ns.Fire("LG_ALT_LINKS")
-end)
+end
+Comm.Register("ALA", function(data, sender) onAnswer(data, sender) end)
 
--- ask at login and when the main comes online, as long as it is not answered
+-- ask at login and when the main comes online, as long as it is not answered;
+-- once per login: collect waiting letters and remind of open requests
+local polled = false
 ns.On("PLAYER_ENTERING_WORLD", function()
     ns.After(12, function() if Account.LinkState() then Account.SendLink() end end)
+    if polled then return end
+    polled = true
+    ns.After(15, function()
+        if IsInGuild() then Comm.Send("ALP", {}, "GUILD", { priority = "bulk" }) end
+        Account.RemindLinks()
+    end)
 end)
 ns.On("CHAT_MSG_SYSTEM", function(_, text)
     if Account.LinkState() ~= "wait" then return end

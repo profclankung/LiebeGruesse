@@ -46,7 +46,7 @@ local LIST = {
     { 29166, false, 20, true, nil, true },     -- Innervate
     { 1022, false, 10, true, nil, true },      -- Blessing of Protection
     { 1044, false, 10, true, nil, true },      -- Blessing of Freedom
-    -- other: Aspect of the Pack on a tank dazes him (no end: it runs until switched)
+    -- other: Aspect of the Pack dazes whoever is hit – shown once, on the hunter (no end: it runs until switched)
     { 13159, false, nil, true, nil, true, "util" },   -- Aspect of the Pack (no cooldown: not in the cooldown list)
     -- off by default (switch on in the list)
     -- AoE taunts sit on the enemies: only seen from the cast (caster's name)
@@ -101,6 +101,10 @@ Buffs.builtinAlias = builtinAlias
 local byId, customNames = {}, {}
 for i, b in ipairs(LIST) do byId[b[1]] = { id = b[1], onSelf = b[2], dur = b[3], on = b[4], enemy = b[5], tank = b[6] or false, cat = b[7], order = i } end
 Buffs.byId = byId
+-- group auras: one buff the caster spreads over everyone near him (Aspect of
+-- the Pack sits on each member in range) – shown once, on the caster himself.
+-- [id] = the class that casts it (the game's lists in a fight: only on members of that class)
+Buffs.GROUP_AURA = { [13159] = "HUNTER" }
 
 -- defaults filled once per table (hot path: every UNIT_AURA of the raid asks)
 local filled
@@ -179,6 +183,8 @@ local function settings()
     return s
 end
 Buffs.Settings = settings
+-- the settings were swapped (another profile): fill the defaults again
+function Buffs.SettingsChanged() filled = nil end
 
 local function gameName(id)
     local name
@@ -413,6 +419,14 @@ local function sameName(a, b)
     return Names.Same(Names.Key(a), Names.Key(b))
 end
 Buffs.FullName, Buffs.SameName = full, sameName
+-- a member's buff of a group aura counts when it is the caster's own (caster
+-- unknown: when the member is of the casting class)
+local function onCaster(id, cName, tName, tClass)
+    local cls = Buffs.GROUP_AURA[id]
+    if not cls then return true end
+    if cName then return sameName(cName, tName) end
+    return tClass == nil or tClass == cls
+end
 
 -- full name and class of a unit (nil while hidden)
 -- names read once are kept (in combat the game may hide them): [key] = { name, unit, class }
@@ -509,7 +523,8 @@ Buffs.ReadTanks = readTanks
 -- watched on tanks only (the player's choice, else the list's default)
 function Buffs.TankOnly(id)
     local b = byId[id]
-    if not b or b.enemy then return false end
+    -- (a group aura is shown on its caster, whoever tanks)
+    if not b or b.enemy or Buffs.GROUP_AURA[id] then return false end
     local v = ns.db and settings().roles[id]
     -- (1.4.1: every buff on every member by default – a tank role is not
     -- applied to the game's lists in a fight anyway)
@@ -596,7 +611,9 @@ local function probeList()
         seenRaw[raw] = true
         local spell = Spells.byId[id]
         local class = spell and not byId[id].custom and spell.class ~= "ALL" and spell.class or nil
-        probeIds[#probeIds + 1] = { raw, id, class, byId[id].onSelf }
+        -- (a group aura counts only on members of its class: asked only there)
+        local group = Buffs.GROUP_AURA[id]
+        probeIds[#probeIds + 1] = { raw, id, group or class, byId[id].onSelf or group ~= nil }
     end
     for id, b in pairs(byId) do
         if Buffs.Wanted(id) and not b.enemy then add(id, id) end
@@ -618,6 +635,7 @@ local function classOn(unit)
     if type(class) == "string" and not ns.IsSecret(class) then return class end
     return Buffs.ClassOf(nil, unit)
 end
+Buffs.UnitClass = classOn
 -- the classes in the group (nil: one member's class is unknown – then
 -- nothing is left out)
 local function groupClasses()
@@ -691,7 +709,9 @@ local function readBySpellId(unit, tName, tClass)
                 local exp = ns.Num(expires) and expires > 0 and expires or nil
                 local dur = ns.Num(duration) and duration > 0 and duration or nil
                 if dur and ns.db then settings().dur[id] = dur end
-                found[#found + 1] = { id = id, caster = cName, casterClass = cClass, expires = exp, duration = dur, instance = inst }
+                if onCaster(id, cName, tName, unitClass) then
+                    found[#found + 1] = { id = id, caster = cName, casterClass = cClass, expires = exp, duration = dur, instance = inst }
+                end
                 if diag and #diag.samples < 40 then
                     diag.samples[#diag.samples + 1] = ("%s · by spell id: %s (buff id %d) on %s from %s · %s s left"):format(phase(),
                         Buffs.Name(id), raw, tName, tostring(cName or (ns.IsSecret(source) and "<secret>" or "?")),
@@ -750,8 +770,10 @@ local function scanUnit(unit)
             local exp = ns.Num(expires) and expires > 0 and expires or nil
             local dur = ns.Num(duration) and duration > 0 and duration or nil
             if dur and ns.db then settings().dur[id] = dur end
-            found[#found + 1] = { id = id, caster = cName, casterClass = cClass, expires = exp, duration = dur,
-                instance = plain(a.auraInstanceID) and a.auraInstanceID or nil }
+            if onCaster(id, cName, tName, tClass) then
+                found[#found + 1] = { id = id, caster = cName, casterClass = cClass, expires = exp, duration = dur,
+                    instance = plain(a.auraInstanceID) and a.auraInstanceID or nil }
+            end
             if diag and #diag.samples < 40 then
                 diag.samples[#diag.samples + 1] = ("%s · %s (buff id %s) on %s from %s · %s s left of %s"):format(phase(),
                     Buffs.Name(id), ns.IsSecret(spellId) and "<secret>" or tostring(spellId), tName, tostring(cName or (ns.IsSecret(source) and "<secret>" or "?")),
@@ -1159,9 +1181,18 @@ end
 -- report) keeps its own icon, and the member's list leaves it out
 -- (Buffs.KnownOn). The lists missed such buffs (Blessing of Freedom read
 -- before the fight, Evasion) and whether they show anything cannot be read.
+-- A buff without an end (Aspect of the Pack) read before the fight is the
+-- exception: the addon would never see it go (every read is refused in a fight,
+-- it has no time to run out) – the member's list of the game draws it, so
+-- switching it off in the fight shows. After the fight it is read again.
+local function handedOver(e)
+    return e.from == "aura" and not e.expires and e.target ~= nil
+end
+Buffs.HandedOver = handedOver
 local function drawnByGame(e, drawn)
     if not drawn or not drawn[e.id] then return false end
     if Buffs.Native and Buffs.Native.GameMode and Buffs.Native.GameMode() then return true end
+    if handedOver(e) then return true end
     return not e.target or not unitOf(e)
 end
 
@@ -1177,8 +1208,9 @@ end
 function Buffs.KnownOn(unit)
     local out, now = {}, GetTime()
     if type(unit) ~= "string" then return out end
+    local native = Buffs.Native and Buffs.Native.On()
     for _, e in pairs(active) do
-        if e.target and (not e.expires or e.expires > now) then
+        if e.target and (not e.expires or e.expires > now) and not (native and handedOver(e)) then
             local u = unitOf(e)
             if u == unit or (u and ns.Call(UnitIsUnit, u, unit) == true) then out[e.id] = true end
         end
@@ -1810,4 +1842,8 @@ end)
 
 -- the fight starts (names still readable here): keep who is who for the
 -- reports that come in while the game hides names
-ns.On("PLAYER_REGEN_DISABLED", function() if running() and IsInGroup() then remember() end end)
+ns.On("PLAYER_REGEN_DISABLED", function()
+    if running() and IsInGroup() then remember() end
+    -- (buffs without an end go to the game's lists now: Buffs.HandedOver)
+    if running() then Buffs.Refresh() end
+end)

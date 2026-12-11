@@ -304,3 +304,148 @@ ns.On("LG_READY", function()
     ns.On("GROUP_ROSTER_UPDATE", watch)
     ns.On("LG_QOL", function(_, key) if key == "rf" then watch() end end)
 end)
+
+---------------------------------------------------------------------------
+-- /lg test rf: what the game still tells about Righteous Fury in a fight.
+-- In a fight every read of other players' buffs is refused on Forever, so a
+-- paladin switching it off can't be seen – the warning keeps the last state.
+-- This records for 10 minutes, per paladin of the group and in/out of combat:
+-- each way of asking (aura instance, spell id, buff list), what the buff
+-- events carry, and whether the game's own aura list (it draws buffs in
+-- fights) lets the addon notice its icon coming and going. Nothing is sent.
+---------------------------------------------------------------------------
+local probe, probeTick
+local function kind(ok, v)
+    if not ok then return "error" end
+    if hidden(v) then return "secret" end
+    if v == nil then return "nil" end
+    return type(v)
+end
+local function phase() return InCombatLockdown() and "combat" or "out" end
+local function note(fmt, ...)
+    if not probe then return end
+    local line = ("%6.1fs %s · " .. fmt):format(GetTime() - probe.start, phase(), ...)
+    probe.lines[#probe.lines + 1] = line
+    if #probe.lines > 300 then table.remove(probe.lines, 1) end
+end
+local function tally(key)
+    local p = probe.counts[phase()]
+    p[key] = (p[key] or 0) + 1
+end
+
+-- the game's aura list for one paladin, looking only for Righteous Fury:
+-- its icon's OnShow / OnHide tell whether the game drew or removed it
+local function watchList(unit)
+    if probe.lists[unit] or not (CustomAuraContainerAuraProcessingPolicy and C_UnitAuras) then return end
+    local ok, c = pcall(CreateFrame, "AuraContainer", nil, UIParent, "CustomAuraContainerTemplate")
+    if not ok or not c then probe.listError = tostring(c); return end
+    local ids = {}
+    for _, id in ipairs(RF_IDS) do ids[id] = true end
+    for id in pairs(learned) do ids[id] = true end
+    pcall(c.SetPoint, c, "TOPLEFT", UIParent, "BOTTOMLEFT", -200, -200)   -- off screen
+    pcall(c.SetSize, c, 1, 1)
+    pcall(c.SetAuraProcessingPolicy, c, CustomAuraContainerAuraProcessingPolicy.None)
+    pcall(c.EnableMouse, c, false)
+    local okG, err = pcall(c.AddAuraGroup, c, "B", "HELPFUL", { maxFrameCount = 1, candidateFilters = { includeSpellIDs = ids },
+        initializeFrame = function(button)
+            pcall(button.EnableMouse, button, false)
+            local t = button:CreateTexture(nil, "ARTWORK"); pcall(button.SetIcon, button, t)
+            local okS = pcall(button.HookScript, button, "OnShow", function()
+                if probe then tally("listShow"); note("%s: game's list icon shown", unitName(unit) or unit) end
+            end)
+            pcall(button.HookScript, button, "OnHide", function()
+                if probe then tally("listHide"); note("%s: game's list icon hidden", unitName(unit) or unit) end
+            end)
+            if not okS then probe.hookError = true end
+        end })
+    if not okG then probe.listError = tostring(err); c:Hide(); return end
+    pcall(c.SetUnit, c, unit)
+    pcall(c.SetEnabled, c, true)
+    pcall(c.Show, c)
+    pcall(c.UpdateAllAuras, c)
+    probe.lists[unit] = c
+end
+
+local function ask(unit)
+    local n = unitName(unit) or unit
+    local get = C_UnitAuras or {}
+    local inst = n and seen[n]
+    local a, b, c
+    if inst and get.GetAuraDataByAuraInstanceID then a = kind(pcall(get.GetAuraDataByAuraInstanceID, unit, inst)) else a = "-" end
+    if get.GetUnitAuraBySpellID then b = kind(pcall(get.GetUnitAuraBySpellID, unit, RF_IDS[1])) else b = "-" end
+    if get.GetBuffDataByIndex then c = kind(pcall(get.GetBuffDataByIndex, unit, 1)) else c = "-" end
+    tally("ask instance " .. a); tally("ask spell id " .. b); tally("ask buff list " .. c)
+    local sig = a .. "/" .. b .. "/" .. c
+    if probe.lastAsk[unit] ~= sig then
+        probe.lastAsk[unit] = sig
+        note("%s: by instance %s · by spell id %s · buff list %s", n, a, b, c)
+    end
+end
+
+function RF.ProbeActive() return probe ~= nil end
+function RF.StopProbe()
+    if not probe then return end
+    local p = probe
+    probe = nil
+    if p.ticker then p.ticker:Cancel() end
+    for _, c in pairs(p.lists) do pcall(c.SetEnabled, c, false); pcall(c.Hide, c) end
+    local out = { ("Liebe Gruesse %s – Righteous Fury test (%d s)"):format(ns.version or "?", math.floor(GetTime() - p.start)),
+        "paladins watched: " .. (next(p.names) and table.concat((function() local t = {} for k in pairs(p.names) do t[#t + 1] = k end table.sort(t) return t end)(), ", ") or "none"),
+        "game's aura list: " .. (p.listError and ("refused – " .. p.listError) or "made") .. (p.hookError and " · icon events refused" or ""), "" }
+    for _, ph in ipairs({ "combat", "out" }) do
+        local keys = {}
+        for k in pairs(p.counts[ph]) do keys[#keys + 1] = k end
+        table.sort(keys)
+        out[#out + 1] = ph == "combat" and "in combat:" or "out of combat:"
+        for _, k in ipairs(keys) do out[#out + 1] = ("  %-34s %d"):format(k, p.counts[ph][k]) end
+    end
+    out[#out + 1] = ""
+    out[#out + 1] = "what happened:"
+    for _, l in ipairs(p.lines) do out[#out + 1] = "  " .. l end
+    local text = table.concat(out, "\n")
+    ns.db.lastRFReport = text
+    ns.Share.ShowText(L.RF_PROBE_TITLE, L.RF_PROBE_HINT, text)
+end
+function RF.StartProbe()
+    probe = { start = GetTime(), lines = {}, counts = { combat = {}, out = {} }, lists = {}, lastAsk = {}, names = {} }
+    probe.ticker = ns.NewTicker("RighteousFury.lua:probe", 2, probeTick)
+    probeTick()
+    ns.Print(L.RF_PROBE_START)
+    ns.After(600, function() if probe then RF.StopProbe() end end)
+end
+function RF.ToggleProbe() if probe then RF.StopProbe() else RF.StartProbe() end end
+
+ns.On("UNIT_AURA", function(_, unit, info)
+    if not probe or hidden(unit) or type(unit) ~= "string" then return end
+    local _, class = ns.Call(UnitClass, unit)
+    if class ~= "PALADIN" then return end
+    local n = unitName(unit) or unit
+    local i = kind(true, info)
+    local removed = i == "table" and kind(true, info.removedAuraInstanceIDs) or "-"
+    local added = i == "table" and kind(true, info.addedAuras) or "-"
+    tally("buff event info " .. i)
+    if removed ~= "-" and removed ~= "nil" then tally("buff event removed list " .. removed) end
+    if added ~= "-" and added ~= "nil" then tally("buff event added list " .. added) end
+    local mine = false
+    if removed == "table" and seen[n] then
+        for _, x in ipairs(info.removedAuraInstanceIDs) do if not hidden(x) and x == seen[n] then mine = true end end
+    end
+    if mine then tally("buff event: Righteous Fury removed"); note("%s: buff event says Righteous Fury went", n) end
+    if InCombatLockdown() then note("%s: buff event · info %s · removed %s · added %s", n, i, removed, added) end
+end)
+-- every 2 s while it runs: ask each paladin, and give each one a game's list (out of combat)
+function probeTick()
+    if not probe then return end
+    for unit in ns.GroupUnits() do
+        local _, class = ns.Call(UnitClass, unit)
+        if class == "PALADIN" then
+            local n = unitName(unit)
+            if n then probe.names[n] = true end
+            -- (lists only out of combat: the game may refuse new ones in a fight)
+            if not InCombatLockdown() then watchList(unit) end
+            ask(unit)
+        end
+    end
+end
+ns.On("PLAYER_REGEN_DISABLED", function() note("fight starts") end)
+ns.On("PLAYER_REGEN_ENABLED", function() note("fight over") end)

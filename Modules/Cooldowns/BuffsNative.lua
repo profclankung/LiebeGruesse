@@ -335,8 +335,13 @@ Native.Slots = slots
 local function filterFor(sl, unit, known)
     local tank = not Buffs.IsTankUnit or Buffs.IsTankUnit(unit)
     local own, ids = {}, {}
+    -- a group aura (Aspect of the Pack) only on members of the casting class:
+    -- it sits on everyone in range, but belongs to the caster (unknown class: looked for)
+    local class = Buffs.UnitClass and Buffs.UnitClass(unit)
     for raw, id in pairs(sl.ids) do
-        if not known[id] and (tank or not Buffs.TankOnly(id)) then own[raw] = true; ids[#ids + 1] = raw end
+        local cls = Buffs.GROUP_AURA and Buffs.GROUP_AURA[id]
+        local member = not cls or class == nil or class == cls
+        if member and not known[id] and (tank or not Buffs.TankOnly(id)) then own[raw] = true; ids[#ids + 1] = raw end
     end
     if #ids == 0 then return nil end
     table.sort(ids)

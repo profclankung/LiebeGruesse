@@ -29,6 +29,8 @@ local strings = {
     QOL_RF_NOTE = "Warns on screen when a tanking paladin of your group has no Righteous Fury. When the game hides other players' buffs in combat, the last known state stays – no false warnings.",
     QOL_RF_MOVER = "Righteous Fury warning",
     QOL_RF_LINE = "%s: no Righteous Fury!",
+    RF_PROBE_TITLE = "Righteous Fury test", RF_PROBE_HINT = "Select all, copy it (Ctrl+C) and pass it on.",
+    RF_PROBE_START = "Righteous Fury test: recording for 10 minutes – in a fight, have the paladin switch Righteous Fury off and on again, then /lg test rf for the report.",
     QOL_RF_SPEAK = "%s has no Righteous Fury",
     QOL_RF_WHO = "Which paladins",
     QOL_RF_TANKS = "Tanks", QOL_RF_ALL = "All", QOL_RF_NAMES = "Names",

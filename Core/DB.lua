@@ -88,6 +88,8 @@ function Database.Init()
         if type(c) == "table" then c.dungeonPost = nil end
     end
     if fresh then Database.AllOff() end
+    -- each character its own profile (Modules/Profiles.lua), before anything reads the settings
+    if ns.Profiles and ns.Profiles.Init then ns.Safe(ns.Profiles.Init) end
     ns.Theme.Load()
 end
 

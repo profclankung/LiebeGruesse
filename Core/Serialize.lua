@@ -14,8 +14,11 @@ local function write(value, out, depth)
     elseif t == "number" then
         if value ~= value or value == math.huge or value == -math.huge then
             out[#out + 1] = "z"
-        elseif value == math.floor(value) and math.abs(value) < 2 ^ 53 then
+        elseif value == math.floor(value) and math.abs(value) < 2 ^ 31 then
             out[#out + 1] = format("n%d;", value)
+        elseif value == math.floor(value) and math.abs(value) < 2 ^ 53 then
+            -- the game's %d only takes 32-bit numbers ("integer overflow")
+            out[#out + 1] = format("n%.0f;", value)
         else
             out[#out + 1] = "n" .. format("%.14g", value) .. ";"
         end

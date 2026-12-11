@@ -1367,6 +1367,14 @@ function Movers.Discard()
     Movers.snapshot = nil
 end
 
+-- every element to its stored place again (another profile)
+function Movers.PlaceAll()
+    for _, key in ipairs(order) do
+        local a = anchors[key]
+        if a and not InCombatLockdown() then placeHolder(a); Movers.Follow(key) end
+    end
+end
+
 function Movers.Reset(key)
     local a = anchors[key]
     if not a then return end

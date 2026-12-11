@@ -1,0 +1,21 @@
+<Bindings>
+	<Binding name="LG_TOGGLE" header="LIEBEGRUESSE" category="ADDONS">LiebeGruesse_Binding("TOGGLE")</Binding>
+	<Binding name="LG_MOVERS" category="ADDONS">LiebeGruesse_Binding("MOVERS")</Binding>
+	<Binding name="LG_PROFNEXT" category="ADDONS">LiebeGruesse_Binding("PROFNEXT")</Binding>
+	<Binding name="LG_PROF1" category="ADDONS">LiebeGruesse_Binding("PROF1")</Binding>
+	<Binding name="LG_PROF2" category="ADDONS">LiebeGruesse_Binding("PROF2")</Binding>
+	<Binding name="LG_PROF3" category="ADDONS">LiebeGruesse_Binding("PROF3")</Binding>
+	<Binding name="LG_PROF4" category="ADDONS">LiebeGruesse_Binding("PROF4")</Binding>
+	<Binding name="LG_PROF5" category="ADDONS">LiebeGruesse_Binding("PROF5")</Binding>
+	<Binding name="LG_RAIDMENU" category="ADDONS">LiebeGruesse_Binding("RAIDMENU")</Binding>
+	<Binding name="LG_PULL10" category="ADDONS">LiebeGruesse_Binding("PULL10")</Binding>
+	<Binding name="LG_PULL15" category="ADDONS">LiebeGruesse_Binding("PULL15")</Binding>
+	<Binding name="LG_PULL30" category="ADDONS">LiebeGruesse_Binding("PULL30")</Binding>
+	<Binding name="LG_PULLCANCEL" category="ADDONS">LiebeGruesse_Binding("PULLCANCEL")</Binding>
+	<Binding name="LG_READY" category="ADDONS">LiebeGruesse_Binding("READY")</Binding>
+	<Binding name="LG_READYWINDOW" category="ADDONS">LiebeGruesse_Binding("READYWINDOW")</Binding>
+	<Binding name="LG_COUNCIL" category="ADDONS">LiebeGruesse_Binding("COUNCIL")</Binding>
+	<Binding name="LG_ASSIGN" category="ADDONS">LiebeGruesse_Binding("ASSIGN")</Binding>
+	<Binding name="LG_SMART" category="ADDONS">LiebeGruesse_Binding("SMART")</Binding>
+	<Binding name="LG_BLESSBAR" category="ADDONS">LiebeGruesse_Binding("BLESSBAR")</Binding>
+</Bindings>

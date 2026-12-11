@@ -3271,6 +3271,16 @@ function UI.SubTabs(parent, tabs, onSelect)
             measure(b)
         end
         if self.divider then self.divider:Hide() end
+        -- the row fits its width (more tabs than room: compact titles, then icons)
+        if not self.fitHooked then
+            self.fitHooked = true
+            self:HookScript("OnSizeChanged", function(bar, w)
+                w = tonumber(w) or 0
+                if w > 50 and math.abs(w - (bar.lastMax or 0)) > 0.5 then bar:Fit(w) end
+            end)
+        end
+        local w = self:GetWidth() or 0
+        if w > 50 and not self.lastMax then self.lastMax = w end
         if self.lastMax then self:Fit(self.lastMax)
         else
             local x = 0

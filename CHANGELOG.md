@@ -2,7 +2,16 @@
 
 All notable changes to Liebe Grüße – Guild Tools. Newest first.
 
-## [Unreleased]
+## [1.4.2] – 2026-12-11
+
+- feat(keys): Own keys for the addon – new tab Keys in General settings: window, move elements, pull timer 10/15/30 and cancel, ready check, council window, blessings; also in the game's key bindings under AddOns
+- feat(raid menu): Raid menu – pull timer (10/15/30 or own time, the game's countdown), ready check, role check, blessings, council and more in one small menu; as a button or a bar at a screen edge, sections fold; off by default (General settings › Raid menu, own key)
+- feat(profiles): Profiles – several looks side by side (window & look, positions, cooldown displays, blessing bar, quality of life, notifications, raid menu, keys); each character uses one, a click switches without a reload, switch by itself by group or role, backups before import and delete, share as a string or send to a guild mate (General settings › Profiles, keys for next / profile 1–5)
+- fix(settings): Tabs of General settings no longer run under the search field – the last ones show as icons when room is short
+- fix(active buffs): Aspect of the Pack shows once, on the hunter – not on everybody in range; buffs without an end (Aspect) go to the game's lists in a fight, so switching them off shows there too
+- fix(sync): No more "integer overflow" error when guild data holds very large numbers
+- fix(characters): Twinks on another account – the request reaches your main even when you never play at the same time; it waits quietly with an online guild mate and is handed over at their next login
+- change(characters): "Alts from other accounts" always in General settings – open requests remind you once per login
 
 ## [1.4.1] – 2026-12-10
 

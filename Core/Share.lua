@@ -213,6 +213,23 @@ function Share.ShowText(title, hint, text)
     dialog.edit:HighlightText()
 end
 
+-- asks for a text (a name, a pasted string); fn(text) returns true to close
+function Share.Prompt(title, hint, actionText, fn, text)
+    if not dialog then create() end
+    dialog.title:SetText(title)
+    dialog.hint:SetText(hint or "")
+    dialog.readOnly = nil
+    dialog.edit:SetText(text or "")
+    dialog.action:SetText(actionText)
+    dialog.onAction = function(t)
+        t = ((t or ""):gsub("^%s+", ""):gsub("%s+$", ""))
+        if fn(t) then dialog:Hide() end
+    end
+    dialog:Show()
+    dialog.edit:SetFocus()
+    dialog.edit:HighlightText()
+end
+
 function Share.ShowImport()
     if not dialog then create() end
     local L = ns.L

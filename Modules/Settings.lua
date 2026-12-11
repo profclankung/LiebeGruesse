@@ -42,8 +42,9 @@ UI.AddPage("general", L.PAGE_GENERAL, 1, function(content, page)
         { show = function() return Acc.LinkState() == "wait" end })
 
     -- main side: other accounts that asked to be your alts
-    local req = form:Section(L.ALTLINK_SECTION, { show = function() return #Acc.LinkList() > 0 end })
+    local req = form:Section(L.ALTLINK_SECTION)
     req:Note(L.ALTLINK_SECTION_NOTE, { height = 30 })
+    req:Note(L.ALTLINK_NONE, { height = 24, show = function() return #Acc.LinkList() == 0 end })
     local function entry(i) return Acc.LinkList()[i] end
     for i = 1, 4 do
         req:Info(L.ALTLINK_ACCOUNT, function()

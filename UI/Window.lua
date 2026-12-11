@@ -2407,7 +2407,7 @@ local function build(page)
         local list = {}
         for _, p in ipairs(pageList) do
             if p.group == page.group and Window.PageVisible(p) then
-                local t = { key = p.key, title = p.tab or p.title }
+                local t = { key = p.key, title = p.tab or p.title, icon = p.icon }
                 if p.key == page.group then table.insert(list, 1, t) else list[#list + 1] = t end
             end
         end
