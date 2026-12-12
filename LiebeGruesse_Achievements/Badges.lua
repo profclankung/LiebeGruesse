@@ -42,7 +42,6 @@ Badges.LIST = {
     { id = "crowd", cat = "world", src = "guild", fun = true, icon = "star", stat = "likes", tiers = { 5, 15, 30, 50, 100, 175, 250, 400 } },
     { id = "quotable", cat = "world", src = "guild", fun = true, icon = "newspaper", stat = "qotw", tiers = { 1, 2, 3, 5, 8, 12, 16, 25 } },
     { id = "pepegaw", cat = "world", src = "guild", fun = true, icon = "skull", stat = "wdeath", tiers = { 10, 25, 50, 100, 175, 250, 400, 600 } },
-    { id = "gravity", cat = "world", src = "guild", fun = true, icon = "move", stat = "wfall", tiers = { 3, 10, 20, 35, 50, 75, 100, 150 } },
     { id = "ghost", cat = "world", src = "guild", fun = true, icon = "skull", stat = "ghostMin", tiers = { 60, 180, 300, 600, 1000, 1500, 2500, 4000 }, unit = " min" },
     { id = "homesick", cat = "world", src = "guild", fun = true, icon = "rotate-ccw", stat = "hearth", tiers = { 25, 75, 150, 300, 500, 750, 1000, 1500 } },
     { id = "postman", cat = "world", src = "guild", fun = true, icon = "scroll-text", stat = "mail", tiers = { 25, 75, 150, 300, 500, 750, 1000, 1500 } },

@@ -97,7 +97,6 @@ local function candidateMenu(row)
             { text = L.LC_REASK_ALL_ITEMS, func = function() Council.Reask(nil, key) end },
         } }
         if not row.waiting then
-            entries[#entries + 1] = { text = L.LC_REQUEST_ROLL, func = function() Council.RequestRoll(i, key) end }
             entries[#entries + 1] = { text = row.c.removed and L.LC_RESTORE or L.LC_REMOVE_CAND,
                 func = function() Council.SetRemoved(i, key, not row.c.removed) end }
         end
@@ -121,7 +120,6 @@ local function itemMenu(i)
         entries[#entries + 1] = { text = L.LC_AWARD_LATER, tip = L.LC_AWARD_LATER_TIP, func = function() Council.AwardLater(i) end }
         entries[#entries + 1] = { text = L.LC_REASK_EVERYONE, func = function() Council.Reask(i, nil) end }
         entries[#entries + 1] = { text = L.LC_ADD_ROLLS, tip = L.LC_ADD_ROLLS_TIP, func = function() Council.AddRolls(i) end }
-        entries[#entries + 1] = { text = L.LC_REQUEST_ROLLS, tip = L.LC_REQUEST_ROLLS_TIP, func = function() Council.RequestRoll(i) end }
         entries[#entries + 1] = { text = L.LC_RESET_VOTES, func = function() Council.ResetVotes(i) end }
         entries[#entries + 1] = { divider = true }
     end
@@ -178,7 +176,7 @@ local function updateButtons()
     -- "Start session" and "Add all" are always visible in the queue view
     frame.start:SetShown(prep and not running or false)
     frame.start:SetText(L.LC_START_PENDING:format(#Council.pending))
-    local mayStart = #Council.pending > 0 and (Council.IAmLootMaster() or not IsInGroup())
+    local mayStart = #Council.pending > 0 and (Council.MayStart() or not IsInGroup())
     frame.start:SetEnabled(mayStart)
     frame.start.tip = { mayStart and L.LC_START_TIP or (#Council.pending == 0 and L.LC_START_NEED_ITEMS or L.LC_START_NEED_ML) }
     local open = 0

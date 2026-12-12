@@ -25,7 +25,7 @@ Features.MAX_TITLE, Features.MAX_TEXT, Features.MAX_WHY = MAX_TITLE, MAX_TEXT, M
 -- kinds, areas and importance (values are what is sent; texts come from Locale)
 Features.KINDS = { "new", "improve", "other" }
 Features.PRIOS = { 1, 2, 3 }
-Features.AREAS = { "general", "roster", "community", "feed", "admin", "coguild", "versions", "council", "blessings",
+Features.AREAS = { "general", "roster", "community", "feed", "admin", "versions", "council", "blessings",
     "cooldowns", "runs", "attune", "professions", "stats", "achievements", "notifications", "look", "new" }
 local AREA_TEXT = { general = "FEAT_AREA_GENERAL", look = "FEAT_AREA_LOOK", new = "FEAT_AREA_NEW" }
 

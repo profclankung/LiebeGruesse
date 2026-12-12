@@ -38,14 +38,16 @@ local function create()
     dialog.cancel = UI.Button(dialog, L.RM_CANCEL, 110, 28, function() dialog:Hide() end)
     dialog.cancel:SetPoint("BOTTOMRIGHT", -16, 16)
     dialog.ok = UI.Button(dialog, "", 170, 28, function()
-        local fn = dialog.onConfirm
-        dialog.onConfirm = nil
+        local fn, reload = dialog.onConfirm, dialog.reload
+        dialog.onConfirm, dialog.reload = nil, nil
+        -- a reload first in the click, else the game refuses it
+        if reload then ns.Reload(fn); dialog:Hide(); return end
         dialog:Hide()
         if fn then ns.Safe(fn) end
     end)
     dialog.ok:SetPoint("RIGHT", dialog.cancel, "LEFT", -8, 0)
     if UI.AccentButton then UI.AccentButton(dialog.ok) end
-    dialog:SetScript("OnHide", function() dialog.onConfirm = nil end)
+    dialog:SetScript("OnHide", function() dialog.onConfirm, dialog.reload = nil, nil end)
 end
 
 -- opts: { title, text, confirmText, onConfirm }
@@ -55,6 +57,7 @@ function UI.Confirm(opts)
     dialog.text:SetText(opts.text or "")
     dialog.ok:SetText(opts.confirmText or OKAY or "OK")
     dialog.onConfirm = opts.onConfirm
+    dialog.reload = opts.reload
     local h = HEAD_H + 14 + (dialog.text:GetStringHeight() or 14) + 18 + 28 + 16
     dialog:SetHeight(math.max(130, h))
     dialog:Show()
@@ -65,14 +68,13 @@ end
 function UI.ConfirmModule(key, on, after)
     local L = ns.L
     local name = L["PAGE_" .. key:upper()] or key
-    UI.Confirm({
+    UI.ConfirmReload({
         title = (on and L.MOD_RELOAD_ON_TITLE or L.MOD_RELOAD_OFF_TITLE):format(name),
         text = on and L.MOD_RELOAD_ON_TEXT or L.MOD_RELOAD_OFF_TEXT,
         confirmText = on and L.MOD_RELOAD_ON or L.MOD_RELOAD_OFF,
         onConfirm = function()
             ns.Database.SetModule(key, on)
             if after then ns.Safe(after) end
-            ReloadUI()
         end,
     })
 end
@@ -91,4 +93,25 @@ function UI.SwitchModule(key, on, after)
     end
     DB.SetModule(key, on)
     return true
+end
+
+-- Reloading: WoW Forever lets addon code reload only inside a click or a key
+-- press (in or out of combat), never from an event or a timer – and only when
+-- the reload is asked for first in the click, before the popup closes and the
+-- rest runs. The client reloads once the click's code has finished, so what
+-- comes after it (the module switch) still runs and is saved.
+function ns.Reload(work)
+    ReloadUI()
+    if work then ns.Safe(work) end
+end
+
+-- A popup whose main button reloads: onConfirm runs as the work after the reload
+-- is asked for. (Code that may run from an event asks with this popup: its
+-- click reloads.)
+function UI.ConfirmReload(opts)
+    local o = {}
+    for k, v in pairs(opts) do o[k] = v end
+    o.confirmText = opts.confirmText or ns.L.MOD_RELOAD_NOW
+    o.reload = true
+    UI.Confirm(o)
 end

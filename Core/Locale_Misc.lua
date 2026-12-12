@@ -4,6 +4,7 @@ local L = ns.L
 
 local strings = {
     -- blessing overview (no paladin needed)
+    BLESS_LIVE_NOTE = "Your blessing bar with sample classes – changes show here right away.",
     BLESS_OV_TITLE = "Blessings", BLESS_OV_MOVER = "Blessing overview (raid lead)",
     BLESS_OV_SECTION = "Overview for raid leaders",
     BLESS_OV_NOTE = "For raid leaders and players who are no paladin: one line per class with the blessings the paladins planned and how many have them. Paladins always get the icon (click: quick assign) and the full list while their bar is switched off. Off by default.",
@@ -100,7 +101,6 @@ for k, v in pairs({
     MOD_QOL_TEXT = "The quality of life helpers: Righteous Fury and aggro warnings, texts, target debuffs, healer mana, auto need, item manager, time to kill, lava jump. Each one has its own switch on its page.",
     MOD_TOOLTIPS_TEXT = "Extra lines in tooltips: item level, enchants, spec, professions, main/alts of guild members and who can craft an item.",
     MOD_ATTUNE_TEXT = "Attunements of the guild: who has which raid attunement.",
-    MOD_COGUILD_TEXT = "Partner guild: who of the partner guild is online, and the shared channel.",
     FONT_GAME = "Game font",
     SETUP_SEC_FONT = "Font",
     SETUP_FONT_TIP = "The font of the addon's own windows, bars and tooltips. The game's texts and other addons keep their fonts.",

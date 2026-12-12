@@ -151,13 +151,11 @@ function Test.Security()
               return r ~= nil and not Names.Same(r.by, fake)
           end)() },
         { "links and textures stripped", (ns.Clean({ x = "|TInterface\\Icons\\x:64|t" }).x or ""):find("|", 1, true) == nil },
-        { "presence under another name", not ns.CoGuild.PresenceOk({ n = "Ben Lienert" }, "Fake-Person") },
     }
     ns.Print(L.SEC_TITLE)
     for _, c in ipairs(cases) do
         ns.Print(("  %s: %s"):format(c[2] and L.SEC_OK or ("|cffff5555" .. L.SEC_FAIL .. "|r"), c[1]))
     end
-    ns.Print("  " .. ns.CoGuild.BundStatus())
     return cases
 end
 

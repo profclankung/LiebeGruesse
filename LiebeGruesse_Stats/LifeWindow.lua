@@ -6,9 +6,21 @@ local UI, Theme, L, Names = ns.UI, ns.Theme, ns.L, ns.Names
 local Win = {}
 ns.LifeWindow = Win
 
-local W, H = 1000, 700
+local W, H = 880, 620
 local MIN_W, MIN_H = 700, 520
-local ROW = 21
+local ROW = 20
+local HEAD_Y = 100      -- tab row (tabs left, Me / Target / Refresh right)
+local TILE_Y = 140      -- the four figures under it
+local TILE_H, TILE_GAP = 54, 12
+
+-- game icons of the sections and professions (like the game's own sheets)
+local function I(name) return "Interface\\Icons\\" .. name end
+local SKILL_ICONS = {
+    alchemy = I("Trade_Alchemy"), blacksmithing = I("Trade_BlackSmithing"), enchanting = I("Trade_Engraving"),
+    engineering = I("Trade_Engineering"), herbalism = I("Trade_Herbalism"), leatherworking = I("INV_Misc_ArmorKit_17"),
+    mining = I("Trade_Mining"), skinning = I("INV_Misc_Pelt_Wolf_01"), tailoring = I("Trade_Tailoring"),
+    firstAid = I("Spell_Holy_SealOfSacrifice"), cooking = I("INV_Misc_Food_15"), fishing = I("Trade_Fishing"),
+}
 local frame
 local state = { key = nil, tab = "overview" }
 
@@ -79,7 +91,7 @@ local function columnsFor(w) return w >= 860 and 3 or (w >= 540 and 2 or 1) end
 -- puts cards into the shortest column; cards are filled after their width is known
 local function flow(cards, w, fillers, maxCols)
     local cols = math.min(columnsFor(w), maxCols or 3)
-    local gap = 24
+    local gap = 26
     local cw = (w - (cols - 1) * gap) / cols
     local heights = {}
     for i = 1, cols do heights[i] = 0 end
@@ -91,7 +103,7 @@ local function flow(cards, w, fillers, maxCols)
         card:ClearAllPoints()
         card:SetPoint("TOPLEFT", (col - 1) * (cw + gap), -heights[col])
         card:Show()
-        heights[col] = heights[col] + card:GetHeight() + 14
+        heights[col] = heights[col] + card:GetHeight() + 10
     end
     local bottom = 0
     for _, h in ipairs(heights) do bottom = math.max(bottom, h) end
@@ -101,14 +113,23 @@ end
 ---------------------------------------------------------------------------
 -- Cards with rows (label · gain · value · mine)
 ---------------------------------------------------------------------------
+local function gameIcon(parent, path, size)
+    local t = parent:CreateTexture(nil, "ARTWORK")
+    t:SetSize(size, size)
+    t:SetTexture(path)
+    ns.Theme.Crop(t)
+    return t
+end
+
 local function newCard(parent, icon, title)
     local c = CreateFrame("Frame", nil, parent)
-    c.icon = UI.Icon(c, icon, 16, "accent")
-    c.icon:SetPoint("TOPLEFT", 2, -4)
-    c.title = UI.Text(c, 14, "text")
+    if type(icon) == "string" and icon:find("^Interface") then c.icon = gameIcon(c, icon, 18)
+    else c.icon = UI.Icon(c, icon, 16, "accent") end
+    c.icon:SetPoint("TOPLEFT", 2, -3)
+    c.title = UI.Text(c, 15, "gold")
     c.title:SetPoint("LEFT", c.icon, "RIGHT", 8, 0)
-    c.title:SetText(ns.Upper(title))
-    c.line = UI.Fill(c, "bronzeDim", "ARTWORK")
+    c.title:SetText(title)
+    c.line = UI.Fill(c, "borderDim", "ARTWORK")
     ns.UI.Hair(c.line)
     c.line:SetPoint("TOPLEFT", 0, -26); c.line:SetPoint("TOPRIGHT", 0, -26)
     c.heads = UI.Text(c, 11, "muted", "RIGHT")
@@ -123,6 +144,9 @@ local function newCard(parent, icon, title)
         r.bg:SetAllPoints()
         r.label = UI.Text(r, 13, "textDim")
         r.label:SetPoint("LEFT", 8, 0)
+        r.icon = gameIcon(r, I("INV_Misc_QuestionMark"), 14)
+        r.icon:SetPoint("LEFT", 6, 0)
+        r.icon:Hide()
         r.value = UI.Text(r, 13, "text", "RIGHT")
         r.value:SetPoint("RIGHT", -8, 0)
         r.gain = UI.Text(r, 12, "good", "RIGHT")
@@ -130,7 +154,7 @@ local function newCard(parent, icon, title)
         r.mine = UI.Text(r, 12, "accent", "RIGHT")
         r.mine:SetPoint("RIGHT", r.gain, "LEFT", -8, 0)
         r.label:SetPoint("RIGHT", r.mine, "LEFT", -6, 0)
-        r.bar = UI.Fill(r, "accent", "ARTWORK")
+        r.bar = UI.Fill(r, "gold", "ARTWORK")
         r.bar:SetHeight(3)
         r.bar:SetPoint("BOTTOMLEFT", 8, 1)
         r:EnableMouse(true)
@@ -152,8 +176,16 @@ local function newCard(parent, icon, title)
             r.gain:SetText(data[3] or "")
             r.mine:SetText(mineText(data[4]))
             r.tip = data[6]
+            -- an icon before the label (professions): label and bar start after it
+            local lx = data.icon and 26 or 8
+            r.icon:SetShown(data.icon ~= nil)
+            if data.icon then r.icon:SetTexture(data.icon) end
+            r.label:SetPoint("LEFT", lx, 0)
+            r.bar:ClearAllPoints()
+            r.bar:SetPoint("BOTTOMLEFT", lx, 1)
             if data[5] then
-                UI.Motion.GlideWidth(r.bar, data[5], (self:GetWidth() or 200) - 16, 1, data[1])
+                -- the bar under the label, not under the figure (like the game's skill bars)
+                UI.Motion.GlideWidth(r.bar, data[5], math.max(40, (self:GetWidth() or 200) * 0.62 - lx), 1, data[1])
                 r.bar:Show()
             else
                 r.bar:Hide()
@@ -161,7 +193,7 @@ local function newCard(parent, icon, title)
             r:Show()
         end
         for i = #rows + 1, #self.rows do self.rows[i]:Hide() end
-        self:SetHeight(34 + #rows * ROW)
+        self:SetHeight(32 + #rows * ROW)
     end
     return c
 end
@@ -207,7 +239,7 @@ local function skillRows(sheet, base, mine)
         local cap = e.v > 300 and 375 or 300
         rows[#rows + 1] = { Life.BY_KEY[e.key].label, ("%d / %d"):format(e.v, cap), delta(e.key, sheet, base),
             mine and num(mine, e.key) and tostring(num(mine, e.key)) or nil, e.v / cap,
-            exactTip(Life.BY_KEY[e.key].label, e.key, sheet, base, mine) }
+            exactTip(Life.BY_KEY[e.key].label, e.key, sheet, base, mine), icon = SKILL_ICONS[e.key] }
     end
     if #rows == 0 then rows[1] = { Theme.HexColor("muted", L.LIFE_NO_SKILLS) } end
     return rows
@@ -218,9 +250,9 @@ local TABS = {}
 TABS.overview = function(body, sheet, base, mine)
     local w = body:GetWidth() or (W - 40)
     body.cards = body.cards or {
-        combat = newCard(body, "swords", L.LIFE_SEC_COMBAT), adventure = newCard(body, "book-open", L.LIFE_SEC_ADVENTURE),
-        pvp = newCard(body, "shield", L.LIFE_SEC_PVP), prof = newCard(body, "scroll-text", L.LIFE_SEC_PROF),
-        wealth = newCard(body, "gem", L.LIFE_SEC_WEALTH), consumed = newCard(body, "sparkles", L.LIFE_SEC_CONSUMED),
+        combat = newCard(body, I("Ability_DualWield"), L.LIFE_SEC_COMBAT), adventure = newCard(body, I("INV_Misc_Map_01"), L.LIFE_SEC_ADVENTURE),
+        pvp = newCard(body, I("INV_BannerPVP_02"), L.LIFE_SEC_PVP), prof = newCard(body, I("Trade_BlackSmithing"), L.LIFE_SEC_PROF),
+        wealth = newCard(body, I("INV_Misc_Coin_02"), L.LIFE_SEC_WEALTH), consumed = newCard(body, I("INV_Drink_05"), L.LIFE_SEC_CONSUMED),
     }
     local c, h = body.cards, heads(mine, base)
     local bottom = flow({ c.combat, c.adventure, c.pvp, c.prof, c.wealth, c.consumed }, w, {
@@ -365,9 +397,9 @@ end
 TABS.pvp = function(body, sheet, base, mine)
     local w = body:GetWidth() or (W - 40)
     body.cards = body.cards or {
-        total = newCard(body, "shield", L.LIFE_SEC_PVP), world = newCard(body, "swords", L.LIFE_SEC_WORLD),
-        wsg = newCard(body, "crown", L.LIFE_BG_WSG), ab = newCard(body, "crown", L.LIFE_BG_AB),
-        av = newCard(body, "crown", L.LIFE_BG_AV), ds = newCard(body, "crown", L.LIFE_BG_DS),
+        total = newCard(body, I("INV_BannerPVP_02"), L.LIFE_SEC_PVP), world = newCard(body, I("Ability_DualWield"), L.LIFE_SEC_WORLD),
+        wsg = newCard(body, I("INV_BannerPVP_01"), L.LIFE_BG_WSG), ab = newCard(body, I("INV_BannerPVP_01"), L.LIFE_BG_AB),
+        av = newCard(body, I("INV_BannerPVP_01"), L.LIFE_BG_AV), ds = newCard(body, I("INV_BannerPVP_01"), L.LIFE_BG_DS),
     }
     local c, h = body.cards, heads(mine, base)
     local function filler(card, keys) return function() card:Fill(statRows(keys, sheet, base, mine), h) end end
@@ -383,8 +415,8 @@ end
 
 TABS.skills = function(body, sheet, base, mine)
     local w = body:GetWidth() or (W - 40)
-    body.cards = body.cards or { skills = newCard(body, "scroll-text", L.LIFE_SEC_PROF), recipes = newCard(body, "book-open", L.LIFE_SEC_RECIPES),
-        more = newCard(body, "sparkles", L.LIFE_SEC_MORE) }
+    body.cards = body.cards or { skills = newCard(body, I("Trade_BlackSmithing"), L.LIFE_SEC_PROF), recipes = newCard(body, I("INV_Scroll_03"), L.LIFE_SEC_RECIPES),
+        more = newCard(body, I("INV_Misc_Note_01"), L.LIFE_SEC_MORE) }
     local c, h = body.cards, heads(mine, base)
     return flow({ c.skills, c.recipes, c.more }, w, {
         function() c.skills:Fill(skillRows(sheet, base, mine), h) end,
@@ -451,7 +483,7 @@ local function create()
     local saved = settings()
     frame:SetSize(math.max(MIN_W, saved.w or W), math.max(MIN_H, saved.h or H))
     -- the steel line under the head (portrait, name, buttons), above the tabs
-    frame.lgTitleH = 108
+    frame.lgTitleH = HEAD_Y - 6
     UI.Float(frame, "DIALOG")
     frame:EnableMouse(true)
     frame:SetMovable(true)
@@ -494,17 +526,18 @@ local function create()
 
     -- header
     local glow = UI.Gradient(frame, "accent", 0.12, "BACKGROUND")
-    glow:SetPoint("TOPLEFT", 1, -1); glow:SetPoint("TOPRIGHT", -1, -1); glow:SetHeight(110)
+    glow:SetPoint("TOPLEFT", 1, -1); glow:SetPoint("TOPRIGHT", -1, -1); glow:SetHeight(HEAD_Y - 6)
     frame.ring = frame:CreateTexture(nil, "OVERLAY", nil, 2)
     frame.ring:SetTexture(Theme.Icon("portrait-ring"))
-    frame.ring:SetSize(84, 84); frame.ring:SetPoint("TOPLEFT", 16, -14)
+    frame.ring:SetSize(76, 76); frame.ring:SetPoint("TOPLEFT", 14, -10)
     frame.ring:SetVertexColor(Theme.Color("gold"))
     frame.portrait = frame:CreateTexture(nil, "ARTWORK")
-    frame.portrait:SetSize(74, 74); frame.portrait:SetPoint("CENTER", frame.ring, "CENTER")
-    frame.name = UI.Text(frame, 26, "gold")
-    frame.name:SetPoint("TOPLEFT", frame.ring, "TOPRIGHT", 18, -6)
+    frame.portrait:SetSize(66, 66); frame.portrait:SetPoint("CENTER", frame.ring, "CENTER")
+    -- name in the class colour, under it level, race, class and guild
+    frame.name = UI.Text(frame, 24, "gold")
+    frame.name:SetPoint("TOPLEFT", frame.ring, "TOPRIGHT", 14, -10)
     frame.info = UI.Text(frame, 13, "textDim")
-    frame.info:SetPoint("TOPLEFT", frame.name, "BOTTOMLEFT", 0, -8)
+    frame.info:SetPoint("TOPLEFT", frame.name, "BOTTOMLEFT", 0, -6)
     frame.updated = UI.Text(frame, 13, "muted", "RIGHT")
     frame.updated:SetPoint("TOPRIGHT", -56, -16)
     frame.since = UI.Text(frame, 13, "good", "RIGHT")
@@ -526,31 +559,34 @@ local function create()
         { key = "overview", title = L.LIFE_T_OVERVIEW }, { key = "dungeons", title = L.LIFE_T_DUNGEONS },
         { key = "pvp", title = "PvP" }, { key = "skills", title = L.LIFE_T_SKILLS }, { key = "chars", title = L.LIFE_T_CHARS },
     }, function(key) state.tab = key; Win.Render() end)
-    frame.tabs:SetPoint("TOPLEFT", 20, -112)
-    frame.tabs:SetPoint("TOPRIGHT", -20, -112)
-    local refresh = UI.Button(frame, L.LIFE_REFRESH, 120, 26, function() Win.Refresh() end, "rotate-ccw")
-    refresh:SetPoint("TOPRIGHT", -20, -74)
-    local target = UI.Button(frame, L.LIFE_TARGET, 90, 26, function() Life.Inspect("target") end)
-    target:SetPoint("RIGHT", refresh, "LEFT", -8, 0)
-    local me = UI.Button(frame, L.LIFE_ME, 70, 26, function() Life.Inspect("player") end)
-    me:SetPoint("RIGHT", target, "LEFT", -8, 0)
+    -- Me / Target / Refresh on the tab row, at its right end
+    local refresh = UI.Button(frame, L.LIFE_REFRESH, 104, 24, function() Win.Refresh() end, "rotate-ccw")
+    refresh:SetPoint("TOPRIGHT", -20, -HEAD_Y - 2)
+    local target = UI.Button(frame, L.LIFE_TARGET, 84, 24, function() Life.Inspect("target") end)
+    target:SetPoint("RIGHT", refresh, "LEFT", -6, 0)
+    local me = UI.Button(frame, L.LIFE_ME, 60, 24, function() Life.Inspect("player") end)
+    me:SetPoint("RIGHT", target, "LEFT", -6, 0)
+    frame.tabs:SetPoint("TOPLEFT", 20, -HEAD_Y)
+    frame.tabs:SetPoint("RIGHT", me, "LEFT", -16, 0)
     frame.status = UI.Text(frame, 12, "warn")
-    frame.status:SetPoint("TOPLEFT", 22, -146)
+    frame.status:SetPoint("TOPRIGHT", frame.updated, "BOTTOMRIGHT", 0, -22)
 
     -- tiles (4 in a row, 2 x 2 when narrow); hover shows the exact figures
     frame.tiles = {}
     for i, def in ipairs(TILES) do
-        local t = UI.Panel(frame, "panel", "borderDim")
-        UI.Corners(t)
-        t:SetHeight(70)
-        t.icon = t:CreateTexture(nil, "ARTWORK")
-        t.icon:SetSize(48, 48); t.icon:SetPoint("LEFT", 11, 0)
+        local t = CreateFrame("Frame", nil, frame)
+        t:SetHeight(TILE_H)
+        -- the icon in a thin square frame
+        t.box = UI.Panel(t, "bg", "borderDim")
+        t.box:SetSize(48, 48); t.box:SetPoint("LEFT", 0, 0)
+        t.icon = t.box:CreateTexture(nil, "ARTWORK")
+        t.icon:SetPoint("TOPLEFT", 1, -1); t.icon:SetPoint("BOTTOMRIGHT", -1, 1)
         t.icon:SetTexture(def.icon); ns.Theme.Crop(t.icon)
-        t.label = UI.Text(t, 13, "gold"); t.label:SetPoint("TOPLEFT", t.icon, "TOPRIGHT", 10, 2)
+        t.label = UI.Text(t, 13, "gold"); t.label:SetPoint("TOPLEFT", t.box, "TOPRIGHT", 10, 1)
         t.label:SetText(Life.BY_KEY[def.key].label)
-        t.value = UI.Text(t, 26, "text"); t.value:SetPoint("TOPLEFT", t.label, "BOTTOMLEFT", 0, -2)
-        t.gain = UI.Text(t, 13, "good"); t.gain:SetPoint("BOTTOMLEFT", t.value, "BOTTOMRIGHT", 8, 3)
-        t.sub = UI.Text(t, 12, "muted"); t.sub:SetPoint("TOPLEFT", t.value, "BOTTOMLEFT", 0, -2)
+        t.value = UI.Text(t, 22, "text"); t.value:SetPoint("TOPLEFT", t.label, "BOTTOMLEFT", 0, -1)
+        t.gain = UI.Text(t, 13, "good"); t.gain:SetPoint("BOTTOMLEFT", t.value, "BOTTOMRIGHT", 8, 2)
+        t.sub = UI.Text(t, 12, "muted"); t.sub:SetPoint("TOPLEFT", t.value, "BOTTOMLEFT", 0, -1)
         t.mine = UI.Text(t, 12, "accent", "RIGHT"); t.mine:SetPoint("TOPRIGHT", 0, -2)
         t:EnableMouse(true)
         t:SetScript("OnEnter", function(self) showTip(self, self.tip) end)
@@ -560,18 +596,18 @@ local function create()
     end
     function Win.layoutTiles()
         local fw = frame:GetWidth() or W
-        local perRow = fw >= 860 and 4 or 2
+        local perRow = fw >= 760 and 4 or 2
         local tw = (fw - 40 - (perRow - 1) * 16) / perRow
         for i, t in ipairs(frame.tiles) do
             local col, rowN = (i - 1) % perRow, math.floor((i - 1) / perRow)
             t:ClearAllPoints()
             t:SetWidth(tw)
-            t:SetPoint("TOPLEFT", 20 + col * (tw + 16), -164 - rowN * 78)
+            t:SetPoint("TOPLEFT", 20 + col * (tw + 16), -TILE_Y - rowN * (TILE_H + TILE_GAP))
         end
         local rows = math.ceil(#frame.tiles / perRow)
         if frame.scroll then
             frame.scroll:ClearAllPoints()
-            frame.scroll:SetPoint("TOPLEFT", 20, -164 - rows * 78 - 8)
+            frame.scroll:SetPoint("TOPLEFT", 20, -TILE_Y - rows * (TILE_H + TILE_GAP) - 6)
             frame.scroll:SetPoint("BOTTOMRIGHT", -24, 44)
         end
     end
@@ -604,12 +640,12 @@ local function create()
         },
         onClick = function(row) state.key = row.key; frame.tabs:Select("overview") end,
     })
-    frame.chars:SetPoint("TOPLEFT", 20, -196)
+    frame.chars:SetPoint("TOPLEFT", 20, -TILE_Y - 36)
     frame.chars:SetPoint("BOTTOMRIGHT", -20, 44)
     frame.chars:SetEmptyText(L.LIFE_NO_CHARS)
     frame.filter = UI.Segmented(frame, 330, { { value = "guild", text = L.LIFE_F_GUILD }, { value = "others", text = L.LIFE_F_OTHERS },
         { value = "all", text = L.LIFE_F_ALL } }, function() return settings().filter end, function(v) settings().filter = v; Win.Render() end)
-    frame.filter:SetPoint("TOPLEFT", 20, -162)
+    frame.filter:SetPoint("TOPLEFT", 20, -TILE_Y)
     frame.filterHint = UI.Text(frame, 11, "muted")
     frame.filterHint:SetPoint("LEFT", frame.filter, "RIGHT", 12, 0)
     frame.filterHint:SetText(L.LIFE_SYNC_HINT)
@@ -651,7 +687,7 @@ function Win.Render()
         local base = Life.Baseline(key, sheet)
         local mineSheet = settings().compare and not Names.Same(key, Names.Me()) and Life.Latest(Names.Me()) or nil
         portrait(frame.portrait, sheet)
-        frame.name:SetText(Names.Display(sheet.n or key))
+        frame.name:SetText(sheet.c and ns.ColorName(Names.Display(sheet.n or key), sheet.c) or Names.Display(sheet.n or key))
         local class = sheet.c and ns.ClassName(sheet.c) or ""
         local parts = { ("%s %s %s %s"):format(L.LIFE_LEVEL, sheet.l or "?", sheet.r or "", class) }
         if sheet.g then parts[#parts + 1] = "<" .. sheet.g .. ">" end

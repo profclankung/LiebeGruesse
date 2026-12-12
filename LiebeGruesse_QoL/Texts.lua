@@ -596,9 +596,32 @@ function T.HasThorns(unit)
     for _, a in ipairs(list) do
         if (a.id and THORNS_IDS[a.id]) or (type(a.name) == "string" and (a.name:lower() == "thorns" or a.name:lower() == "dornen")) then return true end
     end
-    if #list == 0 and Q.InCombat() then return nil end   -- nothing readable: unknown
+    -- in a fight the game hides single buffs (Thorns among them) while others stay
+    -- readable: not seen is no proof there – unknown, the last known state stays
+    if Q.InCombat() then return nil end
     return false
 end
+
+-- your own Thorns on someone (also in a fight, when the buff cannot be read):
+-- the target counts as having it
+local thornsSent = {}   -- [cast guid or "last"] = target name
+ns.On("UNIT_SPELLCAST_SENT", function(_, unit, target, castGUID, spellId)
+    if unit ~= "player" or ns.IsSecret(target) or ns.IsSecret(spellId) or not THORNS_IDS[spellId] then return end
+    if type(target) ~= "string" or target == "" then return end
+    thornsSent[plain(castGUID) and castGUID or "last"] = target
+end)
+ns.On("UNIT_SPELLCAST_SUCCEEDED", function(_, unit, castGUID, spellId)
+    if ns.IsSecret(unit) or unit ~= "player" or ns.IsSecret(spellId) or not THORNS_IDS[spellId] then return end
+    local key = (not ns.IsSecret(castGUID) and castGUID and thornsSent[castGUID]) and castGUID or "last"
+    local target = thornsSent[key]
+    thornsSent[key] = nil
+    if not target then return end
+    for u in ns.GroupUnits() do
+        local n = plain(ns.Call(UnitName, u))
+        if n and ns.Names.Same(n, target) then thornsKnown[n] = true end
+    end
+    if T.CheckThorns then T.CheckThorns() end
+end)
 function T.NoThorns()
     local out = {}
     for unit in ns.GroupUnits() do
@@ -1083,6 +1106,8 @@ local function checkMasterLoot()
     local m = T.LootMethod()
     if not m or m == "master" then return end
     local g = METHOD_NAMES[m] and _G[METHOD_NAMES[m]]
+    -- (some clients say "Loot: Group Loot" – the text adds "Loot:" itself)
+    if type(g) == "string" then g = g:gsub("^[^:]+:%s*", "") end
     -- (once in a while: a boss pull or a ready check, not every trash pull)
     T.Fire("masterloot", { method = type(g) == "string" and g or m }, { cd = 300 })
 end

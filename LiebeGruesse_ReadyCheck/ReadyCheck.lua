@@ -935,9 +935,15 @@ local function createWindow()
     win.scale:SetPoint("LEFT", win.scaleLabel, "RIGHT", 12, 0)
     win.close = UI.AccentButton(UI.Button(win, L.RK_CLOSE, 110, 24, function() win:Hide() end))
     win.close:SetPoint("BOTTOMRIGHT", -26, 6)
+    -- your own answer (instead of the game's ready check window): while you still
+    -- have to answer, in place of the scale
+    win.ready = UI.AccentButton(UI.Button(win, L.RK_ANSWER_READY, 120, 24, function() RC.Answer(true) end, "check"))
+    win.ready:SetPoint("BOTTOMLEFT", 14, 6)
+    win.notReady = UI.Button(win, L.RK_ANSWER_NOT, 120, 24, function() RC.Answer(false) end, "x")
+    win.notReady:SetPoint("LEFT", win.ready, "RIGHT", 8, 0)
 
-    win:SetScript("OnShow", function(self) self:Raise(); RC.PaintControls(); updateRuntime(); draw() end)
-    win:SetScript("OnHide", function() updateRuntime() end)
+    win:SetScript("OnShow", function(self) self:Raise(); RC.PaintControls(); RC.PaintAnswer(); updateRuntime(); draw() end)
+    win:SetScript("OnHide", function() updateRuntime(); RC.GameWindowBack() end)
     applyScale()
     win:Hide()
 end
@@ -1020,6 +1026,77 @@ end
 
 function RC.Hide() if win then win:Hide() end end
 
+---------------------------------------------------------------------------
+-- Your own answer in this window: while it shows a ready check you still have
+-- to answer, the game's ready check window stays closed and Ready / Not ready
+-- sit in the footer. Closed before you answered: the game's window comes back.
+---------------------------------------------------------------------------
+function RC.MustAnswer()
+    local st = RC.state
+    if not st or not st.active or st.test then return false end
+    if st.initiator and Names.Same(st.initiator, Names.Me()) then return false end
+    return readStatus("player") == "waiting"
+end
+local function gameFrames()
+    return _G.ReadyCheckFrame, _G.ReadyCheckListenerFrame
+end
+local gameHidden = false   -- the game's frames closed here (shown again when needed)
+function RC.HideGameWindow()
+    if not (win and win:IsShown() and RC.MustAnswer()) or RC.Settings().minimized then return end
+    for _, f in ipairs({ gameFrames() }) do
+        if f and f:IsShown() then
+            f:Hide()
+            gameHidden = gameHidden or {}
+            gameHidden[#gameHidden + 1] = f
+        end
+    end
+end
+function RC.GameWindowBack()
+    local list = gameHidden
+    if not list then return end
+    gameHidden = false
+    if not RC.MustAnswer() then return end
+    for _, f in ipairs(list) do f:Show() end
+end
+function RC.Answer(ready)
+    if not RC.MustAnswer() then return end
+    ns.Call(ConfirmReadyCheck, ready and true or false)
+    gameHidden = false
+    local st = RC.state
+    local row = st and st.rows[Names.Key(Names.Me() or "")]
+    if row then row.status = ready and "ready" or "notready" end
+    RC.PaintAnswer()
+    RC.Redraw()
+end
+function RC.PaintAnswer()
+    if not win then return end
+    local min = RC.Settings().minimized == true
+    local ask = RC.MustAnswer() and not min
+    win.ready:SetShown(ask)
+    win.notReady:SetShown(ask)
+    win.scaleLabel:SetShown(not ask and not min)
+    win.scale:SetShown(not ask and not min)
+    -- minimised: no buttons – the game's window answers again
+    if min then RC.GameWindowBack() else RC.HideGameWindow() end
+end
+-- the game shows its window on the same event: closed right after it
+local hooked = false
+local function hookGame()
+    if hooked then return end
+    for _, f in ipairs({ gameFrames() }) do
+        if f and f.HookScript then
+            hooked = true
+            f:HookScript("OnShow", function() ns.After(0, RC.HideGameWindow) end)
+        end
+    end
+end
+ns.On("READY_CHECK", function()
+    hookGame()
+    ns.After(0, function() RC.PaintAnswer(); RC.HideGameWindow() end)
+end)
+ns.On("READY_CHECK_CONFIRM", function() RC.PaintAnswer() end)
+ns.On("READY_CHECK_FINISHED", function() gameHidden = false; RC.PaintAnswer() end)
+
 -- lock: no dragging; minimise: only the header ("x/y ready" and the countdown stay)
 function RC.PaintControls()
     if not win then return end
@@ -1034,6 +1111,7 @@ function RC.PaintControls()
     win.list:SetShown(not min)
     for _, k in ipairs({ "foot", "footLine", "scaleLabel", "scale", "close" }) do if win[k] then win[k]:SetShown(not min) end end
     if win.grip then win.grip:SetShown(not min) end
+    if win.ready then RC.PaintAnswer() end
     if min then
         if not win.fullH then win.fullH = win:GetHeight() end
         win:SetHeight(46)
@@ -1079,6 +1157,66 @@ function RC.StopTest(keepWindow)
         updateRuntime()
         draw()
     end
+end
+
+-- a small copy of the window for the settings band (design 3): the head with
+-- "x/y ready" and the countdown in their own look, six sample rows with their
+-- ready state, food, flask and buffs. Returns its size (scaled like the window)
+function RC.PaintPreview(stage)
+    local p = stage.rcPreview
+    local W, ROW = 230, 20
+    if not p then
+        p = UI.Panel(stage, "bg", "borderDim")
+        p:SetPoint("TOPLEFT")
+        p.count = UI.Text(p, 17, "text")
+        p.count:SetPoint("TOPLEFT", 10, -8)
+        p.clock = UI.Text(p, 15, "accent")
+        p.clock:SetPoint("TOPRIGHT", -10, -9)
+        p.rows = {}
+        for i = 1, 6 do
+            local r = CreateFrame("Frame", nil, p)
+            r:SetSize(W - 16, ROW)
+            r:SetPoint("TOPLEFT", 8, -34 - (i - 1) * (ROW + 2))
+            r.bg = UI.Fill(r, "rowAlt", "BACKGROUND")
+            r.state = UI.Icon(r, "check", 12, "good")
+            r.state:SetPoint("LEFT", 4, 0)
+            r.name = UI.Text(r, 12, "text")
+            r.name:SetPoint("LEFT", 22, 0)
+            r.dots = {}
+            for j = 1, 4 do
+                local d = r:CreateTexture(nil, "ARTWORK")
+                d:SetColorTexture(1, 1, 1, 1)
+                d:SetSize(10, 10)
+                d:SetPoint("RIGHT", r, "RIGHT", -6 - (4 - j) * 14, 0)
+                r.dots[j] = d
+            end
+            p.rows[i] = r
+        end
+        stage.rcPreview = p
+    end
+    local o = RC.Settings()
+    styleText(p.count, "count", 17, "text")
+    styleText(p.clock, "clock", 15, "accent")
+    p.count:SetText(L.RK_PREVIEW_COUNT or "3/6 Ready")
+    p.clock:SetText("0:24")
+    for i, r in ipairs(p.rows) do
+        local s = SAMPLE[i]
+        local ready = i == 1 or i == 3 or i == 5
+        Theme.SetIcon(r.state, ready and "check" or "timer")
+        r.state:SetVertexColor(Theme.Color(ready and "good" or "muted"))
+        styleText(r.name, "name", 12, "text")
+        if o.nameClass ~= false then r.name:SetTextColor(ns.ClassColor(s[2])) end
+        r.name:SetText(s[1])
+        for j, d in ipairs(r.dots) do
+            local ok = (i + j) % 4 ~= 0
+            d:SetColorTexture(Theme.Color(ok and "good" or "bad"))
+        end
+    end
+    local h = 34 + #p.rows * (ROW + 2) + 8
+    p:SetSize(W, h)
+    local sc = tonumber(o.scale) or 1
+    p:SetScale(sc)
+    return W * sc, h * sc
 end
 
 function RC.Test()
@@ -1132,6 +1270,13 @@ end
 UI.AddPage("readycheck", L.PAGE_READYCHECK, 47, function(root, p)
     page = p
     local content, tabs = UI.PageWithSettings(root, p, L.RK_TAB, function(form)
+        -- design 3: a small copy of the window as a band above the settings
+        local live = UI.LivePreview(RC.PaintPreview)
+        UI.StickyPreview(form, live, L.RK_LIVE_NOTE)
+        UI.PreviewActions(live, {
+            { L.RK_TEST, function() RC.Test() end, icon = "sparkles", width = 150 },
+            { L.RK_OPEN, function() RC.Open() end, icon = "eye", width = 150 },
+        })
         local s = form:Section(L.RK_SECTION)
         s:Segment(L.RK_OPT_SHOW, { { value = "lead", text = L.RK_SHOW_LEAD }, { value = "always", text = L.RK_SHOW_ALWAYS },
             { value = "never", text = L.RK_SHOW_NEVER } }, function() return RC.Settings().show end,
@@ -1140,6 +1285,15 @@ UI.AddPage("readycheck", L.PAGE_READYCHECK, 47, function(root, p)
             { tip = L.RK_OPT_AUTOCLOSE_TIP })
         s:Slider(L.RK_OPT_DELAY, 3, 60, 1, function() return RC.Settings().closeDelay end, function(v) RC.Settings().closeDelay = v end,
             { fmt = function(v) return L.RK_SECONDS:format(v) end })
+        -- (Open and Test sit in the band above)
+        s:Buttons({
+            { L.RK_RESET_POS, function()
+                if win then UI.ResetWindowPosition(win, "readyCheck", { "CENTER", "CENTER", 0, 120 }) end
+            end, width = 150, icon = "rotate-ccw" },
+        })
+        s:Note(L.RK_NOTE)
+        -- the look of the window: its own card (design 3)
+        s = form:Section(L.RK_SEC_LOOK)
         s:Slider(L.RK_OPT_SCALE, 0.6, 1.6, 0.05, function() return RC.Settings().scale end, function(v)
             RC.Settings().scale = v
             applyScale()
@@ -1151,7 +1305,9 @@ UI.AddPage("readycheck", L.PAGE_READYCHECK, 47, function(root, p)
             return function()
                 local c = RC.Settings()[key]
                 if type(c) == "table" then return c[1], c[2], c[3], nil, c.m end
-                return Theme.Color(role)
+                -- unset follows the theme: the accent shows as "accent colour" (not as an own colour)
+                local r, g, b = Theme.Color(role)
+                return r, g, b, nil, role == "accent" and "accent" or nil
             end
         end
         local function colorSet(key) return function(r, g, b, _, m) RC.Settings()[key] = UI.ColorTable(r, g, b, nil, m); redraw() end end
@@ -1164,14 +1320,6 @@ UI.AddPage("readycheck", L.PAGE_READYCHECK, 47, function(root, p)
             { more = Q.TextOptions(RC.Settings, "count", nil, redraw, false, { noColor = true }), moreTitle = L.RK_OPT_COUNT })
         s:Color(L.RK_OPT_CLOCK, colorGet("clockColor", "accent"), colorSet("clockColor"),
             { tip = L.RK_OPT_CLOCK_TIP, more = Q.TextOptions(RC.Settings, "clock", nil, redraw, false, { noColor = true }), moreTitle = L.RK_OPT_CLOCK })
-        s:Buttons({
-            { L.RK_OPEN, function() RC.Open() end, width = 160, icon = "eye" },
-            { L.RK_TEST, function() RC.Test() end, width = 110, icon = "sparkles" },
-            { L.RK_RESET_POS, function()
-                if win then UI.ResetWindowPosition(win, "readyCheck", { "CENTER", "CENTER", 0, 120 }) end
-            end, width = 150, icon = "rotate-ccw" },
-        })
-        s:Note(L.RK_NOTE)
     end)
     local open = UI.Button(content, L.RK_OPEN, 160, 26, function() RC.Open() end, "eye")
     open:SetPoint("TOPLEFT", 0, -2)

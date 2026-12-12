@@ -154,6 +154,13 @@ function Council.IAmLootMaster()
     return Names.Same(Council.LootMasterKey(), Names.Me())
 end
 
+-- who may start a session: the loot master, and in a raid also the leader and
+-- the assistants (everybody takes a session from them, see senderMayLead)
+function Council.MayStart()
+    if not IsInGroup() then return false end
+    return Council.IAmLootMaster() or (IsInRaid() and ns.IsGroupLead("player"))
+end
+
 function Council.ResponseInfo(key, session)
     local list = (session and session.responses) or Council.Config().responses
     for i, r in ipairs(list) do
@@ -216,6 +223,15 @@ local function changed()
     ns.Fire("LG_COUNCIL")
 end
 
+-- the last session (ended or a test) put away: the window and the queue forget it
+function Council.DropSession()
+    local s = Council.session
+    if not s or not (s.ended or s.test) then return false end
+    Council.session = nil
+    changed()
+    return true
+end
+
 -- Starts a session with the given item strings/links (loot master only)
 function Council.Start(itemList, test)
     if Council.session and not Council.session.ended then
@@ -224,7 +240,7 @@ function Council.Start(itemList, test)
     end
     if not test then
         if not IsInGroup() then ns.Print(L.NOT_IN_GROUP); return end
-        if not Council.IAmLootMaster() then ns.Print(L.LC_NOT_ML); return end
+        if not Council.MayStart() then ns.Print(L.LC_NOT_ML); return end
     end
     local items = {}
     for _, item in ipairs(itemList) do

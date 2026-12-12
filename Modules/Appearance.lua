@@ -380,23 +380,54 @@ UI.AddPage("appearance", L.PAGE_APPEARANCE, 1.5, function(content, page)
     ---------------------------------------------------------------------
     local themeCards = {}
     tabs.theme = UI.SettingsPane(holder, function(form)
+        -- left: the look (Modern / Classic), right: the theme in use
+        local presetOf = {}
+        for _, p in ipairs(Theme.PRESETS) do presetOf[p.key] = p end
         UI.PreviewStrip(form, 150, function(add)
+            local look = add(L.APP_PV_THEME_LOOK)
+            look.choices = {}
+            local CW, CH = 150, 84
+            for i, st in ipairs({ { key = "modern", text = L.APP_LOOK_MODERN }, { key = "classic", text = L.APP_LOOK_CLASSIC } }) do
+                local b = CreateFrame("Button", nil, look)
+                b:SetSize(CW + 8, CH + 8 + 20)
+                b:SetPoint("TOPLEFT", (i - 1) * (CW + 20), -UI.PREVIEW_CAPTION_H - 2)
+                UI.Round(b, 3)
+                b.win = miniWindow(b, CW, CH)
+                b.win:SetPoint("TOP", 0, -4)
+                b.name = UI.Text(b, 12, "text", "CENTER", nil, true)
+                b.name:SetPoint("BOTTOM", 0, 5)
+                b.name:SetText(st.text)
+                b.key = st.key
+                b:SetScript("OnClick", function() Theme.SetStyle(st.key); A.RefreshAll() end)
+                b:SetScript("OnEnter", function(self) self.hot = true; if look.PaintChoices then look.PaintChoices() end end)
+                b:SetScript("OnLeave", function(self) self.hot = false; if look.PaintChoices then look.PaintChoices() end end)
+                look.choices[i] = b
+            end
+            function look.PaintChoices()
+                local style = Theme.Style()
+                local r, g, bl = Theme.Color("accent")
+                UI.painting = true
+                for _, b in ipairs(look.choices) do
+                    local on = b.key == style
+                    b:SetBackdropColor(UI.LOOK.dark[1], UI.LOOK.dark[2], UI.LOOK.dark[3], 0.9)
+                    if on then b:SetBackdropBorderColor(r, g, bl, 1)
+                    elseif b.hot then b:SetBackdropBorderColor(1, 1, 1, 0.35)
+                    else b:SetBackdropBorderColor(1, 1, 1, 0.12) end
+                    b.name:SetTextColor(on and r or 0.85, on and g or 0.85, on and bl or 0.85)
+                end
+                UI.painting = false
+            end
+            look.w, look.h = 2 * CW + 28, UI.PREVIEW_CAPTION_H + 2 + CH + 28
             local g = add(L.APP_PV_THEME_IN_USE)
             g.win = miniWindow(g, 300, 112)
             g.win:SetPoint("TOPLEFT", 0, -UI.PREVIEW_CAPTION_H - 2)
             g.w, g.h = 300, UI.PREVIEW_CAPTION_H + 2 + 112
-            local s = add(L.APP_PV_THEME_SWATCHES)
-            s.sw = {}
-            for i, role in ipairs({ "accent", "bg", "panel", "text", "good", "warn", "bad" }) do
-                local t = s:CreateTexture(nil, "ARTWORK")
-                t:SetSize(26, 26)
-                t:SetPoint("TOPLEFT", ((i - 1) % 4) * 32, -UI.PREVIEW_CAPTION_H - 2 - math.floor((i - 1) / 4) * 32)
-                s.sw[#s.sw + 1] = { t = t, role = role }
-            end
-            s.w, s.h = 4 * 32 - 6, UI.PREVIEW_CAPTION_H + 2 + 58
         end, function(groups)
-            groups[1].win.Paint(nil)
-            for _, p in ipairs(groups[2].sw) do p.t:SetColorTexture(Theme.Color(p.role)) end
+            local look = groups[1]
+            look.choices[1].win.Paint((presetOf[Theme.ModernPreset()] or presetOf[Theme.DEFAULT]).colors)
+            look.choices[2].win.Paint(presetOf.classic.colors)
+            look.PaintChoices()
+            groups[2].win.Paint(nil)
         end)
         local sec = form:Section(L.APP_THEMES)
         local grid = CreateFrame("Frame", nil, form.scroll)
@@ -437,7 +468,9 @@ UI.AddPage("appearance", L.PAGE_APPEARANCE, 1.5, function(content, page)
             return card
         end
         local function rebuild()
-            local list = Theme.Presets()
+            -- the colourways (Classic is picked above, as a look of its own)
+            local list = {}
+            for _, p in ipairs(Theme.Presets()) do if not p.classic then list[#list + 1] = p end end
             for i, p in ipairs(list) do
                 local c = themeCards[i]
                 if not c or c.key ~= p.key then

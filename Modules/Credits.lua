@@ -42,7 +42,7 @@ UI.AddPage("credits", L.PAGE_CREDITS, 98, function(content, page)
     -- map strips: every map with its page, then the author
     local maps = card(body, L.CREDITS_MAPS, L.CREDITS_MAPS_COUNT:format(8))
     local MAPS = ns.Window.MAPS
-    local ORDER = { { "drowned", "PAGE_ROSTER" }, { "wetlands", "PAGE_FEED" }, { "lordaeron", "PAGE_COGUILD" }, { "thanes", "PAGE_COUNCIL" },
+    local ORDER = { { "drowned", "PAGE_ROSTER" }, { "wetlands", "PAGE_FEED" }, { "thanes", "PAGE_COUNCIL" },
         { "kroldok", "PAGE_BLESSINGS" }, { "shaper", "PAGE_PROFESSIONS" }, { "blackmaw", "PAGE_STATS" }, { "dalaran", "CREDITS_SETTINGS" } }
     maps.thumbs = {}
     for i, def in ipairs(ORDER) do

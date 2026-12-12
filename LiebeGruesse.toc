@@ -4,9 +4,9 @@
 ## Notes-enUS: Guild tools for Liebe Grüße: roster, inspect, feed, loot council, cooldowns, speedruns, achievements and version check.
 ## Author: Liebe Grüße
 ## X-Curse-Project-ID: 1828767
-## Version: 1.5.0
+## Version: 1.5.1
 ## SavedVariables: LiebeGruesseDB
-## X-LG-Modules: LiebeGruesse_Cooldowns, LiebeGruesse_Council, LiebeGruesse_Blessings, LiebeGruesse_ReadyCheck, LiebeGruesse_Macros, LiebeGruesse_Attune, LiebeGruesse_Community, LiebeGruesse_Professions, LiebeGruesse_Feed, LiebeGruesse_Stats, LiebeGruesse_Runs, LiebeGruesse_Achievements, LiebeGruesse_CoGuild, LiebeGruesse_QuickBar, LiebeGruesse_Tooltips, LiebeGruesse_NotifyLog, LiebeGruesse_Features, LiebeGruesse_QoL
+## X-LG-Modules: LiebeGruesse_Cooldowns, LiebeGruesse_Council, LiebeGruesse_Blessings, LiebeGruesse_ReadyCheck, LiebeGruesse_Macros, LiebeGruesse_Attune, LiebeGruesse_Community, LiebeGruesse_Professions, LiebeGruesse_Feed, LiebeGruesse_Stats, LiebeGruesse_Runs, LiebeGruesse_Achievements, LiebeGruesse_QuickBar, LiebeGruesse_Tooltips, LiebeGruesse_NotifyLog, LiebeGruesse_Features, LiebeGruesse_QoL
 ## X-LG-Parts: LiebeGruesse_Guide
 ## OptionalDeps: PriceGraphForever, Auctionator, TradeSkillMaster, LibSharedMedia-3.0, EllesmereUI
 ## IconTexture: Interface\AddOns\LiebeGruesse\Media\icon
@@ -29,6 +29,7 @@ Core\Locale_Movers.lua
 Core\Locale_Greet.lua
 Core\Locale_QoL.lua
 Core\Locale_Reminders.lua
+Core\Locale_Presets.lua
 Core\Changelog.lua
 Core\Util.lua
 Core\DB.lua
@@ -40,9 +41,11 @@ Core\Messages.lua
 
 UI\Theme.lua
 UI\Widgets.lua
+UI\Classic.lua
 UI\List.lua
 UI\Window.lua
 UI\SettingsTab.lua
+UI\FoldList.lua
 UI\Minimap.lua
 UI\Toast.lua
 UI\Confirm.lua
@@ -75,6 +78,9 @@ Modules\Keys.lua
 Modules\DeathScreensaver.lua
 Modules\RaidMenu.lua
 Modules\Profiles.lua
+Modules\Visibility.lua
+Modules\Presets.lua
+Modules\ProfilesPage.lua
 Modules\Appearance.lua
 Modules\AppearanceGlows.lua
 Modules\GuideLoader.lua

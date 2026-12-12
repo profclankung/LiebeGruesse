@@ -818,8 +818,8 @@ local function shouldShow()
     if Bar.closed then return false end
     local o = opt()
     if not o.bar then return false end
-    if not IsInGroup() then return o.solo end
-    if o.raidOnly then return IsInRaid() end
+    if not ns.InGroup() then return o.solo end
+    if o.raidOnly then return ns.InRaid() end
     return true
 end
 
@@ -1026,6 +1026,13 @@ local function combatRefresh()
     for kind, b in pairs(selfButtons) do if b:IsShown() then paintSelf(kind, b, true) end end
 end
 
+-- "Cast next": shown, top or bottom, renew below how many minutes, singles too
+function Bar.AutoOpts()
+    local o = opt()
+    return { shown = o.autoBtn ~= false, bottom = o.autoPos == "bottom",
+        renew = math.max(1, math.min(15, tonumber(o.autoRenew) or 5)) * 60, singles = o.autoSingles ~= false }
+end
+
 function Bar.Update()
     if frame and inCombat() then
         if frame:IsShown() then readOwnBuffs(); combatRefresh() end
@@ -1059,7 +1066,7 @@ function Bar.Update()
     local o = opt()
     local set = me and me.set or {}
     -- solo every assigned class gets a row, so you can see and change your plan
-    local solo = not IsInGroup() and not B.test
+    local solo = not ns.InGroup() and not B.test
     local c = compact()
     local width = Bar.Width()
     frame:SetWidth(width)
@@ -1089,8 +1096,15 @@ function Bar.Update()
     if icons > 0 then y = y + size + 4 end
     auto:SetWidth(width - 8)
     auto.label:SetShown(not c)
-    auto:ClearAllPoints(); auto:SetPoint("TOPLEFT", 4, -y)
-    y = y + 26 + 4
+    local ao = Bar.AutoOpts()
+    -- (minimised the bar is only its header and this button: then it always shows)
+    local miniBar = ns.Movers.IsMinimized("blessingsBar") and not ns.Movers.active and not B.test
+    local autoShown = ao.shown or miniBar
+    auto:SetShown(autoShown)
+    if autoShown and not (ao.bottom and not miniBar) then
+        auto:ClearAllPoints(); auto:SetPoint("TOPLEFT", 4, -y)
+        y = y + 26 + 4
+    end
     local yRows = y
     local n = 0
     local nextCast
@@ -1108,7 +1122,10 @@ function Bar.Update()
         -- a row for every class you bless, and for classes where you only give singles
         local singleB
         for _, e in ipairs(rs and rs.players or {}) do if e.single and not singleB then singleB = e.blessing end end
-        local blessing = classB or singleB
+        -- everyone of the class present gets a single from you: the row is about
+        -- the singles (icon and click), not the class blessing nobody takes
+        local classUsed = classB ~= nil and (not present or (rs and #rs.classUnits > 0))
+        local blessing = (classUsed and classB) or singleB or classB
         if blessing and (present or (solo and classB)) then
             n = n + 1
             local r = rows[n]
@@ -1121,8 +1138,8 @@ function Bar.Update()
                 setSecure(r, { type1 = false, spell1 = false, unit1 = false, type2 = false, spell2 = false, unit2 = false })
                 fillFly(n, r, {})
             else
-                local greater = classB and B.SpellName(B.SpellFor(classB, "greater"))
-                local normal = classB and B.SpellName(B.SpellFor(classB, "single"))
+                local greater = classUsed and B.SpellName(B.SpellFor(classB, "greater")) or nil
+                local normal = classUsed and B.SpellName(B.SpellFor(classB, "single")) or nil
                 -- right click: normal blessing on the next one missing it (class blessing
                 -- first, then a single); nobody missing: someone with the class blessing
                 local sSpell, sUnit, sPool
@@ -1155,12 +1172,12 @@ function Bar.Update()
                 fillFly(n, r, classPlayers(class))
                 -- the next cast: the class with the most missing, then the shortest time left;
                 -- class blessings first (a greater one replaces your single on that class)
-                if (#rs.classNeed > 0 or (left and left < 300)) and (greater or normal) then
+                if (#rs.classNeed > 0 or (left and left < ao.renew)) and (greater or normal) then
                     candidate(1000000 + #rs.classNeed * 10000 - (left or 0), greater or normal, greater and gUnit or sUnit, classB, greater and classList or sList)
                 end
                 for _, e in ipairs(rs.players) do
                     local spell = e.single and B.SpellName(B.SpellFor(e.blessing, "single"))
-                    if spell and usable(e.unit) and (not e.has or (e.left and e.left < 300)) then
+                    if ao.singles and spell and usable(e.unit) and (not e.has or (e.left and e.left < ao.renew)) then
                         candidate(e.has and -(e.left or 0) or 5000, spell, e.unit, e.blessing)
                     end
                 end
@@ -1193,10 +1210,14 @@ function Bar.Update()
     auto.lgPick1 = nextCast and nextCast.pick or nil
     setSecure(auto, { type1 = nextCast and "spell" or nil, spell1 = nextCast and nextCast.spell, unit1 = nextCast and nextCast.unit })
     auto.left:SetText(showTimes() and shortest and fmtLeft(shortest) or "")
-    auto.left:SetTextColor(Theme.Color(shortest and shortest < 300 and "warn" or "good"))
+    auto.left:SetTextColor(Theme.Color(shortest and shortest < ao.renew and "warn" or "good"))
     textLooks()
     -- glow on "Cast next" while a blessing is missing
     ns.Glows.Show(ns.Glows.Host(auto), nextCast and Bar.GlowGet() or nil)
+    if autoShown and ao.bottom and not miniBar then
+        auto:ClearAllPoints(); auto:SetPoint("TOPLEFT", 4, -(y + 2))
+        y = y + 26 + 4
+    end
     local empty = n == 0 and not mini
     frame.empty:SetShown(empty)
     if empty then
@@ -1227,14 +1248,13 @@ function Bar.ToggleShown()
     else
         local on = (o.overview or "off") == "off"
         o.overview = on and "always" or "off"
-        if on then o.overviewMin = false end
         local Ov = ns.BlessOverview
         if Ov then
             Ov.closed = nil
             Ov.Update()
             if on and Ov.ShouldShow() and B.RosterChanged then B.RosterChanged() end
         end
-        ns.Print(on and (IsInGroup() and L.BLESS_PP_OV_ON or L.BLESS_PP_OV_SOLO) or L.BLESS_PP_OV_OFF)
+        ns.Print(on and (ns.InGroup() and L.BLESS_PP_OV_ON or L.BLESS_PP_OV_SOLO) or L.BLESS_PP_OV_OFF)
     end
     ns.Fire("LG_BLESSINGS")
 end

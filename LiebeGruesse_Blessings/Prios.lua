@@ -193,7 +193,7 @@ end
 function P.ShareMenu(anchor)
     local items = {}
     if IsInGuild() then items[#items + 1] = { value = "guild", text = L.BLESS_PRIO_SHARE_GUILD } end
-    if IsInGroup() then items[#items + 1] = { value = "group", text = L.BLESS_PRIO_SHARE_GROUP } end
+    if ns.InGroup() then items[#items + 1] = { value = "group", text = L.BLESS_PRIO_SHARE_GROUP } end
     local t = targetName()
     if t then items[#items + 1] = { value = "target", text = L.BLESS_PRIO_SHARE_TARGET:format(Names.Display(t)) } end
     if IsInGuild() then items[#items + 1] = { value = "player", text = L.BLESS_PRIO_SHARE_PLAYER } end

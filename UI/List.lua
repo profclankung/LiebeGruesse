@@ -1,6 +1,13 @@
 -- Virtual list with sortable column headers
 local _, ns = ...
 local UI, Theme = ns.UI, ns.Theme
+-- striped rows: their shade follows the theme (Classic: leather brown)
+local stripes = setmetatable({}, { __mode = "k" })
+Theme.OnApply(function()
+    for line in pairs(stripes) do
+        if line.lgStripe then line.bg:SetVertexColor(Theme.Warm(0.129, 0.122, 0.118)); line.bg:SetAlpha(1) end
+    end
+end)
 
 --[[ opts:
   columns = { { key=, title=, width= (or flex=true), align=, text=fn(row)->string,
@@ -198,10 +205,15 @@ function UI.List(parent, opts)
         -- every second row a shade darker (#211f1e on the #222020 card)
         line.bg = line:CreateTexture(nil, "BACKGROUND")
         line.bg:SetTexture(Theme.WHITE)
-        if i % 2 == 0 then line.bg:SetVertexColor(0.129, 0.122, 0.118, 1) else line.bg:SetVertexColor(0, 0, 0, 0) end
+        if i % 2 == 0 then
+            line.bg:SetVertexColor(Theme.Warm(0.129, 0.122, 0.118)); line.bg:SetAlpha(1)
+            line.lgStripe = true
+            stripes[line] = true
+        else line.bg:SetVertexColor(0, 0, 0, 0) end
         line.bg:SetAllPoints()
         -- opts.plainRows: no stripes, a faint line under each row (lists inside a card)
         if opts.plainRows then
+            line.lgStripe = false
             line.bg:SetVertexColor(0, 0, 0, 0)
             line.div = line:CreateTexture(nil, "BORDER")
             line.div:SetColorTexture(1, 1, 1, 0.035)

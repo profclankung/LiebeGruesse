@@ -1274,6 +1274,7 @@ UI.AddPage("runs", L.PAGE_RUNS, 52, function(content, page)
         timer:Slider(L.CD_SCALE, 0.6, 1.6, 0.05, get("scale"), set("scale"), { fmt = function(v) return ("%d %%"):format(v * 100 + 0.5) end })
         timer:Buttons({ { L.MOVE_ELEMENTS, function() ns.Window.ToggleMovers() end, width = 160, icon = "move" },
             { L.RUN_SET_PREVIEW, function() ns.RunsTimer.Test() end, width = 160, icon = "flag" } }, { col = 0 })
+        UI.ClickThroughRow(timer, "runTimer")
         local share = form:Section(L.RUN_SET_SHARING)
         share:Toggle(L.RUN_SET_SHARE, get("share"), set("share"), { tip = L.RUN_SET_SHARE_TIP })
         share:Toggle(L.RUN_SET_ANNOUNCE, get("announce"), set("announce"), { tip = L.RUN_SET_ANNOUNCE_TIP })

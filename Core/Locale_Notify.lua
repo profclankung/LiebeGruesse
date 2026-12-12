@@ -41,7 +41,7 @@ local strings = {
     NTF_STACK_REPORT = "Shared spot: %s · quick actions %s · gap %d px · notifications grow %s · max %d · width %d px · spacing %d px · scale %d%% · quick actions width %d px",
 
     -- per type
-    NTF_KINDS = "Per notification type", NTF_KINDS_NOTE = "Pick a type – everything below and the preview at the top belong to it.",
+    NTF_KINDS = "Per notification type", NTF_KINDS_NOTE = "Click a type to open its settings – the preview at the top shows it.",
     NTF_KIND = "Notification type",
     NTF_K_ON = "On", NTF_K_ON_TIP = "Off: no notification, no chat line, nothing in the history.",
     NTF_K_TOAST = "Pop-up", NTF_K_TOAST_TIP = "Off: only the chat line (when on) and the history.",

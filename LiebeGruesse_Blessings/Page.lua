@@ -154,6 +154,16 @@ UI.AddPage("blessings", L.PAGE_BLESSINGS, 33, function(root, page)
         local Q, store = ns.QoLKit, ns.BlessingsBar.LookStore(o)
         local function textMore(prefix, opts, after) return Q and Q.TextOptions(store, prefix, nil, after or barUpdate, nil, opts) or nil end
 
+        -- design 3: the blessing bar with sample classes as a band above the
+        -- settings – every change shows right away
+        local live = UI.LivePreview(ns.BlessingsBar.PaintPreview, { fixed = true })
+        live:SetHeight(290)
+        UI.StickyPreview(form, live, L.BLESS_LIVE_NOTE)
+        UI.PreviewActions(live, {
+            { L.BLESS_OPEN, function() ns.BlessAssign.Toggle() end, icon = "sparkles", width = 150 },
+            { L.MOVE_ELEMENTS, function() ns.Window.ToggleMovers() end, icon = "move", width = 150 },
+        })
+
         -- the three parts
         local parts = form:Section(L.BLESS_PARTS, { bare = true })
         cards = makeCards({
@@ -208,14 +218,10 @@ UI.AddPage("blessings", L.PAGE_BLESSINGS, 33, function(root, page)
 
         -- blessing bar: the bar with sample classes, as it looks with these settings
         local bar = form:Section(L.BLESS_BAR, { show = is("bar") })
-        bar:Custom(UI.LivePreview(ns.BlessingsBar.PaintPreview, { fixed = true, title = L.QOL_LIVE }), 250)
         bar:Toggle(L.BLESS_RAID_ONLY, function() return o().raidOnly end, function(v) o().raidOnly = v; barUpdate() end)
         bar:Toggle(L.BLESS_SOLO, function() return o().solo end, function(v) o().solo = v; barUpdate() end, { tip = L.BLESS_SOLO_TIP })
         bar:Toggle(L.BLESS_LIVE, function() return o().live ~= false end, function(v) o().live = v; barUpdate() end, { tip = L.BLESS_LIVE_TIP })
         bar:Toggle(L.BLESS_COMPACT, function() return o().compact == true end, function(v) o().compact = v; barUpdate() end, { tip = L.BLESS_COMPACT_TIP })
-        bar:Control(L.BLESS_NEXT_GLOW, function(row, changed)
-            return UI.GlowControl(row, { get = ns.BlessingsBar.GlowGet, set = ns.BlessingsBar.GlowSet }, function() barUpdate(); changed() end)
-        end, { width = UI.GLOW_CONTROL_W, tip = L.BLESS_NEXT_GLOW_TIP })
         bar:Toggle(L.BLESS_OPT_PLAYERS, function() return o().players ~= false end, function(v) o().players = v; barUpdate() end, { tip = L.BLESS_OPT_PLAYERS_TIP,
             more = textMore("barName", { class = true, color = { Theme.Color("text") } }), moreTitle = L.BLESS_LOOK_NAMES })
         bar:Segment(L.BLESS_OPT_SIDE, { { value = "auto", text = L.BLESS_SIDE_AUTO }, { value = "left", text = L.BLESS_SIDE_LEFT }, { value = "right", text = L.BLESS_SIDE_RIGHT } },
@@ -226,6 +232,18 @@ UI.AddPage("blessings", L.PAGE_BLESSINGS, 33, function(root, page)
             { more = textMore("barCount", { noColor = true, offsets = true }), moreTitle = L.BLESS_LOOK_COUNTS })
         bar:Slider(L.BLESS_OPT_SCALE, 0.6, 1.6, 0.05, function() return ns.BlessingsBar.Scale() end,
             function(v) ns.BlessingsBar.SetScale(v) end, { fmt = function(v) return ("%d%%"):format(math.floor(v * 100 + 0.5)) end })
+        -- the "Cast next" button
+        local nxt = form:Section(L.BLESS_AUTO, { show = is("bar") })
+        nxt:Toggle(L.BLESS_AUTO_SHOW, function() return o().autoBtn ~= false end, function(v) o().autoBtn = v; barUpdate() end, { tip = L.BLESS_AUTO_SHOW_TIP })
+        nxt:Segment(L.BLESS_AUTO_POS, { { value = "top", text = L.BLESS_AUTO_TOP }, { value = "bottom", text = L.BLESS_AUTO_BOTTOM } },
+            function() return o().autoPos or "top" end, function(v) o().autoPos = v; barUpdate() end,
+            { width = 160, show = function() return o().autoBtn ~= false end })
+        nxt:Slider(L.BLESS_AUTO_RENEW, 1, 15, 1, function() return tonumber(o().autoRenew) or 5 end, function(v) o().autoRenew = v; barUpdate() end,
+            { fmt = function(v) return L.BLESS_AUTO_RENEW_FMT:format(v) end, tip = L.BLESS_AUTO_RENEW_TIP })
+        nxt:Toggle(L.BLESS_AUTO_SINGLES, function() return o().autoSingles ~= false end, function(v) o().autoSingles = v; barUpdate() end, { tip = L.BLESS_AUTO_SINGLES_TIP })
+        nxt:Control(L.BLESS_NEXT_GLOW, function(row, changed)
+            return UI.GlowControl(row, { get = ns.BlessingsBar.GlowGet, set = ns.BlessingsBar.GlowSet }, function() barUpdate(); changed() end)
+        end, { width = UI.GLOW_CONTROL_W, tip = L.BLESS_NEXT_GLOW_TIP })
         local selfB = form:Section(L.BLESS_SELF_SECTION, { show = is("bar") })
         local function choices(list) return function() return ns.BlessingsBar.SelfChoices(list) end end
         selfB:Toggle(L.BLESS_SELF_AURA, function() return o().aura == true end, function(v) o().aura = v; barUpdate() end, { tip = L.BLESS_SELF_TIP })

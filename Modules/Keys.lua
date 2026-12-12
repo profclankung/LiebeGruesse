@@ -34,6 +34,8 @@ Keys.LIST = {
         if ns.Blessings.Suggest() then ns.Print(L.BLESS_SUGGESTED) else ns.Print(L.BLESS_CANT_EDIT) end
     end },
     { key = "BLESSBAR", group = "loot", needs = "blessings", run = function() ns.BlessingsBar.ToggleShown() end },
+    -- (only in the development build: the debug module)
+    { key = "DEBUGMARK", group = "raid", needs = "debug", dev = true, run = function() if ns.Debug then ns.Debug.Mark() end end },
 }
 local BY = {}
 for _, a in ipairs(Keys.LIST) do BY[a.key] = a end
@@ -45,6 +47,7 @@ for _, a in ipairs(Keys.LIST) do _G["BINDING_NAME_LG_" .. a.key] = L["KEY_" .. a
 -- called by Bindings.xml
 -- an action of a module folder that is not loaded does nothing
 function Keys.Available(a)
+    if a and a.dev and not ns.devBuild then return false end
     return a ~= nil and (a.needs == nil or ns.Database.ModuleLoaded(a.needs))
 end
 

@@ -957,6 +957,7 @@ end
 function Movers.NewOverlay(parent)
     local o = CreateFrame("Button", nil, parent, "BackdropTemplate")
     overlays[o] = true   -- a magnet target
+    o.lgKeepMouse = true   -- (stays clickable on a click-through element: moving it)
     -- texts on their own layer frame: above the preview
     o.top = CreateFrame("Frame", nil, o)
     o.top:SetAllPoints()
@@ -1061,6 +1062,16 @@ local function scales()
     return m.scale
 end
 
+-- every element that can be placed: { key, label } in the order they came
+function Movers.AnchorList()
+    local out = {}
+    for _, key in ipairs(order) do
+        local a = anchors[key]
+        if a then out[#out + 1] = { key = key, label = a.label } end
+    end
+    return out
+end
+
 function Movers.Scale(key) return scales()[key] or 1 end
 function Movers.SetScale(key, v)
     scales()[key] = (v and v ~= 1) and v or nil
@@ -1140,7 +1151,16 @@ function Movers.MenuEntries(title, opts, reset, anchor)
             entries[#entries + 1] = { text = L.MOVE_ANCHOR_REMOVE:format(Movers.TargetLabel(l.to)), func = function() Movers.Unlink(opts.key) end }
         end
     end
+    if opts.key and Movers.CanClickThrough(opts.key) then
+        entries[#entries + 1] = { text = L.MOVE_CLICK_THROUGH, checked = Movers.ClickThrough(opts.key), tip = L.MOVE_CLICK_THROUGH_TIP,
+            func = function() Movers.ToggleClickThrough(opts.key) end }
+    end
     if opts.extra then for _, e in ipairs(opts.extra) do entries[#entries + 1] = e end end
+    -- where and when it shows (Profiles & Presets › Visibility)
+    local visId = opts.vis or (opts.key and anchors[opts.key] and not (ns.Visibility and ns.Visibility.SKIP[opts.key]) and opts.key)
+    if visId and ns.Visibility then
+        for _, e in ipairs(ns.Visibility.MenuEntries(visId)) do entries[#entries + 1] = e end
+    end
     if reset then
         entries[#entries + 1] = { divider = true }
         entries[#entries + 1] = { text = L.MOVE_RESET, func = reset }
@@ -1174,12 +1194,101 @@ local function updatePreview(a)
 end
 Movers.UpdatePreview = function(key) if anchors[key] then updatePreview(anchors[key]) end end
 
+---------------------------------------------------------------------------
+-- Click-through: the element takes no mouse at all (no clicks, no hover, no
+-- wheel), the camera turns through it. Unlock mode, Alt + drag and the
+-- element's menu there still reach it. Protected frames change only out of
+-- combat; whatever the element switches on again later is taken back.
+---------------------------------------------------------------------------
+local function walkCT(f, on, depth)
+    if depth > 14 or f.lgKeepMouse then return end
+    local locked = InCombatLockdown() and f.IsProtected and f:IsProtected()
+    if not locked then
+        if on then
+            if f.IsMouseEnabled and f:IsMouseEnabled() then f.lgCtMouse = true; f:EnableMouse(false) end
+            if f.IsMouseWheelEnabled and f:IsMouseWheelEnabled() then f.lgCtWheel = true; f:EnableMouseWheel(false) end
+        else
+            if f.lgCtMouse then f.lgCtMouse = nil; f:EnableMouse(true) end
+            if f.lgCtWheel then f.lgCtWheel = nil; f:EnableMouseWheel(true) end
+        end
+    end
+    if f.GetChildren then
+        for _, c in ipairs({ f:GetChildren() }) do walkCT(c, on, depth + 1) end
+    end
+end
+function Movers.SetClickThrough(frame, on)
+    if frame then walkCT(frame, on and true or false, 0) end
+end
+local function ctList()
+    local s = settings()
+    s.clickThrough = s.clickThrough or {}
+    return s.clickThrough
+end
+-- only elements that are looked at, not clicked: there it makes sense (the
+-- camera turns through healer mana, debuffs, timers …); a bar of buttons
+-- (items, blessings, quick actions, raid menu …) keeps the mouse
+local CT_KEYS = { qolMana = true, qolDebuffs = true, qolTTK = true, qolTexts = true, qolLava = true, qolRF = true,
+    cdBuffs = true, runTimer = true, tradeTimers = true }
+-- (or an element that asks for it: Movers.Anchor(..., { clickThrough = true }))
+local function ctAllowed(key)
+    local a = key and anchors[key]
+    return CT_KEYS[key] == true or (a ~= nil and a.opts ~= nil and a.opts.clickThrough == true)
+end
+function Movers.CanClickThrough(key) return key ~= nil and anchors[key] ~= nil and ctAllowed(key) end
+-- (a key switched on before it was limited reads as off: its mouse comes back)
+function Movers.ClickThrough(key) return ctAllowed(key) and ctList()[key] == true end
+local ctTicker
+local function applyCT(key)
+    local a = anchors[key]
+    if not a then return end
+    local on = Movers.ClickThrough(key)
+    for _, f in ipairs(a.frames or {}) do Movers.SetClickThrough(f, on) end
+end
+-- (elements build rows and buttons later: every 3 s out of combat it is checked again)
+local function ctWatch()
+    local any = false
+    for _, on in pairs(ctList()) do if on then any = true end end
+    if any and not ctTicker then
+        ctTicker = ns.NewTicker("Movers.lua:clickthrough", 3, function()
+            if InCombatLockdown() then return end
+            for key, on in pairs(ctList()) do if on then applyCT(key) end end
+        end)
+    elseif not any and ctTicker then
+        ctTicker:Cancel(); ctTicker = nil
+    end
+end
+function Movers.ToggleClickThrough(key, on, quiet)
+    if on == nil then on = not Movers.ClickThrough(key) end
+    ctList()[key] = on and true or nil
+    applyCT(key)
+    ctWatch()
+    local a = anchors[key]
+    if not quiet then ns.Print((on and L.MOVE_CT_ON or L.MOVE_CT_OFF):format(a and a.label or key)) end
+end
+
+ns.On("PLAYER_REGEN_ENABLED", function()
+    for key, on in pairs(ctList()) do if on then applyCT(key) end end
+end)
+-- keys switched on before the list was limited: mouse back on, then forgotten
+ns.On("PLAYER_LOGIN", function() ns.After(3, function()
+    for key in pairs(ctList()) do
+        if not ctAllowed(key) then
+            local a = anchors[key]
+            for _, f in ipairs(a and a.frames or {}) do Movers.SetClickThrough(f, false) end
+            ctList()[key] = nil
+        end
+    end
+end) end)
+ns.On("PLAYER_LOGIN", function() ns.After(2, function() ctWatch(); for key, on in pairs(ctList()) do if on then applyCT(key) end end end) end)
+
 function Movers.Attach(key, frame)
     local a = anchors[key]
     if not a then
         if not frame:GetPoint() then frame:SetPoint("CENTER") end
         return
     end
+    -- visibility per element: the frame goes into its gate (Modules/Visibility.lua)
+    if ns.Visibility then ns.Visibility.Adopt(key, frame) end
     a.frames = a.frames or {}
     table.insert(a.frames, frame)
     altOwners[frame] = true
@@ -1201,6 +1310,9 @@ function Movers.Attach(key, frame)
     if Movers.active then ns.After(0, function() updatePreview(a) end) end
     -- the padlock in its corner (elements the mouse can reach; after the element's own setup)
     ns.After(0, function() Movers.AutoPadlock(key, frame) end)
+    -- click-through: also for what the element shows later
+    frame:HookScript("OnShow", function() if Movers.ClickThrough(key) then ns.After(0, function() applyCT(key) end) end end)
+    if Movers.ClickThrough(key) then ns.After(0, function() applyCT(key) end) end
     if frame.IsMovable and frame:IsMovable() then
         frame:HookScript("OnDragStop", function(self)
             -- the frame was dragged itself: move the anchor there
@@ -2105,6 +2217,7 @@ local function grabFor(f)
     if g then return g end
     g = CreateFrame("Button", nil, f)
     g.lgGrabOf = f
+    g.lgKeepMouse = true   -- (click-through elements are still grabbed with Alt)
     g:SetAllPoints(f)
     g:EnableMouse(true)
     g:RegisterForDrag("LeftButton")

@@ -10,7 +10,7 @@ local IM = ns.QoLItems
 local Items = ns.Items
 
 local PAD, GAP, ROW_H, TITLE_H = 16, 12, 34, 34
-local TWO_COLS = 560   -- narrower: every card over the full width
+local TWO_COLS = 900   -- narrower: every card over the full width
 
 local OPT = {}
 for _, o in ipairs(IM.OPTIONS) do OPT[o.key] = o end
@@ -76,10 +76,13 @@ function Q.ItemsPane(holder, lists)
     ---------------------------------------------------------------------
     -- cards and rows
     ---------------------------------------------------------------------
+    -- design 3: a card is a panel with a head (title, what is set, chevron) that folds;
+    -- cards without a title (notes) and wide ones (lists) take the whole width
+    local HEAD = 44
     local function newCard(v, title, o)
         o = o or {}
         local c = CreateFrame("Frame", nil, child, "BackdropTemplate")
-        UI.Round(c)
+        UI.Round(c, 3)
         if o.accent then
             local r, g, b = Theme.Color("accent")
             c:SetBackdropColor(r, g, b, 0.07)
@@ -88,33 +91,56 @@ function Q.ItemsPane(holder, lists)
             c:SetBackdropColor(0, 0, 0, 0.35)
             c:SetBackdropBorderColor(1, 1, 1, 0.07)
         else
-            c:SetBackdropColor(1, 1, 1, 0.035)
-            c:SetBackdropBorderColor(1, 1, 1, 0.08)
+            UI.Skin(c, "panel", "borderDim")
         end
+        c.sums = {}
         if title then
-            c.title = UI.Text(c, 10, o.accent and "accent" or "muted", "LEFT", nil, true)
-            c.title:SetPoint("TOPLEFT", PAD, -14)
-            c.title:SetText(ns.Upper(title))
+            c.head = CreateFrame("Button", nil, c)
+            c.head:SetPoint("TOPLEFT", 0, 0); c.head:SetPoint("TOPRIGHT", 0, 0)
+            c.head:SetHeight(HEAD)
+            c.title = UI.Text(c.head, 13, o.accent and "accent" or "text", "LEFT", nil, true)
+            c.title:SetPoint("LEFT", PAD + 2, 0)
+            c.title:SetText(title)
             c.title:SetWordWrap(false)
-            if not o.hint then c.title:SetPoint("TOPRIGHT", -PAD, -14) end
-        end
-        -- a short line next to the title (right) and a control in the title line
-        if o.hint then
-            c.hint = UI.Text(c, 11, "muted", "RIGHT")
-            c.hint:SetPoint("TOPRIGHT", -PAD, -13)
-            c.hint:SetPoint("LEFT", c.title or c, c.title and "RIGHT" or "LEFT", 12, 0)
+            c.chev = UI.Icon(c.head, "chevron-down", 12, "muted")
+            c.chev:SetPoint("RIGHT", -16, 0)
+            -- what is set (or the card's hint), muted on the right
+            c.hint = UI.Text(c.head, 11, "muted", "RIGHT")
+            c.hint:SetPoint("RIGHT", c.chev, "LEFT", -12, 0)
+            c.hint:SetPoint("LEFT", c.title, "RIGHT", 16, 0)
             c.hint:SetWordWrap(false)
-            c.hint:SetText(o.hint)
+            c.headLine = UI.Fill(c.head, "borderDim", "ARTWORK")
+            c.headLine:SetPoint("BOTTOMLEFT", 1, 0); c.headLine:SetPoint("BOTTOMRIGHT", -1, 0)
+            UI.Hair(c.headLine)
+            c.head:SetScript("OnClick", function() c.collapsed = not c.collapsed; relayout() end)
+            c.head:SetScript("OnEnter", function() c.chev:SetVertexColor(Theme.Color("text")) end)
+            c.head:SetScript("OnLeave", function() c.chev:SetVertexColor(Theme.Color("muted")) end)
         end
         c.items = {}
-        c.top = title and TITLE_H or 12
+        c.top = title and (HEAD + 10) or 12
         function c:Add(f, h, opts)
             opts = opts or {}
             f:SetParent(self)
             self.items[#self.items + 1] = { f = f, h = h, show = opts.show, gap = opts.gap or 0, indent = opts.indent or 0 }
             return f
         end
+        function c:Summary()
+            if o.hint then return o.hint end
+            local parts = {}
+            for _, fn in ipairs(self.sums) do
+                local ok, t = pcall(fn)
+                if ok and t and t ~= "" then parts[#parts + 1] = t end
+            end
+            return table.concat(parts, " · ")
+        end
         function c:Fit(w)
+            if self.hint then self.hint:SetText(self:Summary()) end
+            if self.chev then Theme.SetIcon(self.chev, self.collapsed and "chevron-right" or "chevron-down") end
+            if self.headLine then self.headLine:SetShown(not self.collapsed) end
+            if self.collapsed then
+                for _, it in ipairs(self.items) do it.f:Hide() end
+                return HEAD
+            end
             local y = -self.top
             for _, it in ipairs(self.items) do
                 local on = not it.show or it.show()
@@ -130,7 +156,7 @@ function Q.ItemsPane(holder, lists)
             end
             return -y + 12
         end
-        cards[#cards + 1] = { card = c, view = v, span = o.span or 2 }
+        cards[#cards + 1] = { card = c, view = v, wide = o.wide or not title or o.accent or o.dark or false }
         return c
     end
 
@@ -208,8 +234,18 @@ function Q.ItemsPane(holder, lists)
                 ctl = UI.Dropdown(CreateFrame("Frame"), 170, items, get, set)
             end
         end
-        return row(card, label, ctl, { tip = o.tip and L[o.tip] or nil,
-            show = o.show and function() return o.show(IM.Settings()) and true or false end or nil })
+        local shown = o.show and function() return o.show(IM.Settings()) and true or false end or nil
+        if card.sums then card.sums[#card.sums + 1] = function()
+            if shown and not shown() then return nil end
+            local v = get()
+            if o.kind == "toggle" then return v and UI.SummaryWord(label) or nil end
+            if o.kind == "slider" then
+                local f = o.fmt and FMT[o.fmt]
+                return UI.SummaryWord(label) .. " " .. (f and f(v) or tostring(v))
+            end
+            for _, it in ipairs(o.items or {}) do if it[1] == v then return UI.SummaryWord(L[it[2]] or it[2]) end end
+        end end
+        return row(card, label, ctl, { tip = o.tip and L[o.tip] or nil, show = shown })
     end
     local function optRows(card, section, after)
         for _, o in ipairs(IM.OPTIONS) do if o.section == section then optRow(card, o.key, after) end end
@@ -295,19 +331,22 @@ function Q.ItemsPane(holder, lists)
         stage.bar:ClearAllPoints(); stage.bar:SetPoint("BOTTOMLEFT", stage, "BOTTOMLEFT", x, 0)
         return x + w, H
     end, { fixed = true })
-    local liveCard = newCard("all", nil, { dark = true })
+    local liveCard = newCard("all", nil)
     liveCard.top = 0
     if live.line then live.line:Hide() end
     live:SetParent(liveCard)
     live:ClearAllPoints()
-    live:SetPoint("TOPLEFT", 0, 0)
-    live:SetPoint("BOTTOMRIGHT", liveCard, "BOTTOMRIGHT", -250, 0)
+    live:SetPoint("TOPLEFT", 250, -10)
+    live:SetPoint("BOTTOMRIGHT", liveCard, "BOTTOMRIGHT", -10, 10)
+    live.field = UI.Fill(live, "bg", "BACKGROUND")
+    live.field:SetAllPoints()
+    live.field:SetAlpha(0.55)
     local side = CreateFrame("Frame", nil, liveCard)
-    side:SetPoint("TOPRIGHT", 0, 0)
-    side:SetPoint("BOTTOMRIGHT", 0, 0)
+    side:SetPoint("TOPLEFT", 0, 0)
+    side:SetPoint("BOTTOMLEFT", 0, 0)
     side:SetWidth(250)
     side.rule = UI.Fill(side, "borderDim", "ARTWORK")
-    side.rule:SetPoint("TOPLEFT", 0, -12); side.rule:SetPoint("BOTTOMLEFT", 0, 12); ns.UI.Hair(side.rule, "v")
+    side.rule:Hide()
     side.cap = UI.Text(side, 10, "muted", "LEFT", nil, true)
     side.cap:SetPoint("TOPLEFT", 20, -20)
     side.cap:SetText(ns.Upper(L.QOL_IT_LIVE))
@@ -321,6 +360,8 @@ function Q.ItemsPane(holder, lists)
     side.place = UI.Button(side, L.QOL_PLACE, 110, 24, function() ns.Window.ToggleMovers() end, "move")
     side.place.tip = { L.QOL_PLACE_TIP }
     side.place:SetPoint("LEFT", side.preview, "RIGHT", 6, 0)
+    -- (design 3: Preview / Move sit in the page's head)
+    side.preview:Hide(); side.place:Hide()
     liveCard.Fit = function() return 128 end
     pane.live = live
 
@@ -348,7 +389,7 @@ function Q.ItemsPane(holder, lists)
     -- Bars
     ---------------------------------------------------------------------
     -- the slots on the bar as chips: drag sorts, x takes it off, "+ Add slot" brings one in
-    local slotsCard = newCard("bar", L.QOL_IT_SLOTS_HEAD, { hint = L.QOL_IT_SLOTS_HOW })
+    local slotsCard = newCard("bar", L.QOL_IT_SLOTS_HEAD, { hint = L.QOL_IT_SLOTS_HOW, wide = true })
     local chips = CreateFrame("Frame")
     chips.pool = {}
     chips.add = UI.Button(chips, "+  " .. L.QOL_IT_ADD_SLOT, 120, 30, function(self)
@@ -440,6 +481,13 @@ function Q.ItemsPane(holder, lists)
 
     local sizeCard = newCard("bar", L.QOL_IT_SIZE, { span = 1 })
     optRows(sizeCard, "layout")
+    -- where it shows: the same switches as everywhere (Profiles & Presets › Visibility)
+    if ns.Visibility then
+        local whereCard = newCard("bar", L.VIS_WHERE)
+        whereCard.sums[1] = function() return UI.WhereSummary("qolItems") end
+        row(whereCard, L.VIS_SHOW_IN, UI.WhereShowIn(CreateFrame("Frame"), "qolItems", function() relayout() end), { tip = L.VIS_WHERE_TIP })
+        row(whereCard, L.VIS_WHEN, UI.WhereWhen(CreateFrame("Frame"), "qolItems", 260, function() relayout() end))
+    end
     local fadeCard = newCard("bar", L.QOL_IT_FADING, { span = 1 })
     optRows(fadeCard, "fade")
     local lookCard = newCard("bar", L.QOL_LOOK)
@@ -465,7 +513,7 @@ function Q.ItemsPane(holder, lists)
     optRows(msgCard, "alerts", function() IM.PaintAlerts() end)
 
     -- cooldown bar: what it is, its switch and settings, and the order of its icons
-    local cdCard = newCard("bar", L.QOL_IT_CDBAR_HEAD)
+    local cdCard = newCard("bar", L.QOL_IT_CDBAR_HEAD, { wide = true })
     note(cdCard, L.QOL_IT_CDBAR_NOTE)
     optRow(cdCard, "cdBar", function() IM.PaintCooldownBar() end)
     do
@@ -633,7 +681,7 @@ function Q.ItemsPane(holder, lists)
     c2:Add(list2, function() return list2:GetHeight() end)
 
     -- your trinkets (worn and in the bags) that are on no list yet: T1 / T2 or drag onto a list
-    local ownCard = newCard("auto", L.QOL_IT_OWN_OTHER, { hint = L.QOL_IT_OWN_HOW })
+    local ownCard = newCard("auto", L.QOL_IT_OWN_OTHER, { hint = L.QOL_IT_OWN_HOW, wide = true })
     local own = Q.ListFrame(form, function()
         local out = {}
         for _, it in ipairs(IM.OwnTrinkets()) do
@@ -694,7 +742,7 @@ function Q.ItemsPane(holder, lists)
     ---------------------------------------------------------------------
     -- Swap menu
     ---------------------------------------------------------------------
-    local stepsCard = newCard("menu", L.QOL_IT_SWAP_HEAD)
+    local stepsCard = newCard("menu", L.QOL_IT_SWAP_HEAD, { wide = true })
     for i, key in ipairs({ "QOL_IT_SWAP_1", "QOL_IT_SWAP_2", "QOL_IT_SWAP_3" }) do
         local f = CreateFrame("Frame")
         f.n = UI.Text(f, 14, "accent", "LEFT", nil, true)
@@ -776,7 +824,7 @@ function Q.ItemsPane(holder, lists)
     local fxIntro = newCard("fx", nil, { dark = true })
     note(fxIntro, L.QOL_IT_CAT_NOTE2, { color = "textDim", after = 2 })
     local fxFilter, fxQuery = "all", ""
-    local fxCard = newCard("fx", L.QOL_IT_CAT)
+    local fxCard = newCard("fx", L.QOL_IT_CAT, { wide = true })
     do
         local tools = CreateFrame("Frame")
         tools.search = UI.EditBox(tools, 260, 26, L.QOL_IT_CAT_SEARCH_PH)
@@ -923,7 +971,7 @@ function Q.ItemsPane(holder, lists)
         end)
         lists.itCat = { Rebuild = function() relayout() end }
     end
-    local addCard = newCard("fx", L.QOL_IT_CAT_ADD)
+    local addCard = newCard("fx", L.QOL_IT_CAT_ADD, { wide = true })
     note(addCard, L.QOL_IT_FX_ADD_NOTE)
     do
         local f = CreateFrame("Frame")
@@ -965,6 +1013,7 @@ function Q.ItemsPane(holder, lists)
     -- (two half cards side by side where there is room)
     ---------------------------------------------------------------------
     local busy, again = false, false
+    local foldsDone = {}
     relayout = function()
         if busy then again = true; return end
         busy = true
@@ -981,8 +1030,9 @@ function Q.ItemsPane(holder, lists)
                 f:SetSize(w, h)
                 f:Show()
             end
-            place(head, 0, W, 34); y = y + 34 + 6
-            place(liveCard, 0, W, 128); y = y + 128 + 10
+            -- (the character and Copy from moved into the page head's tag)
+            head:Hide()
+            place(liveCard, 0, W, 128); y = y + 128 + 12
             tabsRow:Hide()
             local two = W >= TWO_COLS
             local half = math.floor((W - GAP) / 2)
@@ -991,24 +1041,34 @@ function Q.ItemsPane(holder, lists)
                 if e.view == view then shown[#shown + 1] = e
                 elseif e.view ~= "all" then e.card:Hide() end
             end
-            local i = 1
-            while i <= #shown do
-                local a, b = shown[i], shown[i + 1]
-                if two and a.span == 1 and b and b.span == 1 then
-                    local ha = a.card:Fit(half)
-                    local hb = b.card:Fit(half)
-                    local h = math.max(ha, hb)
-                    place(a.card, 0, half, h)
-                    place(b.card, half + GAP, half, h)
-                    y = y + h + GAP
-                    i = i + 2
-                else
-                    local h = a.card:Fit(W)
-                    place(a.card, 0, W, h)
-                    y = y + h + GAP
-                    i = i + 1
+            -- wide windows: the first two cards of a view open, the rest closed (once per view)
+            if two and not foldsDone[view] then
+                foldsDone[view] = true
+                local n = 0
+                for _, e in ipairs(shown) do
+                    if not e.wide then n = n + 1; if n > 2 then e.card.collapsed = true end end
                 end
             end
+            -- two columns: the next card into the shorter one; wide cards across both
+            local colY = { y, y }
+            for _, e in ipairs(shown) do
+                if two and not e.wide then
+                    local c = (colY[2] < colY[1]) and 2 or 1
+                    local x = c == 1 and 0 or half + GAP
+                    local w = c == 1 and half or (W - x)
+                    local h = e.card:Fit(w)
+                    y = colY[c]
+                    place(e.card, x, w, h)
+                    colY[c] = colY[c] + h + GAP
+                else
+                    local top = math.max(colY[1], colY[2])
+                    y = top
+                    local h = e.card:Fit(W)
+                    place(e.card, 0, W, h)
+                    colY[1], colY[2] = top + h + GAP, top + h + GAP
+                end
+            end
+            y = math.max(colY[1], colY[2])
             child:SetHeight(y + 20)
         until not again or loops >= 3
         if scroll.UpdateBar then scroll.UpdateBar() end
@@ -1032,6 +1092,7 @@ function Q.ItemsPane(holder, lists)
         return n
     end
     pane.SearchApply = function() end
+    Q.ItemsRefresh = function() pane.Refresh() end
     Q.ItemsLabels = labels
     pane:SetScript("OnShow", function() pane.Refresh() end)
     UI.AcceptLinks(lists.itCatAdd)

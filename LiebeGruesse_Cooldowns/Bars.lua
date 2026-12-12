@@ -37,7 +37,7 @@ local STYLE_DEFAULTS = {
     iconDimCd = false,
     -- other players' entries fade while the game blocks addon messages (no fresh data);
     -- off by default: in dungeons with addon restrictions everyone else stayed faded
-    fadeStale = false, staleAlpha = 0.45,
+    fadeStale = true, staleAlpha = 0.45,
     -- attached to the group's unit frames : side, offset, alignment
     attach = false, attachSide = "LEFT", attachX = 2, attachY = 0, attachAlign = "TOP",
     -- conditions: where the display is shown (solo off by default: nobody's cooldowns to watch)
@@ -213,6 +213,12 @@ function Bars.Keys()
         cd.lookV3 = true
         if cd.displays.party then cd.displays.party.iconDimCd = false end
         for _, d in pairs(cd.displays) do d.fadeStale = false end
+    end
+    if not cd.staleReadyV7 then
+        -- 1.5: the fade is back, but only for "ready" entries of others while the
+        -- game blocks messages (boss fights) – a running cooldown is known exactly
+        cd.staleReadyV7 = true
+        for _, d in pairs(cd.displays) do d.fadeStale = true end
     end
     if not cd.barsSharedV6 then
         -- 1.5: bars touch and share one thin border – the old default gap of 1
@@ -648,9 +654,12 @@ local function createDisplay(key)
             sizes[#sizes + 1] = { label = L.CD_BAR_HEIGHT, min = 8, max = 48, step = 1, get = function() return d.height end, set = set("height") }
             sizes[#sizes + 1] = { label = L.FONT_SIZE, min = 6, max = 24, step = 1, get = function() return d.fontSize end, set = set("fontSize") }
         end
-        ns.Movers.Menu(d.name, { sizes = sizes,
+        ns.Movers.Menu(d.name, { sizes = sizes, vis = "cd:" .. key,
             settings = function() if ns.CooldownsPage then ns.CooldownsPage.Open(key) else ns.Window.Show("cooldowns") end end,
-            extra = { { text = L.CD_HIDE_DISPLAY, func = function() d.enabled = false; Bars.Layout(); ns.Window.Refresh("cooldowns") end } },
+            extra = { { text = L.MOVE_CLICK_THROUGH, checked = d.clickThrough == true, tip = L.MOVE_CLICK_THROUGH_TIP,
+                        func = function() d.clickThrough = not d.clickThrough or nil; Bars.Layout()
+                            ns.Print((d.clickThrough and L.MOVE_CT_ON or L.MOVE_CT_OFF):format(d.name or key)) end },
+                      { text = L.CD_HIDE_DISPLAY, func = function() d.enabled = false; Bars.Layout(); ns.Window.Refresh("cooldowns") end } },
         }, function() Bars.ResetPosition(key) end, self)
     end
     f.mover:HookScript("OnEnter", function(self)
@@ -702,6 +711,11 @@ function Bars.RunAction(e, action)
         ns.Print(L.CD_NOT_READY:format(Names.Display(e.member.name), Spells.Name(e.spell)))
         return
     end
+    -- a notification on their screen (Requests.lua); preview players show it here
+    if action == "request" then
+        if ns.CooldownRequests then ns.CooldownRequests.Send(e, fill) end
+        return
+    end
     if e.member.fake then
         UI.Toast(L.CD_PREVIEW_SHORT, L.CD_ACTION_TEST:format(fill(action == "whisper" and (s.whisperText or L.CD_WHISPER_DEFAULT) or (s.callText or L.CD_CALL_DEFAULT), e)))
         ns.Print(L.CD_ACTION_TEST:format(fill(action == "whisper" and (s.whisperText or L.CD_WHISPER_DEFAULT) or (s.callText or L.CD_CALL_DEFAULT), e)))
@@ -737,8 +751,9 @@ local function onEnter(self)
     ns.TipOwner(self, "ANCHOR_RIGHT")
     pcall(GameTooltip.SetSpellByID, GameTooltip, e.spell.id)
     GameTooltip:AddLine(ns.ColorName(e.member.name, e.member.class))
+    if self.stale then GameTooltip:AddLine(L.CD_STALE_LINE, 1, 0.72, 0.3, true) end
     local s = settings()
-    local names = { whisper = L.CD_ACTION_WHISPER, call = L.CD_ACTION_CALL }
+    local names = { whisper = L.CD_ACTION_WHISPER, call = L.CD_ACTION_CALL, request = L.CD_ACTION_REQUEST }
     for _, pair in ipairs({ { "clickLeft", L.CD_KEY_LEFT }, { "clickShift", L.CD_KEY_SHIFT }, { "clickRight", L.CD_KEY_RIGHT } }) do
         local action = s[pair[1]]
         if names[action] then GameTooltip:AddDoubleLine(pair[2], names[action], 0.6, 0.6, 0.6, 1, 0.56, 0.2) end
@@ -1003,7 +1018,11 @@ local function commsBlocked()
 end
 function Bars.ResetBlockCheck() blockCheckAt = -1 end
 
-local function isStale(style, m, cd)
+-- "ready" of someone else while the game blocks addon messages (boss fights):
+-- they may have used it meanwhile – their message only comes after the fight.
+-- A running cooldown is known to the second and stays as it is.
+local function isStale(style, m, cd, left)
+    if left and left > 0 then return false end
     -- the fade test shows the effect on test players, whatever the setting
     if m.fake then return Bars.simBlockedUntil ~= nil and commsBlocked() end
     if style.fadeStale == false then return false end
@@ -1030,7 +1049,7 @@ local function update(b, style)
     local cd = e.member.cds[e.spell.id]
     local left = (cd and cd.expires > now) and (cd.expires - now) or 0
     local st = stateOf(e.member)
-    local stale = isStale(style, e.member, cd)
+    local stale = isStale(style, e.member, cd, left)
     b.stale = stale
     local r, g, bl, a = classColor(style, e)
     if style.mode == "icons" then
@@ -1808,6 +1827,14 @@ function Bars.Layout()
         end
     end
     for key, f in pairs(frames) do if not seen[key] then f:Hide() end end
+    -- click-through displays (and back): walks only the ones switched on or just off
+    if not InCombatLockdown() then
+        for key, f in pairs(frames) do
+            local d = seen[key] and Bars.Display(key)
+            local on = d and d.clickThrough == true or false
+            if on or f.lgCtWas then ns.Movers.SetClickThrough(f, on); f.lgCtWas = on or nil end
+        end
+    end
     -- the timer only runs while something on screen is on cooldown (see Bars.UpdateTicker)
     Bars.UpdateTicker()
 end
@@ -2129,3 +2156,66 @@ ns.Glows.RegisterSite({
         return out
     end,
 })
+
+---------------------------------------------------------------------------
+-- (debug build) Is this player's cooldown on screen in display `key` – and if
+-- not, why? Only reads; the debug log asks a moment after each use.
+-- Returns nil when the spell is not part of that display at all, else
+-- shown (true/false) and a short reason.
+---------------------------------------------------------------------------
+local function drawn(f, m, id)
+    local function match(item)
+        local e = item.entry
+        return e and e.member == m and e.spell and e.spell.id == id and item:IsVisible()
+    end
+    for _, item in ipairs(f.items or {}) do if match(item) then return item end end
+    for _, holder in pairs(f.holders or {}) do
+        for _, item in ipairs(holder.items or {}) do if match(item) then return item end end
+    end
+end
+function Bars.Explain(key, m, id)
+    local spell = Spells.byId[id]
+    local style = Bars.Display(key)
+    if not spell or not style or type(m) ~= "table" then return nil end
+    local col, _, hiddenHere = Spells.Place(spell, key)
+    if not col or hiddenHere then return nil end
+    if not visible() then return false, "cooldown displays off" end
+    if not style.enabled then return false, "display switched off" end
+    if not Bars.ConditionsMet(style) then
+        return false, ("hidden by its conditions (raid %s, party %s, where %s, combat %s)"):format(tostring(style.whenRaid),
+            tostring(style.whenParty), tostring(style.where or "any"), tostring(style.combat or "any"))
+    end
+    local me = Names.Me()
+    if style.excludeSelf and Names.Same(m.key, me) then return false, "own cooldowns excluded" end
+    if not memberAllowed(style, m.key, m, me) then return false, "player filter (only me / players / my group / hide own)" end
+    if not m.known[id] then return false, "spell not known for this player (talent / not learned yet)" end
+    if not (spell.class == "ALL" or not m.class or m.class == spell.class) then return false, "other class" end
+    local cfg = Spells.Config(spell)
+    if not passesFilter(cfg, m) then return false, "spell filter (names / role)" end
+    local left = remaining(m, id, GetTime())
+    if style.hideRunning and left > 0 then return false, "display shows only ready ones" end
+    local f = frames[key]
+    if not f then return false, "display not built yet" end
+    local item = drawn(f, m, id)
+    if item then
+        local where = item:GetParent() ~= f and "at the unit frame" or "in the display"
+        return true, left > 0 and ("%s, %d s left"):format(where, math.floor(left + 0.5)) or (where .. ", ready")
+    end
+    if not f:IsVisible() then return false, "display frame hidden (nothing on cooldown / faded)" end
+    if (tonumber(style.maxEntries) or 0) >= 1 then return false, "cut by max entries" end
+    return false, "not drawn (layout pending?)"
+end
+
+-- (debug build) the displays and whether each one is on screen
+function Bars.ShownDisplays()
+    local out = {}
+    for key, f in pairs(frames) do
+        local n = 0
+        for _, item in ipairs(f.items or {}) do if item.entry and item:IsVisible() then n = n + 1 end end
+        for _, holder in pairs(f.holders or {}) do
+            for _, item in ipairs(holder.items or {}) do if item.entry and item:IsVisible() then n = n + 1 end end
+        end
+        out[key] = { shown = f:IsVisible() or n > 0, n = n, name = f.style and f.style.name or key }
+    end
+    return out
+end

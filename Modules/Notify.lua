@@ -323,6 +323,11 @@ function Notify.Feed(e, test)
     end
     opts.page = "feed"
     opts.onEnter = function(owner) ns.Feed.ShowTooltip(owner, e, opts.actionText) end
+    -- (debug build) how late it came: from the event to here, and whether it waits for the fight to end
+    if ns.DebugLog and not test then
+        ns.DebugLog("notify", ("%s %s: %d s after it happened%s"):format(kind, tostring(e.a or "?"), math.max(0, math.floor(ns.Now() - (e.t or ns.Now()))),
+            (s.combat == "hold" and ns.InCombat()) and ", waits for the end of the fight" or ""))
+    end
     UI.Toast(title, text, icon, opts)
 end
 
@@ -854,14 +859,14 @@ function Notify.PreviewKinds(sel)
 end
 
 local function buildPreview(content, onToggle)
-    local box = UI.Panel(content, "rowAlt", "borderDim")
+    local box = UI.Panel(content, "panel", "borderDim")
+    UI.Round(box, 3)
     box:SetPoint("TOPLEFT", 0, 0)
     box:SetPoint("TOPRIGHT", -8, 0)
     box:SetHeight(PV_H)
-    local icon = UI.Icon(box, "eye", 14, "accent")
-    icon:SetPoint("TOPLEFT", 12, -11)
-    box.caption = UI.Text(box, 12, "muted", nil, nil, true)
-    box.caption:SetPoint("LEFT", icon, "RIGHT", 8, 0)
+    box.eye = UI.Icon(box, "eye", 14, "accent")
+    box.eye:SetPoint("TOPLEFT", 12, -11)
+    box.caption = UI.Text(box, 10, "muted", nil, nil, true)
     box.caption:SetText(ns.Upper(L.NTF_PREVIEW))
     box.sub = UI.Text(box, 11, "textDim")
     box.sub:SetPoint("LEFT", box.caption, "RIGHT", 10, 0)
@@ -924,14 +929,23 @@ UI.AddPage("notifications", L.PAGE_NOTIFY, 91, function(content, page)
         pv.replay:SetShown(open)
         Theme.SetIcon(pv.toggle.icon or pv.toggle, open and "chevron-down" or "chevron-right")
         local w = pv:GetWidth() or 900
+        local left, top = UI.PreviewBandParts(pv, { pv.replay, pv.show, pv.place }, open, PV_HEAD)
+        local band = left > 10
         local chat = open and w >= 720
         pv.chat:SetShown(chat)
+        pv.chat:ClearAllPoints()
+        pv.chat:SetPoint("TOPRIGHT", -10, -top)
+        pv.chat:SetPoint("BOTTOMRIGHT", -10, 10)
+        pv.chat:SetWidth(band and math.max(240, math.min(330, math.floor((w - left) * 0.4))) or 330)
         pv.screen:ClearAllPoints()
-        pv.screen:SetPoint("TOPLEFT", 10, -PV_HEAD)
+        pv.screen:SetPoint("TOPLEFT", left, -top)
         pv.screen:SetPoint("BOTTOMRIGHT", chat and pv.chat or pv, chat and "BOTTOMLEFT" or "BOTTOMRIGHT", chat and -10 or -10, chat and 0 or 10)
-        pv.show:SetShown(w >= 520)
-        pv.replay:SetShown(open and w >= 640)
-        pv.sub:SetShown(w >= 760)
+        if not band then
+            pv.show:SetShown(w >= 520)
+            pv.replay:SetShown(open and w >= 640)
+            pv.sub:SetShown(w >= 760)
+        end
+        UI.PreviewBandToggle(pv, left)
     end
     -- the preview stays above the scrolling settings of the first tab
     pv = buildPreview(tabs.toasts, function()
@@ -1001,73 +1015,95 @@ UI.AddPage("notifications", L.PAGE_NOTIFY, 91, function(content, page)
     general:Segment(L.NTF_INSTANCE, { { value = "show", text = L.NTF_INSTANCE_SHOW }, { value = "important", text = L.NTF_INSTANCE_IMPORTANT },
         { value = "hide", text = L.NTF_INSTANCE_HIDE } }, get("instance"), set("instance"), { width = 300, tip = L.NTF_INSTANCE_TIP })
 
-    -- 2. every type at a glance (on/off)
-    local what = form:Section(L.NOTIFY_WHAT, { grid = true })
-    for _, def in ipairs(KINDS) do
-        what:Toggle(L[def.label], function() return Notify.KindOn(def.key) end, function(v) Notify.SetKindOn(def.key, v); changed() end,
-            { tip = def.key == "announce" and L.NOTIFY_ANNOUNCE_TIP or def.key == "update" and L.NOTIFY_UPDATE_TIP
-                or def.key == "awards" and L.NOTIFY_AWARDS_TIP
-                or def.key == "loot" and L.NOTIFY_LOOT_TIP or L.NTF_GLANCE_TIP })
+    -- 2. every type as a line (design 3): switch · name · sample · what it does;
+    -- a click opens its settings in three columns (pop-up · chat · sound) and the
+    -- preview at the top shows it
+    local function kindTip(key)
+        return key == "announce" and L.NOTIFY_ANNOUNCE_TIP or key == "update" and L.NOTIFY_UPDATE_TIP
+            or key == "awards" and L.NOTIFY_AWARDS_TIP or key == "loot" and L.NOTIFY_LOOT_TIP or L.NTF_GLANCE_TIP
     end
-
-    -- 3. Per type
-    local kinds = form:Section(L.NTF_KINDS)
-    local function d() return Notify.Def(sel()) end
-    local function kc() return Notify.Kind(sel()) end
-    local function kget(f) return function() return kc()[f] end end
-    local function kset(f) return function(v) kc()[f] = v; changed() end end
-    kinds:Note(L.NTF_KINDS_NOTE, { col = 0, height = 30 })
-    kinds:Dropdown(L.NTF_KIND, function()
+    local STYLES = { { value = "auto", text = L.NTF_STYLE_auto }, { value = "compact", text = L.NTF_STYLE_compact },
+        { value = "card", text = L.NTF_STYLE_card }, { value = "highlight", text = L.NTF_STYLE_highlight } }
+    local function styleText(v) for _, s in ipairs(STYLES) do if s.value == v then return s.text end end; return v end
+    local function soundItems(key)
         local list = {}
-        for _, def in ipairs(KINDS) do
-            local text = L[def.label]
-            if not Notify.KindOn(def.key) then text = text .. Theme.HexColor("muted", "  (" .. L.NTF_OFF .. ")") end
-            list[#list + 1] = { value = def.key, text = text }
-        end
-        return list
-    end, sel, function(v) n().editKind = v; pv.Update(true) end, { width = 280, col = 0 })
-    kinds:Toggle(L.NTF_K_ON, function() return Notify.KindOn(sel()) end, function(v) Notify.SetKindOn(sel(), v); changed() end,
-        { tip = L.NTF_K_ON_TIP })
-    kinds:Toggle(L.NTF_K_TOAST, kget("toast"), kset("toast"), { col = 2, tip = L.NTF_K_TOAST_TIP })
-    kinds:Toggle(L.NTF_K_CHAT, kget("chat"), kset("chat"), { tip = L.NTF_K_CHAT_TIP })
-    kinds:Toggle(L.NTF_K_GZ, kget("gz"), kset("gz"), { col = 2, tip = L.NTF_K_GZ_TIP, show = function() return d().gz end })
-    kinds:Dropdown(L.NTF_K_SOUND, function()
-        local list = {}
-        if not d().feed then list[#list + 1] = { value = "default", text = L.NTF_SOUND_default } end
+        if not Notify.Def(key).feed then list[#list + 1] = { value = "default", text = L.NTF_SOUND_default } end
         for _, s in ipairs(Notify.SOUNDS) do list[#list + 1] = { value = s, text = L["NTF_SOUND_" .. s] } end
         list[#list + 1] = { value = "none", text = L.NTF_SOUND_none }
         return list
-    end, kget("sound"), function(v)
-        kc().sound = v
-        -- hear it right away
-        if v ~= "none" and v ~= "default" then ns.Sound(v) end
-        changed()
-    end, { width = 200, tip = L.NTF_K_SOUND_TIP })
-    kinds:Slider(L.NTF_K_DURATION, 0, 30, 1, kget("duration"), kset("duration"),
-        { fmt = function(v) return v == 0 and L.NTF_DEFAULT or ("%d s"):format(v) end, tip = L.NTF_K_DURATION_TIP })
-    kinds:Segment(L.NTF_K_STYLE, { { value = "auto", text = L.NTF_STYLE_auto }, { value = "compact", text = L.NTF_STYLE_compact },
-        { value = "card", text = L.NTF_STYLE_card }, { value = "highlight", text = L.NTF_STYLE_highlight } },
-        kget("style"), kset("style"), { width = 340, tip = L.NTF_K_STYLE_TIP })
-    kinds:Dropdown(L.NTF_K_COLOR, function()
-        local list = {}
-        for _, c in ipairs(UI.TOAST_COLORS) do list[#list + 1] = { value = c, text = colorText(c, L["NTF_COLOR_" .. c]) } end
-        return list
-    end, kget("color"), kset("color"), { width = 160, tip = L.NTF_K_COLOR_TIP,
-        show = function() local s = kc().style; return s == "highlight" or s == "auto" end })
-    -- filters of the type
-    kinds:Slider(L.NOTIFY_LEVEL_FROM, 10, 60, 10, get("levelMin"), set("levelMin"),
-        { fmt = function(v) return v >= 60 and "60" or (v .. "+") end, show = function() return sel() == "lvl" end })
-    kinds:Segment(L.NTF_LEVEL_STEP, { { value = 10, text = L.NTF_EVERY_10 }, { value = 20, text = L.NTF_EVERY_20 } },
-        get("levelStep"), set("levelStep"), { width = 220, tip = L.NTF_LEVEL_STEP_TIP, show = function() return sel() == "lvl" end })
-    kinds:Segment(L.NOTIFY_LOOT_FROM, { { value = 3, text = L.QUALITY_RARE }, { value = 4, text = L.QUALITY_EPIC }, { value = 5, text = L.QUALITY_LEGENDARY } },
-        get("lootQuality"), set("lootQuality"), { width = 240, tip = L.NOTIFY_LOOT_TIP, show = function() return sel() == "loot" end })
-    kinds:Toggle(L.NTF_RAID_ONLY, function() return not n().dungeonBoss end, function(v) n().dungeonBoss = not v; changed() end,
-        { tip = L.NOTIFY_DUNGEON_BOSS_TIP, show = function() return sel() == "boss" end })
-    kinds:Note(L.NTF_ACH_SOUND_NOTE, { col = 0, height = 16, show = function() return sel() == "ach" end })
-    kinds:Buttons({
-        { L.NTF_SHOW_ONE, function() Notify.ShowSamples({ sel() == "lvl" and "lvl:60" or sel() }) end, width = 170, icon = "sparkles", tip = L.NTF_SHOW_ONE_TIP },
-        { L.NTF_RESET_KIND, function() Notify.ResetKind(sel()); form:Refresh(); changed() end, width = 150, icon = "rotate-ccw" },
-    }, { col = 0 })
+    end
+    local kinds = form:Section(L.NOTIFY_WHAT, { wide = true, summary = function()
+        local on = 0
+        for _, def in ipairs(KINDS) do if Notify.KindOn(def.key) then on = on + 1 end end
+        return (L.QOL_OV_COUNT or "%d of %d on"):format(on, #KINDS)
+    end })
+    kinds:Note(L.NTF_KINDS_NOTE, { col = 0, height = 22 })
+    local kindList
+    kindList = UI.FoldList(form, function()
+        local out = {}
+        for _, def in ipairs(KINDS) do
+            local key = def.key
+            local k = Notify.Kind(key)
+            local title = Notify.SampleToast(key == "lvl" and "lvl:60" or key)
+            local bits = {}
+            if k.toast then bits[#bits + 1] = styleText(k.style) end
+            if k.chat then bits[#bits + 1] = L.NTF_K_CHAT end
+            if k.sound and k.sound ~= "none" then bits[#bits + 1] = L["NTF_SOUND_" .. k.sound] or k.sound end
+            out[#out + 1] = {
+                key = key, title = L[def.label], glyph = def.icon,
+                sample = title and tostring(title):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "") or "",
+                sampleColor = { Theme.Color(def.color == "accent" and "accent" or "textDim") },
+                when = #bits > 0 and table.concat(bits, " · ") or L.NTF_OFF,
+                get = function() return Notify.KindOn(key) end,
+                set = function(v) Notify.SetKindOn(key, v); changed() end,
+                tip = function() return { kindTip(key) } end,
+                changed = function() form:Refresh() end,
+                onOpen = function() if n().editKind ~= key then n().editKind = key; pv.Update(true) end end,
+                build = function(pop)
+                    local d = Notify.Def(key)
+                    local function kg(f) return function() return Notify.Kind(key)[f] end end
+                    local function ks(f) return function(v) Notify.Kind(key)[f] = v; changed() end end
+                    pop:Heading(L.NTF_K_TOAST)
+                    pop:Toggle(L.NTF_K_TOAST, kg("toast"), ks("toast"))
+                    pop:Dropdown(L.NTF_K_STYLE, STYLES, kg("style"), ks("style"))
+                    local colors = {}
+                    for _, c in ipairs(UI.TOAST_COLORS) do colors[#colors + 1] = { value = c, text = colorText(c, L["NTF_COLOR_" .. c]) } end
+                    pop:Dropdown(L.NTF_K_COLOR, colors, kg("color"), ks("color"))
+                    pop:Slider(L.NTF_K_DURATION, 0, 30, 1, kg("duration"), ks("duration"),
+                        function(v) return v == 0 and L.NTF_DEFAULT or ("%d s"):format(v) end)
+                    pop:Heading(L.NTF_K_CHAT)
+                    pop:Toggle(L.NTF_K_CHAT, kg("chat"), ks("chat"))
+                    if d.gz then pop:Toggle(L.NTF_K_GZ, kg("gz"), ks("gz")) end
+                    -- filters of the type
+                    if key == "lvl" then
+                        pop:Slider(L.NOTIFY_LEVEL_FROM, 10, 60, 10, get("levelMin"), set("levelMin"),
+                            function(v) return v >= 60 and "60" or (v .. "+") end)
+                        pop:Dropdown(L.NTF_LEVEL_STEP, { { value = 10, text = L.NTF_EVERY_10 }, { value = 20, text = L.NTF_EVERY_20 } },
+                            get("levelStep"), set("levelStep"))
+                    elseif key == "loot" then
+                        pop:Dropdown(L.NOTIFY_LOOT_FROM, { { value = 3, text = L.QUALITY_RARE }, { value = 4, text = L.QUALITY_EPIC },
+                            { value = 5, text = L.QUALITY_LEGENDARY } }, get("lootQuality"), set("lootQuality"))
+                    elseif key == "boss" then
+                        pop:Toggle(L.NTF_RAID_ONLY, function() return not n().dungeonBoss end, function(v) n().dungeonBoss = not v; changed() end)
+                    end
+                    pop:Heading(L.NTF_K_SOUND)
+                    pop:Dropdown(L.NTF_K_SOUND, soundItems(key), kg("sound"), function(v)
+                        Notify.Kind(key).sound = v
+                        -- hear it right away
+                        if v ~= "none" and v ~= "default" then ns.Sound(v) end
+                        changed()
+                    end)
+                    if key == "ach" then pop:Info("", L.NTF_ACH_SOUND_NOTE) end
+                    pop:Button(nil, L.NTF_SHOW_ONE, function() Notify.ShowSamples({ key == "lvl" and "lvl:60" or key }) end, "sparkles")
+                    pop:Button(nil, L.NTF_RESET_KIND, function() Notify.ResetKind(key); form:Refresh(); changed(); if kindList then kindList.Rebuild() end end, "rotate-ccw")
+                end,
+            }
+        end
+        return out
+    end)
+    kinds:Custom(kindList, 100, { plain = true })
+    Notify.kindList = kindList
+    kindList.Rebuild()
 
     -- 4. Chat lines: format, all types at once
     local chat = form:Section(L.NTF_CHAT)

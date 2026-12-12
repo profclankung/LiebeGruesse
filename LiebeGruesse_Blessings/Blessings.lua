@@ -364,7 +364,7 @@ function B.Rebuild()
         end
     end
     -- solo paladin: show yourself too
-    if not IsInGroup() and isPaladin() then
+    if not ns.InGroup() and isPaladin() then
         local p = B.paladins[me] or { key = me }
         mine(p)
         p.name, p.unit = Names.Unit("player"), "player"
@@ -377,7 +377,7 @@ function B.Rebuild()
         end
     end
     for key in pairs(B.paladins) do if not seen[key] then B.paladins[key] = nil end end
-    if IsInGroup() and GetNumGroupMembers and count < (ns.Call(GetNumGroupMembers) or 0) then B.incomplete = true end
+    if ns.InGroup() and GetNumGroupMembers and count < (ns.Call(GetNumGroupMembers) or 0) then B.incomplete = true end
 end
 
 function B.PaladinList()
@@ -400,7 +400,7 @@ function B.CanEdit(p)
     if not p then return false end
     if B.test then return true end
     if p.me then return true end
-    if not IsInGroup() then return false end
+    if not ns.InGroup() then return false end
     if isGuest(p) and isPaladin() then return true end
     return ns.IsGroupLead("player") or p.free == true
 end
@@ -820,7 +820,7 @@ end
 function B.CycleRow(p, class, delta, keep)
     if not B.Cycle(p, class, delta, keep) then return false end
     local b = p.set[class]
-    local solo = not IsInGroup() and not B.test
+    local solo = not ns.InGroup() and not B.test
     for _, c in ipairs(B.CLASSES) do
         -- a class that gets it from another paladin keeps what it has
         if (solo or (B.classUnits[c] and #B.classUnits[c] > 0) or c == class) and not B.TakenBy(p, c, b) then p.set[c] = b end
@@ -948,7 +948,7 @@ end
 -- group members by class with what they play: { [class] = { { key, unit, kind, wishes } } }
 function B.GroupWishes()
     local members, classes = {}, {}
-    if IsInGroup() or B.test then
+    if ns.InGroup() or B.test then
         for _, class in ipairs(B.CLASSES) do
             local units = classUnits[class]
             if units and #units > 0 then
@@ -1001,7 +1001,7 @@ end
 -- open. Singles set by hand stay; paladins you may not change count as given.
 function B.Suggest(onlyMe)
     local list = {}
-    for _, p in ipairs(B.PaladinList()) do if B.CanEdit(p) or not IsInGroup() then list[#list + 1] = p end end
+    for _, p in ipairs(B.PaladinList()) do if B.CanEdit(p) or not ns.InGroup() then list[#list + 1] = p end end
     if #list == 0 then return false end
     local all = B.PaladinList()
     local members, classes = B.GroupWishes()
@@ -1151,7 +1151,7 @@ B.MainBlessing = mainBlessing
 -- classes: { [class] = true }; returns { [class] = blessing } of what was filled in
 function B.FillNew(classes)
     local me = B.Me()
-    if not me or not me.me or not (IsInGroup() or B.test) or B.Settings().autoNew == false or not classes then return nil end
+    if not me or not me.me or not (ns.InGroup() or B.test) or B.Settings().autoNew == false or not classes then return nil end
     me.can = B.test and me.can or B.OwnSkills()
     local myMain = mainBlessing(me)
     local othersMain = {}
@@ -1293,7 +1293,7 @@ function B.Announce()
         end
         return
     end
-    local channel = IsInRaid() and "RAID" or (IsInGroup() and "PARTY") or nil
+    local channel = ns.InRaid() and "RAID" or (ns.InGroup() and "PARTY") or nil
     if not channel then ns.Print(L.NOT_IN_GROUP); return end
     ns.SendChat(L.BLESS_ANNOUNCE_HEAD, channel)
     for _, p in ipairs(B.PaladinList()) do
@@ -1389,7 +1389,7 @@ end
 
 function B.Share(p)
     if B.test then return end
-    if not IsInGroup() or not enabled() then return end
+    if not ns.InGroup() or not enabled() then return end
     local me = Names.Me()
     p = p or B.Me()
     if not p then return end
@@ -1419,7 +1419,7 @@ function B.Share(p)
 end
 
 function B.Request()
-    if not IsInGroup() or not enabled() then return end
+    if not ns.InGroup() or not enabled() then return end
     Comm.Send("BLQ", {}, "GROUP", { priority = "normal" })
     local channel = ns.GroupChannel()
     if channel and (ppRead() or ppSend()) then Comm.SendRaw(PP, "REQ", channel, { priority = "normal" }) end
@@ -1593,10 +1593,10 @@ local function wanted()
     if isPaladin() then
         local o = B.Settings()
         -- solo: the bar shows your own buffs (only "player" auras get scanned)
-        if o.bar and (IsInGroup() or o.solo) then return true end
+        if o.bar and (ns.InGroup() or o.solo) then return true end
         return shown
     end
-    if not IsInGroup() then return shown end
+    if not ns.InGroup() then return shown end
     return shown
 end
 B.Active = wanted
@@ -1605,7 +1605,7 @@ B.Active = wanted
 -- joined since, filled in once the other paladins had time to sync
 local present, newClasses, retries, joinedAt = nil, {}, 0, -999
 local function fillLater()
-    if not IsInGroup() or not next(newClasses) then return end
+    if not ns.InGroup() or not next(newClasses) then return end
     if InCombatLockdown and InCombatLockdown() then ns.AfterCombat("bless-fill", fillLater); return end
     local list = newClasses
     newClasses = {}
@@ -1622,7 +1622,7 @@ local function rosterChanged()
     elseif not B.incomplete then
         retries = 0
     end
-    if IsInGroup() and not B.test then
+    if ns.InGroup() and not B.test then
         local now = {}
         for class, units in pairs(classUnits) do if #units > 0 then now[class] = true end end
         -- after a login or /reload inside a group nothing is new; after joining everything is
@@ -1765,7 +1765,7 @@ end
 function B.SpecReport()
     if not B.test then B.Rebuild() end
     local members, classes = B.GroupWishes()
-    if not IsInGroup() and not B.test then ns.Print(L.BLESS_SPEC_SOLO); return end
+    if not ns.InGroup() and not B.test then ns.Print(L.BLESS_SPEC_SOLO); return end
     local me = B.Me()
     for _, class in ipairs(classes) do
         for _, m in ipairs(members[class]) do

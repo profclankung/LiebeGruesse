@@ -661,13 +661,73 @@ function Items.EnchantText(itemString)
             end
         end
     end
+    -- (this client has no tooltip data: the item's tooltip with and without the
+    -- enchant, the line only the enchanted one has is the enchant – any language)
+    local tried = text ~= nil
+    if not text then text, tried = Items.EnchantByDiff(itemString) end
     if text and ENCHANTED_TOOLTIP_LINE then
         local pattern, order = ns.FormatPattern(ENCHANTED_TOOLTIP_LINE)
         text = ns.MatchFormat(text, pattern, order) or text
     end
-    enchantNames[id] = text or false
+    -- (an item the client has not loaded yet gives an empty tooltip: asked again later)
+    if text or tried then enchantNames[id] = text or false end
     return text
 end
+
+local scanTip
+local function tipLeftLines(link)
+    if not scanTip then
+        scanTip = CreateFrame("GameTooltip", "LiebeGruesseEnchantTip", nil, "GameTooltipTemplate")
+    end
+    local lines = {}
+    if not (scanTip.SetHyperlink and scanTip.NumLines) then return lines end
+    scanTip:SetOwner(WorldFrame or UIParent, "ANCHOR_NONE")
+    if scanTip.ClearLines then scanTip:ClearLines() end
+    if not pcall(scanTip.SetHyperlink, scanTip, link) then scanTip:Hide(); return lines end
+    for i = 1, (scanTip:NumLines() or 0) do
+        local fs = _G["LiebeGruesseEnchantTipTextLeft" .. i]
+        local t = fs and fs:GetText()
+        if type(t) == "string" and t ~= "" and not ns.IsSecret(t) then lines[#lines + 1] = t end
+    end
+    scanTip:Hide()
+    return lines
+end
+-- the enchant line(s) of an item: text (nil when none found), and whether the
+-- tooltips could be read at all
+function Items.EnchantByDiff(itemString)
+    local s = tostring(itemString or ""):match("(item:[%-%d:]+)")
+    if not s then return nil, false end
+    local base = s:gsub("^(item:%d+):%d*", "%1:")
+    local with, without = tipLeftLines(s), tipLeftLines(base)
+    if #with == 0 or #without == 0 then return nil, false end
+    local seen = {}
+    for _, t in ipairs(without) do seen[t] = (seen[t] or 0) + 1 end
+    local extra = {}
+    for _, t in ipairs(with) do
+        if (seen[t] or 0) > 0 then seen[t] = seen[t] - 1 else extra[#extra + 1] = t end
+    end
+    return #extra > 0 and table.concat(extra, ", ") or nil, true
+end
+
+-- short enchant text for narrow places: "+15 Agility" → "Agility +15",
+-- "Reinforced (+40 Armor)" → "Armor +40", parts kept ("Defense +5, Armor +40");
+-- names like "Crusader" stay as they are
+function Items.EnchantShortText(text)
+    if type(text) ~= "string" or text == "" then return nil end
+    text = text:gsub("^[^:]-:%s*", function(head) return #head <= 14 and "" or head end)   -- "Enchanted: …"
+    local inner = text:match("%((.-)%)")
+    if inner and inner:find("%d") then text = inner end
+    local parts = {}
+    -- (", " and " and " both part several stats: "+7 Defense and +10 Stamina")
+    for part in text:gsub("%s+and%s+([%+%-]%d)", ",%1"):gmatch("[^,]+") do
+        part = part:gsub("^%s+", ""):gsub("%s+$", "")
+        local sign, num, rest = part:match("^([%+%-])(%d+%%?)%s+(.+)$")
+        if sign then part = rest .. " " .. sign .. num end
+        if part ~= "" then parts[#parts + 1] = part end
+    end
+    return #parts > 0 and table.concat(parts, ", ") or text
+end
+function Items.EnchantShort(itemString) return Items.EnchantShortText(Items.EnchantText(itemString)) end
 
 -- Tooltip anchor for the whole addon: at the mouse cursor (setting, default on),
 -- otherwise next to the element. fixed = true keeps the element anchor (used
@@ -822,10 +882,21 @@ function ns.GroupChannel()
     if IsInGroup() then return "PARTY" end
 end
 
+-- in a group / raid of any kind: also an instance group (a group made by the
+-- game), where the plain IsInGroup() / IsInRaid() answer false
+function ns.InGroup()
+    if IsInGroup() then return true end
+    return LE_PARTY_CATEGORY_INSTANCE ~= nil and IsInGroup(LE_PARTY_CATEGORY_INSTANCE) == true
+end
+function ns.InRaid()
+    if IsInRaid() then return true end
+    return LE_PARTY_CATEGORY_INSTANCE ~= nil and IsInRaid(LE_PARTY_CATEGORY_INSTANCE) == true
+end
+
 -- Iterates group units: for unit, key in ns.GroupUnits() do ... end
 function ns.GroupUnits()
     local units = {}
-    if IsInRaid() then
+    if ns.InRaid() then
         for i = 1, GetNumGroupMembers() do units[#units + 1] = "raid" .. i end
     else
         units[1] = "player"

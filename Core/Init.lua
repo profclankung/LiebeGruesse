@@ -116,8 +116,20 @@ local Prof = { on = false, data = {}, loops = setmetatable({}, { __mode = "k" })
 ns.Prof = Prof
 local clock = debugprofilestop or function() return GetTime() * 1000 end
 Prof.clock = clock
+-- the keys "kind<tab>label" are built once and kept (no new string per call:
+-- in a raid this runs hundreds of times a second while measuring)
+local keyCache, keyCount = {}, 0
 function Prof.Add(kind, label, ms)
-    local key = kind .. "	" .. label
+    local byKind = keyCache[kind]
+    if not byKind then byKind = {}; keyCache[kind] = byKind end
+    local key = byKind[label]
+    if not key then
+        key = kind .. "	" .. label
+        -- (labels that change all the time must not fill it up)
+        keyCount = keyCount + 1
+        if keyCount > 3000 then wipe(keyCache); keyCount = 0; byKind = {}; keyCache[kind] = byKind end
+        byKind[label] = key
+    end
     local d = Prof.data[key]
     if not d then d = { kind = kind, label = label, n = 0, ms = 0, max = 0 }; Prof.data[key] = d end
     d.n = d.n + 1
@@ -132,8 +144,11 @@ end
 -- "Modules/QoL/Debuffs.lua:865" of the code that called the caller
 function Prof.Where(level)
     local s = debugstack and debugstack((level or 2) + 1, 1, 0) or ""
-    local file, line = s:match("AddOns[\\/]LiebeGruesse[\\/]([^\"%]]+%.lua)\"?%]?:(%d+)")
-    return file and (file:gsub("\\", "/") .. ":" .. line) or "?"
+    local folder, file, line = s:match("AddOns[\\/]LiebeGruesse(_?[%w]*)[\\/]([^\"%]]+%.lua)\"?%]?:(%d+)")
+    if not file then return "?" end
+    -- a module folder (LiebeGruesse_Cooldowns) shows as "Cooldowns/…"
+    local prefix = (folder and folder ~= "") and (folder:sub(2) .. "/") or ""
+    return prefix .. file:gsub("\\", "/") .. ":" .. line
 end
 -- frame:SetScript("OnUpdate", fn) with timing while recording
 function ns.OnUpdate(frame, label, fn)
@@ -198,14 +213,20 @@ function ns.On(event, fn)
     list[#list + 1] = fn
 end
 
+local eventLabels = {}   -- [event][handler] = "EVENT > file:line" (built once)
 function ns.Fire(event, ...)
     local list = listeners[event]
     if not list then return end
     if Prof.on then
+        local labels = eventLabels[event]
+        if not labels then labels = {}; eventLabels[event] = labels end
         for i = 1, #list do
+            local fn = list[i]
+            local label = labels[fn]
+            if not label then label = event .. " > " .. (where[fn] or "?"); labels[fn] = label end
             local t = clock()
-            ns.Safe(list[i], event, ...)
-            Prof.Add("event", event .. " > " .. (where[list[i]] or "?"), clock() - t)
+            ns.Safe(fn, event, ...)
+            Prof.Add("event", label, clock() - t)
         end
         return
     end
@@ -325,11 +346,46 @@ end
 -- A real raid instance. Ten-player dungeons run as a raid group (e.g. Upper
 -- Blackrock Spire) do not count: known dungeons and raids for 10 or fewer.
 ---------------------------------------------------------------------------
+-- Raids of WoW: Forever, also the small ones (they are 10 or 20 players there,
+-- and a size test alone took them for dungeons). By instance id where known,
+-- else by name (English; other clients: the game's raid lockouts); an id seen inside one of them is kept.
+ns.RAID_INSTANCES = { [249] = true }   -- Onyxia's Lair
+ns.RAID_NAMES = {
+    ["onyxia's lair"] = true, ["onyxias hort"] = true,
+    ["the barrow deeps"] = true, ["barrow deeps"] = true,
+    ["hyjal summit"] = true, ["mount hyjal"] = true,
+}
+local function lower(v) return type(v) == "string" and v:lower() or nil end
+-- the game's raid lockouts: a saved raid with this name
+local function savedRaid(name)
+    if not name or not GetNumSavedInstances or not GetSavedInstanceInfo then return false end
+    for i = 1, ns.Call(GetNumSavedInstances) or 0 do
+        local n, _, _, _, _, _, _, isRaid = ns.Call(GetSavedInstanceInfo, i)
+        if isRaid and lower(n) == name then return true end
+    end
+    return false
+end
+local function learned()
+    local db = ns.db
+    if not db then return nil end
+    db.raidInst = db.raidInst or {}
+    return db.raidInst
+end
+-- inside a real raid instance; ten-player dungeons in a raid group (Upper
+-- Blackrock Spire) are no raid
 function ns.RaidInstance()
     local inside, kind = ns.Call(IsInInstance)
-    if inside ~= true or kind ~= "raid" then return false end
-    local _, _, _, _, maxPlayers, _, _, inst = ns.Call(GetInstanceInfo)
-    local wings = ns.RunsData and ns.Num(inst) and ns.RunsData.BY_INST[inst]
+    if inside ~= true then return false end
+    local name, _, _, _, maxPlayers, _, _, inst = ns.Call(GetInstanceInfo)
+    local lname = lower(name)
+    local id = ns.Num(inst) and inst or nil
+    local known = learned()
+    if (id and (ns.RAID_INSTANCES[id] or (known and known[id]))) or (lname and ns.RAID_NAMES[lname]) or (kind == "raid" and savedRaid(lname)) then
+        if id and known and not ns.RAID_INSTANCES[id] then known[id] = true end
+        return true
+    end
+    if kind ~= "raid" then return false end
+    local wings = ns.RunsData and id and ns.RunsData.BY_INST[id]
     if wings and wings[1] then return wings[1].kind == "raid" end
     if ns.Num(maxPlayers) and maxPlayers > 0 and maxPlayers <= 10 then return false end
     return true
@@ -438,11 +494,13 @@ ns.On("ENCOUNTER_END", function() ns.After(1, flushAfterCombat) end)
 -- automatic chat pauses for two minutes instead of failing again
 local function onBlocked(event, addon, fn)
     if type(addon) ~= "string" or not addon:find("^LiebeGruesse") then return end
+    ns.lastBlock = { t = time and time() or 0, fn = tostring(fn or "?"), event = event,
+        combat = UnitAffectingCombat and ns.Call(UnitAffectingCombat, "player") == true, lockdown = InCombatLockdown() }
+    -- (a refused reload is no chat line: the automatic chat goes on)
+    if tostring(fn or ""):find("Reload") then return end
     if not ns.blockedAt then ns.Print(ns.L.CHAT_BLOCKED_ONCE) end
     ns.blockedAt = GetTime()
     ns.blockCount = (ns.blockCount or 0) + 1
-    ns.lastBlock = { t = time and time() or 0, fn = tostring(fn or "?"), event = event,
-        combat = UnitAffectingCombat and ns.Call(UnitAffectingCombat, "player") == true, lockdown = InCombatLockdown() }
 end
 ns.On("ADDON_ACTION_BLOCKED", onBlocked)
 ns.On("ADDON_ACTION_FORBIDDEN", onBlocked)

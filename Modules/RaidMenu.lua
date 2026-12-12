@@ -11,10 +11,10 @@ local UI, Theme, L = ns.UI, ns.Theme, ns.L
 local RM = {}
 ns.RaidMenu = RM
 
-local ENTRIES = { "pull", "ready", "readywin", "role", "bless", "council", "cooldowns", "attune", "runs", "movers", "window" }
+local ENTRIES = { "pull", "ready", "readywin", "role", "bless", "council", "cooldowns", "attune", "runs" }
 RM.ENTRIES = ENTRIES
 local ENTRY_ON = { pull = true, ready = true, readywin = true, role = true, bless = true, council = true, cooldowns = true,
-    attune = false, runs = false, movers = true, window = true }
+    attune = false, runs = false }
 
 function RM.Settings()
     local s = ns.Database.Settings()
@@ -83,13 +83,8 @@ function RM.Sections()
     return out
 end
 
--- the footer: move elements, open the window
-function RM.Footer()
-    local e, out = RM.Settings().entries, {}
-    if e.movers then out[#out + 1] = { icon = "move", text = L.KEY_MOVERS, run = function() ns.Window.ToggleMovers() end } end
-    if e.window then out[#out + 1] = { icon = "lg-general", text = L.RM_OPEN, run = function() ns.Window.Toggle() end } end
-    return out
-end
+-- the footer: empty since "move elements" and "open LG" left the menu (12-12)
+function RM.Footer() return {} end
 
 ---------------------------------------------------------------------------
 -- The menu panel (shared by the button and the edge bar). only = one
@@ -551,6 +546,54 @@ end)
 ---------------------------------------------------------------------------
 -- General settings › Raid Menu
 ---------------------------------------------------------------------------
+-- the menu for the settings band (design 3): the button (or the edge bar) and
+-- the open menu with the entries that are on and the pull timer buttons
+function RM.PaintPreview(stage)
+    local p = stage.rmPreview
+    if not p then
+        p = CreateFrame("Frame", nil, stage)
+        p:SetPoint("TOPLEFT")
+        p.btn = UI.Panel(p, "bg", "accent")
+        p.btn:SetSize(32, 32)
+        p.btn:SetPoint("TOPLEFT")
+        p.icon = UI.Icon(p.btn, "flag", 16, "accent")
+        p.icon:SetPoint("CENTER")
+        p.menu = UI.Panel(p, "panel", "borderDim")
+        p.menu:SetPoint("TOPLEFT", p.btn, "TOPRIGHT", 6, 0)
+        p.pulls = UI.Text(p.menu, 11, "textDim")
+        p.pulls:SetPoint("TOPLEFT", 10, -8)
+        p.lines = {}
+        stage.rmPreview = p
+    end
+    local o = RM.Settings()
+    local edge = o.style == "edge"
+    p.btn:SetSize(edge and 140 or 32, edge and 8 or 32)
+    p.icon:SetShown(not edge)
+    p.menu:ClearAllPoints()
+    if edge then p.menu:SetPoint("TOPLEFT", p.btn, "BOTTOMLEFT", 0, -4) else p.menu:SetPoint("TOPLEFT", p.btn, "TOPRIGHT", 6, 0) end
+    local pulls = {}
+    for i = 1, 3 do pulls[#pulls + 1] = tostring(o.pulls[i] or "") end
+    p.pulls:SetText(L.RM_SEC_PULL .. ":  " .. table.concat(pulls, " · ") .. (o.custom and "  · …" or ""))
+    local n = 0
+    for _, k in ipairs(ENTRIES) do
+        if o.entries[k] and k ~= "pull" then
+            n = n + 1
+            local fs = p.lines[n] or UI.Text(p.menu, 12, "text")
+            p.lines[n] = fs
+            fs:ClearAllPoints()
+            fs:SetPoint("TOPLEFT", 10, -10 - n * 20)
+            fs:SetText(L["RM_E_" .. k:upper()] or k)
+            fs:Show()
+        end
+    end
+    for i = n + 1, #p.lines do p.lines[i]:Hide() end
+    p.menu:SetSize(190, 22 + n * 20 + 8)
+    local w = edge and math.max(140, 190) or (32 + 6 + 190)
+    local h = edge and (8 + 4 + p.menu:GetHeight()) or math.max(32, p.menu:GetHeight())
+    p:SetSize(w, h)
+    return w, h
+end
+
 UI.AddPage("raidmenu", L.PAGE_RAIDMENU, 88.8, function(content, page)
     local form = UI.Form(content)
     page.Search = function(text) return form:Filter(text) end
@@ -560,6 +603,13 @@ UI.AddPage("raidmenu", L.PAGE_RAIDMENU, 88.8, function(content, page)
     form.scroll:SetPoint("BOTTOMRIGHT", -8, 0)
     local o = RM.Settings
     local function set(key) return function(v) o()[key] = v; RM.Update() end end
+    -- design 3: the menu as a band above the settings
+    local live = UI.LivePreview(RM.PaintPreview)
+    UI.StickyPreview(form, live, L.RM_LIVE_NOTE)
+    UI.PreviewActions(live, {
+        { L.RM_TRY, function() RM.Settings().enabled = true; RM.Update(); if RM.button and RM.button:IsShown() then RM.OpenMenu(RM.button) elseif RM.strip then RM.ShowBar() end; form:Refresh() end, icon = "flag", width = 150 },
+        { L.KEY_MOVERS, function() ns.Window.ToggleMovers() end, icon = "move", width = 150 },
+    })
     local function isEdge() return o().style == "edge" end
 
     local look = form:Section(L.RM_SEC_LOOK)
@@ -571,13 +621,14 @@ UI.AddPage("raidmenu", L.PAGE_RAIDMENU, 88.8, function(content, page)
     look:Slider(L.RM_EDGE_POS, 0, 100, 1, function() return o().edgePos end, set("edgePos"), { show = isEdge, fmt = function(v) return v .. "%" end })
     look:Segment(L.RM_OPEN_ON, { { value = "click", text = L.RM_OPEN_CLICK }, { value = "hover", text = L.RM_OPEN_HOVER } },
         function() return o().open end, set("open"), { width = 220, show = function() return not isEdge() end })
-    look:Dropdown(L.RM_SHOW, { { value = "always", text = L.RM_SHOW_ALWAYS }, { value = "group", text = L.RM_SHOW_GROUP }, { value = "raid", text = L.RM_SHOW_RAID } },
+
+    -- where and for whom it shows: its own card (design 3)
+    local where = form:Section(L.VIS_WHERE)
+    where:Dropdown(L.RM_SHOW, { { value = "always", text = L.RM_SHOW_ALWAYS }, { value = "group", text = L.RM_SHOW_GROUP }, { value = "raid", text = L.RM_SHOW_RAID } },
         function() return o().show end, set("show"))
-    look:Dropdown(L.RM_WHO, { { value = "all", text = L.RM_WHO_ALL }, { value = "lead", text = L.RM_WHO_LEAD } },
+    where:Dropdown(L.RM_WHO, { { value = "all", text = L.RM_WHO_ALL }, { value = "lead", text = L.RM_WHO_LEAD } },
         function() return o().who end, set("who"))
-    look:Toggle(L.RM_COMBAT, function() return o().combatHide end, set("combatHide"))
-    look:Buttons({ { L.RM_TRY, function(btn) RM.Settings().enabled = true; RM.Update(); if RM.button and RM.button:IsShown() then RM.OpenMenu(RM.button) elseif RM.strip then RM.ShowBar() end; form:Refresh() end, width = 180, icon = "flag" },
-        { L.KEY_MOVERS, function() ns.Window.ToggleMovers() end, width = 160, icon = "move" } })
+    where:Toggle(L.RM_COMBAT, function() return o().combatHide end, set("combatHide"))
 
     local pull = form:Section(L.RM_SEC_PULL)
     pull:Note(L.RM_PULL_HINT, { height = 30 })
@@ -590,7 +641,13 @@ UI.AddPage("raidmenu", L.PAGE_RAIDMENU, 88.8, function(content, page)
     end
     pull:Toggle(L.RM_CUSTOM, function() return o().custom end, set("custom"))
 
-    local ent = form:Section(L.RM_SEC_ENTRIES)
+    local ent = form:Section(L.RM_SEC_ENTRIES, { grid = true, summary = function()
+        local on, all = 0, 0
+        for _, k in ipairs(ENTRIES) do
+            if k ~= "role" or hasRolePoll() then all = all + 1; if o().entries[k] then on = on + 1 end end
+        end
+        return (L.QOL_OV_COUNT or "%d of %d on"):format(on, all)
+    end })
     for _, k in ipairs(ENTRIES) do
         ent:Toggle(L["RM_E_" .. k:upper()], function() return o().entries[k] end, function(v) o().entries[k] = v; RM.Update() end,
             { show = function() return k ~= "role" or hasRolePoll() end })

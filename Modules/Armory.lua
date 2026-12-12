@@ -70,6 +70,7 @@ local function makeSlot(parent, mirrored)
     f.empty:SetSize(36, 36)
     f.name = UI.Text(f, 12, "text", mirrored and "RIGHT" or "LEFT")
     f.sub = UI.Text(f, 11, "muted", mirrored and "RIGHT" or "LEFT")
+    f.sub:SetWordWrap(false)
     -- icon size follows the row height; name above, details below the middle
     function f:Size(h)
         local sz = math.floor(math.max(36, math.min(54, h - 4)))
@@ -104,7 +105,7 @@ local function makeSlot(parent, mirrored)
         local level = Items.Level(item)
         if level and slotId ~= 4 and slotId ~= 19 then parts[#parts + 1] = L.ARM_ILVL:format(level) end
         if Items.Enchant(item) then
-            parts[#parts + 1] = Theme.HexColor("good", Items.EnchantText(item) or L.ENCHANTED)
+            parts[#parts + 1] = Theme.HexColor("good", Items.EnchantShort(item) or L.ENCHANTED)
         elseif Items.ShouldEnchant(slotId, item, state.class) then
             parts[#parts + 1] = Theme.HexColor("bad", L.ENCHANT_MISSING)
         end

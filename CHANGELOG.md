@@ -2,6 +2,61 @@
 
 All notable changes to Liebe Grüße – Guild Tools. Newest first.
 
+## [1.5.1]
+
+- fix(qol): Righteous Fury no longer warns about a tank at every boss pull – the game hides other players' buffs in a boss fight
+- fix(qol): The loot method text no longer says "Loot: Loot: Group Loot"
+- fix(professions): Neck and ring enchants get their slot filter (Neck, Finger) in Guild crafting
+- feat(cooldowns): Request a cooldown for yourself with a click – the player sees it as a center flash, one line or icon tag with a sound, several close side by side like the active buffs and as big, the same request again only restarts the shown one; your raid frame shows the spell icon with a glow; look, place, time and the frame icon in the new Requests tab with a live preview; never in the notification history
+- change(window): The addon opens on the Roster
+- fix(cooldowns): Casts held back in a boss fight are sent again every 3 s until they go out, and every minute your running cooldowns go to the group – a /reload or a lost message no longer leaves a wrong timer
+- change(settings): Settings come in cards that say what is set even when closed – two columns on wide windows, the live preview as a band on top, page search behind a magnifier button
+- feat(qol): Quality of life starts with an overview – every helper as a card with its switch and settings; each helper gets its icon, a line, "Where it shows" and Preview / Move in its head
+- change(qol): Texts, debuffs and auto need are lines that open – switch, name, sample and when; a click opens its settings in three columns (no more right-click popups)
+- change(qol): Item manager views as tabs with a "this character only" tag (a click copies another character), cards that fold and say what is set
+- change(settings): Notification types are lines that open (pop-up · chat · sound); notifications, quick actions and tooltips show their preview as a band on top; ready check and raid menu settings in several cards
+- fix(settings): An open line closes again on a second click; lists use two columns on wide windows; a card alone takes the full width; the page search opens below its magnifier instead of covering the page's own controls; the cooldowns preview no longer shrinks after switching displays
+- feat(settings): "Click-through" also on the settings page – only for elements you look at (healer mana, debuffs, texts, time to kill, cooldown displays, active buffs, timers); bars you click keep the mouse
+- change(settings): Cooldowns, blessings, ready check and raid menu show their live preview as a band on top (ready check with a sample group, raid menu with its entries)
+- feat(profiles): Profiles & Presets – own entry in the menu after Patch notes: profiles, role presets, visibility, backups, share & export as tabs
+- feat(presets): Role presets Tank, Healer, DPS and Raid lead – one click sets cooldowns, a new role bar, healer mana, texts and raid tools; moved elements keep their place, a preview shows what changes
+- feat(presets): Full backup before every preset switch, restore, import and delete – restore any of them, pin the ones to keep
+- feat(visibility): Every element on screen shows solo, in a group or in a raid – always, in combat or out of it (table in Profiles & Presets, right-click in unlock mode)
+- feat(setup): Setup asks for your role and sets the preset
+- change(cooldowns): In boss fights other players' "ready" cooldowns fade – the game holds their messages until the fight ends; running ones stay exact
+- fix(runs): Run sync no longer floods the message queue – at most 24 runs per answer, newest first, none twice to the same player
+- feat(movers): Every element on screen can be click-through – the camera turns right through it (element menu, cooldown displays too)
+- change(blessings): The overview is a small icon again for everyone – hover shows per blessing who misses it
+- feat(blessings): "Cast next" can be set up – on/off, top or bottom, renew below 1–15 min, single blessings too or not
+- feat(council): A session can be deleted in the Item Queue tab (trash button next to it)
+- change(roster): Gear shows the enchant itself ("Crusader", "Agility +15", "Defense +5, Armor +40") instead of "Enchanted", in compare too
+- perf(window): Pages open faster – boxes draw their edges only once they can be seen
+- change(achievements): Gravity Tester removed – it counted the wrong deaths
+- fix(sync): Messages no longer run into the game's throttle – one a second after a burst, as the game allows
+- feat(setup): The setup assistant asks for the look first – Modern or Classic, side by side
+- fix(notifications): Guild news arrives sooner – a new event no longer waits behind someone's login sync, and the guild list check skipped in a fight is made up right after it
+- fix(window): Going back to a tab of a page group marks that tab at once (not only after a second click)
+- fix(colors): The ready check countdown and the quick bar show "accent colour" when they follow the theme
+- perf(raid): Healer mana listens to mana changes only while it shows a healer; glows animate at 30 steps a second; measuring makes less garbage
+- change(raid menu): "Move elements" and "Open LG" are no longer in the raid menu
+- fix(righteous fury): No more "no Righteous Fury" warning while the paladin has it – one buff the game hides no longer ends the search, and a paladin out of sight keeps their last state
+- fix(perf): The performance report (/lg perf) names the code of the module folders again instead of "?"
+- change(partner guild): The partner guild module is gone – its page, the "Partner" chip in the sidebar, the guild switch in the roster, the hidden channel and key, its tooltip option and commands; its saved settings are cleaned up
+- fix(raids): The raids of WoW: Forever count as raids – Barrow Deeps, Mount Hyjal and Onyxia's Lair (also small groups and without the speedrun module); raid nights, raid loot and the raid boards counted them as dungeons
+- fix(blessings): In a raid the game keeps as an instance group the blessing bar and Smart assign counted you as solo – every class showed up; now only the classes in the raid
+- feat(appearance): New look "Classic" (Appearance › Theme: Modern / Classic, next to the theme in use; the colour swatches are gone) – leather frame, dark parchment, gold edges with ornate corners and trims, the game's serif font for titles, red buttons with a gold bevel and gold text; for every window of the addon (main window, blessing bar, ready check, loot council, popups). The default theme stays
+- fix(blessings): A class where everyone present gets a single from you (e.g. Might / Wisdom) no longer shows and casts the class blessing (Kings) – the bar row is about the singles then
+- change(statistics): New look of the statistics window – more compact, tabs and Me / Target / Refresh in one row, the four figures without boxes, game icons for the sections and professions (with their skill bars), the name in the class colour
+- fix(setup): A first install opens the setup by itself (before: only a chat line, pop-ups are off until the setup)
+- feat(ready check): Answer in the ready check window – Ready / Not ready in its footer, the game's own ready check window stays closed (closed or minimised before you answered, the game's window comes back)
+- feat(loot council): Raid assistants can start a session too (before: only the loot master and the raid lead)
+- change(loot council): No "Request roll" in the menus any more – every answer already brings its own roll (1-100)
+- fix(texts): "No Thorns" no longer stays in a fight – the game hides Thorns there, that is no proof any more; your own Thorns on the tank clears the line at once
+- fix(quality of life): The settings no longer stick out on the left (cut off)
+- fix(professions): Recipe lists sync reliably – every profile says when its recipes were read, so whoever has an older list asks the owner for it (before, a member who missed it only got what the one member answering their login had)
+- fix(modules): Switching a module reloads again – the game refused the reload ("ADDON BLOCKED: Reload()"): every reload button now asks for it first in the click, then switches. The power button in the menu follows the module's folder (loaded = on) and always asks; the Modules page follows it
+- change(modules): A module that is switched off keeps its entry in the menu (under Inactive) – its power button switches it back on
+
 ## [1.5.0] – 2026-12-11
 
 - feat(modules): Every module is an addon of its own (Liebe Grüße folders in the AddOns list) – switched off, the game does not load it at all: no code, no data, no memory; switching asks for a reload (Modules page, the power button in the menu, the guide). Loot council and professions are always on; the cooldown sync of the guild always runs, even with the cooldown displays off

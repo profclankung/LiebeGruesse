@@ -447,15 +447,9 @@ Q.ListFrame = listFrame
 local textMore
 -- (UI.LivePreview / UI.StickyPreview, shared with other pages)
 local function livePreview(form, paint, o) return UI.LivePreview(paint, o) end
+-- (design 3: the preview is a band on top; Preview / Move sit in the module's head)
 local function sticky(form, live, key)
-    UI.StickyPreview(form, live)
-    -- the element's own buttons sit in the preview's corner (no line of their own)
-    if key then
-        UI.PreviewActions(live, {
-            { L.QOL_PREVIEW, function() Q.TogglePreview(key) end, width = 110, icon = "eye", tip = L.QOL_PREVIEW_TIP },
-            { L.QOL_PLACE, function() ns.Window.ToggleMovers() end, width = 130, icon = "move", tip = L.QOL_PLACE_TIP },
-        })
-    end
+    UI.StickyPreview(form, live, key and L["QOL_LIVE_" .. key:upper()] or nil)
 end
 
 local function font(fs, size) Theme.SetFont(fs, Theme.Font(true), size, "OUTLINE") end
@@ -724,6 +718,138 @@ end
 Q.Paints = { rf = paintRF, debuffs = paintDebuffs, lava = paintLava, mana = paintMana, ttk = paintTTK, items = function(stage, now) return IM.PaintPreview(stage, now) end,
     texts = function(stage) return paintTexts(stage, TX.DEFS[1] and TX.DEFS[1].key) end }
 
+---------------------------------------------------------------------------
+-- Overview (design 3): every helper as a card – its switch, one line, what is
+-- set and "Settings ›"; below, test or move all at once.
+--   Q.OverviewPane(holder, defs, open(key), status(key)) -> pane
+---------------------------------------------------------------------------
+function Q.OverviewPane(holder, defs, open, status)
+    local pane = CreateFrame("Frame", nil, holder)
+    pane:SetAllPoints()
+    pane:Hide()
+    pane.form = {}
+    local scroll, child = UI.ScrollArea(pane)
+    scroll:SetPoint("TOPLEFT")
+    scroll:SetPoint("BOTTOMRIGHT", -8, 0)
+
+    local intro = UI.Text(child, 12, "textDim", "LEFT")
+    intro:SetPoint("TOPLEFT", 0, -2)
+    intro:SetText(L.QOL_OV_INTRO)
+    local count = UI.Text(child, 12, "textDim", "RIGHT")
+    count:SetPoint("TOPRIGHT", 0, -2)
+
+    local cards = {}
+    for _, d in ipairs(defs) do
+        local c = CreateFrame("Button", nil, child, "BackdropTemplate")
+        UI.Round(c, 3)
+        UI.Skin(c, "panel", "borderDim")
+        c.def = d
+        c.top = UI.Fill(c, "accent", "ARTWORK")
+        c.top:SetPoint("TOPLEFT", 1, -1); c.top:SetPoint("TOPRIGHT", -1, -1); c.top:SetHeight(2)
+        c.icon = UI.Icon(c, d.icon, 20, "accent")
+        c.icon:SetPoint("TOPLEFT", 18, -18)
+        c.title = UI.Text(c, 14, "text", "LEFT", nil, true)
+        c.title:SetPoint("LEFT", c.icon, "RIGHT", 12, 0)
+        c.title:SetText(UI.TitleCase(d.title))
+        c.toggle = UI.Toggle(c, d.get, function(v) d.set(v); pane.Refresh() end)
+        c.toggle:SetPoint("TOPRIGHT", -16, -17)
+        c.title:SetPoint("RIGHT", c.toggle, "LEFT", -8, 0)
+        c.line = UI.Text(c, 11, "textDim", "LEFT")
+        c.line:SetPoint("TOPLEFT", 18, -50)
+        c.line:SetPoint("TOPRIGHT", -16, -50)
+        c.line:SetWordWrap(true)
+        c.line:SetJustifyV("TOP")
+        if c.line.SetMaxLines then c.line:SetMaxLines(2) end
+        c.line:SetText(d.sub or "")
+        c.rule = UI.Fill(c, "borderDim", "ARTWORK")
+        c.rule:SetPoint("BOTTOMLEFT", 18, 40); c.rule:SetPoint("BOTTOMRIGHT", -16, 40)
+        UI.Hair(c.rule)
+        c.status = UI.Text(c, 11, "text", "LEFT")
+        c.status:SetWordWrap(false)
+        c.status:SetPoint("BOTTOMLEFT", 18, 15)
+        c.link = UI.Text(c, 12, "accent", "RIGHT", nil, true)
+        c.link:SetPoint("BOTTOMRIGHT", -16, 15)
+        c.link:SetText(L.QOL_OV_SETTINGS .. " ›")
+        c.status:SetPoint("RIGHT", c.link, "LEFT", -10, 0)
+        c.hl = UI.Fill(c, "hover", "HIGHLIGHT"); c.hl:SetAllPoints()
+        c:SetScript("OnClick", function() open(d.key) end)
+        cards[#cards + 1] = c
+    end
+
+    -- on screen right now: test them all, move them all
+    local screen = CreateFrame("Frame", nil, child, "BackdropTemplate")
+    UI.Round(screen, 3)
+    UI.Skin(screen, "panel", "borderDim")
+    screen:SetHeight(70)
+    screen.title = UI.Text(screen, 13, "text", "LEFT", nil, true)
+    screen.title:SetPoint("TOPLEFT", 20, -17)
+    screen.title:SetText(L.QOL_OV_SCREEN)
+    screen.desc = UI.Text(screen, 11, "muted", "LEFT")
+    screen.desc:SetPoint("TOPLEFT", screen.title, "BOTTOMLEFT", 0, -5)
+    screen.desc:SetText(L.QOL_OV_SCREEN_TEXT)
+    screen.move = UI.Button(screen, L.QOL_OV_MOVE_ALL, 130, 28, function() ns.Window.ToggleMovers() end, "move")
+    screen.move:SetPoint("RIGHT", -18, 0)
+    screen.test = UI.Button(screen, L.QOL_OV_TEST_ALL, 160, 28, function()
+        -- all on as test, or (when some are already) all off again
+        local any = false
+        for _, d in ipairs(defs) do if d.key ~= "need" and Q.PreviewOn(d.key) then any = true end end
+        for _, d in ipairs(defs) do
+            if d.key ~= "need" then Q.SetPreview(d.key, (not any) and d.get() and true or false) end
+        end
+    end, "eye")
+    screen.test:SetPoint("RIGHT", screen.move, "LEFT", -8, 0)
+    screen.desc:SetPoint("RIGHT", screen.test, "LEFT", -16, 0)
+
+    local function layout()
+        local w = scroll:GetWidth() or 0
+        if w < 2 then w = 900 end
+        w = w - 12
+        local per = w >= 1000 and 4 or (w >= 560 and 2 or 1)
+        local gap = 14
+        local cw = math.floor((w - gap * (per - 1)) / per)
+        local ch = 118
+        local y = 30
+        for i, c in ipairs(cards) do
+            local col = (i - 1) % per
+            local rowN = math.floor((i - 1) / per)
+            c:ClearAllPoints()
+            c:SetPoint("TOPLEFT", child, "TOPLEFT", col * (cw + gap), -(y + rowN * (ch + gap)))
+            c:SetSize(cw, ch)
+        end
+        y = y + math.ceil(#cards / per) * (ch + gap)
+        screen:ClearAllPoints()
+        screen:SetPoint("TOPLEFT", child, "TOPLEFT", 0, -y)
+        screen:SetPoint("TOPRIGHT", child, "TOPRIGHT", 0, -y)
+        child:SetHeight(y + 80)
+        scroll.UpdateBar()
+    end
+    scroll:HookScript("OnSizeChanged", function() ns.Debounce("qol-overview-layout", 0.05, layout) end)
+
+    function pane.Refresh()
+        local on = 0
+        for _, c in ipairs(cards) do
+            local d = c.def
+            local isOn = d.get() and true or false
+            if isOn then on = on + 1 end
+            c.toggle:Refresh()
+            c.top:SetAlpha(isOn and 0.55 or 0)
+            c.icon:SetVertexColor(Theme.Color(isOn and "accent" or "muted"))
+            c:SetBackdropBorderColor(Theme.Color(isOn and "border" or "borderDim"))
+            local st = isOn and (status(d.key) or "") or ""
+            if st == "" then st = isOn and L.QOL_OV_ON or L.QOL_OV_OFF end
+            c.status:SetText(st)
+            c.status:SetTextColor(Theme.Color(isOn and "text" or "muted"))
+        end
+        count:SetText(L.QOL_OV_COUNT:format(on, #cards))
+        layout()
+    end
+    pane:SetScript("OnShow", function() pane.Refresh() end)
+    -- the page search: the helpers' names
+    function pane.SearchHits() return 0 end   -- (hits count on the helpers' own tabs)
+    function pane.SearchApply() end
+    return pane
+end
+
 UI.AddPage("qol", L.PAGE_QOL, 55, function(content, page)
     page.head = L.HEAD_QOL
     -- on top: every helper as a tab (a dot for on / off); below: its name with the
@@ -732,36 +858,87 @@ UI.AddPage("qol", L.PAGE_QOL, 55, function(content, page)
     local head = CreateFrame("Frame", nil, content)
     head:SetPoint("TOPLEFT", content, "TOPLEFT", 0, -(ns.Window.CONTENT_Y))
     head:SetPoint("TOPRIGHT", content, "TOPRIGHT", -4, -(ns.Window.CONTENT_Y))
-    head:SetHeight(30)
-    -- the helper: its name with its switch beside it (what it does in the tooltip of the name)
+    head:SetHeight(44)
+    -- design 3: the helper's icon in a box, its name with its switch, one line below
+    head.box = CreateFrame("Frame", nil, head, "BackdropTemplate")
+    head.box:SetSize(42, 42)
+    head.box:SetPoint("LEFT", 0, 0)
+    UI.Round(head.box, 3)
+    UI.Skin(head.box, "input", "borderDim")
+    head.icon = UI.Icon(head.box, "sparkles", 22, "accent")
+    head.icon:SetPoint("CENTER")
     head.title = UI.Text(head, 19, "text", "LEFT", nil, true)
-    head.title:SetPoint("LEFT", 0, 0)
+    head.title:SetPoint("TOPLEFT", head.box, "TOPRIGHT", 14, 0)
     head.hover = CreateFrame("Frame", nil, head)
     head.hover:SetAllPoints(head.title)
     head.hover:SetScript("OnEnter", function(self) if head.note and head.note ~= "" then UI.Tooltip(self, head.title:GetText() or "", { head.note }) end end)
     head.hover:SetScript("OnLeave", function() GameTooltip:Hide() end)
-    -- (kept for the tests and the search: the note, not shown)
     head.desc = UI.Text(head, 12, "textDim", "LEFT")
-    head.desc:Hide()
+    head.desc:SetPoint("BOTTOMLEFT", head.box, "BOTTOMRIGHT", 14, 1)
+    head.desc:SetWordWrap(false)
     head.toggle = UI.Toggle(head, function() return head.def and head.def.get() end, function(v)
         if head.def then ns.Safe(head.def.set, v); if page.rail then page.rail.Refresh() end end
     end)
     head.toggle:SetPoint("LEFT", head.title, "RIGHT", 12, 0)
-    -- the item manager: its four views as chips under the title
-    head.views = UI.FilterChips(content, {
-        { value = "bar", text = L.QOL_IT_VIEW_BAR, icon = "layout-grid", color = "accent" },
-        { value = "auto", text = L.QOL_IT_VIEW_AUTO, icon = "rotate-ccw", color = "accent" },
-        { value = "menu", text = L.QOL_IT_VIEW_MENU, icon = "arrow-left-right", color = "accent" },
-        { value = "fx", text = L.QOL_IT_VIEW_FX, icon = "sparkles", color = "accent" } },
-        function() return Q.ItemsViewCurrent and Q.ItemsViewCurrent() or "bar" end,
-        function(v) if Q.ItemsView then Q.ItemsView(v) end; head.views:Refresh() end, { pill = true })
-    head.views:SetPoint("TOPRIGHT", head, "BOTTOMRIGHT", 0, -12)
-    head.views:SetPoint("TOPLEFT", head, "BOTTOMLEFT", 0, -12)
+    -- Preview (test lines on the screen) and Move (unlock mode) of the helper shown
+    head.move = UI.Button(head, L.QOL_PLACE, 120, 26, function() ns.Window.ToggleMovers() end, "move")
+    head.move.tip = { L.QOL_PLACE_TIP }
+    head.move:SetPoint("RIGHT", 0, 0)
+    head.preview = UI.Button(head, L.QOL_PREVIEW, 110, 26, function() if head.def then Q.TogglePreview(head.def.key) end end, "eye")
+    head.preview.tip = { L.QOL_PREVIEW_TIP }
+    head.preview:SetPoint("RIGHT", head.move, "LEFT", -8, 0)
+    head.desc:SetPoint("BOTTOMRIGHT", head, "BOTTOMRIGHT", -(120 + 8 + 110 + 16), 1)
+    -- the item manager: its four views as tabs under the head (an underline), the
+    -- character the settings belong to as a small tag on the right
+    head.views = CreateFrame("Frame", nil, content)
+    head.views:SetHeight(32)
+    head.views:SetPoint("TOPLEFT", head, "BOTTOMLEFT", 0, -10)
+    head.views:SetPoint("TOPRIGHT", head, "BOTTOMRIGHT", 0, -10)
+    head.views.rule = UI.Fill(head.views, "borderDim", "BACKGROUND")
+    head.views.rule:SetPoint("BOTTOMLEFT"); head.views.rule:SetPoint("BOTTOMRIGHT")
+    UI.Hair(head.views.rule)
+    head.views.tabs = UI.SubTabs(head.views, { { key = "bar", title = L.QOL_IT_VIEW_BAR }, { key = "auto", title = L.QOL_IT_VIEW_AUTO },
+        { key = "menu", title = L.QOL_IT_VIEW_MENU }, { key = "fx", title = L.QOL_IT_VIEW_FX } }, function(v)
+        if Q.ItemsView and Q.ItemsViewCurrent and Q.ItemsViewCurrent() ~= v then Q.ItemsView(v) end
+    end)
+    head.views.tabs:SetPoint("BOTTOMLEFT", 0, 0)
+    head.views.tag = CreateFrame("Button", nil, head.views, "BackdropTemplate")
+    UI.Round(head.views.tag, 3)
+    UI.Skin(head.views.tag, "input", "borderDim")
+    head.views.tag:SetHeight(22)
+    head.views.tag:SetPoint("RIGHT", 0, 2)
+    head.views.tag.icon = UI.Icon(head.views.tag, "user-check", 12, "muted")
+    head.views.tag.icon:SetPoint("LEFT", 8, 0)
+    head.views.tag.text = UI.Text(head.views.tag, 11, "textDim", "LEFT")
+    head.views.tag.text:SetPoint("LEFT", head.views.tag.icon, "RIGHT", 6, 0)
+    -- a click: the settings of another character copied over (when there is one)
+    head.views.tag:SetScript("OnClick", function(self)
+        local items = {}
+        for _, k in ipairs(IM.OtherChars()) do items[#items + 1] = { value = k, text = L.QOL_IT_COPY_FROM:format(k) } end
+        if #items == 0 then return end
+        UI.OpenMenu(self, items, function(k)
+            if k and IM.CopyFrom(k) then
+                ns.Print(L.QOL_IT_COPIED:format(k))
+                if Q.ItemsRefresh then Q.ItemsRefresh() end
+            end
+        end, 240)
+    end)
+    head.views.tag:SetScript("OnEnter", function(self)
+        UI.Tooltip(self, L.QOL_IT_COPY_BTN, { #IM.OtherChars() > 0 and L.QOL_IT_COPY_TIP or L.QOL_IT_COPY_NONE })
+    end)
+    head.views.tag:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    function head.views:Refresh()
+        local cur = Q.ItemsViewCurrent and Q.ItemsViewCurrent() or "bar"
+        if self.tabs.current ~= cur then self.tabs:Select(cur) end
+        self.tag.text:SetText(L.QOL_IT_CHAR_TAG:format(IM.CharKey()))
+        self.tag:SetWidth(math.ceil((self.tag.text:GetStringWidth() or 120) + 34))
+    end
     local holder = CreateFrame("Frame", nil, content)
-    local function placeHolder(withViews)
+    local function placeHolder(withViews, noHead)
         holder:ClearAllPoints()
-        if withViews then holder:SetPoint("TOPLEFT", head.views, "BOTTOMLEFT", -4, -14)
-        else holder:SetPoint("TOPLEFT", head, "BOTTOMLEFT", -4, -8) end
+        if noHead then holder:SetPoint("TOPLEFT", content, "TOPLEFT", 0, -(ns.Window.CONTENT_Y))
+        elseif withViews then holder:SetPoint("TOPLEFT", head.views, "BOTTOMLEFT", 0, -12)
+        else holder:SetPoint("TOPLEFT", head, "BOTTOMLEFT", 0, -14) end
         holder:SetPoint("BOTTOMRIGHT")
     end
     placeHolder(false)
@@ -787,13 +964,14 @@ UI.AddPage("qol", L.PAGE_QOL, 55, function(content, page)
         local rfUpdate = function() RF.Update() end
         local live = livePreview(form, paintRF)
         sticky(form, live, "rf")
-        local basics = form:Section(L.QOL_RF)
+        local basics = form:Section(L.QOL_BASICS)
         basics:Toggle(L.QOL_ON, get(RF.Settings, "enabled"), set(RF.Settings, "enabled", rfUpdate), { tip = L.QOL_RF_NOTE })
         basics:Segment(L.QOL_RF_WHO, { { value = "tanks", text = L.QOL_RF_TANKS }, { value = "all", text = L.QOL_RF_ALL },
             { value = "names", text = L.QOL_RF_NAMES } }, get(RF.Settings, "who"), set(RF.Settings, "who", rfUpdate))
         basics:Edit(L.QOL_RF_NAMES_EDIT, get(RF.Settings, "names"), set(RF.Settings, "names", rfUpdate), { placeholder = L.QOL_RF_NAMES_PH, tip = L.QOL_RF_NAMES_TIP })
         basics:Toggle(L.QOL_ONLY_COMBAT, get(RF.Settings, "onlyCombat"), set(RF.Settings, "onlyCombat", rfUpdate))
         basics:Slider(L.QOL_RF_DELAY, 0, 10, 1, get(RF.Settings, "delay"), set(RF.Settings, "delay", rfUpdate), { fmt = secs, tip = L.QOL_RF_DELAY_TIP })
+        UI.WhereSection(form, "qolRF")
         local look = form:Section(L.QOL_LOOK)
         look:Slider(L.QOL_TEXT_SIZE, 12, 40, 1, get(RF.Settings, "size"), set(RF.Settings, "size", rfUpdate),
             { more = textMore(RF.Settings, "", nil, rfUpdate, true, { noColor = true }), moreTitle = L.QOL_TEXT_SIZE,
@@ -802,59 +980,13 @@ UI.AddPage("qol", L.PAGE_QOL, 55, function(content, page)
         look:Toggle(L.QOL_RF_SPEAK_OPT, get(RF.Settings, "speak"), set(RF.Settings, "speak"), { tip = L.QOL_RF_SPEAK_TIP })
     end)
 
-    -- Texts: the texts first (right-click a tile for its settings), then the look and speech
+    -- Texts (design 3): one line per text – switch, name, its words in its colour,
+    -- when it comes; a click opens it: Message · When · Alert in three columns
     tabs.texts = UI.SettingsPane(holder, function(form)
         local txUp = function() TX.ShowSamples() end
         local sel = TX.DEFS[1].key
         local live = livePreview(form, function(stage) return paintTexts(stage, sel) end)
         sticky(form, live, "texts")
-        -- every text as a tile: click on / off, right-click its settings (a popover)
-        local all = form:Section(L.QOL_TX_ALL)
-        all:Note(L.QOL_TX_TILES_TIP, { height = 16 })
-        local tiles
-        local editTile
-        tiles = listFrame(form, function()
-            local out = {}
-            for _, d in ipairs(TX.DEFS) do
-                local key = d.key
-                out[#out + 1] = { icon = d.icon, title = TX.Title(key), sub = TX.CondText(key),
-                    get = function() return TX.Get(key).on end,
-                    set = function(v) TX.Get(key).on = v and true or false; txUp(); TX.RefreshSticky() end,
-                    tip = function() return { L["QOL_TX_" .. key:upper() .. "_HINT"] } end,
-                    edit = function(tile) editTile(tile, key) end }
-            end
-            return out
-        end)
-        lists.texts = tiles
-        all:Custom(tiles, 100, { plain = true })
-
-        local basics = form:Section(L.QOL_TX_GENERAL)
-        basics:Toggle(L.QOL_ON, get(TX.Settings, "enabled"), set(TX.Settings, "enabled", txUp), { tip = L.QOL_TX_NOTE })
-        basics:Slider(L.QOL_TEXT_SIZE, 12, 48, 1, get(TX.Settings, "size"), set(TX.Settings, "size", txUp),
-            { more = textMore(TX.Settings, "", nil, txUp, true, { noColor = true }), moreTitle = L.QOL_TEXT_SIZE })
-        basics:Dropdown(L.QOL_TX_ANIM, { { value = "slide", text = L.QOL_TX_ANIM_SLIDE }, { value = "pop", text = L.QOL_TX_ANIM_POP },
-            { value = "bounce", text = L.QOL_TX_ANIM_BOUNCE }, { value = "pulse", text = L.QOL_TX_ANIM_PULSE }, { value = "fade", text = L.QOL_TX_ANIM_FADE } },
-            get(TX.Settings, "anim"), set(TX.Settings, "anim", txUp))
-        basics:Slider(L.QOL_TX_DUR, 1, 10, 0.5, get(TX.Settings, "dur"), set(TX.Settings, "dur"), { fmt = secs1 })
-        basics:Slider(L.QOL_TX_LINES, 1, 8, 1, get(TX.Settings, "lines"), set(TX.Settings, "lines", txUp))
-        basics:Segment(L.QOL_TX_GROW, { { value = "down", text = L.QOL_TX_GROW_DOWN }, { value = "up", text = L.QOL_TX_GROW_UP } },
-            get(TX.Settings, "grow"), set(TX.Settings, "grow", txUp), { width = 220 })
-        basics:Toggle(L.QOL_TX_ICONS, get(TX.Settings, "icons"), set(TX.Settings, "icons", txUp))
-
-        -- speech: the game's text to speech for every text with "Read aloud"
-        local speech = form:Section(L.QOL_TX_SPEECH)
-        speech:Note(L.QOL_TX_SPEECH_NOTE, { height = 28 })
-        speech:Dropdown(L.QOL_TX_VOICE, function()
-            local list = { { value = "default", text = L.QOL_TX_VOICE_GAME } }
-            for _, v in ipairs(TX.Voices()) do list[#list + 1] = { value = v.id, text = v.name } end
-            return list
-        end, function() return TX.Settings().ttsVoice or "default" end,
-            function(v) TX.Settings().ttsVoice = v ~= "default" and v or nil; TX.Speak(L.QOL_TX_SPEECH_SAMPLE) end)
-        speech:Slider(L.QOL_TX_RATE, -10, 10, 1, get(TX.Settings, "ttsRate"), set(TX.Settings, "ttsRate"),
-            { fmt = function(v) return v == 0 and L.QOL_TX_RATE_NORMAL or ((v > 0 and "+" or "") .. v) end })
-        speech:Slider(L.QOL_TX_VOLUME, 0, 100, 5, get(TX.Settings, "ttsVolume"), set(TX.Settings, "ttsVolume"), { fmt = pct100 })
-        speech:Buttons({ { L.QOL_TX_SPEECH_TEST, function() TX.Speak(L.QOL_TX_SPEECH_SAMPLE) end, width = 150, icon = "message-circle" } })
-
 
         -- several roles / classes of one text: an empty choice means every one
         local function multi(key, field, list, names)
@@ -881,16 +1013,14 @@ UI.AddPage("qol", L.PAGE_QOL, 55, function(content, page)
             return (LOCALIZED_CLASS_NAMES_MALE and LOCALIZED_CLASS_NAMES_MALE[k]) or (k:sub(1, 1) .. k:sub(2):lower())
         end
 
-        -- right-click on a tile: the text's settings in a popover (and it is the one below as well)
-        editTile = function(tile, key)
-            sel = key
-            if live.Paint then live.Paint() end
+        -- the settings of one text (opened under its line)
+        local function settingsOf(key)
             local d = TX.BY_KEY[key]
             local K = "QOL_TX_" .. key:upper()
             local function t() return TX.Get(key) end
             local function c() return t().cond end
-            UI.Popover(tile, TX.Title(key), function(pop)
-                pop:Toggle(L.QOL_ON, function() return t().on end, function(v) t().on = v and true or false end)
+            return function(pop)
+                pop:Heading(L.QOL_TX_H_MESSAGE)
                 pop:Edit(L.QOL_TX_TEXT, function() return t().text or "" end, function(v) t().text = v ~= "" and v or nil end, L[K .. "_TEXT"])
                 if d.sticky then
                     pop:Toggle(L.QOL_TX_STAY, function() return t().stay ~= false end,
@@ -904,18 +1034,7 @@ UI.AddPage("qol", L.PAGE_QOL, 55, function(content, page)
                     function() t().color = nil end)
                 pop:Toggle(L.QOL_TX_ICON, function() return t().icon ~= false end,
                     function(v) t().icon = (not v) and false or nil; TX.Remove(key) end)
-                pop:Dropdown(L.QOL_SOUND, TX.SoundItems(), function() return t().sound end, function(v) t().sound = v; TX.PlaySound(v) end)
-                if d.mobs then
-                    pop:Dropdown(L.QOL_TX_MOBS, { { value = "boss", text = L.QOL_TX_MOBS_BOSS }, { value = "elite", text = L.QOL_TX_MOBS_ELITE },
-                        { value = "all", text = L.QOL_TX_MOBS_ALL } }, function() return t().mobs end, function(v) t().mobs = v end)
-                    pop:Toggle(L.QOL_TX_SELF, function() return t().self and true or false end, function(v) t().self = v and true or nil end)
-                end
-                pop:Toggle(L.QOL_TX_SPEAK, function() return t().speak and true or false end, function(v) t().speak = v and true or false end)
-                pop:Edit(L.QOL_TX_SAY, function() return t().say or "" end, function(v) t().say = v ~= "" and v or nil end, L.QOL_TX_SAY_PH)
-                pop:Dropdown(L.QOL_TX_CHAT, { { value = "none", text = L.QOL_TX_CHAT_NONE }, { value = "self", text = L.QOL_TX_CHAT_SELF },
-                    { value = "group", text = L.QOL_TX_CHAT_GROUP }, { value = "say", text = L.QOL_TX_CHAT_SAY } },
-                    function() return t().chat end, function(v) t().chat = v end)
-                pop:Heading(L.QOL_TX_CONDITIONS)
+                pop:Heading(L.QOL_TX_H_WHEN)
                 pop:Dropdown(L.QOL_TX_C_COMBAT, { { value = "any", text = L.QOL_TX_C_ANY }, { value = "yes", text = L.QOL_TX_C_IN_COMBAT },
                     { value = "no", text = L.QOL_TX_C_NO_COMBAT } }, function() return c().combat or "any" end,
                     function(v) c().combat = v ~= "any" and v or nil end)
@@ -929,16 +1048,83 @@ UI.AddPage("qol", L.PAGE_QOL, 55, function(content, page)
                 pop:Multi(L.QOL_TX_C_ROLES, rItems, rGet, rSet)
                 local cItems, cGet, cSet = multi(key, "classes", TX.CLASSES, className)
                 pop:Multi(L.QOL_TX_C_CLASSES, cItems, cGet, cSet)
+                if d.mobs then
+                    pop:Dropdown(L.QOL_TX_MOBS, { { value = "boss", text = L.QOL_TX_MOBS_BOSS }, { value = "elite", text = L.QOL_TX_MOBS_ELITE },
+                        { value = "all", text = L.QOL_TX_MOBS_ALL } }, function() return t().mobs end, function(v) t().mobs = v end)
+                    pop:Toggle(L.QOL_TX_SELF, function() return t().self and true or false end, function(v) t().self = v and true or nil end)
+                end
+                pop:Heading(L.QOL_TX_H_ALERT)
+                pop:Dropdown(L.QOL_SOUND, TX.SoundItems(), function() return t().sound end, function(v) t().sound = v; TX.PlaySound(v) end)
+                pop:Toggle(L.QOL_TX_SPEAK, function() return t().speak and true or false end, function(v) t().speak = v and true or false end)
+                pop:Edit(L.QOL_TX_SAY, function() return t().say or "" end, function(v) t().say = v ~= "" and v or nil end, L.QOL_TX_SAY_PH)
+                pop:Dropdown(L.QOL_TX_CHAT, { { value = "none", text = L.QOL_TX_CHAT_NONE }, { value = "self", text = L.QOL_TX_CHAT_SELF },
+                    { value = "group", text = L.QOL_TX_CHAT_GROUP }, { value = "say", text = L.QOL_TX_CHAT_SAY } },
+                    function() return t().chat end, function(v) t().chat = v end)
                 pop:Button(L.QOL_TX_TEST, L.QOL_TX_TEST, function() TX.Test(key) end, "eye")
                 pop:Button("", L.QOL_TX_C_RESET, function() TX.ResetCond(key) end, "rotate-ccw")
                 pop:Button("", L.QOL_TX_RESET, function() t().text = nil; t().color = nil; t().say = nil end, "rotate-ccw")
-            end, function()
-                txUp(); TX.RefreshSticky()
-                if live.Paint then live.Paint() end
-                form:Refresh()
-                tiles.Rebuild()
-            end)
+            end
         end
+
+        local all = form:Section(L.QOL_TX_ALL, { summary = function()
+            local on = 0
+            for _, d in ipairs(TX.DEFS) do if TX.Get(d.key).on then on = on + 1 end end
+            return L.QOL_OV_COUNT:format(on, #TX.DEFS)
+        end })
+        local tiles
+        tiles = Q.FoldList(form, function()
+            local out = {}
+            for _, d in ipairs(TX.DEFS) do
+                local key = d.key
+                local K = "QOL_TX_" .. key:upper()
+                local r, g, b = TX.Color(key)
+                local words = TX.Get(key).text or L[K .. "_TEXT"] or ""
+                out[#out + 1] = { key = key, icon = d.icon, title = TX.Title(key),
+                    sample = words, sampleColor = { r, g, b }, when = TX.CondText(key),
+                    get = function() return TX.Get(key).on end,
+                    set = function(v) TX.Get(key).on = v and true or false; txUp(); TX.RefreshSticky(); form:Layout() end,
+                    tip = function() return { L[K .. "_HINT"] } end,
+                    build = settingsOf(key),
+                    changed = function()
+                        sel = key
+                        txUp(); TX.RefreshSticky()
+                        if live.Paint then live.Paint() end
+                    end }
+            end
+            return out
+        end)
+        lists.texts = tiles
+        all:Custom(tiles, 100, { plain = true })
+
+        local basics = form:Section(L.QOL_TX_GENERAL)
+        basics:Toggle(L.QOL_ON, get(TX.Settings, "enabled"), set(TX.Settings, "enabled", txUp), { tip = L.QOL_TX_NOTE })
+        basics:Slider(L.QOL_TEXT_SIZE, 12, 48, 1, get(TX.Settings, "size"), set(TX.Settings, "size", txUp),
+            { more = textMore(TX.Settings, "", nil, txUp, true, { noColor = true }), moreTitle = L.QOL_TEXT_SIZE })
+        basics:Dropdown(L.QOL_TX_ANIM, { { value = "slide", text = L.QOL_TX_ANIM_SLIDE }, { value = "pop", text = L.QOL_TX_ANIM_POP },
+            { value = "bounce", text = L.QOL_TX_ANIM_BOUNCE }, { value = "pulse", text = L.QOL_TX_ANIM_PULSE }, { value = "fade", text = L.QOL_TX_ANIM_FADE } },
+            get(TX.Settings, "anim"), set(TX.Settings, "anim", txUp))
+        basics:Slider(L.QOL_TX_DUR, 1, 10, 0.5, get(TX.Settings, "dur"), set(TX.Settings, "dur"), { fmt = secs1 })
+        basics:Slider(L.QOL_TX_LINES, 1, 8, 1, get(TX.Settings, "lines"), set(TX.Settings, "lines", txUp))
+        basics:Segment(L.QOL_TX_GROW, { { value = "down", text = L.QOL_TX_GROW_DOWN }, { value = "up", text = L.QOL_TX_GROW_UP } },
+            get(TX.Settings, "grow"), set(TX.Settings, "grow", txUp), { width = 220 })
+        basics:Toggle(L.QOL_TX_ICONS, get(TX.Settings, "icons"), set(TX.Settings, "icons", txUp))
+        UI.WhereSection(form, "qolTexts")
+
+        -- speech: the game's text to speech for every text with "Read aloud"
+        local speech = form:Section(L.QOL_TX_SPEECH)
+        speech:Note(L.QOL_TX_SPEECH_NOTE, { height = 28 })
+        speech:Dropdown(L.QOL_TX_VOICE, function()
+            local list = { { value = "default", text = L.QOL_TX_VOICE_GAME } }
+            for _, v in ipairs(TX.Voices()) do list[#list + 1] = { value = v.id, text = v.name } end
+            return list
+        end, function() return TX.Settings().ttsVoice or "default" end,
+            function(v) TX.Settings().ttsVoice = v ~= "default" and v or nil; TX.Speak(L.QOL_TX_SPEECH_SAMPLE) end)
+        speech:Slider(L.QOL_TX_RATE, -10, 10, 1, get(TX.Settings, "ttsRate"), set(TX.Settings, "ttsRate"),
+            { fmt = function(v) return v == 0 and L.QOL_TX_RATE_NORMAL or ((v > 0 and "+" or "") .. v) end })
+        speech:Slider(L.QOL_TX_VOLUME, 0, 100, 5, get(TX.Settings, "ttsVolume"), set(TX.Settings, "ttsVolume"), { fmt = pct100 })
+        speech:Buttons({ { L.QOL_TX_SPEECH_TEST, function() TX.Speak(L.QOL_TX_SPEECH_SAMPLE) end, width = 150, icon = "message-circle" } })
+        tiles.Rebuild()
+        form.built = true
     end)
 
     -- debuffs on the target
@@ -946,7 +1132,7 @@ UI.AddPage("qol", L.PAGE_QOL, 55, function(content, page)
         local dbUpdate = function() DB.Update() end
         local live = livePreview(form, paintDebuffs)
         sticky(form, live, "debuffs")
-        local basics = form:Section(L.QOL_DB)
+        local basics = form:Section(L.QOL_BASICS)
         basics:Toggle(L.QOL_ON, get(DB.Settings, "enabled"), set(DB.Settings, "enabled", dbUpdate), { tip = L.QOL_DB_NOTE })
         basics:Toggle(L.QOL_DB_HOSTILE, get(DB.Settings, "onlyHostile"), set(DB.Settings, "onlyHostile", dbUpdate))
         basics:Toggle(L.QOL_DB_GROUP_ONLY, get(DB.Settings, "groupOnly"), set(DB.Settings, "groupOnly", dbUpdate), { tip = L.QOL_DB_GROUP_ONLY_TIP })
@@ -956,6 +1142,7 @@ UI.AddPage("qol", L.PAGE_QOL, 55, function(content, page)
                 pop:Slider(L.QOL_DB_MISSING_ALPHA, 0.1, 1, 0.05, get(DB.Settings, "missingAlpha"), set(DB.Settings, "missingAlpha", dbUpdate), pct)
             end, moreTitle = L.QOL_DB_MISSING })
         basics:Slider(L.QOL_DB_WARN, 0, 15, 1, get(DB.Settings, "warn"), set(DB.Settings, "warn", dbUpdate), { fmt = secs, tip = L.QOL_DB_WARN_TIP })
+        UI.WhereSection(form, "qolDebuffs")
 
         local pos = form:Section(L.QOL_DB_POSITION)
         pos:Toggle(L.QOL_DB_ATTACH, get(DB.Settings, "attach"), set(DB.Settings, "attach", dbUpdate), { tip = L.QOL_DB_ATTACH_TIP })
@@ -986,13 +1173,24 @@ UI.AddPage("qol", L.PAGE_QOL, 55, function(content, page)
         end, { width = UI.GLOW_CONTROL_W, tip = L.GLOW_ROW_TIP })
         look:Toggle(L.QOL_TOOLTIPS, get(DB.Settings, "tooltips"), set(DB.Settings, "tooltips", dbUpdate), { tip = L.QOL_TOOLTIPS_TIP })
 
-        local dbl = form:Section(L.QOL_DB_LIST)
+        local dbl = form:Section(L.QOL_DB_LIST, { summary = function()
+            local on, n = 0, 0
+            for _, g in ipairs(DB.List()) do n = n + 1; if DB.IsOn(g) then on = on + 1 end end
+            return L.QOL_OV_COUNT:format(on, n)
+        end })
         local into = nil
-        local debuffList = listFrame(form, function()
+        local debuffList = Q.FoldList(form, function()
             local out = {}
             for _, g in ipairs(DB.List()) do
                 local n = #(g.ids or {}) + #(g.names or {})
-                local d = { icon = DB.IconOf(g), title = DB.Name(g), sub = L.QOL_DB_SPELLS:format(n),
+                local d = { key = g.key, icon = DB.IconOf(g), title = DB.Name(g), sample = L.QOL_DB_SPELLS:format(n),
+                    when = g.custom and L.QOL_DB_OWN or "",
+                    -- open: every spell of the kind
+                    build = function(pop)
+                        pop:Heading(L.QOL_DB_H_SPELLS)
+                        for _, id in ipairs(g.ids or {}) do pop:Info(Q.SpellName(id) or "?", tostring(id)) end
+                        for _, x in ipairs(g.names or {}) do pop:Info(x, "") end
+                    end,
                     get = function() return DB.IsOn(g) end, set = function(v) DB.SetOn(g, v) end,
                     tip = function()
                         local lines = {}
@@ -1014,7 +1212,7 @@ UI.AddPage("qol", L.PAGE_QOL, 55, function(content, page)
                 out[#out + 1] = d
             end
             return out
-        end, function(from, to) DB.Move(from, to) end)
+        end, { onMove = function(from, to) DB.Move(from, to) end, columns = true })
         lists.debuffs = debuffList
         dbl:Custom(debuffList, 100, { plain = true })
         dbl:Dropdown(L.QOL_DB_INTO, function()
@@ -1039,7 +1237,7 @@ UI.AddPage("qol", L.PAGE_QOL, 55, function(content, page)
         local lavaUpdate = function() Lava.Refresh() end
         local live = livePreview(form, paintLava, { smooth = true })
         sticky(form, live, "lava")
-        local basics = form:Section(L.QOL_LAVA)
+        local basics = form:Section(L.QOL_BASICS)
         basics:Toggle(L.QOL_ON, get(Lava.Settings, "enabled"), set(Lava.Settings, "enabled", lavaUpdate), { tip = L.QOL_LAVA_NOTE })
         basics:Slider(L.QOL_LAVA_INTERVAL, 1, 4, 0.1, get(Lava.Settings, "interval"), set(Lava.Settings, "interval", lavaUpdate), { fmt = secs1, tip = L.QOL_LAVA_INTERVAL_TIP })
         basics:Slider(L.QOL_LAVA_MARK, 0.1, 2, 0.05, get(Lava.Settings, "mark"), set(Lava.Settings, "mark", lavaUpdate),
@@ -1052,6 +1250,7 @@ UI.AddPage("qol", L.PAGE_QOL, 55, function(content, page)
             for n in tostring(text):gmatch("%d+") do ids[#ids + 1] = tonumber(n) end
             Lava.Settings().ignore = ids
         end, { placeholder = "23379", tip = L.QOL_LAVA_IGNORE_TIP })
+        UI.WhereSection(form, "qolLava")
         local jump = form:Section(L.QOL_LAVA_JUMP)
         jump:Toggle(L.QOL_LAVA_JUMP_ANIM, get(Lava.Settings, "jumpAnim"), set(Lava.Settings, "jumpAnim"), { tip = L.QOL_LAVA_JUMP_ANIM_TIP,
             more = function(pop)
@@ -1075,7 +1274,7 @@ UI.AddPage("qol", L.PAGE_QOL, 55, function(content, page)
     tabs.mana = UI.SettingsPane(holder, function(form)
         local up = function() Mana.Refresh() end
         sticky(form, livePreview(form, paintMana), "mana")
-        local basics = form:Section(L.QOL_MANA)
+        local basics = form:Section(L.QOL_BASICS)
         basics:Toggle(L.QOL_ON, get(Mana.Settings, "enabled"), set(Mana.Settings, "enabled", up), { tip = L.QOL_MANA_NOTE })
         basics:Segment(L.QOL_MANA_WHO, { { value = "role", text = L.QOL_MANA_ROLE }, { value = "classes", text = L.QOL_MANA_CLASSES },
             { value = "names", text = L.QOL_RF_NAMES } }, get(Mana.Settings, "who"), set(Mana.Settings, "who", up), { tip = L.QOL_MANA_WHO_TIP })
@@ -1098,6 +1297,7 @@ UI.AddPage("qol", L.PAGE_QOL, 55, function(content, page)
                 pop:Slider(L.QOL_MANA_FADE, 0.1, 1, 0.05, get(Mana.Settings, "fadeAlpha"), set(Mana.Settings, "fadeAlpha", up), pct)
             end, moreTitle = L.QOL_MANA_RANGE })
         basics:Toggle(L.QOL_MANA_CLICK, get(Mana.Settings, "clickPost"), set(Mana.Settings, "clickPost", up), { tip = L.QOL_MANA_CLICK_TIP })
+        UI.WhereSection(form, "qolMana")
         local look = form:Section(L.QOL_LOOK)
         look:Slider(L.QOL_WIDTH, 120, 400, 5, get(Mana.Settings, "width"), set(Mana.Settings, "width", up))
         look:Slider(L.QOL_MANA_ROW_H, 14, 40, 1, get(Mana.Settings, "rowH"), set(Mana.Settings, "rowH", up))
@@ -1123,7 +1323,7 @@ UI.AddPage("qol", L.PAGE_QOL, 55, function(content, page)
         local up = function() TTK.ApplyStyle() end
         local onOff = function() TTK.Update() end
         sticky(form, livePreview(form, paintTTK), "ttk")
-        local basics = form:Section(L.QOL_TTK)
+        local basics = form:Section(L.QOL_BASICS)
         basics:Toggle(L.QOL_ON, get(TTK.Settings, "enabled"), set(TTK.Settings, "enabled", onOff), { tip = L.QOL_TTK_NOTE })
         basics:Info(L.QOL_TTK_CLIENT, function() return Theme.HexColor("warn", L.QOL_TTK_UNSUPPORTED) end,
             { show = function() return TTK.Unsupported() end })
@@ -1135,6 +1335,7 @@ UI.AddPage("qol", L.PAGE_QOL, 55, function(content, page)
         basics:Toggle(L.QOL_TTK_ELITE, get(TTK.Settings, "eliteOnly"), set(TTK.Settings, "eliteOnly", up), { tip = L.QOL_TTK_ELITE_TIP })
         basics:Slider(L.QOL_TTK_MAXSHOW, 10, 900, 10, get(TTK.Settings, "maxShow"), set(TTK.Settings, "maxShow", up),
             { fmt = mss, tip = L.QOL_TTK_MAXSHOW_TIP })
+        UI.WhereSection(form, "qolTTK")
 
         local look = form:Section(L.QOL_LOOK)
         look:Dropdown(L.QOL_TTK_FONT, function()
@@ -1228,20 +1429,22 @@ UI.AddPage("qol", L.PAGE_QOL, 55, function(content, page)
 
     -- auto need
     tabs.need = UI.SettingsPane(holder, function(form)
-        local basics = form:Section(L.QOL_NEED)
+        local basics = form:Section(L.QOL_BASICS)
         basics:Toggle(L.QOL_ON, get(Need.Settings, "enabled"), set(Need.Settings, "enabled"), { tip = L.QOL_NEED_NOTE })
         basics:Toggle(L.QOL_NEED_CONFIRM, get(Need.Settings, "confirm"), set(Need.Settings, "confirm"), { tip = L.QOL_NEED_CONFIRM_TIP })
         basics:Toggle(L.QOL_NEED_ANNOUNCE, get(Need.Settings, "announce"), set(Need.Settings, "announce"))
-        local items = form:Section(L.QOL_NEED_LIST)
-        local needList = listFrame(form, function()
+        local items = form:Section(L.QOL_NEED_LIST, { summary = function()
+            return L.QOL_NEED_COUNT:format(#(Need.Settings().items or {}))
+        end })
+        local needList = Q.FoldList(form, function()
             local out = {}
             for i, it in ipairs(Need.Settings().items) do
-                out[#out + 1] = { icon = it.id and Items.Icon(it.id) or 134400, title = Need.Label(it),
-                    sub = it.id and ("#" .. it.id) or L.QOL_NEED_BY_NAME,
+                out[#out + 1] = { key = i, icon = it.id and Items.Icon(it.id) or 134400, title = Need.Label(it),
+                    sample = it.id and ("#" .. it.id) or L.QOL_NEED_BY_NAME,
                     remove = function() Need.Remove(i) end }
             end
             return out
-        end)
+        end, { columns = true })
         needList.emptyText = L.QOL_NEED_EMPTY
         lists.need = needList
         items:Custom(needList, 40, { plain = true })
@@ -1318,17 +1521,28 @@ UI.AddPage("qol", L.PAGE_QOL, 55, function(content, page)
         d.get, d.set = onOff(d.s, d.up)
         byKey[d.key] = d
     end
-    local tabDefs = {}
-    for i, d in ipairs(DEFS) do tabDefs[i] = { key = d.key, title = d.title, icon = d.icon } end
     local bar
+    -- Overview (design 3): every helper as a card – switch, one line, what is set, "Settings ›"
+    tabs.overview = Q.OverviewPane(holder, DEFS, function(key) bar:Select(key) end, function(key)
+        local t = tabs[key]
+        return t and t.form and t.form.FirstSummary and t.form.FirstSummary() or ""
+    end)
+    -- the tabs: names and a dot for on / off (only when the row gets too narrow: the icon)
+    local tabDefs = { { key = "overview", title = L.QOL_TAB_OV, icon = "layout-grid" } }
+    for _, d in ipairs(DEFS) do tabDefs[#tabDefs + 1] = { key = d.key, title = d.title, icon = d.icon } end
     bar = UI.SubTabs(content, tabDefs, function(key)
         local d = byKey[key]
         head.title:SetText(d and d.title or "")
         head.desc:SetText(d and d.note or "")
+        if d then Theme.SetIcon(head.icon, d.icon) end
         head.note, head.def = d and d.note, d
         head.toggle:Refresh()
+        head:SetShown(d ~= nil)
+        -- (the item manager keeps its own preview buttons; auto need has nothing on the screen)
+        head.preview:SetShown(d ~= nil and key ~= "need")
+        head.move:SetShown(d ~= nil and key ~= "need")
         head.views:SetShown(key == "items")
-        placeHolder(key == "items")
+        placeHolder(key == "items", d == nil)
         if key == "items" then head.views:Refresh() end
         for k, t in pairs(tabs) do t:SetShown(k == key) end
         if key == "debuffs" and lists.debuffs then lists.debuffs.Rebuild() end
@@ -1350,11 +1564,12 @@ UI.AddPage("qol", L.PAGE_QOL, 55, function(content, page)
             local on = d.get()
             bar:SetNote(d.key, UI.Glyph("dot", on and "good" or "muted", 10))
         end
+        if tabs.overview and tabs.overview:IsVisible() then tabs.overview.Refresh() end
     end
     bar.Refresh()
     page.rail = bar
     local function fitTabs() bar.Refresh() end
-    bar:Select("items")
+    bar:Select("overview")
     for key, t in pairs(tabs) do t.form.reveal = function() bar:Select(key) end end
     page.ShowTab = function(key) if tabs[key] then bar:Select(key) end end
     ns.QoLPageTab = page.ShowTab

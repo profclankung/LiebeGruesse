@@ -148,7 +148,7 @@ function Feed.Add(entry, opts)
     if removed()[Feed.RemovedKey(entry)] then return false end
     -- dungeon bosses: shared (older versions keep them) and toasted if wanted, never stored
     if Feed.IsDungeonBoss(entry) then
-        if opts.broadcast and IsInGuild() then Comm.Send("FE", { e = entry }, "GUILD", { priority = "bulk" }) end
+        if opts.broadcast and IsInGuild() then Comm.Send("FE", { e = entry }, "GUILD", { priority = "normal" }) end
         if opts.toast and ns.Notify then ns.Safe(ns.Notify.Feed, entry) end
         return false
     end
@@ -167,8 +167,10 @@ function Feed.Add(entry, opts)
     list[#list + 1] = entry
     table.sort(list, function(a, b) return a.t < b.t end)
     while #list > MAX_ENTRIES do table.remove(list, 1) end
+    -- a new event goes out before the history batches (they are "bulk"): it
+    -- must not wait behind someone's login sync
     if opts.broadcast and IsInGuild() then
-        Comm.Send("FE", { e = entry }, "GUILD", { priority = "bulk" })
+        Comm.Send("FE", { e = entry }, "GUILD", { priority = "normal" })
     end
     if opts.toast and ns.Notify then ns.Safe(ns.Notify.Feed, entry) end
     ns.Debounce("feed-redraw", 0.5, function() ns.Window.Refresh("feed"); ns.Window.UpdateStatus() end)

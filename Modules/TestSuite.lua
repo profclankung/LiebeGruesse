@@ -21,7 +21,6 @@ local AREA_RULES = {
     { "^quick", "professions" },
     { "^mispull", "raidnight" }, { "^death", "raidnight" }, { "^consum", "raidnight" },
     { "^notify", "notify" }, { "^announce", "notify" }, { "^messages", "notify" },
-    { "^who$", "coguild" }, { "^partner", "coguild" },
     { "^armory", "roster" }, { "^model", "roster" }, { "^compare", "roster" },
     { "^changelog", "versions" }, { "^update", "versions" },
     { "^font", "look" }, { "^move", "look" }, { "^board", "community" }, { "^badge", "community" },
@@ -315,7 +314,7 @@ UI.AddPage("tests", L.PAGE_TESTS, 97.5, function(content, page)
     Suite.tabs = bar
 
     -- switches follow tests started elsewhere (chat, other pages)
-    for _, event in ipairs({ "LG_BLESSINGS", "LG_COOLDOWNS", "LG_MOVERS", "LG_COUNCIL", "LG_COGUILD" }) do
+    for _, event in ipairs({ "LG_BLESSINGS", "LG_COOLDOWNS", "LG_MOVERS", "LG_COUNCIL" }) do
         ns.On(event, function()
             if ns.Window.IsShown("tests") then ns.Debounce("test-suite", 0.3, Suite.Refresh) end
         end)

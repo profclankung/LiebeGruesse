@@ -20,7 +20,7 @@ local DEFAULTS = {
             [8] = true, [16] = true, [17] = true },
         cd = {
             enabled = true, locked = true, showSolo = false, observe = true, clickWhisper = true, preview = false,
-            clickLeft = "whisper", clickShift = "call", clickRight = "none", onlyReady = false,
+            clickLeft = "request", clickShift = "call", clickRight = "none", onlyReady = false,
             displays = {}, spells = {}, custom = {}, pos = {},
         },
     },
@@ -77,6 +77,12 @@ function Database.Init()
         st.cd.clickMigrated = true
         if st.cd.clickWhisper == false then st.cd.clickLeft = "none" end
     end
+    -- after 1.5.0: a left-click requests the cooldown (a notification on their screen;
+    -- players without the addon still get the whisper) – once for everyone
+    if not st.cd.requestMigrated then
+        st.cd.requestMigrated = true
+        if st.cd.clickLeft == "whisper" then st.cd.clickLeft = "request" end
+    end
     if not st.neckMigrated then st.neckMigrated = true; st.enchantSlots[2] = true end
     -- 1.0.78: the dungeon page is gone – drop its data (marks, guild chat, posts)
     st.dungeons = nil
@@ -86,6 +92,19 @@ function Database.Init()
     end
     for _, c in pairs(ns.db.chars or {}) do
         if type(c) == "table" then c.dungeonPost = nil end
+    end
+    -- 1.5.1: the partner guild module is gone – drop its settings and data
+    st.coguild = nil
+    if type(st.modules) == "table" then st.modules.coguild = nil end
+    if type(st.tooltips) == "table" then st.tooltips.partner = nil end
+    for _, g in pairs(ns.db.guilds or {}) do
+        if type(g) == "table" then g.coguild = nil end
+    end
+    -- (the other profiles are copies of the settings: ns.db.layouts.list)
+    local layouts = type(ns.db.layouts) == "table" and type(ns.db.layouts.list) == "table" and ns.db.layouts.list or {}
+    for _, p in pairs(layouts) do
+        local d = type(p) == "table" and p.data
+        if type(d) == "table" and type(d.tooltips) == "table" then d.tooltips.partner = nil end
     end
     if fresh then Database.AllOff(); Database.fresh = true end
     -- each character its own profile (Modules/Profiles.lua), before anything reads the settings
@@ -133,9 +152,11 @@ Database.MODULE_ADDON = {
     readycheck = "LiebeGruesse_ReadyCheck", macros = "LiebeGruesse_Macros", attune = "LiebeGruesse_Attune",
     community = "LiebeGruesse_Community", professions = "LiebeGruesse_Professions", feed = "LiebeGruesse_Feed",
     stats = "LiebeGruesse_Stats", runs = "LiebeGruesse_Runs", achievements = "LiebeGruesse_Achievements",
-    coguild = "LiebeGruesse_CoGuild", quickbar = "LiebeGruesse_QuickBar", greet = "LiebeGruesse_QuickBar",
+    quickbar = "LiebeGruesse_QuickBar", greet = "LiebeGruesse_QuickBar",
     tooltips = "LiebeGruesse_Tooltips", notifylog = "LiebeGruesse_NotifyLog", features = "LiebeGruesse_Features",
     qol = "LiebeGruesse_QoL",
+    -- the debug module only exists in the development build (Core/DevBuild.lua)
+    debug = ns.devBuild and "LiebeGruesse_Debug" or nil,
 }
 
 local function addonLoaded(name)
@@ -248,7 +269,7 @@ ns.On("PLAYER_LOGIN", function()
             for _, key in ipairs(Database.requiredMissing) do names[#names + 1] = ns.L["PAGE_" .. key:upper()] or key end
             local text = ns.L.MOD_REQUIRED_TEXT:format(table.concat(names, ", "))
             if ns.UI and ns.UI.Confirm and not InCombatLockdown() then
-                ns.UI.Confirm({ title = ns.L.MOD_REQUIRED_TITLE, text = text, confirmText = ns.L.MOD_RELOAD_NOW, onConfirm = ReloadUI })
+                ns.UI.ConfirmReload({ title = ns.L.MOD_REQUIRED_TITLE, text = text })
             else
                 ns.Print(text)
             end

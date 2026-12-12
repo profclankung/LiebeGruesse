@@ -145,5 +145,14 @@ ns.On("GUILD_ROSTER_UPDATE", function() ns.Debounce("guild-scan", 1, Guild.Scan)
 ns.On("PLAYER_GUILD_UPDATE", function() ns.Debounce("guild-req", 2, Guild.Request) end)
 ns.On("LG_READY", function()
     Guild.Request()
-    ns.NewTicker("Guild.lua:148", 60, function() if not ns.InCombat() then Guild.Request() end end)
+    -- every minute; one skipped in a fight is made up right after it
+    -- (dungeons: otherwise level-ups of players without the addon waited for minutes)
+    ns.NewTicker("Guild.lua:148", 60, function()
+        if ns.InCombat() then Guild.missed = true else Guild.Request() end
+    end)
+end)
+ns.On("PLAYER_REGEN_ENABLED", function()
+    if not Guild.missed then return end
+    Guild.missed = nil
+    ns.After(2, function() if not ns.InCombat() then Guild.Request() end end)
 end)

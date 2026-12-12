@@ -203,13 +203,24 @@ local function copyWindow(text)
 end
 
 function Perf.Recording() return rec ~= nil end
+-- the running recording: addon share of the frame time so far (nil without one)
+function Perf.LiveShare()
+    if not rec or (rec.nFrames or 0) < 10 then return nil end
+    local fps, _, perFrame, share = Perf.FpsCost(rec.nFrames, rec.frameMs, rec.addonMs)
+    return share, perFrame, fps
+end
+function Perf.RecordingFight() return rec ~= nil and rec.fight == true end
 
 -- fight = true: runs until Perf.Finish (end of combat), no fixed length,
 -- a live line on screen and a short summary in chat instead of the report window
-function Perf.Record(seconds, fight)
+-- quiet = true (the debug module): no chat line, no frame count afterwards –
+-- the numbers go to Perf.lastFightInfo
+function Perf.Record(seconds, fight, quiet)
     if rec then if not fight then ns.Print(L.PERF_REC_BUSY) end; return end
     seconds = math.max(3, math.min(120, tonumber(seconds) or 15))
-    if UpdateAddOnMemoryUsage then pcall(UpdateAddOnMemoryUsage) end
+    -- (the game's memory count walks every addon and can freeze a frame: a quiet
+    -- fight recording of the debug module starts and ends without it)
+    if UpdateAddOnMemoryUsage and not quiet then pcall(UpdateAddOnMemoryUsage) end
     local getMem = (C_AddOns and C_AddOns.GetAddOnMemoryUsage) or GetAddOnMemoryUsage
     local okM, mem = pcall(getMem or function() return 0 end, "LiebeGruesse")
     rec = { t0 = GetTime(), seconds = seconds, mem0 = okM and tonumber(mem) or 0, fps = {}, loops = {}, tweens = 0,
@@ -218,6 +229,7 @@ function Perf.Record(seconds, fight)
     P.frameMs, P.frameTop, P.frameTopMs = 0, nil, 0
     rec.hitches = {}
     rec.fight = fight
+    rec.quiet = quiet
     -- every frame: its real length and the addon code in it (fps with and without the addon)
     rec.nFrames, rec.frameMs, rec.addonMs = 0, 0, 0
     -- the per-frame meter (Perf.Refresh) feeds the recording, hitches included
@@ -257,7 +269,7 @@ function Perf.Finish()
     -- the profiler keeps running only while the bar is shown
     Perf.Refresh()
     local dur = math.max(0.1, GetTime() - r.t0)
-    if UpdateAddOnMemoryUsage then pcall(UpdateAddOnMemoryUsage) end
+    if UpdateAddOnMemoryUsage and not r.quiet then pcall(UpdateAddOnMemoryUsage) end
     local getMem = (C_AddOns and C_AddOns.GetAddOnMemoryUsage) or GetAddOnMemoryUsage
     local okM, mem = pcall(getMem or function() return 0 end, "LiebeGruesse")
     local list, total = {}, 0
@@ -292,6 +304,19 @@ function Perf.Finish()
         add(("  %6.0f ms at %4.1f s - addon code in that frame: %.1f ms%s"):format(h.ms, h.t, h.addon,
             h.top and (" (biggest: " .. h.top .. ")") or ""))
     end
+    -- the numbers of a fight (debug module): parts by time, the worst hitch
+    if r.fight then
+        local parts = {}
+        for i = 1, math.min(12, #list) do
+            local d = list[i]
+            parts[i] = { kind = d.kind, label = d.label, ms = d.ms, n = d.n, max = d.max }
+        end
+        local h = hitches[1]
+        Perf.lastFightInfo = { dur = dur, fps = fps, without = without, perFrame = perFrame, share = share,
+            fpsAvg = #r.fps > 0 and fpsSum / #r.fps or nil, fpsMin = fpsMin ~= math.huge and fpsMin or nil,
+            hitches = #hitches, hitchMs = h and h.ms, hitchAddon = h and h.addon, hitchTop = h and h.top, hitchAt = h and h.t,
+            parts = parts, total = total }
+    end
     -- frames of the addon: main window and its built pages
     local function count(f)
         local n, shown, regions = 0, 0, 0
@@ -305,7 +330,7 @@ function Perf.Finish()
         end
         return n, shown, regions
     end
-    local main = _G.LiebeGruesseMainWindow
+    local main = not r.quiet and _G.LiebeGruesseMainWindow
     if main then
         local n, sh, rg = count(main)
         add(("main window: %d frames (%d visible), %d textures/texts"):format(n, sh, rg))
@@ -339,6 +364,7 @@ function Perf.Finish()
         -- no frame count here: walking every frame of the game right after the pull ends would itself stutter
         text = table.concat(out, "\n")
         Perf.lastFight = text
+        if r.quiet then return end
         local top = list[1] and (list[1].kind == "update" or list[1].kind == "event" or list[1].kind == "timer"
             or list[1].kind == "debounce" or list[1].kind == "ticker") and list[1] or nil
         ns.Print(L.PERF_FIGHT_DONE:format(dur, Perf.ShareColor(share or 0), perFrame or 0, share or 0, fps or 0, without or 0,

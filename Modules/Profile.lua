@@ -309,7 +309,7 @@ end
 ---------------------------------------------------------------------------
 -- Account: all characters of this account (SavedVariables are per account).
 -- The main is the account's character in the home guild (highest level);
--- every other character – also in the partner guild – counts as its alt.
+-- every other character counts as its alt.
 ---------------------------------------------------------------------------
 local Account = {}
 ns.Account = Account
@@ -787,7 +787,21 @@ function Profile.Broadcast()
     local m = ns.Database.Member(me)
     if not m or not m.t then return end
     lastBroadcast = GetTime()
-    Comm.Send("P", { d = Profile.Export(m), o = me }, "GUILD", { priority = "bulk" })
+    Comm.Send("P", { d = Profile.Export(m), o = me, rt = Profile.RecipeTimes(m) }, "GUILD", { priority = "bulk" })
+end
+
+-- "Tailoring=1796…;Cooking=1795…": when each recipe list was read. Sent with
+-- the own profile, so everyone who missed a list (offline, or the member who
+-- answered their index had an old one) asks the owner for it.
+function Profile.RecipeTimes(m)
+    local parts = {}
+    for prof, t in pairs(m and m.rct or {}) do
+        if type(prof) == "string" and prof:match("%S") and not prof:find("[;=]") and type(t) == "number" then
+            parts[#parts + 1] = prof .. "=" .. t
+        end
+    end
+    table.sort(parts)
+    return table.concat(parts, ";")
 end
 
 local EXPORT = { "name", "c", "l", "r", "il", "sp", "tp", "pr", "g", "m", "v", "t", "a", "at", "rf", "ri", "sx", "tn", "st", "stt", "tk", "tp2", "ac" }
@@ -1092,6 +1106,20 @@ Comm.Register("P", function(data, sender, _, raw)
         ns.Versions.Heard(sender, data.d.v, raw)
     end
     accept(data.o or sender, data.d, Names.Same(data.o or sender, sender))
+    -- recipe lists newer than ours: asked from the owner
+    local owner = data.o or sender
+    if type(data.rt) == "string" and raw and Names.Same(owner, sender) and not Names.Same(owner, Names.Me()) then
+        local m = ns.Database.Guild().members[owner]
+        local _, times = parseIndex("0;" .. data.rt)
+        for prof, t in pairs(times) do
+            if not (m and m.rct and (m.rct[prof] or 0) >= t) then
+                ns.Debounce("recipes-ask-" .. owner, 3, function()
+                    Comm.Send("PQ", { keys = { owner } }, "WHISPER", { target = raw, priority = "normal" })
+                end)
+                break
+            end
+        end
+    end
 end)
 
 Comm.Register("RC", function(data, sender, _, raw)

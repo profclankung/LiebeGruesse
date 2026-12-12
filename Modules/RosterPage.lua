@@ -29,15 +29,6 @@ function Roster.MemberAny(key)
     for _, g in pairs(ns.db.guilds or {}) do
         if g.members and g.members[key] then return g.members[key] end
     end
-    local p = ns.CoGuild and ns.CoGuild.Presence(key)
-    if p then
-        local pr = {}
-        for entry in (p.pr or ""):gmatch("[^,]+") do
-            local n, sk = entry:match("^(.-):(%d*)$")
-            if n then pr[#pr + 1] = { n = n, s = tonumber(sk) } end
-        end
-        return { name = p.name, c = p.class, l = p.level, il = p.il, sp = p.sp, m = p.main, v = p.v, pr = pr }
-    end
 end
 
 -- own characters: every character of this account, and members who named one of them as main
@@ -84,46 +75,8 @@ local function keepRow(row, search, hay)
     return true
 end
 
--- Rows of another guild (partner guild, or the home guild while on an alt):
--- members with the addon (cached profiles, live presence) and /who results
-function Roster.OtherRows(guild)
-    local rows, seen = {}, {}
-    local search = state.search:lower()
-    local lower = guild:lower()
-    local now = ns.Now()
-    local function add(key, base)
-        if seen[key] then return end
-        seen[key] = true
-        local m = Roster.MemberAny(key) or {}
-        local p = ns.CoGuild and ns.CoGuild.Presence(key)
-        local gear, ilvl = ns.Inspect.Gear(m)
-        local lastSeen = (p and p.t) or base.seen or m.seen
-        local row = {
-            key = key, m = m, other = guild, name = base.name or m.name or key, class = base.class or m.c,
-            level = base.level or m.l, rank = "", rankIndex = 99, online = ns.CoGuild and ns.CoGuild.IsOnline(key) or false,
-            ilvl = (p and p.il) or ilvl, gear = gear, spec = ns.SpecName((p and p.sp) or m.sp, base.class or m.c, ns.SpecPoints(m)), main = (p and p.main) or m.m,
-            version = (p and p.v) or m.v, offline = lastSeen and math.floor((now - lastSeen) / 3600) or nil, zone = (p and p.zone) or base.zone,
-        }
-        row.profs = {}
-        for _, pr in ipairs(m.pr or {}) do row.profs[#row.profs + 1] = pr end
-        row.enchants = gear and Items.EnchantStatus(gear, row.class) or nil
-        if keepRow(row, search, { key, (row.zone or ""):lower(), (row.spec or ""):lower() }) then rows[#rows + 1] = row end
-    end
-    -- /who results and channel presence
-    for key, e in pairs(ns.CoGuild and ns.CoGuild.Store() or {}) do
-        if type(e.guild) == "string" and e.guild:lower() == lower then add(key, e) end
-    end
-    -- profiles cached while playing a character in that guild
-    local g = ns.db.guilds and ns.db.guilds[lower]
-    for key, m in pairs(g and g.members or {}) do
-        add(key, { name = m.name, class = m.c, level = m.l, seen = m.seen })
-    end
-    return rows
-end
-
 -- Builds one row per guild roster member, merged with synced data
 function Roster.Rows()
-    if state.view and state.view ~= "own" then return Roster.OtherRows(state.view) end
     local rows = {}
     -- twinks per main (members that name a main)
     local twinks = {}
@@ -264,21 +217,8 @@ local function refresh()
         if row.version then addon = addon + 1 end
         if row.enchants and #row.enchants.missing > 0 then missing = missing + 1 end
     end
-    if Roster.UpdateSegment then
-        if state.view and state.view ~= "own" then
-            local on = 0
-            for _, row in ipairs(list.rows) do if row.online then on = on + 1 end end
-            Roster.UpdateSegment(on, state.online and on or #list.rows)
-        else
-            Roster.UpdateSegment(online, total)
-        end
-    end
-    if state.view and state.view ~= "own" then
-        local on = 0
-        for _, row in ipairs(list.rows) do if row.online then on = on + 1 end end
-        countText:SetText(L.ROSTER_OTHER_SUMMARY:format(state.view, on, #list.rows))
-        summary:Set({ { "users", "good", on .. " / " .. #list.rows, L.ROSTER_S_ONLINE } }, countText:GetText())
-    else
+    if Roster.UpdateSegment then Roster.UpdateSegment(online, total) end
+    do
         countText:SetText(L.ROSTER_SUMMARY:format(online, total, ilvlN > 0 and ("%.1f"):format(ilvlSum / ilvlN) or "–", addon, missing))
         summary:Set({
             { "users", "good", online .. " / " .. total, L.ROSTER_S_ONLINE },
@@ -498,9 +438,6 @@ UI.AddPage("roster", L.PAGE_ROSTER, 10, function(root, page)
     -- narrow: labels drop out from the right (numbers stay, the tooltip has everything)
     function summary:Fit()
         local room = (self:GetWidth() or 600) - 24
-        -- (the guild switch sits at the right end of the strip: its room is not ours)
-        local vs = Roster.viewSwitch
-        if vs and vs:IsShown() then room = room - (vs:GetWidth() or 0) - 16 end
         local function sw(fs) return fs:IsShown() and ((fs.GetUnboundedStringWidth and fs:GetUnboundedStringWidth()) or fs:GetStringWidth() or 0) or 0 end
         local function total()
             local w = 0
@@ -521,22 +458,6 @@ UI.AddPage("roster", L.PAGE_ROSTER, 10, function(root, page)
     summary:SetScript("OnEnter", function(self) UI.Tooltip(self, L.PAGE_ROSTER, { self.tip or countText:GetText() }) end)
     summary:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
-    -- which guild: the own one, or the partner/home guild (members with the addon + /who)
-    local function views()
-        local own = IsInGuild() and ns.Call(GetGuildInfo, "player") or L.PAGE_ROSTER
-        local items = { { value = "own", text = own } }
-        for _, g in ipairs(ns.CoGuild and ns.CoGuild.Guilds() or {}) do items[#items + 1] = { value = g, text = g } end
-        return items
-    end
-    local viewSwitch = UI.Segmented(content, 220, views(), function() return state.view or "own" end, function(v)
-        state.view = v
-        state.selected = nil
-        refresh()
-    end)
-    -- the guild switch sits at the right end of the summary strip
-    viewSwitch:SetPoint("RIGHT", summary, "RIGHT", -4, 0)
-    Roster.viewSwitch = viewSwitch
-
     ---------------------------------------------------------------------
     -- list (left) and the member's card (right); a click picks, Profile
     -- (or a double click) opens the armory, Back returns
@@ -551,7 +472,7 @@ UI.AddPage("roster", L.PAGE_ROSTER, 10, function(root, page)
     panel:SetPoint("TOPRIGHT", 0, -72)
     panel:SetPoint("BOTTOMRIGHT")
     panel:SetWidth(PANEL_W)
-    local topParts = { seg, summary, viewSwitch, panel }
+    local topParts = { seg, summary, panel }
     for _, c in ipairs(chips) do topParts[#topParts + 1] = c end
     local armoryHost = CreateFrame("Frame", nil, content)
     armoryHost:SetAllPoints()
@@ -601,7 +522,7 @@ UI.AddPage("roster", L.PAGE_ROSTER, 10, function(root, page)
             { key = "level", title = L.COL_LEVEL, flex = 0.5, minWidth = 34,
               text = function(r) return Theme.HexColor("muted", tostring(r.level or "")) end, sort = function(r) return r.level or 0 end, defaultDesc = true },
             { key = "rank", title = L.COL_RANK, flex = 1, minWidth = 70,
-              text = function(r) return r.other and Theme.HexColor("muted", "–") or Theme.HexColor("text", r.rank or "") end,
+              text = function(r) return Theme.HexColor("text", r.rank or "") end,
               sort = function(r) return r.rankIndex or 99 end },
             { key = "zone", title = L.COL_ZONE, flex = 1.5, minWidth = 80, optional = 2,
               text = function(r) return Theme.HexColor("muted", r.zone or (r.g and r.g.zone) or "–") end,
@@ -1011,7 +932,6 @@ UI.AddPage("roster", L.PAGE_ROSTER, 10, function(root, page)
     Roster.JumpTo = function(key)
         if tabs.bar.current ~= "main" then tabs.bar:Select("main") end
         if not listFrame:IsShown() then showList(true) end
-        if state.view and state.view ~= "own" and ns.Guild.members[key] then state.view = "own"; viewSwitch:Refresh() end
         refresh()
         local found = false
         for _, r in ipairs(list.rows) do if r.key == key then found = true end end

@@ -56,6 +56,24 @@ local GROUPS = {
           run = function() ns.Perf.Memory() end },
         { cmd = "perf last", desc = "Full report of the last recorded fight (to copy)",
           run = function() ns.Perf.ShowLastFight() end },
+        { cmd = "debug", needs = { "debug" }, dev = true, desc = "Debug page: test history, performance, raid log and errors (development build)",
+          run = function() if ns.Debug then ns.Window.Show("debug") end end },
+        { cmd = "debug mark", needs = { "debug" }, dev = true, args = "[note]", desc = "Debug: set a mark (“something was wrong here”) in the current fight",
+          run = function(rest) if ns.Debug then ns.Debug.Mark(rest) end end },
+        { cmd = "debug off", needs = { "debug" }, dev = true, desc = "Debug: stop everything at once (recording, journal, measuring, mini bar) – no reload",
+          run = function() if ns.Debug then ns.Debug.SetPaused(true) end end },
+        { cmd = "debug on", needs = { "debug" }, dev = true, desc = "Debug: record again",
+          run = function() if ns.Debug then ns.Debug.SetPaused(false) end end },
+        { cmd = "debug probe", needs = { "debug" }, dev = true, desc = "Debug: which addon message channels the game lets through right now (journal)",
+          run = function() if ns.Debug and ns.Debug.Probe then ns.Debug.Probe.Run("by hand") end end },
+        { cmd = "debug suite", needs = { "debug" }, dev = true, desc = "Debug: in-game suite – checks the addon against the real game (out of combat, a few seconds)",
+          run = function() if ns.Debug then ns.Debug.Suite.Start() end end },
+        { cmd = "debug world", needs = { "debug" }, dev = true, desc = "Debug: also record in the open world (fights and journal) on/off",
+          run = function() if ns.Debug then ns.Debug.ToggleWorld() end end },
+        { cmd = "debug widget", needs = { "debug" }, dev = true, desc = "Debug: mini widget on/off",
+          run = function() if ns.Debug then ns.Debug.ToggleWidget() end end },
+        { cmd = "debug copy", needs = { "debug" }, dev = true, args = "[fight|night|test|perf|errors]", desc = "Debug: copy window with a report",
+          run = function(rest) if ns.Debug then ns.Debug.Copy((rest or ""):match("%a+")) end end },
         { cmd = "perf", args = "[seconds]", desc = "Records 15 s what the addon spends time on and shows a report to copy (when the game feels slow)",
           run = function(rest) ns.Perf.Record(tonumber((rest or ""):match("%d+"))) end },
         { cmd = "itembuff", needs = { "qol" }, args = "<item> <buff ids>", desc = "Item manager: adds an item to the effect catalogue (shift-click the item, then the buff spell ids)",
@@ -201,14 +219,14 @@ local GROUPS = {
         { cmd = "cd preview", desc = "Preview bars on / off (to style them)",
           run = function() ns.Cooldowns.SetPreview(not ns.Cooldowns.IsPreview()) end },
         { cmd = "cd test", desc = "Test bars for 2 minutes", run = function() ns.Cooldowns.Test() end },
-        { cmd = "cd lock", needs = { "achievements", "attune", "blessings", "coguild", "community", "cooldowns", "council", "features", "notifylog", "professions", "qol", "quickbar", "readycheck", "runs", "stats", "tooltips" }, desc = "Lock / unlock the bars",
+        { cmd = "cd lock", needs = { "achievements", "attune", "blessings", "community", "cooldowns", "council", "features", "notifylog", "professions", "qol", "quickbar", "readycheck", "runs", "stats", "tooltips" }, desc = "Lock / unlock the bars",
           run = function()
               local s = cdSettings()
               s.locked = not s.locked
               ns.CooldownBars.Layout()
               ns.Print(s.locked and L.CD_NOW_LOCKED or L.CD_NOW_UNLOCKED)
           end },
-        { cmd = "cd toggle", needs = { "achievements", "attune", "blessings", "coguild", "community", "cooldowns", "council", "features", "notifylog", "professions", "qol", "quickbar", "readycheck", "runs", "stats", "tooltips" }, desc = "Cooldown bars on / off",
+        { cmd = "cd toggle", needs = { "achievements", "attune", "blessings", "community", "cooldowns", "council", "features", "notifylog", "professions", "qol", "quickbar", "readycheck", "runs", "stats", "tooltips" }, desc = "Cooldown bars on / off",
           run = function()
               local s = cdSettings()
               s.enabled = not s.enabled
@@ -239,17 +257,6 @@ local GROUPS = {
           run = function() ns.Window.Show("professions"); ns.Professions.ShowTab("shop") end, aliases = { "shopping", "cart" } },
         { cmd = "shop clear", needs = { "professions" }, desc = "Empties your shopping list (and the Auctionator list)",
           run = function() ns.Shopping.Clear() end },
-    } },
-    { key = "partner", title = "Partner guild", commands = {
-        { cmd = "partner", needs = { "coguild" }, desc = "Who of the partner guild is online (asks /who)",
-          run = function() ns.Window.Show("coguild"); ns.CoGuild.Query(true) end, aliases = { "coguild" } },
-        { cmd = "bund", needs = { "coguild" }, args = "[key|newkey]", desc = "Bund channel status; key: show or paste the key; newkey: new key (officers)",
-          run = function(rest)
-              rest = (rest or ""):lower()
-              if rest:find("new") then ns.CoGuild.NewKey()
-              elseif rest:find("key") then ns.CoGuild.ShowKey()
-              else ns.Print(ns.CoGuild.BundStatus()) end
-          end },
     } },
     { key = "community", title = "Community", module = "community", commands = {
         { cmd = "community", desc = "Boards, pin wall and history",
@@ -501,12 +508,7 @@ local GROUPS = {
         { cmd = "test trade", needs = { "community", "council" }, important = true, brief = "Trade timers on sample items", args = "[raw]", desc = "Trade expiration timers with sample items (1 min); raw: prints the tooltip lines of your bags",
           run = function(rest) if (rest or ""):lower():find("raw") then ns.TradeTimers.Debug() else ns.Test.Trade() end end,
           toggle = true, active = function() return ns.Test.TradeActive() end, stop = function() ns.Test.StopTrade() end, duration = 60 },
-        { cmd = "test who", needs = { "coguild" }, desc = "Partner /who: which windows listen and what was closed (after the who window popped up)",
-          run = function() ns.CoGuild.WhoReport() end },
-        { cmd = "test partner", needs = { "coguild" }, desc = "Partner guild page with sample members",
-          run = function() ns.CoGuild.Test(); ns.Window.Show("coguild") end,
-          toggle = true, active = function() return ns.CoGuild.HasTest() end, stop = function() ns.CoGuild.ClearTest() end },
-        { cmd = "test security", needs = { "coguild", "council", "feed" }, desc = "Runs forged feed, loot history and Bund messages through the checks (nothing stored or sent)",
+        { cmd = "test security", needs = { "council", "feed" }, desc = "Runs forged feed and loot history messages through the checks (nothing stored or sent)",
           run = function() ns.Test.Security() end },
         { cmd = "test bar", needs = { "community", "council" }, desc = "Shows the loot master list with sample items (2 min)", run = function() ns.Test.Bar() end,
           toggle = true, active = function() return ns.Test.BarActive() end, stop = function() ns.Test.StopBar() end, duration = 120 },
@@ -532,6 +534,8 @@ ns.Commands = GROUPS
 -- loaded are left out at login (chat help, help page, test suite, search)
 function ns.CommandAvailable(c)
     for _, key in ipairs(c.needs or {}) do
+        -- (the debug module exists only in the development build)
+        if key == "debug" and not ns.devBuild then return false end
         if not ns.Database.ModuleLoaded(key) then return false end
     end
     return true
@@ -583,8 +587,6 @@ local MODULE_TESTS = {
       desc = "Trade timers with sample items (1 min)" },
     { key = "community", title = "Community", page = "community", runs = { "test boards", "test awards" },
       desc = "Community boards and tonight's awards with sample entries" },
-    { key = "partner", title = "Partner guild", page = "coguild", runs = { "test partner" },
-      desc = "Partner guild page with sample members" },
     { key = "move", title = "Unlock mode", runs = { "test move" },
       desc = "Unlock mode with every element" },
     { key = "update", title = "Update notice", runs = { "test update" },
@@ -652,6 +654,7 @@ for _, g in ipairs(GROUPS) do
             if run then
                 c.run = function(...)
                     if testsLocked() then return end
+                    if ns.DebugOnTest then ns.Safe(ns.DebugOnTest, c, ...) end
                     run(...)
                     if ns.TestPopup then ns.After(0.3, ns.TestPopup.Check) end
                 end
@@ -708,7 +711,7 @@ end
 local function findGroup(name)
     name = (name or ""):lower()
     local alias = { loot = "lc", council = "lc", cooldown = "cd", cooldowns = "cd", prof = "crafts", professions = "crafts",
-        craft = "crafts", guild = "roster", bless = "raid", blessings = "raid", attune = "raid", coguild = "partner" }
+        craft = "crafts", guild = "roster", bless = "raid", blessings = "raid", attune = "raid" }
     name = alias[name] or name
     for _, g in ipairs(GROUPS) do if g.key == name then return g end end
 end

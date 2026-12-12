@@ -1,0 +1,125 @@
+-- Strings (English only): "Profiles & Presets" (profiles, role presets, visibility per element, backups, sharing)
+local _, ns = ...
+local L = ns.L
+
+local strings = {
+    PAGE_PP = "Profiles & Presets",
+    PP_TAB_PROFILES = "Profiles", PP_TAB_PRESETS = "Presets", PP_TAB_VISIBILITY = "Visibility", PP_TAB_BACKUPS = "Backups",
+    PP_TAB_SHARE = "Share & Export",
+    HEAD_PROFILES = "Your setups side by side, role presets in one click, where each element shows – and a backup of everything before each switch.",
+    HEAD_PRESETS = "Tank, Healer, DPS or Raid lead – one click sets what your role needs.",
+    HEAD_VISIBILITY = "Solo, group or raid – in combat or out of it – for every element on your screen.",
+    HEAD_BACKUPS = "Every earlier setup, complete – restore one with a click.",
+    HEAD_SHARE = "Give your setup to a guild mate, or take theirs.",
+    PROF_PART_VIS = "Visibility", PROF_PART_PRESET = "Role preset",
+
+    -- profiles tab
+    PP_CARD_IMPORT = "Import Profile", PP_CARD_IMPORT_TEXT = "Paste a string a guild mate copied for you.",
+    PP_CARD_PRESETS = "Role Presets", PP_CARD_PRESETS_TEXT = "Tank, Healer, DPS or Raid lead in one click.",
+    PP_CARD_BACKUPS = "Backups", PP_CARD_BACKUPS_TEXT = "Every earlier setup, ready to restore.",
+    PP_ACTIVE = "Active Profile", PP_CREATE_NEW = "Create New", PP_COPY_ACTIVE = "Copy Active", PP_AUTO_OFF = "Off",
+    PP_MY_PROFILES = "My Profiles",
+    PP_MY_PROFILES_TEXT = "Click a name to switch. The first five have a key each (General Settings › Keys).",
+    PP_COL_PROFILE = "Profile", PP_COL_ACTIONS = "Actions", PP_N_PROFILES = "%d profiles",
+    PP_ACTIVE_NOW = "Active", PP_FROM_PRESET = "from the %s preset", PP_DEFAULT_DESC = "Made at your first login",
+    PP_PROFILES_NOTE = "Deleting keeps a backup. Switching in a fight waits until it ends.",
+    PP_SHARE_PROFILE = "Share Profile…",
+
+    -- presets tab
+    PRE_TANK = "Tank", PRE_HEALER = "Healer", PRE_DPS = "DPS", PRE_LEAD = "Raid lead", PRE_NONE = "none",
+    PRE_SUB_TANK = "AoE taunts, defensives, externals, interrupts and healer mana.",
+    PRE_SUB_HEALER = "Healer mana, Innervate, Mana Tide, Power Infusion, rez and tank saves.",
+    PRE_SUB_DPS = "Lean: your own cooldowns and the buffs you give or miss.",
+    PRE_SUB_LEAD = "All cooldowns, battle rez, CC, raid menu and every check.",
+    PP_PRESETS_INTRO = "Pick your role. Things you moved stay where they are, the look is never touched, and your whole setup is backed up first.",
+    PP_FROM_TALENTS = "From talents: %s", PP_FROM_TALENTS_TAG = "From talents", PP_LAST_APPLIED = "last applied: %s, %s",
+    PP_WHAT_SETS = "What „%s“ sets", PP_VISIBILITY_LINK = "Visibility", PP_SAVE_AS_PROFILE = "Save as new profile…",
+    PP_APPLY = "Apply %s…", PP_EXTRAS = "Extras", PP_LAST_SWITCHES = "Last switches", PP_ALL_BACKUPS = "All backups",
+    PP_NO_SWITCHES = "No preset applied yet.", PP_EVERYTHING = "everything",
+    PP_X_SUGGEST = "Suggest a preset when my role changes", PP_X_SUGGEST_TEXT = "Once after a talent change, never in a fight",
+    PP_X_CLASSEXTRAS = "Class extras", PP_X_CLASSEXTRAS_TEXT = "Righteous Fury for paladin tanks, own mana cooldowns on top",
+    PP_X_GROUPSIZE = "Group size", PP_X_GROUPSIZE_TEXT = "Group icons in 5-man, raid bars only in raids",
+    PP_TAG_ON = "on", PP_TAG_OFF = "off", PP_TAG_NEW = "new bar",
+
+    PRE_R_RAIDCD = "Raid cooldowns", PRE_R_KICK = "Interrupts", PRE_R_BUFFS = "Active buffs", PRE_R_MANA = "Healer mana",
+    PRE_R_BAR_TANK = "Tank bar", PRE_R_BAR_HEALER = "Healer bar", PRE_R_BAR_MINE = "My cooldowns bar",
+    PRE_R_BAR_LEAD = "Battle rez + raid saves bar", PRE_R_CC = "CC bar", PRE_R_PARTY = "Group icons",
+    PRE_R_RF = "Righteous Fury warning", PRE_R_OWNMANA = "Own mana cooldowns on top", PRE_R_TX_TAUNT = "Texts › Taunt resisted · Taunt",
+    PRE_R_TX_AGGRO = "Texts › Aggro", PRE_R_TX_THORNS = "Texts › No Thorns", PRE_R_TX_SHIELD = "Texts › Shield equipped",
+    PRE_R_TX_DURA = "Texts › Durability low", PRE_R_DEBUFFS = "Raid debuffs on target", PRE_R_TTK = "Time to kill",
+    PRE_R_RAIDMENU = "Raid menu", PRE_R_READY = "Ready check window", PRE_R_OVERVIEW = "Blessings overview",
+    PRE_N_RAIDONLY = "raid only", PRE_N_GROUPRAID = "group + raid", PRE_N_MYGROUP = "my group", PRE_N_WHOLERAID = "whole raid",
+    PRE_N_5MAN = "5-man only", PRE_N_PALADINS = "paladins", PRE_N_DEBUFFS = "Sunder · Demo · Thunder Clap",
+    PRE_N_BAR_TANK = "taunts · defensives · externals", PRE_N_BAR_HEALER = "mana · saves · AoE taunts",
+    PRE_N_HEALERBAR = "in the Healer bar", PRE_N_OWNMANA = "shaman · druid", PRE_N_DRUIDS = "druids", PRE_N_SOLO = "shows solo too",
+    PRE_N_MELEE = "warriors · rogues", PRE_N_COMBAT = "in combat", PRE_N_SHIELD = "a DPS with a shield",
+    PRE_N_CC = "who has CC ready", PRE_N_EDGE = "edge bar",
+
+    PRE_BAR_TANK = "Tank", PRE_BAR_HEALER = "Healer", PRE_BAR_LEAD = "Battle rez + raid saves", PRE_BAR_MINE = "My cooldowns",
+    PRE_BAR_CC = "Crowd control",
+    PRE_COL_TAUNTS = "Taunts", PRE_COL_DEF = "Defensives", PRE_COL_EXT = "Externals", PRE_COL_MANA = "Mana",
+    PRE_COL_SAVES = "Saves", PRE_COL_TANKS = "Tanks", PRE_COL_BREZ = "Battle rez", PRE_COL_RAIDSAVES = "Raid saves",
+
+    PRE_BEFORE = "Before %s", PRE_SWITCH_NOTE = "%s → %s",
+    PRE_APPLIED = "The %s preset is set. Things you moved stayed where they were; your earlier setup is under Profiles & Presets › Backups.",
+    PRE_NOT_IN_COMBAT = "Presets can't be applied in a fight – try again after it.",
+    PRE_ROLE_KICKER = "Role preset", PRE_ROLE_TEXT = "Your talents changed from %s to %s. Switch the preset? Your setup is backed up first.",
+    PRE_ROLE_ACTION = "Show changes",
+
+    -- setup assistant
+    SETUP_STEP_ROLEPRESET = "Your role", SETUP_HEAD_ROLEPRESET = "Pick what you play – the preset switches on what your role needs. Or skip it.",
+    SETUP_ROLE_USE = "Use", SETUP_ROLE_NOTE = "Your setup is backed up first. Change it any time under Profiles & Presets.",
+
+    -- preview
+    PP_PV_TITLE = "Apply the %s preset?", PP_PV_SUB = "This is what changes. Everything else stays as it is.",
+    PP_PV_BACKUP = "Your whole setup is saved first as „%s“ – all settings, positions, bars, spells and keys. Restore it any time under Profiles & Presets › Backups.",
+    PP_PV_ON = "Switched on", PP_PV_OFF = "Switched off (kept, only hidden)", PP_PV_NEW = "New bar", PP_PV_STAYS = "Stays where you put it",
+    PP_PV_MOVED = "moved by you", PP_PV_OWN = "your own bars, not touched", PP_PV_MORE = "and %d more",
+    PP_PV_RELOAD = "Reload", PP_PV_RELOAD_TEXT = "%s is off – it gets switched on, the game reloads after applying.",
+    PP_PV_APPLY = "Back up & apply", PP_PV_APPLY_RELOAD = "Back up, apply & reload", PP_PV_BACK = "Back to presets",
+
+    -- visibility
+    VIS_SHOW_IN = "Show in", VIS_WHEN = "When", VIS_SOLO = "Solo", VIS_GROUP = "Group", VIS_RAID = "Raid",
+    VIS_ALWAYS = "Always", VIS_COMBAT = "In combat", VIS_NOCOMBAT = "Out of combat",
+    VIS_WHERE = "Where it shows", VIS_EVERYWHERE = "everywhere", VIS_NOWHERE = "nowhere",
+    VIS_WHERE_TIP = "The same switches as in Profiles & Presets › Visibility.",
+    LIVE_NOTE = "Changes show here right away.", QOL_LIVE_BAND = "In game · live",
+    PP_VIS_INTRO = "Where each element shows. One click per box – the dot marks what your preset set.",
+    PP_VIS_ALL = "Show everything always", PP_VIS_BACK = "Back to my preset (%s)", PP_VIS_BACK_NONE = "No preset applied",
+    PP_VIS_NO_PRESET = "No preset applied yet – pick one on the Presets tab.",
+    PP_VIS_ELEMENT = "Element", PP_VIS_SHOW = "Show",
+    PP_VIS_G_COOLDOWNS = "Cooldowns", PP_VIS_G_QOL = "Quality of Life", PP_VIS_G_RAID = "Raid", PP_VIS_G_OTHER = "Other",
+    PP_VIS_HOW = "How it works",
+    PP_VIS_HOW_TEXT = "A preset fills this table. Change a box and the dot goes – your choice stays, also when you switch the preset later. The same switches sit on every element: in Unlock Mode right-click it. In Unlock Mode everything shows.",
+
+    -- backups
+    PP_BK_TEXT = "Your whole setup – every setting, position, bar, spell, visibility and key – is saved before each preset switch, restore, import and delete.",
+    PP_BK_KEEP = "Keep", PP_BK_KEEP_N = "Last %d · pinned always", PP_BK_NOW = "Back Up Now", PP_BK_MANUAL = "Manual backup",
+    PP_BK_MADE = "Backup made – it is under Profiles & Presets › Backups.",
+    PP_BK_COL_BACKUP = "Backup", PP_BK_COL_MADE = "Made", PP_BK_COL_WHEN = "When", PP_BK_COL_PROFILE = "Profile",
+    PP_BK_KIND_PRESET = "Preset switch", PP_BK_KIND_RESTORE = "Restore", PP_BK_KIND_IMPORT = "Import", PP_BK_KIND_DELETE = "Delete",
+    PP_BK_KIND_MANUAL = "Back Up Now", PP_BK_KIND_PROFILE = "Profile",
+    PP_BK_PIN = "Pin", PP_BK_PINNED = "Pinned", PP_BK_NONE = "No backup yet – one is made before every preset switch.",
+    PP_BK_FOOT = "A restore backs up first, too – you can always go back and forth.",
+    PP_BK_RESTORED = "Back to „%s“. The setup before is the newest backup.",
+    BK_BEFORE_RESTORE = "Before restore", BK_BEFORE_IMPORT = "Before import", BK_BEFORE_DELETE = "Before delete",
+    BK_NOT_IN_COMBAT = "Backups can't be restored in a fight – try again after it.",
+
+    -- share & export
+    PP_IMPORT_PH = "Paste a profile string (LGP1:…)",
+    PP_SHARE_TITLE = "Share Profile", PP_SHARE_TEXT = "Choose which parts go into the string. Tick everything to share your full setup.",
+    PP_SELECT_ALL = "Select All", PP_DESELECT_ALL = "Deselect All",
+    PP_COL_PART = "Part", PP_COL_INCLUDE = "Include", PP_COL_STATUS = "Status", PP_READY = "Ready", PP_NOT_LOADED = "Not Loaded",
+    PP_SHARE_COUNT = "The string will include %d of %d parts.", PP_SEND = "Send to Guild Mate…",
+    PP_PART_LOOK_TEXT = "Theme, window size and position, minimap button",
+    PP_PART_POS_TEXT = "Where every element sits on the screen",
+    PP_PART_CD_TEXT = "Cooldown displays, their spells and look",
+    PP_PART_BLESS_TEXT = "Blessing bar and its look",
+    PP_PART_QOL_TEXT = "Healer mana, texts, ready check, quick bar, tooltips",
+    PP_PART_NOTIFY_TEXT = "Pop-ups and the bell",
+    PP_PART_RAIDMENU_TEXT = "Button or edge bar and its sections",
+    PP_PART_KEYS_TEXT = "Your key bindings of the addon",
+    PP_PART_VIS_TEXT = "Solo / group / raid and combat for each element",
+    PP_PART_PRESET_TEXT = "Which role preset you use and its extras",
+}
+for k, v in pairs(strings) do L[k] = v end

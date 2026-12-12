@@ -16,14 +16,16 @@ Page.state = state
 -- item, enchants from their name ("Enchant Bracer" / "Armschiene")
 ---------------------------------------------------------------------------
 local SLOTS = {
-    { key = "head", inv = { "INVTYPE_HEAD" } }, { key = "neck", inv = { "INVTYPE_NECK" } },
+    { key = "head", inv = { "INVTYPE_HEAD" } },
+    -- WoW: Forever has neck enchants ("Enchant Neck/Amulet - …")
+    { key = "neck", inv = { "INVTYPE_NECK" }, words = { "neck", "necklace", "amulet", "halskette", "amulett", "hals " } },
     { key = "shoulder", inv = { "INVTYPE_SHOULDER" } }, { key = "back", inv = { "INVTYPE_CLOAK" }, words = { "cloak", "umhang" } },
     { key = "chest", inv = { "INVTYPE_CHEST", "INVTYPE_ROBE" }, words = { "chest", "brust" } },
     { key = "wrist", inv = { "INVTYPE_WRIST" }, words = { "bracer", "armschiene" } },
     { key = "hands", inv = { "INVTYPE_HAND" }, words = { "gloves", "handschuhe" } },
     { key = "waist", inv = { "INVTYPE_WAIST" } }, { key = "legs", inv = { "INVTYPE_LEGS" } },
     { key = "feet", inv = { "INVTYPE_FEET" }, words = { "boots", "stiefel" } },
-    { key = "finger", inv = { "INVTYPE_FINGER" } }, { key = "trinket", inv = { "INVTYPE_TRINKET" } },
+    { key = "finger", inv = { "INVTYPE_FINGER" }, words = { "enchant ring", "ring -" } }, { key = "trinket", inv = { "INVTYPE_TRINKET" } },
     { key = "twohand", inv = { "INVTYPE_2HWEAPON" }, words = { "2h weapon", "zweihandwaffe", "zweihändige waffe" } },
     { key = "weapon", inv = { "INVTYPE_WEAPON", "INVTYPE_WEAPONMAINHAND", "INVTYPE_WEAPONOFFHAND" }, words = { "weapon", "waffe" } },
     { key = "offhand", inv = { "INVTYPE_SHIELD", "INVTYPE_HOLDABLE" }, words = { "shield", "schild" } },

@@ -20,7 +20,6 @@ local MODULES = {
     { key = "stats", icon = "badge-check", page = "stats", group = "guild" },
     { key = "runs", settings = true, icon = "flag", page = "runs", group = "guild" },
     { key = "achievements", settings = true, icon = "trophy", page = "achievements", group = "guild" },
-    { key = "coguild", icon = "users", page = "coguild", group = "guild" },
     { key = "quickbar", settings = true, icon = "zap", page = "quick", group = "extras" },
     { key = "qol", settings = true, icon = "sparkles", page = "qol", group = "extras" },
     { key = "tooltips", settings = true, icon = "message-circle", page = "tooltips", group = "extras" },
@@ -29,6 +28,8 @@ local MODULES = {
     { key = "bugs", icon = "bug", group = "extras" },
     { key = "features", settings = true, icon = "sparkles", page = "notifications", section = "FEAT_SECTION", group = "extras" },
 }
+-- the debug module: only in the development build
+if ns.devBuild then MODULES[#MODULES + 1] = { key = "debug", settings = true, icon = "bug", page = "debug", group = "extras" } end
 ns.MODULE_LIST = MODULES
 
 local function settings() return ns.Database.Settings() end
@@ -75,7 +76,7 @@ UI.AddPage("modules", L.PAGE_MODULES, 89, function(content, page)
         { col = 0, show = function() local _, off = ns.Database.PendingChanges(); return #off > 0 end })
     pending:Info(L.MOD_PENDING_ON, function() local on = ns.Database.PendingChanges(); return names(on) end,
         { col = 0, show = function() local on = ns.Database.PendingChanges(); return #on > 0 end })
-    pending:Buttons({ { L.MOD_RELOAD_NOW, function() ReloadUI() end, width = 170, icon = "rotate-ccw" },
+    pending:Buttons({ { L.MOD_RELOAD_NOW, function() ns.Reload() end, width = 170, icon = "rotate-ccw" },
         { L.MOD_PENDING_UNDO, function()
             local on, off = ns.Database.PendingChanges()
             for _, key in ipairs(on) do ns.Database.SetModule(key, false) end
@@ -134,4 +135,34 @@ UI.AddPage("modules", L.PAGE_MODULES, 89, function(content, page)
         updateGears()
         form:Refresh()
     end
+    -- switched elsewhere (power button in the menu, guide): the switches follow
+    ns.On("LG_MODULES", function()
+        if content:IsVisible() then updateGears(); form:Refresh() end
+    end)
 end, { section = "settings", icon = "badge-check", group = "general" })
+
+---------------------------------------------------------------------------
+-- A module switched off is not loaded, so its page is not there either. Its menu
+-- entry stays anyway – under "Inactive", dimmed, with the power button that
+-- switches it back on (asks, then reloads). Loaded, the module's own page
+-- replaces this stand-in.
+---------------------------------------------------------------------------
+local STAND_INS = {
+    { "feed", 20, "guild", "newspaper" }, { "community", 25, "guild", "crown" },
+    { "blessings", 33, "raid", "sparkles" }, { "attune", 45, "raid", "shield" }, { "readycheck", 47, "raid", "check" },
+    { "cooldowns", 50, "raid", "timer" }, { "runs", 52, "raid", "flag" }, { "qol", 55, "raid", "zap" },
+    { "macros", 57, "raid", "scroll-text" }, { "stats", 70, "me", "badge-check" }, { "achievements", 72, "me", "trophy" },
+}
+ns.On("PLAYER_LOGIN", function()
+    for _, s in ipairs(STAND_INS) do
+        local key = s[1]
+        if not ns.Database.ModuleLoaded(key) and not (ns.Window.Page and ns.Window.Page(key)) then
+            UI.AddPage(key, L["PAGE_" .. key:upper()] or key, s[2], function(content)
+                local note = UI.Text(content, 13, "muted", "CENTER")
+                note:SetPoint("CENTER")
+                note:SetText(L.MOD_OFF_PAGE)
+            end, { section = s[3], icon = s[4], module = key })
+        end
+    end
+    if ns.Window.BuildNav then ns.Safe(ns.Window.BuildNav) end
+end)

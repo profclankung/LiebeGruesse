@@ -1,5 +1,4 @@
--- Extra tooltip lines for guild members (and partner guild members with the
--- addon): item level, enchants, spec, talents, professions, main/alts,
+-- Extra tooltip lines for guild members: item level, enchants, spec, talents, professions, main/alts,
 -- attunements, note, version. Every part can be switched on/off on the
 -- settings page "Tooltips", which also shows a live preview.
 local _, ns = ...
@@ -9,7 +8,7 @@ ns.Tooltips = Tips
 
 local DEFAULTS = {
     unit = true, ilvl = true, enchants = true, spec = true, talents = false, profs = true, secondary = false,
-    skill = true, alt = true, alts = false, attune = false, note = false, version = false, partner = true,
+    skill = true, alt = true, alts = false, attune = false, note = false, version = false,
     layout = "compact", shift = false, cursor = true, crafters = true,
 }
 
@@ -126,13 +125,7 @@ local function addLines(tooltip, unit)
     local name = Names.Unit(unit)
     local key = name and Names.Key(name)
     if not key then return end
-    local m
-    if ns.Guild.IsMember(key) then
-        m = ns.Database.Member(key)
-    elseif o.partner and ns.Roster and ns.Roster.MemberAny then
-        m = ns.Roster.MemberAny(key)
-        if m and not m.v then m = nil end   -- only partner members with the addon
-    end
+    local m = ns.Guild.IsMember(key) and ns.Database.Member(key)
     if not m then return end
     for _, l in ipairs(Tips.Lines(m, key, ns.Guild.Find(key), o)) do tooltip:AddLine(l[1], l[2], l[3], l[4]) end
     tooltip:Show()
@@ -255,27 +248,21 @@ UI.AddPage("tooltips", L.PAGE_TOOLTIPS, 92, function(content, page)
     page.Search = function(text) return form:Filter(text) end
     page.SearchEnter = function() form:JumpFirst() end
 
-    -- the sample tooltip in a column of its own on the right (V2 mockup), the
-    -- switches on the left; filled on a change only
-    local aside = UI.Card(pane, 3, "input", "borderDim")
-    aside:SetPoint("TOPRIGHT", pane, "TOPRIGHT", -8, 0)
-    aside:SetPoint("BOTTOMRIGHT", pane, "BOTTOMRIGHT", -8, 0)
-    aside:SetWidth(380)
-    aside.cap = UI.Text(aside, 10, "muted", nil, nil, true)
-    aside.cap:SetPoint("TOPLEFT", 18, -18)
-    aside.cap:SetText(ns.Upper(L.GUIDE_LIVE_PREVIEW))
-    local box = Tips.PreviewBox(aside)
-    box:SetPoint("TOPLEFT", aside.cap, "BOTTOMLEFT", 0, -12)
-    box:SetWidth(340)
-    local note = UI.Text(aside, 11, "muted")
-    note:SetPoint("TOPLEFT", box, "BOTTOMLEFT", 0, -12)
-    note:SetWidth(340)
-    note:SetWordWrap(true)
-    note:SetJustifyH("LEFT")
-    form.scroll:ClearAllPoints()
-    form.scroll:SetPoint("TOPLEFT", pane, "TOPLEFT", 0, 0)
-    form.scroll:SetPoint("BOTTOMRIGHT", aside, "BOTTOMLEFT", -14, 0)
-
+    -- the sample tooltip as a band above the settings (as on every settings
+    -- page): filled on a change only, the band just shows it
+    local box
+    local live = UI.LivePreview(function(stage)
+        if not box then
+            box = Tips.PreviewBox(stage)
+            box:SetPoint("TOPLEFT", stage, "TOPLEFT", 0, 0)
+            box:SetWidth(320)
+            box:Fill()
+        end
+        return 320, box:GetHeight() or 80
+    end)
+    UI.StickyPreview(form, live, L.TIPS_PREVIEW_OWN)
+    local note = live.note
+    live.Paint()
     local function get(k) return function() return o()[k] end end
     local function set(k) return function(v) o()[k] = v; page.Preview() end end
     local function on() return o().unit end
@@ -285,9 +272,13 @@ UI.AddPage("tooltips", L.PAGE_TOOLTIPS, 92, function(content, page)
     s:Segment(L.TIPS_LAYOUT, { { value = "compact", text = L.TIPS_COMPACT }, { value = "lines", text = L.TIPS_LINES } },
         get("layout"), set("layout"), { width = 200, show = on })
     s:Toggle(L.TIPS_SHIFT, get("shift"), set("shift"), { tip = L.TIPS_SHIFT_TIP, show = on })
-    s:Toggle(L.TIPS_PARTNER, get("partner"), set("partner"), { tip = L.TIPS_PARTNER_TIP, show = on })
 
-    local w = form:Section(L.TIPS_WHAT, { grid = true, show = on })
+    local WHAT = { "ilvl", "enchants", "spec", "talents", "profs", "skill", "secondary", "alt", "alts", "attune", "note", "version" }
+    local w = form:Section(L.TIPS_WHAT, { grid = true, show = on, wide = true, summary = function()
+        local n = 0
+        for _, k in ipairs(WHAT) do if o()[k] then n = n + 1 end end
+        return (L.QOL_OV_COUNT or "%d of %d on"):format(n, #WHAT)
+    end })
     for _, def in ipairs({
         { "ilvl", L.COL_ILVL }, { "enchants", L.COL_ENCHANTS_LONG }, { "spec", L.COL_SPEC }, { "talents", L.TIPS_TALENTS },
         { "profs", L.COL_PROFESSIONS }, { "skill", L.TIPS_SKILL, "profs" }, { "secondary", L.TIPS_SECONDARY, "profs" },
@@ -297,12 +288,18 @@ UI.AddPage("tooltips", L.PAGE_TOOLTIPS, 92, function(content, page)
         w:Toggle(def[2], get(def[1]), set(def[1]), { show = function() return on() and (not dep or o()[dep]) end })
     end
 
-    local other = form:Section(L.TIPS_OTHER)
+    local other = form:Section(L.TIPS_OTHER, { summary = function()
+        local t = {}
+        if o().cursor then t[#t + 1] = UI.SummaryWord(L.SET_TIP_CURSOR) end
+        if o().crafters then t[#t + 1] = UI.SummaryWord(L.SET_TIP_CRAFTERS) end
+        return table.concat(t, " · ")
+    end })
     other:Toggle(L.SET_TIP_CURSOR, get("cursor"), set("cursor"), { tip = L.SET_TIP_CURSOR_TIP })
     other:Toggle(L.SET_TIP_CRAFTERS, get("crafters"), set("crafters"), { tip = L.SET_TIP_CRAFTERS_TIP })
     form:Layout()
 
     function page.Preview()
+        if not box then live.Paint() end
         local sample = box:Fill()
         note:SetText(sample and L.TIPS_PREVIEW_SAMPLE or L.TIPS_PREVIEW_OWN)
         form:Refresh()

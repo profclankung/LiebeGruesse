@@ -207,9 +207,10 @@ local function ensureDriver()
     driver = CreateFrame("Frame")
     driver:Hide()
     local acc = 0
+    -- 30 steps a second look the same as 60 and cost half
     ns.OnUpdate(driver, "Glows.lua: sparkles", function(self, elapsed)
         acc = acc + elapsed
-        if acc < 0.016 then return end
+        if acc < 0.033 then return end
         local step = acc
         acc = 0
         local any = false
@@ -294,7 +295,7 @@ local function ensurePixelDriver()
     local acc = 0
     ns.OnUpdate(pixelDriver, "Glows.lua: pixel lines", function(self, elapsed)
         acc = acc + elapsed
-        if acc < 0.016 then return end
+        if acc < 0.033 then return end
         local step = acc
         acc = 0
         local any = false

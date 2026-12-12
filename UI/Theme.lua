@@ -40,6 +40,12 @@ local BASES = {
         input = "#0f0d0b", border = "#3b3631", borderDim = "#2a2622", text = "#f2f0ed", textDim = "#a8a39d",
         muted = "#78736d", button = "#1d1a17", buttonHot = "#26221e",
     },
+    -- "Classic": leather, dark parchment and gold (its own look, see UI/Classic.lua)
+    classic = {
+        bg = "#1e130b", sidebar = "#1a110a", header = "#22160d", panel = "#3a2818", row = "#35251a", rowAlt = "#2a1c12",
+        input = "#150d07", border = "#a8823f", borderDim = "#6b5130", text = "#f0e2c4", textDim = "#cdb892",
+        muted = "#957f5c", button = "#3a2618", buttonHot = "#523622",
+    },
     navy = {
         bg = "#161a21", sidebar = "#11141a", header = "#1c2129", panel = "#20252e", row = "#20252e", rowAlt = "#1b1f27",
         input = "#13161c", border = "#3a414e", borderDim = "#2b313b", text = "#f0f2f6", textDim = "#aeb4c0",
@@ -78,6 +84,8 @@ Theme.PRESETS = {
     { key = "void", name = "Arcane", desc = "Violet spellfire", colors = build("umber", "#8474ff") },
     { key = "frost", name = "Moonwell", desc = "Cool moonlight", colors = build("umber", "#8dabff") },
     { key = "blood", name = "Crimson", desc = "Deep battle red", colors = build("umber", "#fb2132") },
+    -- a look of its own: leather frame, parchment panels, gold edges and ornaments
+    { key = "classic", name = "Classic", desc = "Leather, parchment and gold", classic = true, colors = build("classic", "#e8c27a") },
 }
 local presetByKey = {}
 for _, p in ipairs(Theme.PRESETS) do presetByKey[p.key] = p end
@@ -345,7 +353,7 @@ function Theme.Icon(name, size) return (Theme.IconFile(name, size)) end
 
 -- Page icons (Media\Icons\lg-<page>.tga, 16 / 32 / 64 px) with a soft halo
 -- each (Media\Icons\glow\lg-<page>.tga, white – tinted with the accent)
-Theme.PAGE_ICONS = { ["achievements"] = true, ["admin"] = true, ["appearance"] = true, ["attune"] = true, ["blessings"] = true, ["bugs"] = true, ["coguild"] = true, ["community"] = true, ["cooldowns"] = true, ["council"] = true, ["credits"] = true, ["features"] = true, ["feed"] = true, ["general"] = true, ["greet"] = true, ["macros"] = true, ["guide"] = true, ["help"] = true, ["modules"] = true, ["notifications"] = true, ["notifylog"] = true, ["patchnotes"] = true, ["professions"] = true, ["qol"] = true, ["quick"] = true, ["raidnight"] = true, ["readycheck"] = true, ["reminders"] = true, ["role"] = true, ["roster"] = true, ["runs"] = true, ["start"] = true, ["stats"] = true, ["tests"] = true, ["tooltips"] = true, ["trade"] = true, ["versions"] = true }
+Theme.PAGE_ICONS = { ["achievements"] = true, ["admin"] = true, ["appearance"] = true, ["attune"] = true, ["blessings"] = true, ["bugs"] = true, ["community"] = true, ["cooldowns"] = true, ["council"] = true, ["credits"] = true, ["features"] = true, ["feed"] = true, ["general"] = true, ["greet"] = true, ["macros"] = true, ["guide"] = true, ["help"] = true, ["modules"] = true, ["notifications"] = true, ["notifylog"] = true, ["patchnotes"] = true, ["professions"] = true, ["qol"] = true, ["quick"] = true, ["raidnight"] = true, ["readycheck"] = true, ["reminders"] = true, ["role"] = true, ["roster"] = true, ["runs"] = true, ["start"] = true, ["stats"] = true, ["tests"] = true, ["tooltips"] = true, ["trade"] = true, ["versions"] = true }
 -- the page's own icon name, nil without one
 function Theme.PageIcon(key) return Theme.PAGE_ICONS[key] and ("lg-" .. key) or nil end
 -- path of an icon's halo, nil for icons without one
@@ -567,6 +575,25 @@ function Theme.ActiveKey()
     return presetByKey[key] and key or Theme.DEFAULT
 end
 
+-- Classic: the neutral greys of the modern design (fixed colours of pages and
+-- widgets) turn into the matching leather brown; coloured values stay as they are
+function Theme.Warm(r, g, b)
+    if not Theme.classicOn or not r then return r, g, b end
+    local hi, lo = math.max(r, g, b), math.min(r, g, b)
+    if hi - lo > 0.04 or hi > 0.6 then return r, g, b end
+    local l = (r + g + b) / 3
+    return math.min(1, l * 1.45), l * 1.05, l * 0.62
+end
+
+-- the "Classic" look (leather, parchment, gold ornaments) is on
+function Theme.IsClassic() return Theme.ActiveKey() == "classic" end
+-- head texts from 14 up in the game's own serif font while Classic is on
+Theme.CLASSIC_FONT = "Fonts\\FRIZQT__.TTF"
+function Theme.TextFont(head, size)
+    if head and (size or 12) >= 14 and Theme.classicOn then return Theme.CLASSIC_FONT end
+    return Theme.Font(head)
+end
+
 -- Surface tone (Appearance › Style): the dark surfaces keep their brightness
 -- and take a tint – "warm": the UI addon's calm warm tone (its panel
 -- 0.069 / 0.058 / 0.047), "neutral": plain grey, "theme": as the theme draws them.
@@ -589,8 +616,9 @@ function Theme.Load()
         local c = (s and s.colors and s.colors[role]) or base.colors[role]
         colors[role] = { c[1], c[2], c[3], c[4] or 1 }
     end
-    -- surface tone (colours picked by hand stay as they are)
-    local tone = Theme.Tone()
+    -- surface tone (colours picked by hand stay as they are); Classic keeps its own surfaces
+    Theme.classicOn = base.classic == true
+    local tone = Theme.classicOn and "theme" or Theme.Tone()
     if tone ~= "theme" then
         local umber = build("umber", "#ffffff")
         for _, role in ipairs(SURFACES) do
@@ -636,6 +664,8 @@ local hooks = {}
 
 function Theme.RegisterSkin(frame, bg, border) skins[frame] = { bg, border } end
 function Theme.RegisterFill(tex, role) fills[tex] = role end
+-- fn(frame, bgRole) for every skinned frame (the Classic look dresses them)
+function Theme.EachSkin(fn) for frame, roles in pairs(skins) do fn(frame, roles[1]) end end
 -- sets font and text of every theme text below `root` again (forces a redraw)
 function Theme.Refont(root)
     local font, headFont = Theme.Font(), Theme.Font(true)
@@ -643,7 +673,7 @@ function Theme.Refont(root)
         local p = fs:GetParent()
         while p and p ~= root do p = p:GetParent() end
         if p == root then
-            Theme.SetFont(fs, info[4] and headFont or font, Theme.FontSize(info[1]), info[3] or "", info[5])
+            Theme.SetFont(fs, (info[4] and Theme.classicOn and (info[1] or 12) >= 14) and Theme.CLASSIC_FONT or (info[4] and headFont or font), Theme.FontSize(info[1]), info[3] or "", info[5])
             local t = fs:GetText()
             if t then fs:SetText(""); fs:SetText(t) end
         end
@@ -674,18 +704,43 @@ function Theme.Apply(fontOnly)
                 frame:SetBackdropBorderColor(Theme.Color(roles[2]))
             end
         end
-        for tex, role in pairs(fills) do tex:SetVertexColor(Theme.SkinColor(nil, role)) end
+        -- (a texture's own alpha – a 14 % selection tint – is kept: on this client the
+        -- vertex colour's alpha replaced it, and a theme switch made such tints solid)
+        for tex, role in pairs(fills) do
+            local keep = tex.GetAlpha and tex:GetAlpha()
+            tex:SetVertexColor(Theme.SkinColor(nil, role))
+            if keep and keep < 1 then tex:SetAlpha(keep) end
+        end
     end
     for fs, info in pairs(texts) do
-        Theme.SetFont(fs, info[4] and headFont or font, Theme.FontSize(info[1]), info[3] or "", info[5])
+        Theme.SetFont(fs, (info[4] and Theme.classicOn and (info[1] or 12) >= 14) and Theme.CLASSIC_FONT or (info[4] and headFont or font), Theme.FontSize(info[1]), info[3] or "", info[5])
         if info[2] and not fontOnly then fs:SetTextColor(Theme.Color(info[2])) end
     end
     for _, fn in ipairs(hooks) do ns.Safe(fn) end
     ns.Fire("LG_THEME")
 end
 
+-- "modern" or "classic": Classic is a look of its own; Modern comes back with the
+-- colourway used last
+function Theme.Style() return Theme.IsClassic() and "classic" or "modern" end
+function Theme.SetStyle(style)
+    local s = settings()
+    if style == "classic" then
+        if not Theme.IsClassic() then Theme.SetPreset("classic") end
+    elseif Theme.IsClassic() then
+        local back = s.modernPreset
+        if not back or back == "classic" or not presetByKey[back] then back = Theme.DEFAULT end
+        Theme.SetPreset(back)
+    end
+end
+function Theme.ModernPreset()
+    local s = settings()
+    local k = Theme.IsClassic() and (s and s.modernPreset) or Theme.ActiveKey()
+    return presetByKey[k] and k ~= "classic" and k or Theme.DEFAULT
+end
 function Theme.SetPreset(key)
     local s = settings()
+    if key ~= "classic" then s.modernPreset = key end
     s.preset = key
     -- a theme picked while the UI addon is loaded is kept (also the default one)
     if Theme.EUIAvailable() then s.euiPicked = true end

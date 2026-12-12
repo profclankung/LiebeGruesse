@@ -34,7 +34,7 @@ All changes are in [`CHANGELOG.md`](CHANGELOG.md) in the addon folder (newest fi
 
 ## Commands
 
-`/lg help` shows the general commands, `/lg help <area>` (or `/lg lc help`) those of one area: `roster`, `lc`, `raid`, `cd`, `crafts`, `partner`, `community`, `test`, `chat`. All commands are also listed in the window under **Settings → Help & commands** (`/lg commands`); a click writes the command into the chat line.
+`/lg help` shows the general commands, `/lg help <area>` (or `/lg lc help`) those of one area: `roster`, `lc`, `raid`, `cd`, `crafts`, `community`, `test`, `chat`. All commands are also listed in the window under **Settings → Help & commands** (`/lg commands`); a click writes the command into the chat line.
 
 Main loot council commands: `/lg lc`, `/lg lc add all`, `/lg lc queue`, `/lg lc add [items]`, `/lg lc list`, `/lg lc clear`, `/lg lc start`, `/lg lc end`, `/lg lc test`, `/lg lc config`, `/lg lc history`. Raiders without the addon whisper `!lc` or `!lc 1 bis` to the loot master.
 

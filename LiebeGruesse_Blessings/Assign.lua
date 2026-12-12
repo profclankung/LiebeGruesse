@@ -26,7 +26,7 @@ local playerUI = {}            -- [class index] = { player buttons }
 A.rows = rowsUI                -- (tests)
 
 local function isLead()
-    if not IsInGroup() then return false end
+    if not ns.InGroup() then return false end
     return (ns.Call(UnitIsGroupLeader, "player") or ns.Call(UnitIsGroupAssistant, "player")) and true or false
 end
 local function blessIcon(b, size)
@@ -274,7 +274,7 @@ function A.Draw()
     if not B.test then B.Rebuild() end
     local zone = ns.Call(GetInstanceInfo)
     local where = B.test and (L.TEST_TAG .. " " .. L.BLESS_RAID)
-        or (IsInGroup() and zone and zone ~= "") and zone or (IsInRaid() and L.BLESS_RAID or IsInGroup() and L.BLESS_GROUP or L.BLESS_SOLO_TITLE)
+        or (ns.InGroup() and zone and zone ~= "") and zone or (ns.InRaid() and L.BLESS_RAID or ns.InGroup() and L.BLESS_GROUP or L.BLESS_SOLO_TITLE)
     local sum = B.Summary()
     frame.info:SetText(where .. "  ·  " .. L.BLESS_INFO_SHORT:format(sum.synced, sum.paladins, sum.missing))
     frame.sync:SetText(L.BLESS_STRIP_SYNC:format(sum.synced, sum.paladins, sum.pallyPower or 0))
@@ -285,7 +285,7 @@ function A.Draw()
     frame.second:SetText(lead and L.BLESS_WHISPER_BTN or L.BLESS_CLEAR)
     frame.second.tip = { lead and L.BLESS_WHISPER_TIP or L.BLESS_CLEAR_TIP }
     frame.free.toggle:Refresh()
-    local solo = not IsInGroup() and not B.test
+    local solo = not ns.InGroup() and not B.test
     for i, class in ipairs(B.CLASSES) do
         local n = #(B.classUnits[class] or {})
         heads[i].count:SetText(n > 0 and (n == 1 and L.BLESS_ONE_PLAYER or L.BLESS_N_PLAYERS:format(n)) or "–")
@@ -372,7 +372,7 @@ function A.Draw()
     if #pals == 0 then
         frame.empty:ClearAllPoints()
         frame.empty:SetPoint("TOP", 0, -(y + 8))
-        frame.empty:Set("users", IsInGroup() and L.BLESS_NO_PALADINS or L.BLESS_NO_GROUP)
+        frame.empty:Set("users", ns.InGroup() and L.BLESS_NO_PALADINS or L.BLESS_NO_GROUP)
         y = y + 96
     end
     frame.card:SetHeight(y + 1)

@@ -6,6 +6,9 @@ local _, ns = ...
 local Theme = ns.Theme
 local Q = {}
 ns.QoLKit = Q
+-- lines that open (UI/FoldList.lua), also under the kit's name
+Q.FoldList = function(...) return ns.UI.FoldList(...) end
+Q.InlineSettings = function(...) return ns.UI.InlineSettings(...) end
 
 local function copy(v)
     if type(v) ~= "table" then return v end

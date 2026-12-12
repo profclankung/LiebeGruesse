@@ -45,7 +45,7 @@ Guide.LIST = {
       sum = "Every member with spec, item level, enchants and professions. Click a name to open their Armory.",
       steps = {
           { "Profiles sync", "Each addon user shares their profile on login and whenever something changes." },
-          { "Browse the roster", "Sort by any column. Switch between your guild and the partner guild at the top." },
+          { "Browse the roster", "Sort by any column, filter by class, rank or profession." },
           { "Open the Armory", "Gear around the model, stats, talents with a mini tree on hover, professions, badges and twinks." },
           { "Compare", "Two characters side by side, slot by slot. “Only differences” hides the rest." },
       },
@@ -89,21 +89,6 @@ Guide.LIST = {
           "The badges are on the Achievements page now (Guild overview)." },
       shared = "Your own counters (one entry per day), your posts and likes; one addon per raid shares the raid night counters.",
       cmds = { "/lg community", "/lg awards", "/lg test boards", "/lg test awards", "/lg test raidnight" } },
-
-    { key = "coguild", section = "guild", icon = "link", name = "Partner guild", page = "coguild",
-      who = { "Everyone", "Officers: key" }, test = "test partner",
-      sum = "See who in the partner guild is online and which twinks belong to whom.",
-      steps = {
-          { "A secret key", "The guild master creates a key; officers hand it out automatically." },
-          { "Hidden channel", "With the key your addon joins a hidden channel – no chat, only presence." },
-          { "Who is online", "The “Partner” chip in the sidebar and the page show who is online." },
-          { "Twinks", "Members with characters in both guilds are linked in the Armory." },
-      },
-      where = { { "page", "Page", "Guild › Partner guild" }, { "link", "Sidebar", "Chip “Partner”" }, { "users", "Roster", "Switch own / partner guild" } },
-      tips = { "The partner guild pastes the key once (lock button next to “Sync with addon users”).", "/who only runs when you click.",
-          "A new key from the guild master replaces the old one everywhere." },
-      shared = "Your online presence in the hidden channel. Nothing else.",
-      cmds = { "/lg partner", "/lg bund", "/lg test partner" } },
 
     { key = "versions", section = "guild", icon = "badge-check", name = "Versions", page = "versions",
       who = { "Everyone" }, test = "test update",
@@ -373,7 +358,6 @@ Guide.LIST = {
           { "Keep it clean", "“Only with Shift” shows the lines only while Shift is held." },
       },
       where = { { "page", "Page", "Settings › Tooltips" }, { "tip", "Game", "Every player tooltip" } },
-      tips = { "Works for partner guild members too." },
       shared = "Nothing extra – it uses the roster data.",
       cmds = { "/lg tooltips", "/lg test tooltip" } },
 
@@ -584,11 +568,6 @@ LIVE.council = function()
     return { big = qName .. "+", unit = ("· %d s to answer"):format(tonumber(lc.timeout) or 0),
         line = lc.by and ("Set up by %s – raiders answer in a popup."):format(member(lc.by)) or "Raiders answer in a popup, the council votes." }
 end
-LIVE.coguild = function()
-    local n = count(guild().coguild)
-    if n == 0 then return nil end
-    return { big = tostring(n), unit = "characters known", line = "Who is online over there and which twinks belong to whom." }
-end
 LIVE.community = function()
     local c = guild().community or {}
     return { big = tostring(count(c.posts)), unit = ("posts · %d raid night events"):format(count(c.events)), line = "Pin board, leaderboards and quote of the week." }
@@ -685,7 +664,6 @@ PREVIEW.greet = function()
         return w, h
     end } } }
 end
-PREVIEW.coguild = stack({ "join" })
 PREVIEW.professions = stack({ "prof" })
 PREVIEW.cooldowns = function()
     local list = {}
@@ -1733,7 +1711,7 @@ local TOUR = {
     { part = "topNav", key = "TOP" },
     { part = "unlockItem", key = "UNLOCK" },
     { part = "chips", key = "CHIPS" },
-    { part = "pageSearch", key = "PAGE", page = "roster" },
+    { part = "searchParts", key = "PAGE", page = "roster" },
     { part = "headerSliders", key = "SCALE" },
     { part = "footer", key = "FOOTER" },
     { part = "content", key = "GUIDE", page = "guide" },

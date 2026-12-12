@@ -318,7 +318,6 @@ Admin.RIGHTS = {
     { key = "lchist", text = "ADM_R_LCHIST", gm = true, officer = true, council = "ADM_R_OWN" },
     { key = "announce", text = "ADM_R_ANNOUNCE", gm = true, officer = true, council = false },
     { key = "feed", text = "ADM_R_FEED", gm = true, officer = true, council = false },
-    { key = "key", text = "ADM_R_KEY", gm = true, officer = true, council = false },
     { key = "bugs", text = "ADM_R_BUGS", gm = true, officer = true, council = false },
     { key = "nudge", text = "ADM_R_NUDGE", gm = true, officer = true, council = false },
 }

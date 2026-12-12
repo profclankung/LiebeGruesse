@@ -265,8 +265,11 @@ local function readCooldown(spellID, castAt)
     return duration, remaining
 end
 
-local function record(m, id, duration, remaining)
+local function record(m, id, duration, remaining, src)
     if not m or not duration or not remaining then return end
+    -- the debug module (only while it records a fight): what the bar believed until now
+    local dbg = ns.DebugCooldown
+    if dbg then local old = m.cds[id]; dbg(m, id, src, old and old.expires, old and old.at) end
     m.cds[id] = { expires = GetTime() + remaining, dur = duration, at = GetTime() }
     m.known[id] = true
     m.seen = m.seen or {}
@@ -317,11 +320,24 @@ end
 -- own lockdown check; a boss fight only where the game can't tell) or when it
 -- refused the message – then it goes out when the fight ends. Where the game
 -- lets addon messages through in boss fights, casts reach the raid at once.
+local flushHeld
+-- while something is held: tried again every 3 s (the lockdown can outlast the
+-- fight by a few seconds, and a refused message must not wait for the next fight)
+local RETRY_HELD = 3
+local retrying = false
+local function retryHeld()
+    if not next(heldCasts) then retrying = false; return end
+    flushHeld()
+    if not next(heldCasts) then retrying = false; return end
+    ns.After(RETRY_HELD, retryHeld)
+end
 local function hold(id, duration, expires, tail)
     heldCasts[id] = { duration = duration, expires = expires, tail = tail }
     local diag = Cooldowns.castDiag
     if diag then diag.held = (diag.held or 0) + 1 end
+    if not retrying then retrying = true; ns.After(RETRY_HELD, retryHeld) end
 end
+Cooldowns.heldCasts = heldCasts   -- (tests)
 -- raw: the spell id really cast (its rank)
 local function sendCast(id, duration, expires, raw)
     if not IsInGroup() then return end
@@ -330,17 +346,22 @@ local function sendCast(id, duration, expires, raw)
     if not sendNow(id, duration, expires, tail) then hold(id, duration, expires, tail) end
 end
 
-local function flushHeld()
-    if not next(heldCasts) or ns.AddonMessagesBlocked() then return end
+flushHeld = function()
+    if not next(heldCasts) then return end
+    -- out of the group meanwhile: nobody to tell
+    if not IsInGroup() then for k in pairs(heldCasts) do heldCasts[k] = nil end; return end
+    if ns.AddonMessagesBlocked() then return end
     local ids = {}
     for id in pairs(heldCasts) do ids[#ids + 1] = id end
     table.sort(ids)
     for _, id in ipairs(ids) do
         local h = heldCasts[id]
         heldCasts[id] = nil
-        sendNow(id, h.duration, h.expires, h.tail)
+        -- false = the game refused it: kept for the next try (nil = over or no group: dropped)
+        if sendNow(id, h.duration, h.expires, h.tail) == false then heldCasts[id] = h end
     end
 end
+Cooldowns.FlushHeld = flushHeld
 ns.On("ENCOUNTER_END", function() ns.After(0.5, flushHeld) end)
 ns.On("PLAYER_REGEN_ENABLED", function() ns.After(0.5, flushHeld) end)
 
@@ -382,7 +403,7 @@ local function observeOther(unit, spellID)
     local duration = m.cdFix[id] or Spells.Cooldown(spell)
     if not duration or duration <= 0 then return end
     if not m.speaks then m.observed = true end
-    record(m, id, duration, duration)
+    record(m, id, duration, duration, "cast")
     m.cds[id].observedAt = now
 end
 
@@ -414,7 +435,7 @@ local function onCast(_, unit, _, spellID)
     -- the game's own value comes first (talents included) and is remembered
     -- for when the game hides it; hidden: the remembered or table value
     local function publish(duration, remaining)
-        record(members[Names.Me() or ""], id, duration, remaining)
+        record(members[Names.Me() or ""], id, duration, remaining, "own")
         sendCast(id, duration, GetTime() + remaining, spellID)
     end
     local function fromGame()
@@ -591,7 +612,7 @@ Comm.Listen(PREFIX, function(text, channel, sender)
         -- same limits as the other trackers: nothing over an hour, never more left than the whole cooldown
         if not duration or not remaining or duration <= 0 or duration > 3600
             or remaining <= 0 or remaining > duration + 0.01 then return end
-        if spellId and m then record(m, spellId, duration, remaining) end
+        if spellId and m then record(m, spellId, duration, remaining, "sync") end
         -- active buffs: the cast of a watched buff (the only source while the game hides buffs and casts)
         if spellId and ns.CooldownBuffs and ns.CooldownBuffs.FromComm then
             -- after the numbers: ";target;secs" (target empty for a buff on oneself)
@@ -784,6 +805,80 @@ Comm.Register("CDA", function(data, senderKey)
     changed()
 end)
 
+---------------------------------------------------------------------------
+-- Full state (CDS): every minute in a group, after a fight and when someone
+-- joins, the own running cooldowns go out in one message. A player who missed
+-- a cast message (/reload, joined late, a message lost) gets the real state
+-- back, and a guess from a seen cast is corrected. Only our own addon sends
+-- and reads it; it never goes out while the game blocks addon messages.
+--   l = "id:left:duration,…" (whole seconds), empty when nothing runs
+---------------------------------------------------------------------------
+local STATE_EVERY = 60
+local lastState, lastStateEmpty = -1e9, true
+local function ownState()
+    local me = members[Names.Me() or ""]
+    local parts, now = {}, GetTime()
+    for id, cd in pairs(me and me.cds or {}) do
+        local left = cd.expires - now
+        if left > 2 and Spells.byId[id] then
+            parts[#parts + 1] = ("%d:%d:%d"):format(id, math.floor(left + 0.5), math.floor((cd.dur or left) + 0.5))
+        end
+    end
+    table.sort(parts)
+    return table.concat(parts, ",")
+end
+Cooldowns.OwnState = ownState
+
+-- force: also when nothing runs and nothing ran at the last one
+function Cooldowns.SendState(force)
+    if not IsInGroup() or ns.AddonMessagesBlocked() then return false end
+    if next(heldCasts) then return false end   -- the held casts first (they carry the buff details)
+    local l = ownState()
+    if l == "" and lastStateEmpty and not force then return false end
+    lastState, lastStateEmpty = GetTime(), l == ""
+    return Comm.Send("CDS", { l = l }, "GROUP", { priority = "bulk", expires = 20 })
+end
+
+Comm.Register("CDS", function(data, senderKey, channel, raw)
+    if channel ~= "PARTY" and channel ~= "RAID" and channel ~= "INSTANCE_CHAT" then return end
+    if not raw or Names.IsMe(raw) or type(data.l) ~= "string" then return end
+    local m = senderEntry(raw)
+    if not m then return end
+    m.speaks = true
+    local now, any = GetTime(), false
+    local running = {}
+    for id, left, dur in data.l:gmatch("(%d+):(%d+):(%d+)") do
+        id, left, dur = Spells.Resolve(tonumber(id)), tonumber(left), tonumber(dur)
+        if id and left > 0 and dur > 0 and dur <= 3600 and left <= dur + 1 then
+            running[id] = true
+            m.known[id] = true
+            local cd = m.cds[id]
+            -- only a real difference: the bars do not jump by a second
+            if not cd or math.abs(cd.expires - (now + left)) > 3 then
+                m.cds[id] = { expires = now + left, dur = dur, at = now }
+                any = true
+            end
+        end
+    end
+    -- what we believe runs but they say is ready (reset, a wrong guess): ready.
+    -- A cast from the last seconds stays – its message may still be on the way.
+    for id, cd in pairs(m.cds) do
+        if not running[id] and cd.expires > now + 2 and now - (cd.at or 0) > 10 then
+            m.cds[id] = nil
+            any = true
+        end
+    end
+    if any then changed() end
+end)
+
+ns.NewTicker("Cooldowns.lua:state", 15, function()
+    if GetTime() - lastState >= STATE_EVERY then Cooldowns.SendState() end
+end)
+-- after a fight (the held casts went out half a second after it) and when someone joined
+local function stateSoon() ns.Debounce("cd-state", 4, function() Cooldowns.SendState(true) end) end
+ns.On("ENCOUNTER_END", stateSoon)
+ns.On("PLAYER_REGEN_ENABLED", function() if IsInGroup() and GetTime() - lastState > 20 then stateSoon() end end)
+
 function Cooldowns.IsPreview()
     return previewUntil ~= nil and GetTime() < previewUntil
 end
@@ -870,7 +965,10 @@ local function afterRosterChange()
         if not m.fake and not Names.Same(key, Names.Me()) and not next(m.known) then missing = true end
     end
     if missing then ns.After(2, function() askAll() end) end
-    if joined then ns.Debounce("cd-announce", 3, function() announceKnown() end) end
+    if joined then
+        ns.Debounce("cd-announce", 3, function() announceKnown() end)
+        ns.Debounce("cd-state", 6, function() Cooldowns.SendState(true) end)
+    end
 end
 
 function Cooldowns:OnLogin()

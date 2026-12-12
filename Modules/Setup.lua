@@ -423,6 +423,111 @@ local function motionCards(p)
     end
 end
 
+-- the two looks side by side (Modern / Classic), each with a small window drawn
+-- in its own style (not in the one in use), like the motion cards
+local function presetColors(key)
+    for _, pr in ipairs(Theme.PRESETS) do if pr.key == key then return pr.colors end end
+end
+local function styleSample(stage, style)
+    local SH = ns.media .. "Shapes\\"
+    local c = presetColors(style == "classic" and "classic" or Theme.ModernPreset()) or {}
+    local function col(t, key, a)
+        local v = c[key] or { 0.1, 0.1, 0.1 }
+        t:SetVertexColor(v[1], v[2], v[3], a or 1)
+    end
+    local function tex(layer, path)
+        local t = stage:CreateTexture(nil, layer)
+        t:SetTexture(path or Theme.WHITE)
+        return t
+    end
+    local bg = tex("BACKGROUND", style == "classic" and (SH .. "classic-leather") or nil)
+    bg:SetAllPoints()
+    if style == "classic" then bg:SetVertexColor(1, 1, 1, 1) else col(bg, "bg") end
+    local side = tex("BORDER", style == "classic" and (SH .. "classic-leather") or nil)
+    side:SetPoint("TOPLEFT", 4, -4); side:SetPoint("BOTTOMLEFT", 4, 4); side:SetWidth(44)
+    if style == "classic" then side:SetVertexColor(0.7, 0.62, 0.55, 1) else col(side, "sidebar") end
+    for i = 1, 4 do
+        local bar = tex("ARTWORK")
+        bar:SetSize(i == 2 and 26 or 30, 4)
+        bar:SetPoint("TOPLEFT", 11, -14 - (i - 1) * 13)
+        col(bar, i == 2 and "accent" or "borderDim")
+    end
+    local panel = tex("BORDER", style == "classic" and (SH .. "classic-paper") or nil)
+    panel:SetPoint("TOPLEFT", 56, -10); panel:SetPoint("BOTTOMRIGHT", -8, 8)
+    if style == "classic" then panel:SetVertexColor(1, 1, 1, 1) else col(panel, "panel") end
+    for i = 1, 3 do
+        local row = tex("ARTWORK")
+        row:SetPoint("TOPLEFT", panel, "TOPLEFT", 8, -10 - (i - 1) * 18)
+        row:SetPoint("TOPRIGHT", panel, "TOPRIGHT", -30, -10 - (i - 1) * 18)
+        row:SetHeight(5)
+        if style == "classic" then row:SetVertexColor(0.35, 0.24, 0.14, 0.55) else col(row, "textDim", 0.5) end
+        local dot = tex("ARTWORK")
+        dot:SetSize(14, 7)
+        dot:SetPoint("LEFT", row, "RIGHT", 8, 0)
+        col(dot, "accent")
+    end
+    if style == "classic" then
+        local corner = tex("OVERLAY", SH .. "classic-corner")
+        corner:SetSize(18, 18); corner:SetPoint("TOPLEFT", 0, 0)
+        local corner2 = tex("OVERLAY", SH .. "classic-corner")
+        corner2:SetSize(18, 18); corner2:SetPoint("BOTTOMRIGHT", 0, 0); corner2:SetTexCoord(1, 0, 1, 0)
+    end
+end
+local function styleCards(p)
+    local GAP = 24
+    local CARD_H = 64 + 120 + 70 + 52
+    local cw = math.min(320, math.floor((STEP_W - GAP) / 2))
+    local left = math.floor((STEP_W - (2 * cw + GAP)) / 2)
+    local top = math.max(22, math.floor((STEP_H - CARD_H) / 2))
+    p.cards = {}
+    for i, key in ipairs({ "modern", "classic" }) do
+        local up = key:upper()
+        local card = CreateFrame("Frame", nil, p)
+        card:SetSize(cw, CARD_H)
+        card:SetPoint("TOPLEFT", p, "TOPLEFT", left + (i - 1) * (cw + GAP), -top)
+        UI.Round(card, 3)
+        card.inUse = UI.Text(p, 11, "accent", "CENTER", nil, true)
+        card.inUse:SetPoint("BOTTOM", card, "TOP", 0, 6)
+        card.inUse:SetText(ns.Upper(L.MOTION_IN_USE))
+        card.title = UI.Text(card, 17, "text", "CENTER", nil, true)
+        card.title:SetPoint("TOP", 0, -16)
+        card.title:SetText(L["APP_LOOK_" .. up])
+        card.sub = UI.Text(card, 10, "muted", "CENTER", nil, true)
+        card.sub:SetPoint("TOP", card.title, "BOTTOM", 0, -4)
+        card.sub:SetText(ns.Upper(L["SETUP_STYLE_" .. up .. "_SUB"]))
+        local stage = CreateFrame("Frame", nil, card)
+        stage:SetPoint("TOPLEFT", 14, -64); stage:SetPoint("TOPRIGHT", -14, -64)
+        stage:SetHeight(120)
+        styleSample(stage, key)
+        card.desc = UI.Text(card, 11, "textDim", "CENTER")
+        card.desc:SetPoint("TOPLEFT", stage, "BOTTOMLEFT", 6, -12)
+        card.desc:SetPoint("TOPRIGHT", stage, "BOTTOMRIGHT", -6, -12)
+        card.desc:SetWordWrap(true)
+        if card.desc.SetMaxLines then card.desc:SetMaxLines(3) end
+        card.desc:SetText(L["SETUP_STYLE_" .. up .. "_DESC"])
+        card.use = UI.Button(card, L.MOTION_USE, 120, 32, function()
+            Theme.SetStyle(key)
+            for _, c in ipairs(p.cards) do c.Refresh() end
+        end)
+        card.use:SetPoint("BOTTOMLEFT", 14, 14); card.use:SetPoint("BOTTOMRIGHT", -14, 14)
+        function card.Refresh()
+            local on = Theme.Style() == key
+            local r, g, b = Theme.Color("accent")
+            card:SetBackdropColor(0.098, 0.090, 0.084, 1)
+            if on then card:SetBackdropBorderColor(r, g, b, 1) else card:SetBackdropBorderColor(1, 1, 1, 0.12) end
+            card.inUse:SetShown(on)
+            card.title:SetTextColor(Theme.Color(on and "accent" or "text"))
+            card.sub:SetTextColor(Theme.Color(on and "accent" or "muted"))
+            card.use:SetText(on and L.MOTION_IN_USE or L.MOTION_USE)
+            card.use.lgAccent = on
+            card.use:SetEnabled(not on)
+            UI.PaintButton(card.use, false)
+        end
+        card.Refresh()
+        p.cards[i] = card
+    end
+end
+
 ---------------------------------------------------------------------------
 -- Step 1: pick what you want – everything starts off. Four cards (guild,
 -- raid tools, personal, extras) with a switch per module, "n / m" in each
@@ -431,7 +536,7 @@ end
 -- switch at once (the same as the Modules page).
 ---------------------------------------------------------------------------
 local PICK_GROUPS = {
-    { title = "SECTION_GUILD", keys = { "feed", "community", "coguild", "achievements" } },
+    { title = "SECTION_GUILD", keys = { "feed", "community", "achievements" } },
     { title = "SECTION_RAID", keys = { "cooldowns", "council", "blessings", "readycheck", "attune", "macros" } },
     { title = "SETUP_GROUP_ME", keys = { "professions", "stats", "runs" } },
     { title = "SETUP_MOD_EXTRAS", keys = { "toasts", "notifylog", "quickbar", "tooltips", "greet", "bugs", "features" } },
@@ -439,7 +544,7 @@ local PICK_GROUPS = {
 -- the quick picks: the modules each one switches on (all others off)
 local PRESETS = {
     { key = "raider", keys = { "cooldowns", "council", "readycheck", "attune", "feed", "achievements", "tooltips", "notifylog", "toasts", "blessings" } },
-    { key = "officer", keys = { "cooldowns", "council", "readycheck", "attune", "feed", "community", "coguild", "tooltips", "notifylog", "toasts", "bugs", "features", "blessings" } },
+    { key = "officer", keys = { "cooldowns", "council", "readycheck", "attune", "feed", "community", "tooltips", "notifylog", "toasts", "bugs", "features", "blessings" } },
     { key = "crafter", keys = { "professions", "quickbar", "tooltips", "feed", "toasts" } },
     { key = "all" }, { key = "none" },
 }
@@ -604,10 +709,63 @@ local function moduleCards(p)
     paintAll()
 end
 
+-- the four role presets side by side: one click applies (your setup is backed up first)
+local function roleCards(p)
+    local Pre = ns.Presets
+    local GAP = 14
+    local CARD_H = 196
+    local cw = math.floor((STEP_W - 3 * GAP) / 4)
+    local top = math.max(22, math.floor((STEP_H - CARD_H - 30) / 2))
+    p.cards = {}
+    for i, key in ipairs(Pre.ORDER) do
+        local up = key:upper()
+        local card = CreateFrame("Frame", nil, p)
+        card:SetSize(cw, CARD_H)
+        card:SetPoint("TOPLEFT", p, "TOPLEFT", (i - 1) * (cw + GAP), -top)
+        UI.Round(card, 3)
+        card.tag = UI.Text(p, 11, "accent", "CENTER", nil, true)
+        card.tag:SetPoint("BOTTOM", card, "TOP", 0, 6)
+        card.icon = UI.Icon(card, Pre.ICON[key], 26, "accent")
+        card.icon:SetPoint("TOP", 0, -20)
+        card.title = UI.Text(card, 16, "text", "CENTER", nil, true)
+        card.title:SetPoint("TOP", card.icon, "BOTTOM", 0, -10)
+        card.title:SetText(L["PRE_" .. up])
+        card.desc = UI.Text(card, 11, "textDim", "CENTER")
+        card.desc:SetPoint("TOPLEFT", 12, -92); card.desc:SetPoint("TOPRIGHT", -12, -92)
+        card.desc:SetWordWrap(true)
+        card.desc:SetText(L["PRE_SUB_" .. up])
+        card.use = UI.Button(card, L.SETUP_ROLE_USE, 120, 32, function() Pre.Apply(key); for _, c in ipairs(p.cards) do c.Refresh() end end)
+        card.use:SetPoint("BOTTOMLEFT", 12, 12); card.use:SetPoint("BOTTOMRIGHT", -12, 12)
+        function card.Refresh()
+            local on = Pre.Settings().key == key
+            local talent = Pre.TalentRole() == key
+            local r, g, b = Theme.Color("accent")
+            card:SetBackdropColor(0.098, 0.090, 0.084, 1)
+            if on then card:SetBackdropBorderColor(r, g, b, 1) else card:SetBackdropBorderColor(1, 1, 1, 0.12) end
+            card.tag:SetText(ns.Upper(on and L.MOTION_IN_USE or (talent and L.PP_FROM_TALENTS_TAG or "")))
+            card.title:SetTextColor(Theme.Color(on and "accent" or "text"))
+            card.use:SetText(on and L.MOTION_IN_USE or L.SETUP_ROLE_USE)
+            card.use.lgAccent = on
+            card.use:SetEnabled(not on)
+            UI.PaintButton(card.use, false)
+        end
+        card.Refresh()
+        p.cards[i] = card
+    end
+    p.note = UI.Text(p, 11, "muted", "CENTER")
+    p.note:SetPoint("TOP", p.cards[1], "BOTTOM", 0, -16)
+    p.note:SetPoint("LEFT", p, "LEFT"); p.note:SetPoint("RIGHT", p, "RIGHT")
+    p.note:SetText(L.SETUP_ROLE_NOTE)
+end
+
 STEPS = {
     { key = "modules", title = "SETUP_STEP_MODULES", head = "SETUP_HEAD_MODULES", more = { "modules" }, full = true,
       build = moduleCards,
       refresh = function(p) p.paintChecks() end },
+
+    { key = "style", title = "SETUP_STEP_STYLE", head = "SETUP_HEAD_STYLE", more = { "appearance" }, full = true,
+      build = styleCards,
+      refresh = function(p) for _, c in ipairs(p.cards) do c.Refresh() end end },
 
     { key = "look", title = "SETUP_STEP_LOOK", head = "SETUP_HEAD_LOOK", more = { "appearance", L.SET_LOOK },
       build = function(p)
@@ -714,6 +872,11 @@ STEPS = {
           end
           for i = math.min(#list, 7) + 1, #p.charRows do p.charRows[i]:Hide() end
       end },
+
+    { key = "rolepreset", title = "SETUP_STEP_ROLEPRESET", head = "SETUP_HEAD_ROLEPRESET", more = { "presets" }, full = true,
+      show = function() return ns.Presets ~= nil end,
+      build = roleCards,
+      refresh = function(p) for _, c in ipairs(p.cards) do c.Refresh() end end },
 
     { key = "profs", title = "SETUP_STEP_PROFS", head = "SETUP_HEAD_PROFS", more = { "professions", L.SET_CRAFT_SECTION },
       show = function() return modOn("professions") end,
@@ -1670,8 +1833,7 @@ function Setup.Next()
         frame:Hide()
         -- module folders switched on or off: the game loads them after a reload
         if not frame.test and ns.Database.ReloadNeeded() then
-            UI.Confirm({ title = L.SETUP_RELOAD_TITLE, text = L.SETUP_RELOAD_TEXT, confirmText = L.MOD_RELOAD_NOW,
-                onConfirm = function() ReloadUI() end })
+            UI.ConfirmReload({ title = L.SETUP_RELOAD_TITLE, text = L.SETUP_RELOAD_TEXT })
         end
         return
     end
@@ -1680,11 +1842,8 @@ function Setup.Next()
     -- switched on exist only once it is loaded – reload now, the assistant goes
     -- on after it with the next step
     if cur.key == "modules" and not frame.test and ns.Database.ReloadNeeded() then
-        UI.Confirm({ title = L.SETUP_RELOAD_TITLE, text = L.SETUP_RELOAD_GO_ON, confirmText = L.MOD_RELOAD_NOW,
-            onConfirm = function()
-                state().resume = true
-                ReloadUI()
-            end })
+        UI.ConfirmReload({ title = L.SETUP_RELOAD_TITLE, text = L.SETUP_RELOAD_GO_ON,
+            onConfirm = function() state().resume = true end })
         Setup.Step(1)
         return
     end
@@ -1777,6 +1936,13 @@ function Setup.Auto()
         return
     end
     local st = state()
+    -- the very first start (no saved data yet): the assistant itself opens – a hint
+    -- would only be a chat line then (pop-ups are off until the setup)
+    if ns.Database.fresh and not st.finished and not st.hinted then
+        st.hinted = true
+        Setup.Show()
+        return
+    end
     local sig = openSignature()
     local char = ns.Database.Char()
     if sig ~= "" and char.setupHinted ~= sig then

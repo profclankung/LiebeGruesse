@@ -292,7 +292,26 @@ function Sync.Missing(n, c)
     return out
 end
 
+-- One answer gives at most MAX_SEND records, newest first, and never the same
+-- record twice to one player in a session: a whole wing went out every time
+-- (400 message pieces, 7 minutes in the queue – longer than the asker listens,
+-- so it never got them all and asked again at its next login).
+local MAX_SEND = 24
+local sentTo = {}
+Sync.sentTo = sentTo
+function Sync.Pick(list, raw)
+    local key = Names.Key(raw) or tostring(raw)
+    local done = sentTo[key] or {}
+    sentTo[key] = done
+    local fresh = {}
+    for _, r in ipairs(list) do if r.id and not done[r.id] then fresh[#fresh + 1] = r end end
+    table.sort(fresh, function(a, b) return (a.t or 0) > (b.t or 0) end)
+    local out = {}
+    for i = 1, math.min(MAX_SEND, #fresh) do out[i] = fresh[i]; done[fresh[i].id] = true end
+    return out
+end
 local function sendList(list, raw)
+    list = Sync.Pick(list, raw)
     for i = 1, #list, 4 do
         Comm.Send("SRB", { r = { unpack(list, i, math.min(#list, i + 3)) } }, "WHISPER", { target = raw, priority = "bulk" })
     end

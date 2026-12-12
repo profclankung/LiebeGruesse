@@ -14,10 +14,10 @@ local AREAS = {
     { key = "all" }, { key = "general", groups = { general = true } },
     { key = "guild", groups = { roster = true, community = true } }, { key = "raid", groups = { lc = true, raid = true } },
     { key = "cd", groups = { cd = true } }, { key = "crafts", groups = { crafts = true } },
-    { key = "partner", groups = { partner = true } }, { key = "chat", groups = { chat = true } },
+    { key = "chat", groups = { chat = true } },
 }
 local AREA_TITLE = { all = "HELP_AREA_ALL", general = "HELP_AREA_GENERAL", guild = "HELP_AREA_GUILD", raid = "HELP_AREA_RAID",
-    cd = "HELP_AREA_CD", crafts = "HELP_AREA_CRAFTS", partner = "HELP_AREA_PARTNER", chat = "HELP_AREA_CHAT" }
+    cd = "HELP_AREA_CD", crafts = "HELP_AREA_CRAFTS", chat = "HELP_AREA_CHAT" }
 
 -- the three cards on top: the guide, a bug, an idea
 local QUICK = {

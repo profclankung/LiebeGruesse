@@ -638,8 +638,32 @@ UI.AddPage("council", L.PAGE_COUNCIL, 40, function(content, page)
         return items
     end, function() return currentPick() or "none" end, function(v) if v ~= "none" then filter.pick = v; history.Refresh() end end)
     pickDD.tip = { L.LCS_PICK_TIP }
+    -- delete the session picked (its awards for the guild; the live one only once ended)
+    local pickDel = UI.IconButton(history, "trash-2", 24, function()
+        local pick = currentPick()
+        if not pick or pick == "none" then return end
+        local live = pick == "live" and Council.session
+        local key = live and tostring(live.id) or pick
+        local recs = {}
+        for _, x in ipairs(allRecords()) do if sessionKey(x) == key and Council.CanDeleteRecord(x) then recs[#recs + 1] = x end end
+        if live and not (live.ended or live.test) then ns.Print(L.LCS_DELETE_RUNNING); return end
+        if not live and #recs == 0 then ns.Print(L.LC_DELETE_NOT_ALLOWED); return end
+        UI.Confirm({ title = L.LCS_DELETE_TITLE, confirmText = L.LCS_DELETE_OK,
+            text = L.LCS_DELETE_TEXT:format(#recs),
+            onConfirm = function()
+                local n = #recs > 0 and Council.RemoveHistory(recs) or 0
+                if live then Council.DropSession() end
+                filter.pick = nil
+                if n > 0 then ns.Print(L.LC_DELETED:format(n)) end
+                if Council.ForgetEvenings then Council.ForgetEvenings() end
+                history.Refresh()
+            end })
+    end, true)
+    pickDel.tip = { L.LCS_DELETE_TIP }
+    page.councilPickDel = pickDel   -- (tests)
+    pickDel:SetPoint("LEFT", pickDD, "RIGHT", 6, 0)
     local sessionInfo = UI.Text(history, 11, "muted")
-    sessionInfo:SetPoint("LEFT", pickDD, "RIGHT", 12, 0)
+    sessionInfo:SetPoint("LEFT", pickDel, "RIGHT", 12, 0)
     local openWindow = UI.Button(history, L.LC_OPEN_WINDOW, 150, 24, function() ns.CouncilWindow.Show() end, "scale")
     local lootedInfo = UI.Text(history, 11, "muted")
 
@@ -856,12 +880,12 @@ UI.AddPage("council", L.PAGE_COUNCIL, 40, function(content, page)
             sessionDD:Hide(); mlHint:Hide()
             qviews:SetPoint("TOPLEFT", 0, 0)
         end
-        pickDD:SetShown(sess); sessionInfo:SetShown(sess and w >= 760); openWindow:SetShown(sess and Council.session ~= nil)
+        pickDD:SetShown(sess); pickDel:SetShown(sess and currentPick() ~= nil); sessionInfo:SetShown(sess and w >= 760); openWindow:SetShown(sess and Council.session ~= nil)
         lootedInfo:SetShown(loot)
         pickDD:ClearAllPoints(); lootedInfo:ClearAllPoints(); openWindow:ClearAllPoints()
         if sess then
             pickDD:SetPoint("LEFT", qviews, "RIGHT", 10, 0)
-            pickDD:SetWidth(math.min(330, math.max(180, w - 200 - 170)))
+            pickDD:SetWidth(math.min(330, math.max(180, w - 200 - 170 - 30)))
             openWindow:SetPoint("TOPRIGHT", 0, 0)
             sessionInfo:SetPoint("RIGHT", openWindow, "LEFT", -12, 0)
         elseif loot then
@@ -1223,6 +1247,7 @@ UI.AddPage("council", L.PAGE_COUNCIL, 40, function(content, page)
         { col = 2, more = ns.TradeTimers.TimeMore(), moreTitle = L.TT_LOOK_TIMES })
     tt:Buttons({ { L.TT_TEST, function() ns.TradeTimers.Test() end, width = 170 },
         { L.MOVE_ELEMENTS, function() ns.Window.ToggleMovers() end, width = 170, icon = "move" } }, { col = 0 })
+    UI.ClickThroughRow(tt, "tradeTimers")
 
     function setup.Refresh()
         local members = {}

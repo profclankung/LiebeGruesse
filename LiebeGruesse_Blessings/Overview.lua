@@ -31,6 +31,9 @@ local function opt()
         o.ovIcon = true
         if o.overviewMin == nil and (o.overview or "off") ~= "off" then o.overviewMin = false end
     end
+    -- 1.5: the full list took too much room for raid leads – everyone back on the
+    -- icon once (the list stays in the right-click menu and the settings)
+    if not o.ovIcon15 then o.ovIcon15 = true; o.overviewMin = nil end
     return o
 end
 function Ov.Mode() return opt().overview or "off" end
@@ -44,7 +47,7 @@ local function palIcon() return B.IsPaladin() and opt().palIcon ~= false end
 function Ov.Minimized() return opt().overviewMin ~= false or palBar() end
 
 local function isLead()
-    if not IsInGroup() then return false end
+    if not ns.InGroup() then return false end
     return (ns.Call(UnitIsGroupLeader, "player") or ns.Call(UnitIsGroupAssistant, "player")) and true or false
 end
 
@@ -56,7 +59,7 @@ function Ov.ShouldShow()
     if Ov.closed and not (B.test and Ov.testing) then return false end
     if B.test and Ov.testing then return true end
     if palIcon() then return true end
-    if palBar() or not IsInGroup() then return false end
+    if palBar() or not ns.InGroup() then return false end
     -- without a paladin in the group there is nothing to plan
     local pals = B.classUnits.PALADIN
     if not pals or #pals == 0 then return false end
@@ -135,13 +138,26 @@ local function summaryTip(owner)
     elseif missing == 0 then lines[1] = Theme.HexColor("good", L.BLESS_OV_ALL_UP)
     else
         lines[1] = Theme.HexColor("bad", L.BLESS_OV_MISSING_N:format(missing))
-        for i = 1, math.min(#B.missing, 10) do
-            local m = B.missing[i]
-            local names = {}
-            for _, b in ipairs(m.list) do names[#names + 1] = B.Name(b) end
-            lines[#lines + 1] = ns.ColorName(m.name, m.class) .. Theme.HexColor("muted", ": " .. table.concat(names, ", "))
+        -- per blessing: who misses it (a raid lead reads "Kings: 4 – …" at a glance)
+        local byB, order = {}, {}
+        for _, m in ipairs(B.missing) do
+            for _, b in ipairs(m.list) do
+                if not byB[b] then byB[b] = {}; order[#order + 1] = b end
+                local t = byB[b]
+                t[#t + 1] = ns.ColorName(m.name, m.class)
+            end
         end
-        if #B.missing > 10 then lines[#lines + 1] = Theme.HexColor("muted", ("+%d"):format(#B.missing - 10)) end
+        table.sort(order, function(a, b) return #byB[a] > #byB[b] end)
+        for _, b in ipairs(order) do
+            local who = byB[b]
+            local shown = {}
+            for i = 1, math.min(#who, 6) do shown[i] = who[i] end
+            if #who > 6 then shown[#shown + 1] = Theme.HexColor("muted", ("+%d"):format(#who - 6)) end
+            lines[#lines + 1] = " "
+            lines[#lines + 1] = ("%s  %s"):format(B.Name(b), Theme.HexColor("bad", tostring(#who)))
+            lines[#lines + 1] = table.concat(shown, Theme.HexColor("muted", ", "))
+        end
+        lines[#lines + 1] = " "
     end
     if Ov.Minimized() then
         lines[#lines + 1] = Theme.HexColor("muted", L.BLESS_OV_CLICK_QUICK)

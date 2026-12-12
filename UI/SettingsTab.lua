@@ -6,6 +6,7 @@
 -- search jumps into the settings tab, ns.Window.ShowSettings(key) opens it.
 local _, ns = ...
 local UI, L = ns.UI, ns.L
+local Theme = ns.Theme
 
 ---------------------------------------------------------------------------
 -- Live previews: the element as it looks with the current settings, drawn
@@ -43,7 +44,8 @@ function UI.LivePreview(paint, o)
             w, h = f.maxW, f.maxH
         end
         f.stage:SetSize(math.max(1, w), math.max(1, h))
-        local room = (f:GetWidth() or 0) - 24
+        if f.Band then f.Band() end
+        local room = (f:GetWidth() or 0) - 24 - (f.leftPad or 0)
         local scale = (room > 0 and w > room) and room / w or 1
         if o.fixed then
             local roomH = (f:GetHeight() or 0) - 40
@@ -52,6 +54,7 @@ function UI.LivePreview(paint, o)
         f.stage:SetScale(math.max(0.2, scale))
         if o.fixed then return end
         local want = math.floor(h * scale + 40)
+        if f.band then want = math.max(f.minH or 120, want) end
         if math.abs((f:GetHeight() or 0) - want) > 1 then
             f:SetHeight(want)
         end
@@ -72,21 +75,117 @@ function UI.LivePreview(paint, o)
 end
 
 -- the preview stays at the top of the tab (above the scrolling settings): every
--- change can be watched while it is made
-function UI.StickyPreview(form, live)
+-- change can be watched while it is made. Design 3: a band over the whole width –
+-- "IN GAME · LIVE" and a line on the left, the element on a dark field on the right
+-- (narrow windows: only the field).  note: the line (default L.LIVE_NOTE)
+local BAND_LEFT = 250
+-- the band look on its own (pages that place their preview themselves: Cooldowns)
+function UI.BandLook(live, note)
+    live.band = true
+    UI.Round(live, 3)
+    UI.Skin(live, "panel", "borderDim")
+    if live.line then live.line:Hide() end
+    live.field = UI.Fill(live, "bg", "BORDER")
+    live.field:SetAlpha(0.55)
+    if not live.title then
+        live.title = UI.Text(live, 10, "muted", nil, nil, true)
+        live.title:SetText(ns.Upper(L.QOL_LIVE_BAND or L.QOL_LIVE))
+    end
+    live.note = UI.Text(live, 11, "textDim", "LEFT")
+    live.note:SetWordWrap(true)
+    live.note:SetJustifyV("TOP")
+    live.note:SetText(note or L.LIVE_NOTE or "")
+    live.note:SetWidth(BAND_LEFT - 34)
+    function live.Band()
+        local pad = (live:GetWidth() or 0) >= 620 and BAND_LEFT or 0
+        if pad == live.lastPad then return end
+        live.lastPad = pad
+        live.leftPad = pad
+        live.title:ClearAllPoints()
+        live.title:SetPoint("TOPLEFT", 18, -16)
+        live.title:SetShown(pad > 0)
+        live.note:ClearAllPoints()
+        live.note:SetPoint("TOPLEFT", live.title, "BOTTOMLEFT", 0, -8)
+        live.note:SetShown(pad > 0)
+        live.field:ClearAllPoints()
+        live.field:SetPoint("TOPLEFT", pad > 0 and pad or 10, -10)
+        live.field:SetPoint("BOTTOMRIGHT", -10, 10)
+        live.stage:ClearAllPoints()
+        live.stage:SetPoint("CENTER", live, "CENTER", pad / 2, 0)
+        -- room in the left column for its line and the buttons below each other
+        local n = live.actions and #live.actions or 0
+        live.minH = pad > 0 and math.max(120, 76 + n * 30 + (live.extraH or 0)) or 120
+        if live.actions then UI.PlaceActions(live) end
+        if live.OnBand then live.OnBand(pad) end
+    end
+    live.Band()
+    return live
+end
+
+function UI.StickyPreview(form, live, note)
     local pane = form.scroll:GetParent()
     live:SetParent(pane)
     live:ClearAllPoints()
     live:SetPoint("TOPLEFT", pane, "TOPLEFT", 0, 0)
     live:SetPoint("TOPRIGHT", pane, "TOPRIGHT", -8, 0)
-    if not live.title then
-        live.title = UI.Text(live, 10, "muted", nil, nil, true)
-        live.title:SetPoint("TOPLEFT", 10, -7)
-        live.title:SetText(ns.Upper(L.QOL_LIVE))
-    end
+    UI.BandLook(live, note)
     form.scroll:ClearAllPoints()
-    form.scroll:SetPoint("TOPLEFT", live, "BOTTOMLEFT", 0, -8)
+    form.scroll:SetPoint("TOPLEFT", live, "BOTTOMLEFT", 0, -12)
     form.scroll:SetPoint("BOTTOMRIGHT", pane, "BOTTOMRIGHT", -8, 0)
+end
+
+-- a preview box of its own (Notifications, Quick actions) in the band look:
+-- wide and open = "IN GAME · LIVE", its line and the buttons (top to bottom) in a
+-- left column; narrow or folded = one head row (caption · line · buttons on the
+-- right, before box.toggle). box needs caption, sub, toggle (eye optional).
+-- Returns where the field(s) start: left, top
+function UI.PreviewBandParts(box, buttons, open, head)
+    local w = box:GetWidth() or 0
+    local band = open and w >= 760
+    box.caption:ClearAllPoints()
+    box.sub:ClearAllPoints()
+    if box.eye then box.eye:SetShown(not band) end
+    for _, b in ipairs(buttons) do b.baseW = b.baseW or b:GetWidth() end
+    if band then
+        box.caption:SetText(ns.Upper(L.QOL_LIVE_BAND or L.QOL_LIVE))
+        box.caption:SetPoint("TOPLEFT", 18, -16)
+        box.sub:SetPoint("TOPLEFT", box.caption, "BOTTOMLEFT", 0, -8)
+        box.sub:SetWidth(BAND_LEFT - 36)
+        box.sub:SetWordWrap(true)
+        box.sub:SetJustifyH("LEFT")
+        box.sub:Show()
+        local y = 14
+        for i = #buttons, 1, -1 do
+            local b = buttons[i]
+            b:ClearAllPoints()
+            b:SetPoint("BOTTOMLEFT", box, "BOTTOMLEFT", 18, y)
+            b:SetWidth(BAND_LEFT - 36)
+            b:Show()
+            y = y + (b:GetHeight() or 24) + 6
+        end
+        return BAND_LEFT, 10
+    end
+    box.caption:SetText(ns.Upper(box.headText or L.NTF_PREVIEW))
+    box.caption:SetPoint("TOPLEFT", box.eye and 34 or 12, -11)
+    box.sub:SetPoint("LEFT", box.caption, "RIGHT", 10, 0)
+    box.sub:SetWordWrap(false)
+    local prev = box.toggle
+    for i = #buttons, 1, -1 do
+        local b = buttons[i]
+        b:ClearAllPoints()
+        b:SetPoint("RIGHT", prev, "LEFT", prev == box.toggle and -8 or -6, 0)
+        b:SetWidth(b.baseW)
+        prev = b
+    end
+    box.sub:SetPoint("RIGHT", prev, "LEFT", -10, 0)
+    return 10, head
+end
+
+-- the fold button: in the band at the right end of the left column, else top right
+function UI.PreviewBandToggle(box, left)
+    box.toggle:ClearAllPoints()
+    if left > 10 then box.toggle:SetPoint("TOPRIGHT", box, "TOPLEFT", left - 14, -10)
+    else box.toggle:SetPoint("TOPRIGHT", -8, -6) end
 end
 
 -- an empty tab of settings (filled by the caller, then form:Layout()): what the
@@ -184,15 +283,149 @@ end
 --   UI.PreviewActions(live, { { text, fn, icon = , tip = , width = }, ... })
 function UI.PreviewActions(live, list)
     live.actions = live.actions or {}
-    local prev
     for i = #list, 1, -1 do
         local d = list[i]
         local b = UI.Button(live, d[1], d.width or 110, 24, d[2], d.icon)
         if d.tip then b.tip = { d.tip } end
         b:SetFrameLevel(live:GetFrameLevel() + 5)
-        if prev then b:SetPoint("RIGHT", prev, "LEFT", -6, 0) else b:SetPoint("TOPRIGHT", live, "TOPRIGHT", -6, -6) end
-        prev = b
         live.actions[#live.actions + 1] = b
     end
+    -- a band measures its left column anew (room for the buttons)
+    if live.Band then live.lastPad = nil; live.Band() else UI.PlaceActions(live) end
     return live.actions
+end
+-- (right to left in the top right corner; in a band: left to right under its line)
+function UI.PlaceActions(live)
+    local prev
+    local band = live.band and (live.leftPad or 0) > 0
+    local n = #live.actions
+    for k = 1, n do
+        -- (actions are kept right to left: in the band the first one ends up on top)
+        local b = live.actions[k]
+        b:ClearAllPoints()
+        if band then
+            b.baseW = b.baseW or b:GetWidth()
+            b:SetWidth(BAND_LEFT - 36)
+            if prev then b:SetPoint("BOTTOMLEFT", prev, "TOPLEFT", 0, 6) else b:SetPoint("BOTTOMLEFT", live, "BOTTOMLEFT", 18, 14) end
+        else
+            if b.baseW then b:SetWidth(b.baseW) end
+            if prev then b:SetPoint("RIGHT", prev, "LEFT", -6, 0) else b:SetPoint("TOPRIGHT", live, "TOPRIGHT", -6, -6) end
+        end
+        prev = b
+    end
+end
+
+---------------------------------------------------------------------------
+-- A small check box (square, accent when on)
+--   UI.CheckBox(parent, get, set, size)
+---------------------------------------------------------------------------
+function UI.CheckBox(parent, get, set, size)
+    size = size or 14
+    local b = CreateFrame("Button", nil, parent, "BackdropTemplate")
+    b:SetSize(size, size)
+    UI.Skin(b, "input", "border")
+    b.mark = UI.Icon(b, "check", size - 2, "bg")
+    b.mark:SetPoint("CENTER")
+    function b:Refresh()
+        local on = get() and true or false
+        if on then
+            self:SetBackdropColor(Theme.Color("accent")); self:SetBackdropBorderColor(Theme.Color("accent"))
+        else
+            self:SetBackdropColor(Theme.Color("input")); self:SetBackdropBorderColor(Theme.Color("border"))
+        end
+        self.mark:SetShown(on)
+    end
+    b:SetScript("OnClick", function(self) ns.Safe(set, not get()); self:Refresh() end)
+    b:Refresh()
+    return b
+end
+
+---------------------------------------------------------------------------
+-- "Where it shows": the same card on every page with an element on the screen –
+-- Solo / Group / Raid and Always / In combat / Out of combat (the values of
+-- Profiles & Presets › Visibility).   UI.WhereSection(form, id)
+---------------------------------------------------------------------------
+local function whereLists()
+    return { { "solo", L.VIS_SOLO }, { "party", L.VIS_GROUP }, { "raid", L.VIS_RAID } },
+        { { value = "any", text = L.VIS_ALWAYS }, { value = "combat", text = L.VIS_COMBAT }, { value = "nocombat", text = L.VIS_NOCOMBAT } }
+end
+-- "group + raid · always"
+function UI.WhereSummary(id)
+    local V = ns.Visibility
+    if not V then return "" end
+    local _, WHEN = whereLists()
+    local solo, party, raid, combat = V.Get(id)
+    local where
+    if solo and party and raid then where = L.VIS_EVERYWHERE
+    else
+        local on = {}
+        if solo then on[#on + 1] = L.VIS_SOLO end
+        if party then on[#on + 1] = L.VIS_GROUP end
+        if raid then on[#on + 1] = L.VIS_RAID end
+        where = #on == 0 and L.VIS_NOWHERE or UI.SummaryWord(table.concat(on, " + "):lower())
+    end
+    for _, w in ipairs(WHEN) do if w.value == combat then return where .. " · " .. UI.SummaryWord(w.text) end end
+    return where
+end
+-- three check boxes Solo / Group / Raid in one line (f:Refresh())
+function UI.WhereShowIn(parent, id, changed)
+    local V = ns.Visibility
+    local FIELDS = whereLists()
+    local f = CreateFrame("Frame", nil, parent)
+    f:SetSize(240, 20)
+    f.checks = {}
+    local x = 0
+    for i, fd in ipairs(FIELDS) do
+        local field = fd[1]
+        local c = UI.CheckBox(f, function() return (select(i, V.Get(id))) end,
+            function(v) V.Set(id, field, v and true or false); if changed then changed() end end)
+        c:SetPoint("LEFT", x, 0)
+        local t = UI.Text(f, 12, "textDim")
+        t:SetPoint("LEFT", c, "RIGHT", 7, 0)
+        t:SetText(fd[2])
+        x = x + 22 + math.max(44, math.ceil(t:GetStringWidth() or 40)) + 14
+        f.checks[#f.checks + 1] = c
+    end
+    f:SetWidth(math.max(120, x - 14))
+    function f:Refresh() for _, c in ipairs(self.checks) do c:Refresh() end end
+    return f
+end
+-- Always / In combat / Out of combat
+function UI.WhereWhen(parent, id, width, changed)
+    local V = ns.Visibility
+    local _, WHEN = whereLists()
+    return UI.Segmented(parent, width or 280, WHEN, function() local _, _, _, c = V.Get(id); return c end,
+        function(v) V.Set(id, "combat", v); if changed then changed() end end)
+end
+
+-- "Click-through" of a movable element as a settings row (the same switch as in
+-- its unlock-mode menu); keys: one mover key or several (all switched together)
+function UI.ClickThroughRow(section, keys, o)
+    if type(keys) ~= "table" then keys = { keys } end
+    local M = ns.Movers
+    o = o or {}
+    return section:Toggle(L.MOVE_CLICK_THROUGH, function()
+        for _, k in ipairs(keys) do if M and M.ClickThrough(k) then return true end end
+        return false
+    end, function(v)
+        for _, k in ipairs(keys) do if M then M.ToggleClickThrough(k, v and true or false, true) end end
+    end, { tip = L.MOVE_CLICK_THROUGH_TIP, col = o.col, show = function()
+        if not M then return false end
+        local any = false
+        for _, k in ipairs(keys) do if M.CanClickThrough(k) then any = true end end
+        return any and (not o.show or o.show())
+    end })
+end
+
+function UI.WhereSection(form, id, o)
+    local V = ns.Visibility
+    if not V then return nil end
+    o = o or {}
+    local _, WHEN = whereLists()
+    local sec = form:Section(L.VIS_WHERE, { show = o.show, summary = function() return UI.WhereSummary(id) end })
+    sec:Control(L.VIS_SHOW_IN, function(row, changed) return UI.WhereShowIn(row, id, changed) end, { width = 240, tip = L.VIS_WHERE_TIP })
+    sec:Segment(L.VIS_WHEN, WHEN, function() local _, _, _, c = V.Get(id); return c end,
+        function(v) V.Set(id, "combat", v) end, { width = 280 })
+    UI.ClickThroughRow(sec, o.ct or id)
+    return sec
 end

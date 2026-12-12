@@ -19,6 +19,7 @@ function UI.Skin(frame, bg, border)
     frame:SetBackdropColor(Theme.SkinColor(frame, bg or "panel"))
     frame:SetBackdropBorderColor(Theme.Color(border or "borderDim"))
     Theme.RegisterSkin(frame, bg or "panel", border or "borderDim")
+    if ns.Classic then ns.Classic.Skinned(frame, bg or "panel") end
 end
 
 function UI.Panel(parent, bg, border)
@@ -31,7 +32,7 @@ end
 function UI.Text(parent, size, color, justify, flags, head)
     local fs = parent:CreateFontString(nil, "OVERLAY")
     if head == nil then head = (size or 12) >= 15 end
-    Theme.SetFont(fs, Theme.Font(head), Theme.FontSize(size or 12), flags or "")
+    Theme.SetFont(fs, Theme.TextFont(head, size or 12), Theme.FontSize(size or 12), flags or "")
     fs:SetTextColor(Theme.Color(color or "text"))
     fs:SetJustifyH(justify or "LEFT")
     fs:SetWordWrap(false)
@@ -164,6 +165,12 @@ local function coverage(R)
     return c
 end
 local CORNERS = { { "TOPLEFT", 1, -1 }, { "TOPRIGHT", -1, -1 }, { "BOTTOMLEFT", 1, 1 }, { "BOTTOMRIGHT", -1, 1 } }
+-- a page that sets its own OnShow / OnSizeChanged later (SetScript drops hooks)
+-- must not take the box's drawing with it: the hook is put back right after
+local function keepHooks(self, script, fn)
+    self.lgRawSetScript(self, script, fn)
+    if (script == "OnShow" or script == "OnSizeChanged") and self.lgRoundBuild then self:HookScript(script, self.lgRoundBuild) end
+end
 local function pixelRound(frame, r, noEdge)
     local pool = { fill = {}, edge = {} }
     local colors = { fill = { 0, 0, 0, 1 }, edge = { 1, 1, 1, 1 } }
@@ -186,10 +193,16 @@ local function pixelRound(frame, r, noEdge)
     end
     local built
     local function build()
+        -- only once it can be seen (its OnShow builds it): a box in a hidden tab or a
+        -- page built in advance costs nothing; asking the size of a box that is
+        -- being built made the game lay out the whole page again, box after box
+        if not frame:IsVisible() then return end
         local px = screenPixel(frame) or 1
-        local w, h = frame:GetSize()
         local R = math.max(0, math.floor(r / px + 0.5))
-        if w and h and w > 0 and h > 0 then R = math.min(R, math.floor(math.min(w, h) / px / 2)) end
+        if R > 0 then
+            local w, h = frame:GetSize()
+            if w and h and w > 0 and h > 0 then R = math.min(R, math.floor(math.min(w, h) / px / 2)) end
+        end
         local key = R .. "|" .. px
         if key == built then return end
         built = key
@@ -238,6 +251,7 @@ local function pixelRound(frame, r, noEdge)
     frame:HookScript("OnShow", build)
     frame:HookScript("OnSizeChanged", build)
     frame.lgRoundBuild = function() build() end
+    if not frame.lgRawSetScript then frame.lgRawSetScript = frame.SetScript; frame.SetScript = keepHooks end
     roundFrames[frame] = true
     build()
     return pool.fill, pool.edge, colors
@@ -358,11 +372,13 @@ function UI.Round(frame, r, noEdge)
     frame.SetBackdropColor = function(_, cr, cg, cb, ca)
         if not UI.painting then frame.lgCustom = true end
         fr, fg, fb, fa = cr or 0, cg or 0, cb or 0, ca or 1
+        fr, fg, fb = Theme.Warm(fr, fg, fb)
         for _, t in ipairs(fill) do t:SetVertexColor(fr, fg, fb, fa) end
     end
     frame.SetBackdropBorderColor = function(_, cr, cg, cb, ca)
         if not UI.painting then frame.lgCustom = true end
         er, eg, eb, ea = cr or 1, cg or 1, cb or 1, ca or 1
+        er, eg, eb = Theme.Warm(er, eg, eb)
         for _, t in ipairs(edge) do t:SetVertexColor(er, eg, eb, ea) end
     end
     frame.GetBackdropColor = function() return fr, fg, fb, fa end
@@ -370,18 +386,21 @@ function UI.Round(frame, r, noEdge)
     return frame
 end
 function UI.RoundPixel(frame, r, noEdge)
+    frame.lgRadius = r
     local fill, edge, colors = pixelRound(frame, r, noEdge)
     frame.lgRound = { fill = fill, edge = edge }
     frame.SetBackdropColor = function(_, cr, cg, cb, ca)
         if not UI.painting then frame.lgCustom = true end
         local c = colors.fill
         c[1], c[2], c[3], c[4] = cr or 0, cg or 0, cb or 0, ca or 1
+        c[1], c[2], c[3] = Theme.Warm(c[1], c[2], c[3])
         for _, t in ipairs(fill) do t:SetVertexColor(c[1], c[2], c[3], c[4] * (t.lgCov or 1)) end
     end
     frame.SetBackdropBorderColor = function(_, cr, cg, cb, ca)
         if not UI.painting then frame.lgCustom = true end
         local c = colors.edge
         c[1], c[2], c[3], c[4] = cr or 1, cg or 1, cb or 1, ca or 1
+        c[1], c[2], c[3] = Theme.Warm(c[1], c[2], c[3])
         for _, t in ipairs(edge) do t:SetVertexColor(c[1], c[2], c[3], c[4] * (t.lgCov or 1)) end
     end
     frame.GetBackdropColor = function() local c = colors.fill; return c[1], c[2], c[3], c[4] end
@@ -1238,6 +1257,7 @@ end
 function paintLook(b, hot)
     local on = b:IsEnabled()
     local h = hot and on
+    if ns.Classic and ns.Classic.ButtonLook(b, h, on) then return end
     if b.lgAccent then
         -- accent: a 6 % accent fill on the dark field, accent edge and text
         local r, g, bl = Theme.Color("accent")
@@ -2038,6 +2058,15 @@ function UI.FadeSwitch(parent, fn, ...)
     end
 end
 
+-- text of a part that is not picked (Classic: muted gold)
+local function segOff(hot)
+    if Theme.classicOn then
+        if hot then return 1, 0.9, 0.6 end
+        return 0.8, 0.7, 0.5
+    end
+    if hot then return 1, 1, 1 end
+    return 0.725, 0.714, 0.702
+end
 function UI.Segmented(parent, width, options, get, set)
     -- the UI addon look: rounded box (fill 0.9, white edge 0.2), the picked part
     -- as a rounded accent pill inside, texts white 0.5 (hover 0.75, picked 1)
@@ -2061,8 +2090,8 @@ function UI.Segmented(parent, width, options, get, set)
         b.text = UI.Text(b.top, 11, "text", "CENTER", nil, true)
         b.text:SetPoint("CENTER")
         b.text:SetText(opt.text)
-        b:SetScript("OnEnter", function(self) if not self.on then self.text:SetTextColor(1, 1, 1) end end)
-        b:SetScript("OnLeave", function(self) if not self.on then self.text:SetTextColor(0.725, 0.714, 0.702) end end)
+        b:SetScript("OnEnter", function(self) if not self.on then self.text:SetTextColor(segOff(true)) end end)
+        b:SetScript("OnLeave", function(self) if not self.on then self.text:SetTextColor(segOff(false)) end end)
         b:SetScript("OnClick", function() UI.FadeSwitch(parent, set, opt.value); f:Refresh() end)
         b.value = opt.value
         f.buttons[i] = b
@@ -2079,6 +2108,8 @@ function UI.Segmented(parent, width, options, get, set)
         local current = get()
         local r, g, bl = Theme.Color("accent")
         local tr, tg, tb = UI.OnAccent()
+        -- Classic: the picked part as the game's red button, its text gold
+        if Theme.classicOn then r, g, bl = 0.55, 0.09, 0.05; tr, tg, tb = 1, 0.82, 0 end
         for _, b in ipairs(self.buttons) do
             local on = b.value == current
             b.on = on
@@ -2087,7 +2118,7 @@ function UI.Segmented(parent, width, options, get, set)
             b.top:SetFrameLevel(b:GetFrameLevel() + 2)
             b.bg:SetBackdropColor(r, g, bl, 1)
             b.bg:SetShown(on)
-            if on then b.text:SetTextColor(tr, tg, tb) else b.text:SetTextColor(0.725, 0.714, 0.702) end
+            if on then b.text:SetTextColor(tr, tg, tb) else b.text:SetTextColor(segOff(false)) end
             b.text:SetAlpha(1)
         end
     end
@@ -3664,6 +3695,18 @@ end
 -- compact (Ben, 1.1.7): low lines, small headings, tight gaps – long pages get short
 local ROW_H, CONTROL_W, HEAD_H, CARD_GAP, GRID_MIN = 44, 150, 26, 20, 640
 local SLIDER_W = 185
+-- design 3 (12-12): every section is a card with its title, a summary of what is set
+-- and a chevron inside; wide forms put the cards in two columns (the live preview
+-- stays a band on top). Closed cards still say what is set.
+local FOLD_H, COLS_MIN, COL_GAP = 44, 900, 12
+UI.FORM_COLS_MIN = COLS_MIN
+-- the summary of a closed card: its values in a few words ("group + raid · always")
+local function lowFirst(s)
+    s = tostring(s or "")
+    if s:sub(2, 2):match("%l") then return s:sub(1, 1):lower() .. s:sub(2) end
+    return s
+end
+UI.SummaryWord = lowFirst
 -- bigger text (window header "Font size") → taller lines; the default size keeps them as they are
 function UI.FontGrow()
     return math.max(1, Theme.FontSize(1000) / 950)
@@ -3826,33 +3869,42 @@ function UI.Form(parent)
         opts = opts or {}
         local section = { rows = {}, collapsed = opts.collapsed or false, wide = opts.wide, grid = opts.grid, pair = opts.pair,
             show = opts.show, title = title or "", locked = opts.locked, lockTip = opts.lockTip, bare = opts.bare,
-            gridMin = opts.gridMin }
-        -- flat block under the heading; stripes and the column line are drawn in Layout
+            gridMin = opts.gridMin, summary = opts.summary, foldSet = opts.collapsed ~= nil or opts.open ~= nil }
+        if opts.open then section.collapsed = false end
+        -- the card: title, summary and chevron in its head, the rows below a hairline
         section.card = CreateFrame("Frame", nil, body)
         section.card:SetFrameLevel(body:GetFrameLevel() + 1)
-        -- the block: #222020 with 3 px corners (the lines draw their own shades on it)
-        UI.Round(section.card, 3, true)
-        -- opts.bare: no block behind the lines (cards that stand on the page, as the "Parts" of Blessings)
-        -- (block + stripes together about as see-through as every other box)
-        -- (design 2.0: the lines carry the colour, the block itself is clear – so a line of
-        -- tiles (opts.plain) stands on the window background with nothing behind it)
-        section.card:SetBackdropColor(0.133, 0.125, 0.125, 0)
+        UI.Round(section.card, 3)
+        if section.bare then
+            -- opts.bare: no box (cards that stand on the page, as the "Parts" of Blessings)
+            section.card:SetBackdropColor(0, 0, 0, 0)
+            section.card:SetBackdropBorderColor(0, 0, 0, 0)
+        else
+            UI.Skin(section.card, "panel", "borderDim")
+        end
         section.card.stripes, section.card.vlines = {}, {}
         local head = CreateFrame("Button", nil, body)
         head:SetFrameLevel(body:GetFrameLevel() + 3)
-        head:SetHeight(HEAD_H)
-        -- heading: small upper-case title, chevron on the right
-        head.text = UI.Text(head, 10, "textDim", nil, nil, true)
-        head.text:SetPoint("BOTTOMLEFT", 1, 7)
-        head.text:SetText(ns.Upper(title or "") .. (opts.hint and ("  " .. Theme.HexColor("muted", "(" .. opts.hint .. ")")) or ""))
-        head.chevron = UI.Icon(head, "chevron-down", 10, "muted")
-        head.chevron:SetPoint("BOTTOMRIGHT", -6, 11)
+        head:SetHeight(FOLD_H)
+        -- heading: the title, what is set (muted, right), the chevron
+        head.text = UI.Text(head, 13, "text", nil, nil, true)
+        head.text:SetPoint("LEFT", 18, 0)
+        head.text:SetText((title or "") .. (opts.hint and ("  " .. Theme.HexColor("muted", "(" .. opts.hint .. ")")) or ""))
+        head.chevron = UI.Icon(head, "chevron-down", 12, "muted")
+        head.chevron:SetPoint("RIGHT", -16, 0)
         -- read-only card (opts.locked): a small lock left of the chevron
         head.lock = UI.Icon(head, "lock", 11, "muted")
         head.lock:SetPoint("RIGHT", head.chevron, "LEFT", -8, 0)
         head.lock:Hide()
-        head:SetScript("OnEnter", function(self) self.text:SetTextColor(Theme.Color("text")); self.chevron:SetVertexColor(Theme.Color("text")) end)
-        head:SetScript("OnLeave", function(self) self.text:SetTextColor(Theme.Color("textDim")); self.chevron:SetVertexColor(Theme.Color("muted")) end)
+        head.sum = UI.Text(head, 11, "muted", "RIGHT")
+        head.sum:SetWordWrap(false)
+        head.sum:SetPoint("RIGHT", head.chevron, "LEFT", -12, 0)
+        head.sum:SetPoint("LEFT", head.text, "RIGHT", 16, 0)
+        head.line = UI.Fill(head, "borderDim", "ARTWORK")
+        head.line:SetPoint("BOTTOMLEFT", 1, 0); head.line:SetPoint("BOTTOMRIGHT", -1, 0)
+        UI.Hair(head.line)
+        head:SetScript("OnEnter", function(self) self.chevron:SetVertexColor(Theme.Color("text")) end)
+        head:SetScript("OnLeave", function(self) self.chevron:SetVertexColor(Theme.Color("muted")) end)
         head:SetScript("OnClick", function()
             section.collapsed = not section.collapsed
             Theme.SetIcon(head.chevron, section.collapsed and "chevron-right" or "chevron-down")
@@ -3930,6 +3982,12 @@ function UI.Form(parent)
             t:SetPoint("RIGHT", -18, 0)
             row:EnableMouse(true)
             row:SetScript("OnMouseUp", function() t:Click() end)
+            -- summary: the label of a switch that is on (not the module's own "On")
+            row.sumFn = function()
+                if label == (ns.L.QOL_ON or "On") then return nil end
+                local ok, v = pcall(get)
+                if ok and v then return lowFirst(label) end
+            end
             return add(row, t, o)
         end
         function section:Slider(label, minV, maxV, step, get, set, o)
@@ -3942,6 +4000,12 @@ function UI.Form(parent)
             s.defer = o.defer
             s:SetWidth(SLIDER_W)
             s:SetPoint("RIGHT", -18, 0)
+            row.sumFn = function()
+                local ok, v = pcall(get)
+                if not ok or type(v) ~= "number" then return nil end
+                local txt = o.fmt and ns.Try(o.fmt, v) or (math.floor(v) == v and tostring(v) or ("%.1f"):format(v))
+                return lowFirst(label) .. " " .. tostring(txt or "")
+            end
             return add(row, s, o)
         end
         -- any control: make(row, changed) -> frame (it keeps its own width;
@@ -3960,6 +4024,7 @@ function UI.Form(parent)
             set = watch(row, get, set, o)
             local d = UI.Dropdown(row, o.width or CONTROL_W, items, get, function(v) ns.Safe(set, v); form:Refresh() end)
             d:SetPoint("RIGHT", -18, 0)
+            row.sumFn = function() local t = d.label and d.label:GetText(); if t and t ~= "" then return lowFirst(t) end end
             return add(row, d, o)
         end
         -- several choices in one dropdown (check boxes; it stays open while ticking):
@@ -3987,6 +4052,7 @@ function UI.Form(parent)
             end
             d:SetScript("OnClick", open)
             d:Refresh()
+            row.sumFn = function() local t = d.label and d.label:GetText(); if t and t ~= "" and t ~= "–" then return t end end
             return add(row, d, o)
         end
         function section:Segment(label, options, get, set, o)
@@ -3996,6 +4062,11 @@ function UI.Form(parent)
             set = watch(row, get, set, o)
             local sgm = UI.Segmented(row, o.width or 280, options, get, function(v) ns.Safe(set, v); form:Refresh() end)
             sgm:SetPoint("RIGHT", -18, 0)
+            row.sumFn = function()
+                local ok, v = pcall(get)
+                if not ok then return nil end
+                for _, opt in ipairs(options) do if opt.value == v then return lowFirst(opt.text) end end
+            end
             return add(row, sgm, o)
         end
         function section:Color(label, get, set, o)
@@ -4165,11 +4236,157 @@ function UI.Form(parent)
         return cw + 140 > half
     end
 
+    -- what a card says in its head: opts.summary(), or the values of its rows
+    local function summaryOf(section)
+        if section.summary then
+            local t = ns.Try(section.summary)
+            return t and tostring(t) or ""
+        end
+        local parts = {}
+        for _, row in ipairs(section.rows) do
+            if row.sumFn and not (row.opts.show and not row.opts.show()) then
+                local ok, t = pcall(row.sumFn)
+                if ok and t and t ~= "" then parts[#parts + 1] = t end
+                if #parts >= 6 then break end
+            end
+        end
+        return table.concat(parts, " · ")
+    end
+
+    -- the first card that says something (an overview's status line)
+    function form.FirstSummary()
+        for _, section in ipairs(form.sections) do
+            if not (section.show and not section.show()) then
+                local t = summaryOf(section)
+                if t ~= "" then return t end
+            end
+        end
+        return ""
+    end
+
+    -- one card at x0 / top, w wide: its head, then its rows; returns where it ends
+    local function layoutSection(section, visibleRows, x0, top, w, inColumn)
+        local card = section.card
+        local head = section.head
+        local hasHead = (section.title or "") ~= ""
+        local headH = hasHead and math.floor(FOLD_H * math.min(1.25, UI.FontGrow()) + 0.5) or 0
+        head:SetHeight(math.max(1, headH))
+        head:SetShown(hasHead)
+        local blockTop = top + headH
+        local inner = 0
+        -- two columns of rows when the card is wide enough
+        -- (a card in one of two columns: one setting per line)
+        local gridded = not inColumn and w >= (section.gridMin or GRID_MIN)
+        local half = math.floor(w / 2)
+        local line, nStripe, nV = 0, 0, 0
+        local function placeLine(h, split, plain)
+            line = line + 1
+            -- a hairline between the lines (none above the first)
+            nStripe = nStripe + 1
+            local s = blockFill(card, "stripes", nStripe)
+            s:SetVertexColor(0.137, 0.122, 0.125, 1)
+            s:ClearAllPoints()
+            s:SetPoint("TOPLEFT", card, "TOPLEFT", 1, -(headH + inner))
+            s:SetPoint("TOPRIGHT", card, "TOPRIGHT", -1, -(headH + inner))
+            s:SetHeight(1)
+            s:SetShown(line > 1 and not section.bare and not plain)
+            if split then
+                nV = nV + 1
+                local v = blockFill(card, "vlines", nV)
+                v:ClearAllPoints()
+                v:SetPoint("TOPLEFT", card, "TOPLEFT", half, -(headH + inner))
+                v:SetSize(1, math.max(1, h))
+                v:Show()
+            end
+            inner = inner + h
+        end
+        local function put(r, x, rw)
+            r:ClearAllPoints()
+            r:SetPoint("TOPLEFT", body, "TOPLEFT", x0 + x, -(blockTop + inner))
+            r.layoutY = blockTop + inner
+            r:SetWidth(rw)
+            if r.Fit then r:Fit(rw) end
+            -- notes wrap: as tall as their text (big text, narrow window)
+            if r.noteText and r.text then
+                local o = r.opts or {}
+                local th = r.text:GetStringHeight() or 0
+                r:SetHeight(math.max((o.height or 20) + 12, math.ceil(th) + 12))
+            end
+        end
+        local i = 1
+        while i <= #visibleRows do
+            local row = visibleRows[i]
+            local nextRow = visibleRows[i + 1]
+            if gridded and not fullLine(row, half) then
+                -- left half, and the next row on the right when it fits there
+                put(row, 0, half)
+                local h = row:GetHeight()
+                if nextRow and not fullLine(nextRow, half) then
+                    put(nextRow, half + 1, w - half - 1)
+                    h = math.max(h, nextRow:GetHeight())
+                    i = i + 2
+                else
+                    i = i + 1
+                end
+                placeLine(h, true)
+            else
+                if row.Flow then row:Flow(w) end
+                put(row, 0, w)
+                placeLine(row:GetHeight(), false, row.opts and row.opts.plain)
+                i = i + 1
+            end
+        end
+        for k = nStripe + 1, #card.stripes do card.stripes[k]:Hide() end
+        for k = nV + 1, #card.vlines do card.vlines[k]:Hide() end
+        -- a little room under the last line
+        local pad = inner > 0 and 4 or 0
+        card:ClearAllPoints()
+        card:SetPoint("TOPLEFT", body, "TOPLEFT", x0, -top)
+        card:SetSize(w, math.max(1, headH + inner + pad))
+        card:SetShown(headH + inner > 0)
+        section.layoutY = top
+        head:ClearAllPoints()
+        head:SetPoint("TOPLEFT", body, "TOPLEFT", x0, -top)
+        head:SetWidth(w)
+        head.line:SetShown(inner > 0)
+        Theme.SetIcon(head.chevron, section.collapsed and "chevron-right" or "chevron-down")
+        -- the summary: what is set, so a closed card says it without opening
+        head.sum:SetText(summaryOf(section))
+        -- (too long for the room: from its start, cut at the end)
+        local sw = (head.sum.GetUnboundedStringWidth and head.sum:GetUnboundedStringWidth()) or head.sum:GetStringWidth() or 0
+        head.sum:SetJustifyH(sw > (head.sum:GetWidth() or 0) and "LEFT" or "RIGHT")
+        -- very long titles are clipped before the chevron
+        local ht = head.text
+        local tw = (ht.GetUnboundedStringWidth and ht:GetUnboundedStringWidth()) or ht:GetStringWidth() or 0
+        if tw > w - 80 then ht:SetWidth(math.max(40, w - 80)); ht.clipped = true
+        elseif ht.clipped then ht:SetWidth(tw + 2); ht.clipped = nil end
+        return top + headH + inner + pad
+    end
+
     function form:Layout()
         local width = body:GetWidth() or 1000
+        if width < 2 then width = 1000 end
+        local cols = width >= COLS_MIN and not self.oneColumn
+        -- wide forms: the first two cards open, the rest closed (they say what is set);
+        -- decided once, a card keeps what the user did with it
+        if cols and not self.foldsDecided then
+            self.foldsDecided = true
+            local n = 0
+            for _, section in ipairs(self.sections) do
+                if not section.foldSet and (section.title or "") ~= "" and not section.wide then
+                    n = n + 1
+                    if n > (self.openCards or 2) then section.collapsed = true end
+                end
+            end
+        end
+        local gap = cols and COL_GAP or CARD_GAP
+        local colW = math.floor((width - COL_GAP) / 2)
+        local colY = { 0, 0 }
         local y = 0
         -- two cards side by side (opts.pair on both: the first left, the next right)
         local pairBottom, pairTop, pairLeft
+        -- first: which rows and cards show (a card alone between wide ones takes the whole width)
+        local vis = {}
         for si, section in ipairs(self.sections) do
             -- rows that are shown, stacked inside the card
             local visibleRows = {}
@@ -4186,115 +4403,61 @@ function UI.Form(parent)
             section.card:SetShown(not skip)
             section.head:SetShown(not skip)
             if skip then section.skipped = true else section.skipped = nil end
-            if not skip then
-                local w, top, x0 = width, y, 0
-                if section.pair and width >= 600 then
-                    if pairLeft then
-                        -- the right one of a pair: next to the left one
-                        w, top, x0 = math.floor((width - CARD_GAP) / 2), pairTop, math.floor((width - CARD_GAP) / 2) + CARD_GAP
-                        w = width - x0
+            vis[si] = visibleRows
+        end
+        local function lone(si)
+            local function wideOrNone(k)
+                while self.sections[k] and self.sections[k].skipped do k = k + (k < si and -1 or 1) end
+                local o = self.sections[k]
+                return o == nil or o.wide
+            end
+            return wideOrNone(si - 1) and wideOrNone(si + 1)
+        end
+        for si, section in ipairs(self.sections) do
+            local visibleRows = vis[si]
+            if not section.skipped then
+                if cols then
+                    if section.wide or lone(si) then
+                        -- a list or a wide block: the whole width, below both columns
+                        local top = math.max(colY[1], colY[2])
+                        local bottom = layoutSection(section, visibleRows, 0, top, width)
+                        colY[1], colY[2] = bottom + gap, bottom + gap
                     else
-                        local nxt
-                        for k = si + 1, #self.sections do
-                            local o = self.sections[k]
-                            if not (o.show and not o.show()) then nxt = o; break end
-                        end
-                        if nxt and nxt.pair then
-                            pairLeft, pairTop = true, y
-                            w = math.floor((width - CARD_GAP) / 2)
-                        end
+                        -- into the shorter column
+                        local c = (colY[2] < colY[1]) and 2 or 1
+                        local x0 = c == 1 and 0 or colW + COL_GAP
+                        local w = c == 1 and colW or (width - x0)
+                        local bottom = layoutSection(section, visibleRows, x0, colY[c], w, true)
+                        colY[c] = bottom + gap
                     end
-                end
-                local card = section.card
-                local blockTop = top + HEAD_H
-                local inner = 0
-                -- two columns when the block is wide enough
-                local gridded = w >= (section.gridMin or GRID_MIN)
-                local half = math.floor(w / 2)
-                local line, nStripe, nV = 0, 0, 0
-                local function placeLine(h, split, plain)
-                    line = line + 1
-                    -- a dark stripe under every line, lighter and darker by turns
-                    do
-                        nStripe = nStripe + 1
-                        local s = blockFill(card, "stripes", nStripe)
-                        -- (see-through like every box: the window background shows lightly)
-                        local ga = section.bare and 1 or (Theme.GLASS and Theme.GLASS.panel or 0.62)
-                        if line % 2 == 1 then s:SetVertexColor(0.157, 0.149, 0.145, ga) else s:SetVertexColor(0.122, 0.114, 0.114, ga) end
-                        s:ClearAllPoints()
-                        s:SetPoint("TOPLEFT", card, "TOPLEFT", 0, -inner)
-                        s:SetPoint("TOPRIGHT", card, "TOPRIGHT", 0, -inner)
-                        s:SetHeight(h)
-                        s:SetShown(not section.bare and not plain)
-                    end
-                    if split then
-                        nV = nV + 1
-                        local v = blockFill(card, "vlines", nV)
-                        v:ClearAllPoints()
-                        v:SetPoint("TOPLEFT", card, "TOPLEFT", half, -inner)
-                        v:SetSize(1, math.max(1, h))
-                        v:Show()
-                    end
-                    inner = inner + h
-                end
-                local function put(r, x, rw)
-                    r:ClearAllPoints()
-                    r:SetPoint("TOPLEFT", body, "TOPLEFT", x0 + x, -(blockTop + inner))
-                    r.layoutY = blockTop + inner
-                    r:SetWidth(rw)
-                    if r.Fit then r:Fit(rw) end
-                    -- notes wrap: as tall as their text (big text, narrow window)
-                    if r.noteText and r.text then
-                        local o = r.opts or {}
-                        local th = r.text:GetStringHeight() or 0
-                        r:SetHeight(math.max((o.height or 20) + 12, math.ceil(th) + 12))
-                    end
-                end
-                local i = 1
-                while i <= #visibleRows do
-                    local row = visibleRows[i]
-                    local nextRow = visibleRows[i + 1]
-                    if gridded and not fullLine(row, half) then
-                        -- left half, and the next row on the right when it fits there
-                        put(row, 0, half)
-                        local h = row:GetHeight()
-                        if nextRow and not fullLine(nextRow, half) then
-                            put(nextRow, half + 1, w - half - 1)
-                            h = math.max(h, nextRow:GetHeight())
-                            i = i + 2
+                    y = math.max(colY[1], colY[2])
+                else
+                    local w, top, x0 = width, y, 0
+                    if section.pair and width >= 600 then
+                        if pairLeft then
+                            -- the right one of a pair: next to the left one
+                            top, x0 = pairTop, math.floor((width - CARD_GAP) / 2) + CARD_GAP
+                            w = width - x0
                         else
-                            i = i + 1
+                            local nxt
+                            for k = si + 1, #self.sections do
+                                local o = self.sections[k]
+                                if not (o.show and not o.show()) then nxt = o; break end
+                            end
+                            if nxt and nxt.pair then
+                                pairLeft, pairTop = true, y
+                                w = math.floor((width - CARD_GAP) / 2)
+                            end
                         end
-                        placeLine(h, true)
-                    else
-                        if row.Flow then row:Flow(w) end
-                        put(row, 0, w)
-                        placeLine(row:GetHeight(), false, row.opts and row.opts.plain)
-                        i = i + 1
                     end
-                end
-                for k = nStripe + 1, #card.stripes do card.stripes[k]:Hide() end
-                for k = nV + 1, #card.vlines do card.vlines[k]:Hide() end
-                card:ClearAllPoints()
-                card:SetPoint("TOPLEFT", body, "TOPLEFT", x0, -blockTop)
-                card:SetSize(w, math.max(1, inner))
-                card:SetShown(inner > 0)
-                section.layoutY = top
-                section.head:ClearAllPoints()
-                section.head:SetPoint("TOPLEFT", body, "TOPLEFT", x0, -top)
-                section.head:SetWidth(w)
-                -- very long titles are clipped before the chevron
-                local ht = section.head.text
-                local tw = (ht.GetUnboundedStringWidth and ht:GetUnboundedStringWidth()) or ht:GetStringWidth() or 0
-                if tw > w - 80 then ht:SetWidth(math.max(40, w - 80)); ht.clipped = true
-                elseif ht.clipped then ht:SetWidth(tw + 2) end
-                y = blockTop + inner + CARD_GAP
-                if x0 > 0 then
-                    -- right one done: below the taller of the two
-                    y = math.max(y, pairBottom or y)
-                    pairLeft, pairTop, pairBottom = nil, nil, nil
-                elseif pairLeft then
-                    pairBottom = y
+                    y = layoutSection(section, visibleRows, x0, top, w) + gap
+                    if x0 > 0 then
+                        -- right one done: below the taller of the two
+                        y = math.max(y, pairBottom or y)
+                        pairLeft, pairTop, pairBottom = nil, nil, nil
+                    elseif pairLeft then
+                        pairBottom = y
+                    end
                 end
             end
         end
@@ -4310,7 +4473,7 @@ function UI.Form(parent)
         elseif self.empty then
             self.empty:Hide()
         end
-        body:SetHeight(math.max(1, y - CARD_GAP + 8))
+        body:SetHeight(math.max(1, y - gap + 8))
         scroll.UpdateBar()
     end
 
@@ -4399,8 +4562,7 @@ function UI.Form(parent)
         for _, section in ipairs(self.sections) do
             local title = section.title
             local whole = hq and ns.SearchMatch(section.title, q)
-            local upper = ns.Upper(title)
-            section.head.text:SetText(hq and ns.Highlight(upper, hq) or upper)
+            section.head.text:SetText(hq and ns.Highlight(title, hq) or title)
             local any = whole
             for _, row in ipairs(section.rows) do
                 row.filteredOut = nil

@@ -12,11 +12,12 @@ local function newId()
     local a, b = math.floor(nextId / 62) + 1, nextId % 62 + 1
     return ID_CHARS:sub(a, a) .. ID_CHARS:sub(b, b)
 end
-local BURST, RATE = 10, 0.8    -- token bucket: burst size, seconds per token
+-- token bucket: burst size, seconds per token (the game allows about one message
+-- a second per prefix after a burst of ten: faster only ran into its throttle)
+local BURST, RATE = 10, 1.05
 local BUFFER_TTL = 120
 
 local handlers = {}
-local channelKinds = {}   -- kinds allowed on custom chat channels (the Bund channel)
 local queue = { alert = {}, normal = {}, bulk = {} }
 local tokens, lastRefill = BURST, 0
 local pausedUntil = 0
@@ -25,13 +26,10 @@ local stats = { sent = 0, received = 0, dropped = 0 }
 Comm.stats = stats
 
 -- handler(data, senderKey, channel, senderName)
--- opts.channel = true: the kind may also arrive on a custom chat channel
--- (everything else from such channels is dropped – anyone can join one)
 function Comm.Register(kind, handler, opts)
     -- two modules must never share a message kind (the second would silently replace the first)
     if handlers[kind] then error("LiebeGruesse: message kind '" .. kind .. "' registered twice", 2) end
     handlers[kind] = handler
-    if opts and opts.channel then channelKinds[kind] = true end
 end
 
 -- Remembers that we asked for something (e.g. history sync), so whispered
@@ -57,7 +55,7 @@ local function dispatch(data, sender, channel)
     if type(data) ~= "table" or type(data.k) ~= "string" then return end
     local handler = handlers[data.k]
     if not handler then return end
-    if channel == "CHANNEL" and not channelKinds[data.k] then return end
+    if channel == "CHANNEL" then return end   -- (no custom chat channels)
     local key = ns.Names.Key(sender)
     if not key then return end
     ns.Safe(handler, data, key, channel, sender)
@@ -138,7 +136,10 @@ local function pump()
                 stats.lastResult, stats.lastChannel = ok and tostring(result) or ("error: " .. tostring(result)), item.channel
                 -- 3 = throttled, 8 = channel throttled (Enum.SendAddonMessageResult)
                 if ok and (result == 3 or result == 8) then
+                    -- the game's own bucket is empty: start ours from empty too
                     pausedUntil = GetTime() + 2
+                    tokens, lastRefill = 0, GetTime()
+                    stats.throttled = (stats.throttled or 0) + 1
                     return
                 end
                 -- 11 = AddOnMessageLockdown: the game blocks addon messages
@@ -169,7 +170,7 @@ function Comm.SendRaw(prefix, text, channel, opts)
     opts = opts or {}
     local q = queue[opts.priority or "normal"]
     q[#q + 1] = {
-        prefix = prefix, text = text, build = opts.build, channel = channel, target = opts.target,
+        prefix = prefix, text = text, build = opts.build, channel = channel, target = opts.target, kind = opts.kind,
         expires = opts.expires and (GetTime() + opts.expires) or nil,
     }
     ensureTicker()
@@ -194,16 +195,6 @@ function Comm.Send(kind, data, channel, opts)
         channel = ns.GroupChannel()
         if not channel then return false end
     end
-    -- "BUND": the hidden channel shared with the partner guild
-    if channel == "BUND" then
-        local id = ns.CoGuild and ns.CoGuild.ChannelId and ns.CoGuild.ChannelId()
-        if not id then return false end
-        channel = "CHANNEL"
-        local o = {}
-        for k, v in pairs(opts) do o[k] = v end
-        o.target = id
-        opts = o
-    end
     if channel == "WHISPER" and (not opts.target or Comm.TargetGone(opts.target)) then return false end
     if not channelReady(channel) then return false end
     if opts.loopback then
@@ -216,19 +207,36 @@ function Comm.Send(kind, data, channel, opts)
     local raw = ns.Serialize.Pack(data)
     local pieces = split(raw)
     local mid = newId()
+    -- (each piece knows its kind: what fills the queue can be seen)
+    local o = { priority = opts.priority, target = opts.target, expires = opts.expires, kind = kind }
     for i, piece in ipairs(pieces) do
         local head
         if #pieces == 1 then head = "S"
         elseif i == 1 then head = "B"
         elseif i == #pieces then head = "E"
         else head = "C" end
-        Comm.SendRaw(Comm.PREFIX, head .. mid .. ns.Serialize.Escape(piece), channel, opts)
+        Comm.SendRaw(Comm.PREFIX, head .. mid .. ns.Serialize.Escape(piece), channel, o)
     end
     return true
 end
 
 function Comm.QueueSize()
     return #queue.alert + #queue.normal + #queue.bulk
+end
+
+-- what is waiting: { { kind, priority, channel, n }, … } most first
+function Comm.QueueKinds()
+    local by, out = {}, {}
+    for _, pr in ipairs({ "alert", "normal", "bulk" }) do
+        for _, item in ipairs(queue[pr]) do
+            local key = pr .. "|" .. tostring(item.kind or item.prefix) .. "|" .. tostring(item.channel)
+            local x = by[key]
+            if not x then x = { kind = item.kind or item.prefix, priority = pr, channel = item.channel, n = 0 }; by[key] = x; out[#out + 1] = x end
+            x.n = x.n + 1
+        end
+    end
+    table.sort(out, function(a, b) return a.n > b.n end)
+    return out
 end
 
 ---------------------------------------------------------------------------

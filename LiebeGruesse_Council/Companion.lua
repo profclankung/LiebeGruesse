@@ -34,7 +34,7 @@ Bar.BUTTONS = {
           if #Council.pending == 0 then ns.CouncilQueue.AddAll() end
           if #Council.pending == 0 then ns.Print(L.LCB_NOTHING_QUEUED); ns.CouncilWindow.ShowQueue(); return end
           if testing() then Council.Start(Council.pending, true)
-          elseif not Council.IAmLootMaster() then ns.Print(L.LC_START_NEED_ML)
+          elseif not Council.MayStart() then ns.Print(L.LC_START_NEED_ML)
           else Council.Start(Council.pending, false) end
       end },
     { key = "stop", icon = "x", text = function() return L.LCB_END end,

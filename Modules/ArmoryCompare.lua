@@ -139,6 +139,7 @@ local function gearSide(parent, mirrored)
     f.name = UI.Text(f, 13, "text", just)
     f.name:SetPoint("BOTTOM" .. just, f.icon, mirrored and "LEFT" or "RIGHT", mirrored and -8 or 8, 1)
     f.sub = UI.Text(f, 11, "muted", just)
+    f.sub:SetWordWrap(false)   -- (a long enchant ends in "…", the row keeps its height)
     f.sub:SetPoint("TOP" .. just, f.icon, mirrored and "LEFT" or "RIGHT", mirrored and -8 or 8, -2)
     function f:Set(slotId, item, better, width, class)
         self.icon:SetItem(item)
@@ -158,7 +159,7 @@ local function gearSide(parent, mirrored)
         local parts = {}
         local level = Items.Level(item)
         if level then parts[#parts + 1] = "iLvl " .. Theme.HexColor(better and "good" or "textDim", tostring(level)) end
-        if Items.Enchant(item) then parts[#parts + 1] = Theme.HexColor("good", L.CMP_ENCH)
+        if Items.Enchant(item) then parts[#parts + 1] = Theme.HexColor("good", Items.EnchantShort(item) or L.CMP_ENCH)
         elseif Items.ShouldEnchant(slotId, item, class) then parts[#parts + 1] = Theme.HexColor("bad", L.CMP_NO_ENCH) end
         self.sub:SetText(table.concat(parts, Theme.HexColor("muted", " · ")))
     end

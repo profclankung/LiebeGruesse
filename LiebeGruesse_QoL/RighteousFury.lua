@@ -43,8 +43,11 @@ function RF.Paladins()
     local s = RF.Settings()
     local set = Q.NameSet(s.names)
     local out = {}
+    local me = unitName("player")
     for unit in ns.GroupUnits() do
         local n = unitName(unit)
+        -- yourself: always "player" (your own buffs are never hidden, a raid token's may be)
+        if n and n == me then unit = "player" end
         local listed = set and n and set[n:lower()]
         if listed then
             out[#out + 1] = unit
@@ -60,44 +63,66 @@ end
 local function restricted(unit)
     if plain(ns.Call(UnitIsUnit, unit, "player")) then return false end
     if InCombatLockdown() then return true end
+    -- a boss fight (already at the pull, before combat): the game hides other players' buffs
+    if ns.EncounterInProgress and ns.EncounterInProgress() then return true end
     if plain(ns.Call(UnitAffectingCombat, "player")) or plain(ns.Call(UnitAffectingCombat, unit)) then return true end
     return false
 end
 
--- true: has it | false: has not | nil: the game won't say
+-- true: has it | false: has not | nil: the game won't say; second value: how
+-- it was decided (the debug log keeps it)
 function RF.HasRF(unit)
     local set = buffNames()
     local n = unitName(unit)
     local limited = restricted(unit)
+    -- out of sight (far away, other phase, offline): the game shows no buffs at all –
+    -- that says nothing about Righteous Fury
+    if unit ~= "player" then
+        local visible = ns.Call(UnitIsVisible, unit)
+        local online = ns.Call(UnitIsConnected, unit)
+        if (not hidden(visible) and visible == false) or (not hidden(online) and online == false) then return nil, "out of sight" end
+    end
     -- seen before: the aura id still answers (its fields hidden) while it is up
     if limited and n and seen[n] and C_UnitAuras and C_UnitAuras.GetAuraDataByAuraInstanceID then
         local ok, a = pcall(C_UnitAuras.GetAuraDataByAuraInstanceID, unit, seen[n])
         if ok then
-            if hidden(a) or a ~= nil then return true end
+            if hidden(a) or a ~= nil then return true, "aura id still there" end
             seen[n] = nil
-            return false
+            return false, "aura id gone"
         end
     end
+    local how = "buff list"
     local function found(a)
         local inst = a and plain(a.auraInstanceID)
         if n and inst then seen[n] = inst end
-        return true
+        return true, how
     end
     local getBuff = C_UnitAuras and C_UnitAuras.GetBuffDataByIndex
     if getBuff then
-        local complete = true
+        -- one hidden buff must not end the search: Righteous Fury may come after it
+        local complete, count = true, 0
         for i = 1, 40 do
             local ok, a = pcall(getBuff, unit, i)
-            if not ok or hidden(a) then complete = false; break end
-            if a == nil then break end
-            local okF, name, id = pcall(function() return plain(a.name), plain(a.spellId) end)
-            if not okF or type(name) ~= "string" then complete = false; break end
-            if set[name:lower()] then
-                if id then learned[id] = true end
-                return found(a)
+            if ok and a == nil then break end
+            count = count + 1
+            if not ok or hidden(a) then
+                complete = false
+            else
+                local okF, name, id = pcall(function() return plain(a.name), plain(a.spellId) end)
+                local byId = false
+                if okF and id then
+                    for _, x in ipairs(RF_IDS) do if x == id then byId = true end end
+                    if learned[id] then byId = true end
+                end
+                if okF and ((type(name) == "string" and set[name:lower()]) or byId) then
+                    if id then learned[id] = true end
+                    return found(a)
+                end
+                if not okF or type(name) ~= "string" then complete = false end
             end
         end
-        if complete and not limited then return false end
+        -- (no buff at all on another player: the game did not send them yet)
+        if complete and not limited then return false, "buff list without it" end
     elseif UnitBuff then
         local complete = true
         for i = 1, 40 do
@@ -110,21 +135,25 @@ function RF.HasRF(unit)
                 return true
             end
         end
-        if complete and not limited then return false end
+        if complete and not limited then return false, "buff list without it" end
     end
-    local unknown = limited
+    local unknown = false
     if C_UnitAuras and C_UnitAuras.GetUnitAuraBySpellID then
         local list = {}
         for _, id in ipairs(RF_IDS) do list[#list + 1] = id end
         for id in pairs(learned) do list[#list + 1] = id end
+        how = "spell id"
         for _, id in ipairs(list) do
             local ok, a = pcall(C_UnitAuras.GetUnitAuraBySpellID, unit, id)
             if not ok or hidden(a) then unknown = true
             elseif a ~= nil then return found(a) end
         end
+    else
+        unknown = true
     end
-    if unknown then return nil end
-    return false
+    if unknown then return nil, "hidden by the game" end
+    if limited then return nil, "in combat, not sure" end
+    return false, "spell id says no"
 end
 
 -- UNIT_AURA: added / removed, also in combat where the game shows it
@@ -234,8 +263,13 @@ function RF.Update()
         if n and dead then
             known[n] = false; seen[n] = nil          -- it drops on death
         elseif n then
-            local has = RF.HasRF(unit)
+            local has, how = RF.HasRF(unit)
+            local asked = has
             if has == nil then has = known[n] end   -- hidden: keep what we knew
+            if has ~= known[n] and ns.DebugLog then
+                ns.DebugLog("rf", ("%s: %s → %s (%s%s)"):format(n, tostring(known[n]), tostring(has), how or "?",
+                    asked == nil and ", kept the last state" or ""))
+            end
             if has ~= nil then known[n] = has end
             if has == false then
                 missingSince[n] = missingSince[n] or now
@@ -251,6 +285,10 @@ function RF.Update()
                 missingSince[n] = nil
             end
         end
+    end
+    if ns.DebugLog then
+        for n in pairs(still) do if not warned[n] then ns.DebugLog("rf", ("warning on: %s – no Righteous Fury"):format(n)) end end
+        for n in pairs(warned) do if not still[n] then ns.DebugLog("rf", ("warning off: %s"):format(n)) end end
     end
     warned = still
     table.sort(show)

@@ -468,12 +468,29 @@ local function place(r, i)
     end
 end
 
+-- mana / energy changes are the most frequent events of a raid: they are only
+-- listened to while a line is shown (not at all with the display off)
+local powerFrame = CreateFrame("Frame")
+local POWER_EVENTS = { "UNIT_POWER_FREQUENT", "UNIT_POWER_UPDATE", "UNIT_MAXPOWER", "UNIT_DISPLAYPOWER" }
+local powerOn = false
+local function watchPower()
+    local want = next(byUnit) ~= nil
+    if want == powerOn then return end
+    powerOn = want
+    for _, e in ipairs(POWER_EVENTS) do
+        if want then powerFrame:RegisterEvent(e) else powerFrame:UnregisterEvent(e) end
+    end
+end
+Mana.PowerWatched = function() return powerOn end   -- (tests)
+Mana.powerFrame = powerFrame
+
 function Mana.Roster()
     if not frame then return end
     wipe(byUnit)
     if not shown() then
         for _, r in ipairs(rows) do Mana.SetDrink(r, false); r:Hide(); r.unit = nil end
         frame:Hide()
+        watchPower()
         return
     end
     local used = 0
@@ -521,6 +538,7 @@ function Mana.Roster()
     for i = used + 1, #rows do Mana.SetDrink(rows[i], false); rows[i]:Hide(); rows[i].unit = nil end
     sizeFrame(used)
     frame:SetShown(used > 0)
+    watchPower()
 end
 
 local function refresh() ns.Debounce("qol-mana", 0.1, Mana.Roster) end
@@ -553,9 +571,8 @@ local function unitEvent(fn)
         if r then fn(r, unit) end
     end
 end
-for _, e in ipairs({ "UNIT_POWER_FREQUENT", "UNIT_POWER_UPDATE", "UNIT_MAXPOWER", "UNIT_DISPLAYPOWER" }) do
-    ns.On(e, unitEvent(function(r) updatePower(r) end))
-end
+local onPower = unitEvent(function(r) updatePower(r) end)
+powerFrame:SetScript("OnEvent", function(_, event, unit) ns.Safe(onPower, event, unit) end)
 ns.On("UNIT_AURA", unitEvent(function(r, unit) Mana.SetDrink(r, drinking(unit)) end))
 ns.On("UNIT_HEALTH", unitEvent(function(r) updateStatus(r) end))
 ns.On("UNIT_CONNECTION", unitEvent(function(r, unit) updateStatus(r); updateRange(r); updatePower(r); Mana.SetDrink(r, drinking(unit)) end))

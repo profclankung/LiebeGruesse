@@ -18,6 +18,8 @@ ns.CooldownsPage = {
 
 local BUFFS_KEY = "_buffs"   -- the active buffs in the display list
 local function isBuffs() return state.display == BUFFS_KEY end
+local REQ_KEY = "_requests"   -- the cooldown requests tab (Requests.lua)
+local function isReq() return state.display == REQ_KEY end
 
 local function displayItems()
     local items = {}
@@ -325,6 +327,9 @@ local function buildDisplayForm(parent, page)
         get("where"), set("where"))
     cond:Segment(L.CD_COMBAT_COND, opts({ { "any", L.CD_COMBAT_ANY }, { "combat", L.CD_COMBAT_IN }, { "nocombat", L.CD_COMBAT_OUT } }),
         get("combat"), set("combat"), { width = 220 })
+    -- the mouse goes through it (as in its unlock-mode menu)
+    cond:Toggle(L.MOVE_CLICK_THROUGH, function() return sel().clickThrough == true end,
+        function(v) sel().clickThrough = v or nil; relayout() end, { tip = L.MOVE_CLICK_THROUGH_TIP })
 
     -- 3. size and place
     local size = form:Section(L.CD_SECTION_SIZE)
@@ -471,7 +476,7 @@ local function buildGeneralForm(parent)
         for _, key in ipairs(Bars().Keys()) do Bars().ResetPosition(key) end
     end, width = 200, icon = "rotate-ccw" } })
 
-    local actions = function() return opts({ { "whisper", L.CD_ACTION_WHISPER }, { "call", L.CD_ACTION_CALL }, { "none", L.CD_ACTION_NONE } }) end
+    local actions = function() return opts({ { "request", L.CD_ACTION_REQUEST }, { "whisper", L.CD_ACTION_WHISPER }, { "call", L.CD_ACTION_CALL }, { "none", L.CD_ACTION_NONE } }) end
     local click = form:Section(L.CD_CLICK_ACTIONS)
     click:Dropdown(L.CD_KEY_LEFT, actions, function() return cd().clickLeft end, function(v) cd().clickLeft = v end)
     click:Dropdown(L.CD_KEY_SHIFT, actions, function() return cd().clickShift end, function(v) cd().clickShift = v end)
@@ -485,6 +490,62 @@ local function buildGeneralForm(parent)
 
     local how = form:Section(L.CD_HOW_TITLE, { collapsed = true })
     how:Note(L.CD_HOW_TEXT, { col = 0, height = 150 })
+
+    function pane.Refresh() form:Refresh() end
+    pane.form = form
+    return pane
+end
+
+---------------------------------------------------------------------------
+-- Requests (own tab, the live preview above shows the look and the frame icon)
+---------------------------------------------------------------------------
+local function buildRequestsPane(parent)
+    local Req = ns.CooldownRequests
+    local pane = CreateFrame("Frame", nil, parent)
+    pane:SetAllPoints()
+    local form = UI.Form(pane)
+    form.scroll:SetPoint("TOPLEFT")
+    form.scroll:SetPoint("BOTTOMRIGHT", -8, 0)
+    local function rs() return Req.Settings() end
+    local function get(k) return function() return rs()[k] end end
+    local function set(k) return function(v) rs()[k] = v end end
+    local pct = function(v) return ("%d%%"):format(v * 100 + 0.5) end
+
+    local basics = form:Section(L.CD_REQ_SECTION)
+    basics:Note(L.CD_REQ_INFO, { col = 0, height = 58 })
+    basics:Toggle(L.CD_REQ_POPUP, get("enabled"), function(v) rs().enabled = v; if not v then Req.HideRequests(); Req.HideMarkers() end end,
+        { tip = L.CD_REQ_POPUP_TIP })
+    basics:Segment(L.CD_REQ_STYLE, opts({ { "line", L.CD_REQ_STYLE_LINE }, { "tag", L.CD_REQ_STYLE_TAG }, { "flash", L.CD_REQ_STYLE_FLASH } }),
+        get("style"), function(v) rs().style = v; Req.HideRequests() end, { width = 270, tip = L.CD_REQ_STYLE_TIP })
+    basics:Slider(L.CD_REQ_DURATION, 3, 30, 1, get("duration"), set("duration"), { fmt = function(v) return ("%d s"):format(v) end })
+    basics:Slider(L.CD_REQ_ICON_SIZE, 0, 96, 1, get("iconSize"), set("iconSize"), { tip = L.CD_REQ_ICON_SIZE_TIP,
+        fmt = function(v) return v == 0 and L.CD_REQ_SIZE_BUFFS:format(Req.IconSize()) or tostring(v) end })
+    basics:Segment(L.CD_REQ_GROW, opts({ { "LEFT", L.CD_BUFFS_GROW_LEFT }, { "RIGHT", L.CD_BUFFS_GROW_RIGHT } }), get("grow"), set("grow"),
+        { width = 160, tip = L.CD_REQ_GROW_TIP })
+    basics:Toggle(L.CD_REQ_SOUND, get("sound"), set("sound"))
+    basics:Toggle(L.CD_REQ_WHISPER, get("whisper"), set("whisper"), { tip = L.CD_REQ_WHISPER_TIP })
+    basics:Buttons({
+        { L.CD_REQ_PREVIEW, function() Req.Preview() end, width = 170, icon = "eye", tip = L.CD_REQ_PREVIEW_TIP },
+        { L.QOL_PLACE, function() ns.Window.ToggleMovers() end, width = 150, icon = "move", tip = L.MOVE_ELEMENTS_TIP },
+    })
+
+    local frameSec = form:Section(L.CD_REQ_FRAME_SECTION)
+    local markerOn = function() return rs().marker ~= false end
+    frameSec:Toggle(L.CD_REQ_MARKER, markerOn, function(v) rs().marker = v; if not v then Req.HideMarkers() end end,
+        { tip = L.CD_REQ_MARKER_TIP })
+    frameSec:Slider(L.CD_REQ_SIZE, 12, 48, 1, get("size"), set("size"), { show = markerOn })
+    frameSec:Dropdown(L.CD_REQ_POINT, function()
+        local list = {}
+        for _, p in ipairs(Req.POINTS) do list[#list + 1] = { p, L["CD_REQ_P_" .. p] or p } end
+        return opts(list)
+    end, get("point"), set("point"), { show = markerOn })
+    frameSec:Slider(L.CD_REQ_X, -60, 60, 1, get("x"), set("x"), { show = markerOn })
+    frameSec:Slider(L.CD_REQ_Y, -40, 40, 1, get("y"), set("y"), { show = markerOn })
+    frameSec:Toggle(L.CD_REQ_FRAME_GLOW, get("frameGlow"), set("frameGlow"), { tip = L.CD_REQ_FRAME_GLOW_TIP })
+    frameSec:Control(L.CD_REQ_GLOW, function(row, changed)
+        return UI.GlowControl(row, { get = Req.GlowGet, set = Req.GlowSet }, changed)
+    end, { width = UI.GLOW_CONTROL_W, tip = L.CD_REQ_GLOW_TIP })
+    frameSec:Note(L.CD_REQ_FRAME_NOTE, { col = 0, height = 30 })
 
     function pane.Refresh() form:Refresh() end
     pane.form = form
@@ -521,6 +582,7 @@ local function buildBuffsPane(parent)
         function(v) s().source = v and "game" or "mixed"; B.Layout() end, { tip = L.CD_BUFFS_SOURCE_GAME_TIP })
 
     local size = form:Section(L.CD_SECTION_SIZE)
+    UI.ClickThroughRow(size, "cdBuffs")
     size:Segment(L.CD_ORIENT, opts({ { "H", L.CD_ORIENT_H }, { "V", L.CD_ORIENT_V } }), get("orient"), set("orient"), { width = 160, tip = L.CD_BUFFS_ORIENT_TIP })
     size:Segment(L.CD_BUFFS_GROW, opts({ { "LEFT", L.CD_BUFFS_GROW_LEFT }, { "RIGHT", L.CD_BUFFS_GROW_RIGHT } }), get("grow"), set("grow"),
         { width = 160, tip = L.CD_BUFFS_GROW_TIP, show = function() return s().orient ~= "V" end })
@@ -1488,13 +1550,14 @@ UI.AddPage("cooldowns", L.PAGE_COOLDOWNS, 50, function(content, page)
     -- and the tracker settings), the display as a live preview below the tabs,
     -- then its board and its settings
     local GENERAL_KEY, NEW_KEY = "_general", "_new"
-    local PREVIEW_H = 150
+    local PREVIEW_H = 170
     local tabBar, tabSig, lastTab
     local function tabList()
         local t = {}
         for _, key in ipairs(Bars().Keys()) do t[#t + 1] = { key = key, title = Bars().Display(key).name or key } end
         -- (icons: a narrow window shows these tabs as their icon only)
         t[#t + 1] = { key = BUFFS_KEY, title = L.CD_BUFFS, icon = "shield" }
+        t[#t + 1] = { key = REQ_KEY, title = L.CD_REQ_TAB, icon = "zap" }
         t[#t + 1] = { key = GENERAL_KEY, title = L.CD_TRACKER_SETTINGS, icon = "settings" }
         t[#t + 1] = { key = NEW_KEY, title = L.CD_ADD_DISPLAY, icon = "plus" }
         return t
@@ -1514,7 +1577,7 @@ UI.AddPage("cooldowns", L.PAGE_COOLDOWNS, 50, function(content, page)
         lastTab = key
         if key == GENERAL_KEY then page.ShowPanel("general"); return end
         if state.display ~= key then state.display = key; state.spell = nil; page.board.Deselect() end
-        page.ShowPanel(key == BUFFS_KEY and "buffs" or "display")
+        page.ShowPanel(key == BUFFS_KEY and "buffs" or key == REQ_KEY and "requests" or "display")
     end
     function page.BuildTabs()
         local sig = signature()
@@ -1549,6 +1612,19 @@ UI.AddPage("cooldowns", L.PAGE_COOLDOWNS, 50, function(content, page)
 
     -- the live preview: the shown display (or the active buffs) with its real look
     local live = UI.LivePreview(function(stage, now)
+        -- another display (or the buffs) shown: measured anew – a fixed box keeps its
+        -- biggest size, and a bigger earlier one left the bars tiny in its top corner
+        local shown = isBuffs() and "buffs" or tostring(state.display)
+        -- requests: measured anew per look too (the three differ in size)
+        if isReq() then shown = "requests:" .. tostring(ns.CooldownRequests.Settings().style) .. ":" .. tostring(ns.CooldownRequests.Settings().scale) end
+        local box = stage:GetParent()
+        if box.shownKey ~= shown then box.shownKey = shown; box.maxW, box.maxH = nil, nil end
+        if stage.reqPreview then stage.reqPreview:SetShown(isReq()) end
+        if isReq() then
+            if stage.cdPreview then for _, f in pairs(stage.cdPreview) do f:Hide() end end
+            for _, b in ipairs(stage.buffIcons or {}) do b:Hide() end
+            return ns.CooldownRequests.PaintPreview(stage, now)
+        end
         if isBuffs() then
             if stage.cdPreview then for _, f in pairs(stage.cdPreview) do f:Hide() end end
             for _, b in ipairs(stage.buffIcons or {}) do b:SetShown(true) end
@@ -1566,8 +1642,16 @@ UI.AddPage("cooldowns", L.PAGE_COOLDOWNS, 50, function(content, page)
     -- on / off of the shown display, next to the preview's title
     local onOff = UI.Toggle(live, function()
         if isBuffs() then return ns.CooldownBuffs.Settings().enabled end
+        if isReq() then return ns.CooldownRequests.Settings().enabled end
         local d = Bars().Display(state.display); return d and d.enabled
     end, function(v)
+        if isReq() then
+            ns.CooldownRequests.Settings().enabled = v
+            if not v then ns.CooldownRequests.HideRequests(); ns.CooldownRequests.HideMarkers() end
+            page.RefreshTop()
+            if page.panes and page.panes.requests then page.panes.requests.Refresh() end
+            return
+        end
         if isBuffs() then
             ns.CooldownBuffs.Settings().enabled = v
             ns.CooldownBuffs.Layout()
@@ -1585,7 +1669,11 @@ UI.AddPage("cooldowns", L.PAGE_COOLDOWNS, 50, function(content, page)
     local onText = UI.Text(live, 11, "muted")
     onText:SetPoint("LEFT", onOff, "RIGHT", 6, 0)
     local actions = UI.PreviewActions(live, {
-        { L.CD_PREVIEW_SHORT, function() Cooldowns.SetPreview(not Cooldowns.IsPreview()); page.OnShow() end,
+        { L.CD_PREVIEW_SHORT, function()
+            -- requests: a sample request on screen (and the icon on your own frame)
+            if isReq() then ns.CooldownRequests.Preview(); return end
+            Cooldowns.SetPreview(not Cooldowns.IsPreview()); page.OnShow()
+        end,
           icon = "eye", width = 130, tip = L.CD_PREVIEW_TIP },
         { L.QOL_PLACE, function() ns.Window.ToggleMovers() end, icon = "move", width = 150, tip = L.MOVE_ELEMENTS_TIP },
         -- another display's look onto the shown one
@@ -1615,6 +1703,23 @@ UI.AddPage("cooldowns", L.PAGE_COOLDOWNS, 50, function(content, page)
     delBtn.tip = L.CD_REMOVE_DISPLAY
     delBtn:SetFrameLevel(live:GetFrameLevel() + 5)
     delBtn:SetPoint("RIGHT", previewBtn, "LEFT", -6, 0)
+    -- design 3: the band look – title, switch, line and the buttons in a left
+    -- column, the display on a dark field (narrow window: the old head row)
+    live.OnBand = function(pad)
+        live.title:ClearAllPoints()
+        live.title:Show()
+        delBtn:ClearAllPoints()
+        if pad > 0 then
+            live.title:SetPoint("TOPLEFT", 18, -16)
+            delBtn:SetPoint("TOPRIGHT", live, "TOPLEFT", pad - 14, -10)
+        else
+            live.title:SetPoint("TOPLEFT", 10, -7)
+            delBtn:SetPoint("RIGHT", previewBtn, "LEFT", -6, 0)
+        end
+    end
+    UI.BandLook(live, L.LIVE_NOTE)
+    live.note:ClearAllPoints()
+    live.note:SetPoint("TOPLEFT", live.title, "BOTTOMLEFT", 0, -12)
     page.live = live
 
     -- right panel: header (title + back) and one of four panes
@@ -1654,6 +1759,7 @@ UI.AddPage("cooldowns", L.PAGE_COOLDOWNS, 50, function(content, page)
         general = buildGeneralForm(panelBody),
         buffs = buildBuffsPane(panelBody),
         buffadd = buildBuffAddPane(panelBody, page),
+        requests = buildRequestsPane(panelBody),
         add = page.board.pool,
     }
     page.panes = panes
@@ -1668,6 +1774,7 @@ UI.AddPage("cooldowns", L.PAGE_COOLDOWNS, 50, function(content, page)
             tabBar:SetNote(key, dot(d and d.enabled))
         end
         tabBar:SetNote(BUFFS_KEY, dot(ns.CooldownBuffs.Settings().enabled))
+        tabBar:SetNote(REQ_KEY, UI.Glyph("dot", ns.CooldownRequests.Settings().enabled and "good" or "muted", 10))
     end
     function page.RefreshTop()
         page.BuildTabs()
@@ -1677,19 +1784,25 @@ UI.AddPage("cooldowns", L.PAGE_COOLDOWNS, 50, function(content, page)
         local d = Bars().Display(state.display)
         local on = d and d.enabled
         if isBuffs() then on = ns.CooldownBuffs.Settings().enabled end
+        if isReq() then on = ns.CooldownRequests.Settings().enabled end
         onText:SetText(on and L.CD_ON or Theme.HexColor("muted", L.CD_GROUP_OFF))
-        delBtn:SetShown(not isBuffs() and not Bars().IsBuiltin(state.display))
-        copyLookBtn:SetShown(not isBuffs())
-        live.title:SetText(ns.Upper(L.QOL_LIVE .. "  ·  " .. (isBuffs() and L.CD_BUFFS or (d and d.name or ""))))
-        previewBtn:SetText(Cooldowns.IsPreview() and L.CD_PREVIEW_OFF or L.CD_PREVIEW_SHORT)
-        -- the tracker settings: the whole width, no preview, no board
+        delBtn:SetShown(not isBuffs() and not isReq() and not Bars().IsBuiltin(state.display))
+        copyLookBtn:SetShown(not isBuffs() and not isReq())
+        live.title:SetText(ns.Upper(L.QOL_LIVE .. "  ·  " .. (isBuffs() and L.CD_BUFFS or isReq() and L.CD_REQ_TAB or (d and d.name or ""))))
+        previewBtn:SetText((not isReq() and Cooldowns.IsPreview()) and L.CD_PREVIEW_OFF or L.CD_PREVIEW_SHORT)
+        -- the tracker settings: the whole width, no preview, no board;
+        -- requests: the preview, then their settings over the whole width
         local general = page.panelMode == "general"
+        local wide = general or page.panelMode == "requests"
         live:SetShown(not general)
-        left:SetShown(not general)
-        divider:SetShown(not general)
+        left:SetShown(not wide)
+        divider:SetShown(not wide)
         panel:ClearAllPoints()
         if general then
             panel:SetPoint("TOPLEFT", 0, -(ns.Window.CONTENT_Y))
+            panel:SetPoint("BOTTOMRIGHT")
+        elseif wide then
+            panel:SetPoint("TOPLEFT", 0, BODY_Y)
             panel:SetPoint("BOTTOMRIGHT")
         else
             panel:SetPoint("TOPRIGHT", 0, BODY_Y)
@@ -1705,13 +1818,17 @@ UI.AddPage("cooldowns", L.PAGE_COOLDOWNS, 50, function(content, page)
         if isBuffs() and mode == "add" then mode = "buffadd" end
         if isBuffs() and (mode == "display" or mode == "spell") then mode = "buffs" end
         if not isBuffs() and (mode == "buffs" or mode == "buffadd") then mode = "display" end
-        page.board:SetShown(not isBuffs())
+        -- requests: their own settings, no board
+        if isReq() and mode ~= "general" then mode = "requests" end
+        if not isReq() and mode == "requests" then mode = "display" end
+        page.board:SetShown(not isBuffs() and not isReq())
         page.buffsBoard:SetShown(isBuffs())
+        if isReq() then page.buffsBoard:Hide() end
         if mode == "spell" and not (state.spell and Spells.byId[state.spell]) then mode = "display" end
         if mode ~= "spell" then page.board.Deselect() end
         page.panelMode = mode
         for k, p in pairs(panes) do p:SetShown(k == mode) end
-        local home = mode == "display" or mode == "buffs" or mode == "general"
+        local home = mode == "display" or mode == "buffs" or mode == "general" or mode == "requests"
         back:SetShown(not home)
         panelTitle:ClearAllPoints()
         panelTitle:SetPoint("LEFT", not home and back or panelHead, not home and "RIGHT" or "LEFT", not home and 10 or 2, 0)
@@ -1723,9 +1840,10 @@ UI.AddPage("cooldowns", L.PAGE_COOLDOWNS, 50, function(content, page)
         elseif mode == "add" then panelTitle:SetText(L.CD_PANEL_ADD:format(name))
         elseif mode == "buffs" then panelTitle:SetText(L.CD_BUFFS)
         elseif mode == "buffadd" then panelTitle:SetText(L.CD_BUFFS_ADD_TITLE)
+        elseif mode == "requests" then panelTitle:SetText(L.CD_REQ_TAB)
         else panelTitle:SetText(L.CD_TRACKER_SETTINGS) end
         page.RefreshTop()
-        if isBuffs() then page.buffsBoard.Refresh() else page.board.Refresh() end
+        if isBuffs() then page.buffsBoard.Refresh() elseif not isReq() then page.board.Refresh() end
         if panes[mode].Refresh then panes[mode].Refresh() end
         if mode == "add" then page.board.RefreshPool() end
     end
@@ -1734,6 +1852,12 @@ UI.AddPage("cooldowns", L.PAGE_COOLDOWNS, 50, function(content, page)
     panes.display.form.reveal = function() page.ShowPanel("display") end
     panes.general.form.reveal = function() page.ShowPanel("general") end
     panes.buffs.form.reveal = function() page.ShowPanel("buffs") end
+    panes.requests.form.reveal = function() state.display = REQ_KEY; page.ShowPanel("requests") end
+    ns.CooldownsPage.OpenRequests = function()
+        state.display = REQ_KEY
+        ns.Window.Show("cooldowns")
+        page.ShowPanel("requests")
+    end
     ns.CooldownsPage.OpenBuffs = function()
         state.display = BUFFS_KEY
         ns.Window.Show("cooldowns")
@@ -1749,6 +1873,7 @@ UI.AddPage("cooldowns", L.PAGE_COOLDOWNS, 50, function(content, page)
         local hits = panes.display.form:Filter(q) or 0
         local hitsGeneral = panes.general.form:Filter(q) or 0
         local hitsBuffs = panes.buffs.form:Filter(q) or 0
+        local hitsReq = panes.requests.form:Filter(q) or 0
         if q == "" then return 0 end
         if hits > 0 then
             if page.panelMode ~= "display" then page.ShowPanel("display") end
@@ -1757,14 +1882,17 @@ UI.AddPage("cooldowns", L.PAGE_COOLDOWNS, 50, function(content, page)
         elseif hitsBuffs > 0 then
             if not isBuffs() then state.display = BUFFS_KEY end
             if page.panelMode ~= "buffs" then page.ShowPanel("buffs") end
+        elseif hitsReq > 0 then
+            state.display = REQ_KEY
+            if page.panelMode ~= "requests" then page.ShowPanel("requests") end
         else
             page.board.SetSearch(q)
             if page.panelMode ~= "add" then page.ShowPanel("add") end
         end
-        return hits + hitsGeneral + hitsBuffs
+        return hits + hitsGeneral + hitsBuffs + hitsReq
     end
     page.OnShow = function()
-        if not isBuffs() and not Bars().Display(state.display) then state.display = "raid" end
+        if not isBuffs() and not isReq() and not Bars().Display(state.display) then state.display = "raid" end
         page.ShowPanel(page.panelMode or "display")
     end
     page.ShowPanel("display")

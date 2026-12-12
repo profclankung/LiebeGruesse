@@ -16,17 +16,16 @@ ns.QuickPage = QP
 local PV_H, PV_HEAD = 220, 34
 
 local function buildPreview(content, onToggle)
-    local box = UI.Panel(content, "rowAlt", "borderDim")
+    local box = UI.Panel(content, "panel", "borderDim")
+    UI.Round(box, 3)
     box:SetPoint("TOPLEFT", 0, 0)
     box:SetPoint("TOPRIGHT", -8, 0)
     box:SetHeight(PV_H)
-    local icon = UI.Icon(box, "eye", 14, "accent")
-    icon:SetPoint("TOPLEFT", 12, -11)
-    box.caption = UI.Text(box, 12, "muted", nil, nil, true)
-    box.caption:SetPoint("LEFT", icon, "RIGHT", 8, 0)
+    box.eye = UI.Icon(box, "eye", 14, "accent")
+    box.eye:SetPoint("TOPLEFT", 12, -11)
+    box.caption = UI.Text(box, 10, "muted", nil, nil, true)
     box.caption:SetText(ns.Upper(L.NTF_PREVIEW))
     box.sub = UI.Text(box, 11, "textDim")
-    box.sub:SetPoint("LEFT", box.caption, "RIGHT", 10, 0)
     box.toggle = UI.IconButton(box, "chevron-down", 22, function() onToggle() end)
     box.toggle:SetPoint("TOPRIGHT", -8, -6)
     box.toggle.tip = L.NTF_PREVIEW_TOGGLE
@@ -36,9 +35,6 @@ local function buildPreview(content, onToggle)
     box.show = UI.Button(box, L.NTF_SHOW_SAMPLES, 170, 24, function() QB.ShowSamples() end, "sparkles")
     box.show:SetPoint("RIGHT", box.place, "LEFT", -6, 0)
     box.show.tip = { L.QK_SHOW_SAMPLES_TIP }
-    -- the summary ends before the buttons (cut with "…" when it is long)
-    box.sub:SetPoint("RIGHT", box.show, "LEFT", -10, 0)
-    box.sub:SetWordWrap(false)
     -- the "screen": the lines (and, sharing the spot, a sample notification) as they will stack
     box.screen = UI.Panel(box, "bg", "borderDim")
     box.screen:SetPoint("TOPLEFT", 10, -PV_HEAD)
@@ -250,8 +246,15 @@ UI.AddPage("quick", L.QB_TITLE, 91.5, function(content, page)
         pv.screen:SetShown(open)
         Theme.SetIcon(pv.toggle.icon or pv.toggle, open and "chevron-down" or "chevron-right")
         local w = pv:GetWidth() or 900
-        pv.show:SetShown(w >= 480)
-        pv.sub:SetShown(w >= 680)
+        local left, top = UI.PreviewBandParts(pv, { pv.show, pv.place }, open, PV_HEAD)
+        pv.screen:ClearAllPoints()
+        pv.screen:SetPoint("TOPLEFT", left, -top)
+        pv.screen:SetPoint("BOTTOMRIGHT", -10, 10)
+        UI.PreviewBandToggle(pv, left)
+        if left <= 10 then
+            pv.show:SetShown(w >= 480)
+            pv.sub:SetShown(w >= 680)
+        end
         if not open then QB.StopPreview(pv.stack.qbRows) end
     end
     pv = buildPreview(holder, function()
@@ -374,7 +377,9 @@ UI.AddPage("quick", L.QB_TITLE, 91.5, function(content, page)
         return function()
             local r, g, b, a = fn(q())
             local c = q()[k]
-            return r, g, b, a, type(c) == "table" and c.m or nil
+            if type(c) == "table" then return r, g, b, a, c.m end
+            -- unset: the theme's accent (it follows the theme)
+            return r, g, b, a, k == "accentColor" and "accent" or nil
         end
     end
     local function colorSet(k, role)

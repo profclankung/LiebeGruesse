@@ -77,6 +77,7 @@ for k, v in pairs({
     APP_BAR_LOOK = "Bar Look", APP_WINDOW_LOOK = "Window", APP_FONTS = "Fonts", APP_SCREEN_TEXT = "Text on the Screen",
     APP_THEMES = "Themes", APP_THEME_MORE = "More",
     APP_PV_THEME_IN_USE = "In use", APP_PV_THEME_SWATCHES = "Colours",
+    APP_PV_THEME_LOOK = "Look", APP_LOOK_MODERN = "Modern", APP_LOOK_CLASSIC = "Classic",
     APP_PV_BUFFS = "Buffs", APP_PV_LAVA = "Lava jump", APP_PV_LAVA_TICK = "Jump",
     APP_PV_MAIN = "Main window", APP_PV_TOAST = "Toast", APP_PV_TOAST_TITLE = "Liebe Grüße", APP_PV_TOAST_TEXT = "Raid night in 15 minutes",
     APP_PV_POPUP = "Popup", APP_PV_POPUP_TITLE = "Loot council", APP_PV_NEED = "Need", APP_PV_PASS = "Pass",

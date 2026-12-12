@@ -17,7 +17,9 @@ local HEADER_SLIDER_W = 96
 local SHAPES = "Interface\\AddOns\\LiebeGruesse\\Media\\Shapes\\"
 -- page search: right end of the page's tab row; pages keep this corner free
 Window.SEARCH_W, Window.SEARCH_H = 184, 24
-Window.SEARCH_RESERVE = 184 + 14
+-- (design 3: the page search waits as a magnifier button and opens over the tab row)
+Window.SEARCH_BTN = 34
+Window.SEARCH_RESERVE = 34 + 14
 
 -- "#rrggbb" -> { r, g, b, 1 } (the frame's own fixed tones)
 local function C(h)
@@ -130,10 +132,11 @@ end
 function Window.ToggleModule(page)
     if not (page and page.module and ns.db) or ns.Database.ModuleRequired(page.module) then return end
     local on = ns.Database.ModuleOn(page.module)
-    -- a module in its own folder: asked first, then a reload
+    -- a module in its own folder: on = its folder is loaded; always asked, then
+    -- the click reloads and switches the folder
     local own = ns.Database.MODULE_ADDON[page.module] ~= nil and page.module ~= "greet"
-    if own and (not on) ~= ns.Database.ModuleLoaded(page.module) then
-        UI.ConfirmModule(page.module, not on)
+    if own then
+        UI.ConfirmModule(page.module, not ns.Database.ModuleLoaded(page.module))
         return
     end
     if on and current == page then
@@ -409,19 +412,19 @@ local function create()
     crest:SetSize(46, 46)
     crest:SetPoint("LEFT", 18, 0)
     frame.crest = crest
-    -- the name on one line, the three status chips below it
+    -- the name on one line, the two status chips below it
     local name = UI.Text(brand, 18, "text", "LEFT", nil, true)
     name:SetPoint("TOPLEFT", crest, "TOPRIGHT", 10, -1)
     name:SetText(ns.title or "Liebe Grüße")
     frame.brandName = name
 
-    -- status chips: guild online, partner guild, new feed entries
+    -- status chips: guild online, new feed entries
     local status = CreateFrame("Frame", nil, brand)
     status:SetPoint("TOPLEFT", name, "BOTTOMLEFT", 0, -5)
     status:SetPoint("RIGHT", brand, "RIGHT", -10, 0)
     status:SetHeight(18)
     frame.status = status
-    -- tint: the chip's own colour (online green, partner blue) for the edge, icon and a hint of the fill
+    -- tint: the chip's own colour (online green) for the edge, icon and a hint of the fill
     local function chip(icon, onClick, isNew, tint)
         local b = CreateFrame("Button", nil, status)
         b:SetHeight(18)
@@ -497,7 +500,6 @@ local function create()
     end
     frame.chips = {
         chip("users", function() Window.Show("roster") end, nil, function() return Theme.Color("good") end),
-        chip(Theme.PageIcon("coguild"), function() Window.Show("coguild") end, nil, function() return 0.33, 0.62, 1 end),
         chip(Theme.PageIcon("feed"), function() Window.Show("feed") end, true),
     }
 
@@ -634,6 +636,7 @@ local function create()
     header:SetPoint("TOPRIGHT", 0, 0)
     header:SetHeight(HEADER_H)
     drag(header)
+    frame.header = header
     if header.SetClipsChildren then header:SetClipsChildren(true) end
     local hshade = UI.VGradient(header, { 0.043, 0.035, 0.035, 0.69 }, { 0, 0, 0, 0.125 })
     hshade:SetDrawLayer("BACKGROUND", -8)
@@ -705,6 +708,22 @@ local function create()
         ns.Debounce("lg-page-search", 0.12, function() if current == page then Window.RunPageSearch(page) end end)
     end
     frame.pageSearch = ps
+    -- closed: a magnifier button; a click opens the field over the tab row
+    local sb = UI.Button(frame, "", Window.SEARCH_BTN, Window.SEARCH_H + 4, function()
+        ps.open = true
+        Window.LayoutPageSearch()
+        ps:SetFocus()
+    end, "search")
+    -- (no label: the magnifier sits in the middle of the button)
+    if sb.icon then sb.icon:ClearAllPoints(); sb.icon:SetPoint("CENTER", sb, "CENTER", 0, 0) end
+    sb.noFit = true
+    sb:Hide()
+    frame.searchBtn = sb
+    frame.searchParts = { ps, sb }   -- (the guide tour points at whichever is shown)
+    ps:HookScript("OnEditFocusLost", function()
+        ps.open = nil
+        ns.After(0, Window.LayoutPageSearch)
+    end)
 
     -- window buttons in the top right corner: minimise (fold) and close
     local function winButton(icon, onClick)
@@ -821,7 +840,7 @@ local function create()
     local fshade = UI.VGradient(footer, { 0, 0, 0, 0.25 }, { 0, 0, 0, 0.46 })
     fshade:SetAllPoints()
     -- Reload UI on the left, Close (accent edge and text) on the right, the small icons before it
-    local reload = UI.Button(footer, L.RELOAD_UI, 157, 32, function() ReloadUI() end)
+    local reload = UI.Button(footer, L.RELOAD_UI, 157, 32, function() ns.Reload() end)
     reload:SetPoint("TOPLEFT", 20, -19)
     local closeBtn = UI.Button(footer, L.CLOSE, 141, 32, function() Window.Close() end)
     closeBtn:SetPoint("TOPRIGHT", -27, -19)
@@ -965,6 +984,7 @@ local function create()
     Window.BuildNav()
     Window.Responsive()
     Window.SetUpdate(pendingUpdate)
+    if ns.Classic then ns.Classic.DressWindow(frame) end
 end
 
 ---------------------------------------------------------------------------
@@ -1886,6 +1906,7 @@ end
 -- the running lights play only while the window is open
 function Window.Lights(on)
     if not frame or not frame.lights then return end
+    if Theme.classicOn then on = false end   -- (Classic: no steel lines)
     for _, set in pairs(frame.lights) do
         for i, s in ipairs(set.parts) do
             s.anim:Stop()
@@ -1903,7 +1924,7 @@ Window.MAPS = {
     blackmaw = "Blackmaw Hold", dalaran = "City of Dalaran",
 }
 Window.PAGE_MAPS = {
-    roster = "drowned", versions = "drowned", guide = "dalaran", feed = "wetlands", community = "wetlands", coguild = "lordaeron",
+    roster = "drowned", versions = "drowned", guide = "dalaran", feed = "wetlands", community = "wetlands",
     blessings = "kroldok", cooldowns = "kroldok", council = "thanes", attune = "thanes",
     professions = "shaper", stats = "blackmaw",
 }
@@ -1952,7 +1973,7 @@ function Window.CropMap(headerW)
 end
 
 ---------------------------------------------------------------------------
--- Sidebar status: online members, partner guild, new feed entries; guild and CPU
+-- Sidebar status: online members, new feed entries; guild and CPU
 ---------------------------------------------------------------------------
 function Window.LayoutStatus()
     if not frame or frame.compact then return end
@@ -1985,12 +2006,9 @@ function Window.UpdateStatus()
         total = total + 1
         if m.online then online = online + 1 end
     end
-    local c1, c2, c3 = frame.chips[1], frame.chips[2], frame.chips[3]
+    local c1, c3 = frame.chips[1], frame.chips[2]
     c1:SetText(("%d/%d"):format(online, total))
     c1.tipTitle, c1.tip = L.PAGE_ROSTER, { L.STATUS_ONLINE_TIP:format(online, total) }
-    local partner = ns.CoGuild and ns.CoGuild.OnlineCount and ns.CoGuild.OnlineCount() or 0
-    c2:SetText(partner > 0 and tostring(partner) or L.STATUS_PARTNER)
-    c2.tipTitle, c2.tip = L.PAGE_COGUILD, { L.STATUS_PARTNER_TIP:format(partner) }
     local new = ns.Feed and ns.Feed.NewCount and ns.Feed.NewCount() or 0
     c3:SetText(L.STATUS_NEW:format(new))
     c3.tipTitle, c3.tip = L.PAGE_FEED, { L.STATUS_NEW_TIP }
@@ -2020,7 +2038,6 @@ function Window.UpdateGuild()
 end
 
 ns.On("LG_ROSTER", function() ns.Debounce("lg-status", 1, Window.UpdateStatus) end)
-ns.On("LG_COGUILD", function() ns.Debounce("lg-status", 1, Window.UpdateStatus) end)
 
 -- "Move elements": unlocks the cooldown displays and shows the preview
 function Window.ToggleMovers()
@@ -2080,14 +2097,39 @@ function Window.LayoutPageSearch()
     if not frame or not frame.pageSearch then return end
     local ps = frame.pageSearch
     local page = current
-    if not page or not page.Search or frame.collapsed then ps:Hide(); return end
-    -- always the same width, so the pages can keep exactly this corner free
+    local sb = frame.searchBtn
+    if not page or not page.Search or frame.collapsed then ps:Hide(); if sb then sb:Hide() end; return end
     ps:SetWidth(Window.SEARCH_W)
     ps:ClearAllPoints()
     -- in the page's top tab row: centred in it; else where the page wants it
     local y = page.tabBar and page.tabBar.topRow and math.floor((Window.TAB_ROW_H - Window.SEARCH_H) / 2) or (page.searchY or 1)
-    ps:SetPoint("TOPRIGHT", frame.content, "TOPRIGHT", 0, -y)
-    ps:Show()
+    -- the magnifier: centred on the field's row
+    local bh = Window.SEARCH_H + 4
+    local by = y - 2
+    -- the row left of the magnifier holds the page's own tabs and controls
+    -- (filters, price source …): the open field drops right below the magnifier
+    -- instead of covering them; the magnifier stays above it
+    local below = sb ~= nil and not page.searchInRow
+    if not below then
+        ps:SetPoint("TOPRIGHT", frame.content, "TOPRIGHT", 0, -y)
+    else
+        ps:SetPoint("TOPRIGHT", frame.content, "TOPRIGHT", 0, -(by + bh + 4))
+    end
+    -- open while it has the focus or holds a search; else only the magnifier
+    local open = ps.open or (ps.HasFocus and ps:HasFocus()) or (ps:GetText() or "") ~= ""
+    if sb then
+        sb:ClearAllPoints()
+        sb:SetPoint("TOPRIGHT", frame.content, "TOPRIGHT", 0, -by)
+        sb:SetFrameLevel(frame.content:GetFrameLevel() + 20)
+        -- the magnifier stays above its open field
+        sb:SetShown(not open or below)
+        sb.tip = { ps.placeholder:GetText() or "" }
+    end
+    -- the open field lies over everything on the page (cards, bands, lists): a
+    -- stratum above the window's, so no page frame can cover it
+    ps:SetFrameStrata("DIALOG")
+    ps:SetFrameLevel(50)
+    ps:SetShown(open or not sb)
 end
 
 -- room a page leaves free in its top right corner for the page search
@@ -2400,7 +2442,9 @@ local function build(page)
     page.frame = CreateFrame("Frame", nil, frame.content)
     page.frame:SetAllPoints()
     Window.building, Window.buildingFrame, Window.ownTabs = page.key, page.frame, nil
+    local t0 = debugprofilestop and debugprofilestop()
     ns.Safe(page.builder, page.frame, page)
+    page.buildMs = t0 and debugprofilestop() - t0   -- (the debug suite lists the slow ones)
     local own = Window.ownTabs
     Window.building, Window.buildingFrame, Window.ownTabs = nil, nil, nil
     -- (only a tab row at the very top is the page's top row)
@@ -2467,6 +2511,16 @@ local function build(page)
     end
 end
 
+-- builds one page (hidden) if it is not built yet; true when it was built now
+function Window.BuildPage(key)
+    if not frame then create() end
+    local page = pages[key]
+    if not page or page.frame or not Window.PageVisible(page) then return false end
+    build(page)
+    if page ~= current then page.frame:Hide() end
+    return true
+end
+
 -- builds every visible page once (hidden), so the search knows all settings
 function Window.BuildAll()
     if not frame then create() end
@@ -2504,7 +2558,9 @@ function Window.Show(key)
     UI.Motion.CancelClose(frame)
     local first
     for _, p in ipairs(pageList) do if p.section ~= "top" and Window.PageVisible(p) then first = p break end end
-    local page = pages[key or (current and current.key) or ""] or current or first or pageList[1]
+    -- opened without a page: the one shown last, at first the roster
+    local start = pages.roster and Window.PageVisible(pages.roster) and pages.roster or nil
+    local page = pages[key or (current and current.key) or ""] or current or start or first or pageList[1]
     if not page then return end
     -- folded into the small piece: unfold first (then this page opens)
     if frame.collapsed then Window.Collapse(false, nil, key) end
@@ -2525,6 +2581,9 @@ function Window.Show(key)
         if p ~= page and p.frame and p.frame:IsShown() then p.frame:Hide() end
     end
     page.frame:Show()
+    -- a group's tab row: each page has its own; a click there marked the tab it
+    -- went to, so coming back the row shows this page again
+    if page.group and page.tabBar and page.tabBar.current ~= page.key then page.tabBar:Select(page.key) end
     Window.RefreshDots()
     -- the dark strip behind a top tab row
     frame.tabStrip:SetShown(page.tabBar ~= nil)
