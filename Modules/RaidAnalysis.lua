@@ -1,0 +1,365 @@
+-- Raid analysis, the recording half. It is part of the main addon (no switch):
+-- every raider records, the results are only shown to officers and the raid
+-- lead (module folder LiebeGruesse_Analysis).
+--
+-- Each raider's client notes only itself – nothing of other players is read:
+--   before the pull (out of combat, in a raid, at most every 2 s): own flask,
+--     elixirs and food (own auras), weapon oil or stone, potions and other
+--     consumables in the bags, on-use trinkets
+--   in the boss fight: one counter per own cast (spell id) and the own death –
+--     no reads, no frames updated, no messages
+--   after the fight (out of combat): potions used = bags before − after, the
+--     uses of trinkets and own cooldowns against how often they were possible;
+--     one message to the group (kind "RAP")
+local _, ns = ...
+local RA = {}
+ns.RaidAnalysis = RA
+local Names = ns.Names
+
+RA.GRACE = 20        -- a cooldown counts as possible once more only with 20 s of the fight left
+RA.MIN_CD = 60       -- shorter cooldowns are rotation, not cooldown management
+-- the damage cooldowns of WoW: Forever that are scored (talents included);
+-- other own cooldowns only show. Rage of the Farseer is the enhancement
+-- shaman's haste, Lightning Mastery the elemental one's, Shadowfiend the
+-- shadow priest's.
+RA.DPS_CDS = {
+    [12328] = true, [1719] = true,                    -- Death Wish, Recklessness
+    [13750] = true, [13877] = true, [14177] = true,   -- Adrenaline Rush, Blade Flurry, Cold Blood
+    [12042] = true, [11129] = true, [12043] = true,   -- Arcane Power, Combustion, Presence of Mind
+    [3045] = true, [19574] = true,                    -- Rapid Fire, Bestial Wrath
+    [425336] = true, [16166] = true,                  -- Rage of the Farseer, Lightning Mastery
+    [401977] = true,                                  -- Shadowfiend
+}
+
+---------------------------------------------------------------------------
+-- Consumables: what an aura is (the ready check uses this, too)
+---------------------------------------------------------------------------
+local FLASK_IDS = { [17626] = true, [17627] = true, [17628] = true, [17629] = true, [17624] = true }
+local ELIXIR_IDS = {
+    [11405] = true, [17538] = true, [17539] = true, [11474] = true, [26276] = true, [21920] = true, [11334] = true,
+    [3593] = true, [11348] = true, [24361] = true, [24363] = true, [16323] = true, [16329] = true, [17038] = true,
+    [24382] = true, [25804] = true, [11390] = true, [11396] = true, [3166] = true, [7844] = true, [17535] = true,
+    [10668] = true, [10692] = true, [10693] = true, [10669] = true, [15233] = true, [16321] = true, [16322] = true,
+    [16325] = true, [16326] = true, [16327] = true,
+}
+local FOOD_IDS = { [19705] = true, [19706] = true, [19708] = true, [19709] = true, [19710] = true, [19711] = true,
+    [24799] = true, [25661] = true, [18192] = true, [18193] = true, [18194] = true, [18222] = true, [22730] = true,
+    [25694] = true, [25941] = true, [24870] = true }
+local FLASK_WORDS = { "flask", "fläschchen" }
+local ELIXIR_WORDS = { "elixir", "elixier", "juju", "firewater", "feuerwasser", "zanza", "rumsey" }
+local FOOD_WORDS = { "well fed", "satt", "gut gesättigt" }
+
+local function has(name, words)
+    if type(name) ~= "string" then return false end
+    local lower = name:lower()
+    for _, w in ipairs(words) do if lower:find(w, 1, true) then return true end end
+    return false
+end
+
+-- "flask" | "elixir" | "food" | nil for an aura { id, name }
+function RA.AuraKind(a)
+    if (a.id and FLASK_IDS[a.id]) or has(a.name, FLASK_WORDS) then return "flask" end
+    if (a.id and ELIXIR_IDS[a.id]) or has(a.name, ELIXIR_WORDS) then return "elixir" end
+    if (a.id and FOOD_IDS[a.id]) or has(a.name, FOOD_WORDS) then return "food" end
+end
+-- the same for a stored value (a spell id, or the name when the id was hidden)
+function RA.KindOf(v)
+    if type(v) == "number" then
+        local name = ns.Call(C_Spell and C_Spell.GetSpellName or GetSpellInfo, v)
+        return RA.AuraKind({ id = v, name = type(name) == "string" and name or nil })
+    end
+    return RA.AuraKind({ name = v })
+end
+
+-- helpful auras of a unit: { name, id, icon, exp } (hidden values come back as nil)
+function RA.Auras(unit)
+    local list = {}
+    for i = 1, 40 do
+        local name, id, icon, exp
+        if C_UnitAuras and C_UnitAuras.GetAuraDataByIndex then
+            local a = ns.Call(C_UnitAuras.GetAuraDataByIndex, unit, i, "HELPFUL")
+            if not a then break end
+            name, id, icon, exp = a.name, a.spellId, a.icon, a.expirationTime
+        elseif UnitBuff then
+            local r = { ns.Call(UnitBuff, unit, i) }
+            if not r[1] then break end
+            name, id, icon, exp = r[1], r[10], r[2], r[6]
+        else
+            break
+        end
+        if type(name) ~= "string" then name = nil end
+        if not ns.Num(id) then id = nil end
+        if not ns.Num(exp) then exp = nil end
+        if name or id then list[#list + 1] = { name = name, id = id, icon = icon, exp = exp } end
+    end
+    return list
+end
+
+-- weapon enchant id of a stone or oil → its item (for name and icon)
+RA.WEAPON_ITEMS = {
+    [40] = 2862, [13] = 2863, [14] = 2871, [483] = 7964, [1643] = 12404,      -- sharpening stones: rough … dense
+    [2506] = 18262, [2684] = 23122,                                           -- elemental, consecrated sharpening stone
+    [19] = 3239, [20] = 3240, [21] = 3241, [484] = 7965, [1703] = 12643,      -- weightstones: rough … dense
+    [2623] = 20744, [2626] = 20746, [2627] = 20750, [2628] = 20749, [2685] = 23123, -- wizard oils: minor … blessed
+    [2624] = 20745, [2625] = 20747, [2629] = 20748,                           -- mana oils: minor, lesser, brilliant
+    [25] = 3824, [26] = 3829,                                                 -- shadow oil, frost oil
+}
+-- shamans (weapon imbues) and rogues (poisons) have own weapon buffs – in WoW:
+-- Forever they take stones and oils on top, so these count for them as for
+-- everyone; an imbue or a poison alone is no stone (missing)
+local OWN_WEAPON_BUFFS = { SHAMAN = true, ROGUE = true }
+
+-- consumables used in a fight, counted in the bags before and after
+RA.USED_ITEMS = {
+    13444, 13443, 6149, 3827,                 -- mana potions: major, superior, greater, normal
+    13446, 3928, 1710, 929,                   -- healing potions: major, superior, greater, healing
+    18253,                                    -- major rejuvenation potion
+    12662, 20520,                             -- demonic rune, dark rune
+    13442, 5633, 5631,                        -- mighty, great, normal rage potion
+    5634, 20008, 3387, 9030, 2459, 13455,     -- free action, living action, limited invulnerability, restorative, swiftness, greater stoneshield
+    13457, 13456, 13458, 13459, 13461, 6049,  -- greater fire, frost, nature, shadow, arcane protection; fire protection
+    9421, 19012, 19013, 5510, 19010, 19011,   -- healthstones: major, greater
+    11951, 11952,                             -- whipper root tuber, night dragon's breath
+    10646, 18641, 15993,                      -- goblin sapper charge, dense dynamite, thorium grenade
+}
+
+---------------------------------------------------------------------------
+-- Own state before the pull
+---------------------------------------------------------------------------
+local function myClass() local _, c = ns.Call(UnitClass, "player"); return c end
+
+local function itemCount(id)
+    local n = ns.Call(C_Item and C_Item.GetItemCount or GetItemCount, id)
+    return ns.Num(n) and n or 0
+end
+
+local function weaponState()
+    local hasMH, _, _, mhId, hasOH, _, _, ohId = ns.Call(GetWeaponEnchantInfo)
+    if hasMH == nil then return nil end
+    local own = OWN_WEAPON_BUFFS[myClass() or ""]
+    local function one(on, id)
+        if not on then return 0 end
+        local item = ns.Num(id) and RA.WEAPON_ITEMS[id]
+        if item then return item end
+        -- something else on the weapon: a shaman's imbue, a rogue's poison – or a
+        -- stone or oil the table does not know (counts, shown without a name)
+        return own and 0 or 1
+    end
+    local w = one(hasMH, mhId)
+    local hasOffhand = ns.Call(GetInventoryItemID, "player", 17)
+    local wo = hasOffhand and ns.Call(IsDualWielding) and one(hasOH, ohId) or nil
+    return w, wo
+end
+
+local TRINKET_SLOTS = { 13, 14 }
+local function trinkets()
+    local out = {}
+    for _, slot in ipairs(TRINKET_SLOTS) do
+        local item = ns.Call(GetInventoryItemID, "player", slot)
+        if ns.Num(item) then
+            local _, spell = ns.Call(C_Item and C_Item.GetItemSpell or GetItemSpell, item)
+            if ns.Num(spell) then out[#out + 1] = { item = item, spell = spell } end
+        end
+    end
+    return out
+end
+
+local snap      -- the last state read out of combat
+function RA.ReadSnapshot()
+    if ns.InCombat() then return end
+    local s = { at = GetTime(), fx = {}, bags = {} }
+    for _, a in ipairs(RA.Auras("player")) do
+        local kind = RA.AuraKind(a)
+        if kind == "flask" or kind == "elixir" then s.fx[#s.fx + 1] = a.id or a.name
+        elseif kind == "food" then s.food = a.id or a.name or 1 end
+    end
+    s.w, s.wo = weaponState()
+    for _, id in ipairs(RA.USED_ITEMS) do
+        local n = itemCount(id)
+        if n > 0 then s.bags[id] = n end
+    end
+    s.trinkets = trinkets()
+    snap = s
+    return s
+end
+function RA.Snapshot() return snap end
+
+-- out of combat in a raid: read again on changes, at most every 2 s (throttle)
+local readPending = false
+local function readSoon()
+    if readPending or not IsInRaid() or ns.InCombat() then return end
+    readPending = true
+    ns.After(2, function() readPending = false; RA.ReadSnapshot() end)
+end
+RA.ReadSoon = readSoon
+
+local watch = CreateFrame("Frame")
+RA.watchFrame = watch
+local watching = false
+local function updateWatch()
+    local want = IsInRaid() and true or false
+    if want == watching then return end
+    watching = want
+    if want then
+        if watch.RegisterUnitEvent then watch:RegisterUnitEvent("UNIT_AURA", "player")
+        else watch:RegisterEvent("UNIT_AURA") end
+        watch:RegisterEvent("BAG_UPDATE_DELAYED")
+        watch:RegisterEvent("PLAYER_EQUIPMENT_CHANGED")
+        if watch.RegisterUnitEvent then watch:RegisterUnitEvent("UNIT_INVENTORY_CHANGED", "player") end
+        readSoon()
+    else
+        watch:UnregisterAllEvents()
+        snap = nil
+    end
+end
+watch:SetScript("OnEvent", function(_, event, unit)
+    if event == "UNIT_AURA" and unit ~= "player" then return end
+    readSoon()
+end)
+ns.On("GROUP_ROSTER_UPDATE", function() ns.Debounce("ra-watch", 1, updateWatch) end)
+ns.On("PLAYER_ENTERING_WORLD", function() ns.After(3, function() updateWatch(); readSoon() end) end)
+ns.On("READY_CHECK", function() if IsInRaid() then ns.After(0.5, RA.ReadSnapshot) end end)
+ns.On("PLAYER_REGEN_ENABLED", function() if IsInRaid() then readSoon() end end)
+
+---------------------------------------------------------------------------
+-- The own role: what the group says, else the talents, else damage
+---------------------------------------------------------------------------
+function RA.OwnRole()
+    local r = UnitGroupRolesAssigned and ns.Call(UnitGroupRolesAssigned, "player")
+    if r == "TANK" then return "t" elseif r == "HEALER" then return "h" elseif r == "DAMAGER" then return "d" end
+    local t = ns.Presets and ns.Presets.TalentRole and ns.Presets.TalentRole()
+    if t == "tank" then return "t" elseif t == "healer" then return "h" end
+    return "d"
+end
+
+---------------------------------------------------------------------------
+-- The fight
+---------------------------------------------------------------------------
+local fight
+local castFrame = CreateFrame("Frame")
+RA.castFrame = castFrame
+castFrame:SetScript("OnEvent", function(_, event, unit, _, spellID)
+    local f = fight
+    if not f then return end
+    if event == "PLAYER_DEAD" then
+        if not f.dead then f.dead = GetTime() - f.t0 end
+        return
+    end
+    if unit ~= "player" or ns.IsSecret(spellID) or type(spellID) ~= "number" then return end
+    f.casts[spellID] = (f.casts[spellID] or 0) + 1
+end)
+
+-- how often a cooldown could be used: ready after readyIn seconds, again
+-- every cd seconds, the last chance needs GRACE seconds of the fight left
+function RA.Possible(len, cd, readyIn)
+    if not ns.Num(cd) or cd <= 0 then return 0 end
+    local avail = len - (readyIn or 0)
+    if avail < RA.GRACE then return 0 end
+    return 1 + math.floor((avail - RA.GRACE) / cd)
+end
+
+ns.On("ENCOUNTER_START", function(_, encounterID, name)
+    if not IsInRaid() or ns.IsSecret(encounterID) then return end
+    -- (nothing read before the pull, e.g. a /reload in the fight: flask, food and weapon unknown)
+    local base = snap or { fx = {}, bags = {}, trinkets = {}, unknown = true }
+    fight = { e = encounterID, n = (type(name) == "string" and not ns.IsSecret(name)) and name or nil,
+        at = ns.Now(), t0 = GetTime(), base = base, casts = {}, cdLeft = {} }
+    -- own cooldowns still running at the pull: from the cooldown tracking's own
+    -- record (taken at each cast), not read from the game
+    local me = ns.Cooldowns and ns.Cooldowns.members[Names.Me() or ""]
+    for id, cd in pairs(me and me.cds or {}) do
+        local left = (cd.expires or 0) - fight.t0
+        if left > 1 then fight.cdLeft[id] = left end
+    end
+    if castFrame.RegisterUnitEvent then castFrame:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player")
+    else castFrame:RegisterEvent("UNIT_SPELLCAST_SUCCEEDED") end
+    castFrame:RegisterEvent("PLAYER_DEAD")
+end)
+
+local function trinketCooldowns()
+    local c = ns.Database.Char()
+    c.trinketCd = type(c.trinketCd) == "table" and c.trinketCd or {}
+    return c.trinketCd
+end
+
+-- after the fight: what each trinket's cooldown really is (read out of combat)
+local function learnTrinkets(list)
+    local known = trinketCooldowns()
+    for i, t in ipairs(list) do
+        local start, duration = ns.Call(GetInventoryItemCooldown, "player", TRINKET_SLOTS[i])
+        if ns.Num(duration) and duration > 20 and ns.Num(start) and start > 0 then known[t.item] = math.floor(duration + 0.5) end
+    end
+end
+
+-- the record of one fight (also used by the test)
+function RA.Build(f, len, kill)
+    local base = f.base
+    local r = { v = 1, e = f.e, n = f.n, at = f.at, l = math.floor(len + 0.5), ok = kill and 1 or 0,
+        c = myClass(), r = RA.OwnRole(), fx = base.fx, fd = base.food, w = base.w, wo = base.wo,
+        p = {}, t = {}, cd = {}, ci = {} }
+    if f.dead then r.d = math.floor(f.dead + 0.5) end
+    if base.unknown then r.x = 1 end
+    for id, n in pairs(base.bags or {}) do
+        local now = f.bagsAfter and (f.bagsAfter[id] or 0) or itemCount(id)
+        if now < n then r.p[id] = n - now end
+    end
+    local known = trinketCooldowns()
+    for _, t in ipairs(base.trinkets or {}) do
+        local uses = f.casts[t.spell] or 0
+        r.t[#r.t + 1] = { t.item, uses, RA.Possible(len, known[t.item] or 120, 0) }
+    end
+    -- own cooldowns: offensive ones count for damage dealers (uses / possible),
+    -- the others only show (situational: not scored)
+    local Spells = ns.CooldownSpells
+    if Spells then
+        local used = {}
+        for id, n in pairs(f.casts) do
+            local tid = Spells.Resolve(id)
+            if tid then used[tid] = (used[tid] or 0) + n end
+        end
+        local class = myClass()
+        local me = ns.Cooldowns and ns.Cooldowns.members[Names.Me() or ""]
+        for _, spell in ipairs(Spells.list) do
+            local id = spell.id
+            if spell.class == class then
+                local cd = Spells.OwnCooldown and Spells.OwnCooldown(spell) or spell.cd
+                -- the spell book as it is now (talents: not every rogue has Cold Blood);
+                -- the tracker's list also keeps spells cast before a respec
+                local knows = used[id]
+                if not knows and ns.Cooldowns and ns.Cooldowns.KnownSpell then knows = ns.Cooldowns.KnownSpell(spell)
+                elseif not knows then knows = me and me.known[id] end
+                if RA.DPS_CDS[id] and knows and ns.Num(cd) and cd >= RA.MIN_CD then
+                    r.cd[#r.cd + 1] = { id, used[id] or 0, RA.Possible(len, cd, f.cdLeft[id]) }
+                elseif used[id] and spell.cat ~= "interrupt" and spell.cat ~= "cc" then
+                    r.ci[#r.ci + 1] = { id, used[id] }
+                end
+            end
+        end
+    end
+    return r
+end
+
+local function finish(f, len, kill)
+    if fight ~= f then return end
+    fight = nil
+    learnTrinkets(f.base.trinkets or {})
+    local r = RA.Build(f, len, kill)
+    RA.last = r
+    -- spread over a few seconds: twenty raiders do not send in the same moment
+    ns.After(0.5 + math.random() * 3, function()
+        if IsInRaid() then ns.Comm.Send("RAP", r, "GROUP", { priority = "bulk", loopback = true }) end
+    end)
+    RA.ReadSoon()
+end
+
+ns.On("ENCOUNTER_END", function(_, encounterID, _, _, _, success)
+    local f = fight
+    if not f or ns.IsSecret(encounterID) or encounterID ~= f.e then return end
+    castFrame:UnregisterAllEvents()
+    local len = GetTime() - f.t0
+    local kill = (not ns.IsSecret(success)) and success == 1
+    -- the bags are counted once the fight is over (potions taken at the very end count)
+    ns.AfterCombat("ra-finish", function() finish(f, len, kill) end)
+end)
+-- left the raid in the fight: nothing is sent
+ns.On("GROUP_LEFT", function() fight = nil; castFrame:UnregisterAllEvents() end)

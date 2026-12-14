@@ -374,7 +374,7 @@ function Pre.Apply(key)
         for _, m in ipairs(missing) do ns.Database.SetModule(m, true) end
         local s = Pre.Settings()
         s.key, s.at = key, time and time() or 0
-        s.lastRole = Pre.TalentRole()
+        ns.Database.Char().presetRole = Pre.TalentRole()
         s.pending = { key = key }
         s.vis = {}
         Pre.Run()
@@ -410,15 +410,16 @@ end)
 ---------------------------------------------------------------------------
 -- A suggestion when the role of the talents changes (never switches by itself)
 ---------------------------------------------------------------------------
+-- (the last role is kept per character: switching characters is no respec)
 function Pre.CheckRole()
     if not ns.db then return end
-    local s = Pre.Settings()
+    local s, char = Pre.Settings(), ns.Database.Char()
     local role = Pre.TalentRole()
     if not role then return end
-    local was = s.lastRole
-    s.lastRole = role
+    local was = char.presetRole
+    char.presetRole = role
     if not s.suggest or was == nil or was == role or s.key == role then return end
-    if ns.InCombat() then ns.AfterCombat("lg-preset-role", function() s.lastRole = was; Pre.CheckRole() end); return end
+    if ns.InCombat() then ns.AfterCombat("lg-preset-role", function() char.presetRole = was; Pre.CheckRole() end); return end
     ns.UI.Toast(L.PRE_ROLE_KICKER, L.PRE_ROLE_TEXT:format(L["PRE_" .. was:upper()], L["PRE_" .. role:upper()]), Pre.ICON[role], {
         kicker = L.PRE_ROLE_KICKER, duration = 30, actionText = L.PRE_ROLE_ACTION,
         action = function() if Pre.ShowPreview then Pre.ShowPreview(role) end end })
@@ -428,10 +429,12 @@ for _, e in ipairs({ "CHARACTER_POINTS_CHANGED", "PLAYER_TALENT_UPDATE", "ACTIVE
 end
 ns.On("PLAYER_ENTERING_WORLD", function()
     ns.After(6, function()
-        -- (the first time: just remember the role)
+        -- (login, character switch, loading screen: only remember the role – talents
+        -- change only through the talent events above)
         if ns.db then
-            local s = Pre.Settings()
-            if s.lastRole == nil then s.lastRole = Pre.TalentRole() else Pre.CheckRole() end
+            Pre.Settings().lastRole = nil
+            local role = Pre.TalentRole()
+            if role then ns.Database.Char().presetRole = role end
         end
     end)
 end)

@@ -49,6 +49,22 @@ local function cellMenu(anchor, p, class)
     end, 210, p.set and p.set[class] or "none")
 end
 
+-- aura menu of one paladin: the auras he knows, who in his group has one already
+local function auraMenu(anchor, p)
+    local items = {}
+    for i in ipairs(B.AURAS) do
+        local note = ""
+        if not B.AuraCan(p, i) then note = Theme.HexColor("muted", "  " .. L.BLESS_NOT_KNOWN)
+        else
+            local other = B.AuraTakenBy(p, i)
+            if other then note = Theme.HexColor("muted", "  " .. L.BLESS_TAKEN_NOTE:format(ns.Names.Display(other.name or other.key))) end
+        end
+        items[#items + 1] = { value = i, text = ("|T%s:16:16:0:0:64:64:5:59:5:59|t  "):format(B.AuraIcon(i)) .. (B.AuraName(i) or "?") .. note }
+    end
+    items[#items + 1] = { value = "none", text = Theme.HexColor("muted", L.BLESS_NONE) }
+    UI.OpenMenu(anchor, items, function(v) B.SetAura(p, v ~= "none" and v or nil) end, 230, p.aura or "none")
+end
+
 local function paintCell(c)
     local hover = c.hovered and c.p and B.CanEdit(c.p)
     c.badge:SetBackdropBorderColor(Theme.Color(hover and "accent" or (c.blessing and "border" or "borderDim")))
@@ -111,6 +127,47 @@ local function cell(r, i)
     return c
 end
 
+-- the aura of a paladin: last column of his row
+local function auraCell(r)
+    if r.aura then return r.aura end
+    local c = CreateFrame("Button", nil, r)
+    c:SetWidth(COL_W - 4)
+    c:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    c.hl = UI.Fill(c, "hover", "BACKGROUND"); c.hl:SetAllPoints(); c.hl:Hide()
+    c.badge = UI.Panel(c, "input", "borderDim")
+    c.badge:SetSize(BADGE, BADGE)
+    c.badge:EnableMouse(false)
+    c.icon = c.badge:CreateTexture(nil, "ARTWORK")
+    c.icon:SetPoint("TOPLEFT", 2, -2); c.icon:SetPoint("BOTTOMRIGHT", -2, 2)
+    Theme.Crop(c.icon)
+    c.dash = UI.Text(c.badge, 12, "muted", "CENTER")
+    c.dash:SetPoint("CENTER")
+    c.dash:SetText("–")
+    c:SetScript("OnClick", function(self, button)
+        if not self.p then return end
+        if not B.CanEdit(self.p) then ns.Print(L.BLESS_CANT_EDIT); return end
+        if button == "RightButton" then B.SetAura(self.p, nil) else auraMenu(self, self.p) end
+    end)
+    c:EnableMouseWheel(true)
+    c:SetScript("OnMouseWheel", function(self, delta)
+        if not self.p then return end
+        if not B.CanEdit(self.p) then ns.Print(L.BLESS_CANT_EDIT); return end
+        B.CycleAura(self.p, delta)
+        A.Draw()
+    end)
+    c:SetScript("OnEnter", function(self)
+        if not self.p then return end
+        self.hovered = true; paintCell(self)
+        local lines = {}
+        if ns.InRaid() or B.test then lines[#lines + 1] = L.BLESS_AURA_GROUP_TIP:format(B.Subgroup(self.p)) end
+        lines[#lines + 1] = B.CanEdit(self.p) and L.BLESS_AURA_CELL_TIP or L.BLESS_CANT_EDIT
+        UI.Tooltip(self, self.p.aura and B.AuraName(self.p.aura) or L.BLESS_NONE, lines)
+    end)
+    c:SetScript("OnLeave", function(self) self.hovered = nil; paintCell(self); GameTooltip:Hide() end)
+    r.aura = c
+    return c
+end
+
 local function paladinRow(i)
     local r = rowsUI[i]
     if r then return r end
@@ -144,7 +201,7 @@ end
 
 local function create()
     frame = UI.Panel(UIParent, "bg", "border")
-    frame:SetSize(PAD * 2 + CARD_PAD * 2 + NAME_W + #B.CLASSES * COL_W, 300)
+    frame:SetSize(PAD * 2 + CARD_PAD * 2 + NAME_W + (#B.CLASSES + 1) * COL_W, 300)   -- (+1: auras)
     frame.lgTitleH = HEAD_H   -- the steel line under the header, not through the title
     UI.Float(frame)
     frame:EnableMouse(true)
@@ -233,6 +290,13 @@ local function create()
         h:SetScript("OnLeave", function() GameTooltip:Hide() end)
         heads[i] = h
     end
+    -- last column: the aura of each paladin
+    frame.auraHead = UI.Text(frame.card, 13, "text", "CENTER", nil, true)
+    frame.auraHead:SetPoint("CENTER", frame.card, "TOPLEFT", colX(#B.CLASSES + 1) + (COL_W - 4) / 2, -CLASS_H / 2 + 6)
+    frame.auraHead:SetText(L.BLESS_AURA_HEAD)
+    frame.auraSub = UI.Text(frame.card, 10, "muted", "CENTER")
+    frame.auraSub:SetPoint("TOP", frame.auraHead, "BOTTOM", 0, -2)
+    frame.auraSub:SetText(L.BLESS_AURA_HEAD_SUB)
 
     -- above the card: the players of every class (single blessings)
     frame.plHead = UI.Text(frame, 10, "accent", nil, nil, true)
@@ -334,7 +398,9 @@ function A.Draw()
         r.name:SetText(ns.ColorName(p.name or p.key, "PALADIN"))
         local state = p.me and Theme.HexColor("accent", L.BLESS_YOU) or (p.addon == "lg" and L.BLESS_ADDON)
             or (p.addon == "pp" and L.BLESS_PP_GUEST) or Theme.HexColor("muted", L.BLESS_NO_ADDON)
-        r.sub:SetText(state .. "  " .. skills(p))
+        -- in a raid: his group (auras reach only that one)
+        local grp = (ns.InRaid() or B.test) and Theme.HexColor("muted", "  " .. L.BLESS_GROUP_SHORT:format(B.Subgroup(p))) or ""
+        r.sub:SetText(state .. grp .. "  " .. skills(p))
         -- the row grows with the most single blessings in one of its cells
         local lines = 0
         for _, class in ipairs(B.CLASSES) do lines = math.max(lines, #P.SinglesIn(p, class)) end
@@ -364,6 +430,17 @@ function A.Draw()
             paintCell(cl)
             cl:Show()
         end
+        local ac = auraCell(r)
+        ac:ClearAllPoints()
+        ac:SetPoint("TOPLEFT", r, "TOPLEFT", colX(#B.CLASSES + 1) - 1, -1)
+        ac:SetHeight(h - 2)
+        ac.badge:ClearAllPoints()
+        ac.badge:SetPoint("TOP", 0, -((ROW_H - BADGE) / 2) + 1)
+        ac.p, ac.blessing = p, p.aura
+        if p.aura then ac.icon:SetTexture(B.AuraIcon(p.aura)); ac.icon:Show(); ac.dash:Hide()
+        else ac.icon:Hide(); ac.dash:Show() end
+        paintCell(ac)
+        ac:Show()
         r:Show()
         y = y + h
     end

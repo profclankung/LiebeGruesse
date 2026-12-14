@@ -30,7 +30,7 @@ local function historyStamp()
     local extra = ns.CouncilTrade and ns.CouncilTrade.testRecords or {}
     local first, last = h[1], h[#h]
     return tostring(h) .. ":" .. #h .. ":" .. tostring(first and first.id) .. ":" .. tostring(last and last.id)
-        .. ":" .. tostring(last and last.t) .. ":" .. tostring(test) .. ":" .. #test .. ":" .. #extra
+        .. ":" .. tostring(last and last.t) .. ":" .. tostring(test) .. ":" .. #test .. ":" .. #extra .. ":" .. (Council.softStamp or 0)
 end
 local function evenings()
     local stamp = historyStamp()
@@ -175,6 +175,27 @@ local function tradeText(r, where)
     end
     return Theme.HexColor("muted", ns.Upper(L.LMB_TRADE))
 end
+
+-- the trade of an entry: "✓ Traded", "0:12 h left" (red under 15 min), "Kept · Guild bank"
+local function tradeState(r, where)
+    if r.tr then return Theme.HexColor("good", UI.Glyph("check", "good", 11) .. " " .. L.LCL_TRADED) end
+    if not r.to or Names.Same(r.to, r.by or "") then
+        local why = type(r.rk) == "string" and r.rk:match("^reason:(.+)$")
+        return Theme.HexColor("muted", L.LCL_KEPT .. (why and (" · " .. why) or ""))
+    end
+    if ns.Now() - (r.t or 0) > 6 * 3600 then return "" end
+    local h = where and where[r.id]
+    if h then
+        local left = h.expires - GetTime()
+        return Theme.HexColor(left < 900 and "bad" or "text", L.LCL_LEFT:format(("%d:%02d h"):format(math.floor(left / 3600), math.floor(left % 3600 / 60))))
+    end
+    if r.testOnly and r.left then
+        local left = r.left - (GetTime() - (r.leftAt or GetTime()))
+        return Theme.HexColor(left < 900 and "bad" or "text", L.LCL_LEFT:format(("%d:%02d h"):format(math.floor(left / 3600), math.floor(left % 3600 / 60))))
+    end
+    return Theme.HexColor("muted", "–")
+end
+Council.TradeState = tradeState
 
 local function tradePlan()
     if not ns.CouncilTrade then return {} end
@@ -356,7 +377,7 @@ UI.AddPage("council", L.PAGE_COUNCIL, 40, function(content, page)
         -- labelled; on a narrow window the last ones shrink to their icon (name in the tooltip)
         { text = L.LC_BTN_WINDOW, width = 40, icon = "gem", onClick = function() ns.CouncilWindow.Show() end, tip = L.LC_OPEN_WINDOW },
         { text = L.LC_BTN_PREPARE, width = 40, icon = "package", onClick = function() ns.CouncilWindow.ShowQueue() end, tip = L.LC_PREPARE .. " – " .. L.LC_PREPARE_TIP },
-        { text = L.LC_BTN_TEST, width = 40, icon = "sparkles", onClick = function() Council.Test() end, tip = L.LC_TEST .. " – " .. L.LC_TEST_TIP },
+        { text = L.LC_BTN_TEST, width = 40, icon = "sparkles", onClick = function() ns.CouncilPage.ShowTest() end, tip = L.LC_TEST .. " – " .. L.LC_TEST_TIP },
         { text = L.LC_BTN_SHARE, width = 40, icon = "share-2", onClick = function() Council.ShareConfig() end, tip = L.LC_SHARE .. " – " .. L.LC_SHARE_TIP },
     })
     toolbar.right = true
@@ -410,12 +431,14 @@ UI.AddPage("council", L.PAGE_COUNCIL, 40, function(content, page)
         if filter.evening ~= "all" then table.insert(items, 1, { value = -1, text = L.LC_RANGE_SHOWN }) end
         return items
     end
+    local shownFn = shownRecords
     local function doExport(f)
         exportFormat = f
-        local text, n = Council.HistoryExport(exportFormat, exportDays == -1 and shownRecords() or exportDays)
+        local text, n = Council.HistoryExport(exportFormat, exportDays == -1 and shownFn() or exportDays)
         ns.Share.ShowText(L.LC_EXPORT_TITLE:format(n), L.LC_EXPORT_HINT, text)
     end
-    export = UI.Button(history, L.LC_EXPORT, 100, 26, function()
+    local function exportMenu(fn)
+        shownFn = fn or shownRecords
         local range = {}
         for _, it in ipairs(rangeItems()) do
             range[#range + 1] = { text = it.text, checked = exportDays == it.value, func = function() exportDays = it.value end }
@@ -425,25 +448,32 @@ UI.AddPage("council", L.PAGE_COUNCIL, 40, function(content, page)
             entries[#entries + 1] = { text = L["LC_FMT_" .. f] or f:upper(), checked = f == exportFormat, func = function() doExport(f) end }
         end
         UI.ContextMenu(entries)
-    end, "scroll-text")
+    end
+    export = UI.Button(history, L.LC_EXPORT, 100, 26, function() exportMenu() end, "scroll-text")
     export.tip = { L.LCS_EXPORT_TIP }
     export:SetPoint("RIGHT", share, "LEFT", -8, 0)
 
     -- row 2: the numbers of the raid shown
-    local KPIS = { { "items", "textDim", "package" }, { "main", "good", "star" }, { "off", "lapis", "shield" }, { "other", "muted", "layers" } }
+    local KPIS = { { "items", "accent", "package", "LCS_KPI_ITEMS" }, { "main", "warn", "star", "LCS_KPI_MAIN" },
+        { "off", "lapis", "shield", "LCL_KPI_OFF" }, { "trade", "bad", "clock", "LCL_KPI_TRADE" } }
     local kpis = {}
     for i, k in ipairs(KPIS) do
         local c = UI.Card(history, 3)
-        c:SetHeight(62)
+        c:SetHeight(74)
         c.cap = UI.Text(c, 10, k[2], "LEFT", nil, true)
         c.cap:SetPoint("TOPLEFT", c, "TOPLEFT", 16, -12); c.cap:SetPoint("TOPRIGHT", c, "TOPRIGHT", -10, -12)
-        c.cap:SetText(ns.Upper(L["LCS_KPI_" .. k[1]:upper()]))
-        c.value = UI.Text(c, 24, "text", "LEFT", nil, true)
-        c.value:SetPoint("TOPLEFT", 16, -27)
+        c.cap:SetText(ns.Upper(L[k[4]]))
+        c.value = UI.Text(c, 22, k[1] == "trade" and "bad" or "text", "LEFT", nil, true)
+        c.value:SetPoint("TOPLEFT", 16, -26)
+        c.sub = UI.Text(c, 10.5, "textDim", "LEFT")
+        c.sub:SetPoint("TOPLEFT", 16, -52); c.sub:SetPoint("TOPRIGHT", -10, -52)
+        c.sub:SetHeight(13); c.sub:SetWordWrap(false)
+        c.bar = UI.Fill(c, k[2], "ARTWORK")
+        c.bar:SetWidth(2); c.bar:SetPoint("TOPLEFT", 1, -1); c.bar:SetPoint("BOTTOMLEFT", 1, 1)
         -- the kind as an icon on the right
-        c.icon = UI.Icon(c, k[3], 22, k[2])
-        c.icon:SetPoint("RIGHT", -16, 0)
-        c.icon:SetAlpha(0.8)
+        c.icon = UI.Icon(c, k[3], 18, k[2])
+        c.icon:SetPoint("TOPRIGHT", -14, -12)
+        c.icon:SetAlpha(0.5)
         kpis[i] = c
         kpis[k[1]] = c
     end
@@ -542,14 +572,81 @@ UI.AddPage("council", L.PAGE_COUNCIL, 40, function(content, page)
     side.start = UI.Button(side, L.LCS_START_VOTE, SIDE_W - 24, 24, function() ns.CouncilWindow.ShowQueue() end)
     UI.AccentButton(side.start)
     side.start.tip = { L.LC_PREPARE_TIP }
-    side.council = UI.Text(side, 10, "textDim", "LEFT", nil, true)
+    -- the council tonight: a card of its own
+    local side2 = UI.Card(history, 3)
+    side2:SetWidth(SIDE_W)
+    side.card2 = side2
+    side.council = UI.Text(side2, 10, "textDim", "LEFT", nil, true)
+    side.council:SetPoint("TOPLEFT", 14, -14)
     side.council:SetText(ns.Upper(L.LCS_COUNCIL_TONIGHT))
     side.chips = {}
-    side.hint = UI.Text(side, 10.5, "textDim", "LEFT")
-    side.hint:SetWordWrap(true); side.hint:SetJustifyV("BOTTOM")
-    side.hint:SetPoint("BOTTOMLEFT", 12, 12); side.hint:SetPoint("BOTTOMRIGHT", -12, 12)
-    side.hint:SetHeight(40)
-    side.hint:SetText(L.LCS_SIDE_HINT)
+    -- the addon in the raid: current / older / missing, the names, whisper them
+    local side3 = UI.Card(history, 3)
+    side3:SetWidth(SIDE_W)
+    side.card3 = side3
+    side3.cap = UI.Text(side3, 10, "textDim", "LEFT", nil, true)
+    side3.cap:SetPoint("TOPLEFT", 14, -14)
+    side3.cap:SetText(ns.Upper(L.LCL_ADDON))
+    side3.ver = UI.Text(side3, 10, "textDim", "RIGHT", nil, true)
+    side3.ver:SetPoint("TOPRIGHT", -14, -14)
+    side3.track = UI.Fill(side3, "borderDim", "ARTWORK")
+    side3.track:SetHeight(5)
+    side3.track:SetPoint("TOPLEFT", 14, -34); side3.track:SetPoint("TOPRIGHT", -14, -34)
+    side3.seg = {}
+    for k, role in ipairs({ "good", "warn", "bad" }) do
+        side3.seg[k] = UI.Fill(side3, role, "OVERLAY")
+        side3.seg[k]:SetHeight(5)
+    end
+    side3.legend = {}
+    for k, role in ipairs({ "good", "warn", "bad" }) do
+        local t = UI.Text(side3, 10.5, role, k == 1 and "LEFT" or (k == 2 and "CENTER" or "RIGHT"), nil, true)
+        local third = (SIDE_W - 28) / 3
+        t:SetPoint("TOPLEFT", side3, "TOPLEFT", 14 + (k - 1) * third, -46)
+        t:SetSize(third, 13)
+        t:SetWordWrap(false)
+        side3.legend[k] = t
+    end
+    side3.names = UI.Text(side3, 10.5, "textDim")
+    side3.names:SetPoint("TOPLEFT", 14, -64); side3.names:SetPoint("TOPRIGHT", -14, -64)
+    side3.names:SetWordWrap(true); side3.names:SetJustifyH("LEFT"); side3.names:SetJustifyV("TOP")
+    side3.whisper = UI.Button(side3, L.LCL_V_WHISPER, SIDE_W - 28, 26, function()
+        if ns.CouncilAlerts then ns.CouncilAlerts.Versions(not IsInRaid()) end
+    end)
+    side.hint = UI.Text(side, 10, "textDim")
+    side.hint:Hide()
+    local function fillAddon(test)
+        local V = ns.CouncilMode and ns.CouncilMode.Versions(test)
+        side3.ver:SetText(V and ("v" .. V.newest) or "")
+        local total = V and #V.all or 0
+        local w = SIDE_W - 28
+        local x = 14
+        local parts = V and { V.current, #V.older, #V.missing } or { 0, 0, 0 }
+        for k = 1, 3 do
+            local sw = total > 0 and math.floor(w * parts[k] / total + 0.5) or 0
+            side3.seg[k]:ClearAllPoints()
+            side3.seg[k]:SetPoint("TOPLEFT", x, -34)
+            side3.seg[k]:SetWidth(math.max(1, sw))
+            side3.seg[k]:SetShown(sw > 0)
+            x = x + sw
+        end
+        side3.legend[1]:SetText(L.LCL_V_CURRENT:format(parts[1]))
+        side3.legend[2]:SetText(L.LCL_V_OLDER:format(parts[2]))
+        side3.legend[3]:SetText(L.LCL_V_MISSING:format(parts[3]))
+        local names = {}
+        for _, r in ipairs(V and V.older or {}) do names[#names + 1] = ns.ColorName(Names.Display(r.name), r.class) .. " " .. Theme.HexColor("textDim", "v" .. r.v) end
+        for _, r in ipairs(V and V.missing or {}) do names[#names + 1] = ns.ColorName(Names.Display(r.name), r.class) .. " " .. Theme.HexColor("textDim", L.LCL_NO_ADDON_SHORT) end
+        if total == 0 then names = { L.LCL_V_NO_RAID } end
+        side3.names:SetText(table.concat(names, Theme.HexColor("muted", " · ")))
+        side3.names:SetWidth(SIDE_W - 28)
+        local nh = math.ceil(side3.names:GetStringHeight() or 13)
+        side3.names:SetHeight(nh)
+        local y = -64 - nh - 10
+        side3.whisper:ClearAllPoints()
+        side3.whisper:SetPoint("TOPLEFT", 14, y)
+        side3.whisper:SetShown(#(V and V.older or {}) + #(V and V.missing or {}) > 0)
+        if side3.whisper:IsShown() then y = y - 26 end
+        side3:SetHeight(-y + 14)
+    end
     local function fillSide()
         local pending = Council.pending or {}
         side.count:SetText(#pending > 0 and tostring(#pending) or "")
@@ -560,60 +657,69 @@ UI.AddPage("council", L.PAGE_COUNCIL, 40, function(content, page)
                 it = CreateFrame("Button", nil, side)
                 UI.Round(it, 3, true)
                 UI.Skin(it, "row", "row")
-                it:SetHeight(32)
-                it.icon = it:CreateTexture(nil, "ARTWORK")
-                it.icon:SetSize(24, 24); it.icon:SetPoint("LEFT", 4, 0)
-                it.text = UI.Text(it, 11, "text", "LEFT", nil, true)
-                it.text:SetPoint("LEFT", it.icon, "RIGHT", 7, 0); it.text:SetPoint("RIGHT", -6, 0)
+                it:SetHeight(40)
+                it.icon = UI.ItemIcon(it, 28)
+                it.icon:SetPoint("LEFT", 5, 0)
+                it.icon:EnableMouse(false)
+                it.text = UI.Text(it, 11.5, "text", "LEFT", nil, true)
+                it.text:SetPoint("TOPLEFT", it.icon, "TOPRIGHT", 8, -1); it.text:SetWidth(SIDE_W - 24 - 47)
+                it.text:SetHeight(14); it.text:SetWordWrap(false)
+                it.sub = UI.Text(it, 10, "textDim", "LEFT")
+                it.sub:SetPoint("TOPLEFT", it.icon, "TOPRIGHT", 8, -16); it.sub:SetWidth(SIDE_W - 24 - 47)
+                it.sub:SetHeight(12); it.sub:SetWordWrap(false)
                 it:SetScript("OnEnter", function(self) if self.s then Items.ShowTooltip(self, self.s) end end)
                 it:SetScript("OnLeave", function() GameTooltip:Hide() end)
                 it:SetScript("OnClick", function() ns.CouncilWindow.ShowQueue() end)
                 side.items[i] = it
             end
             it.s = pending[i]
-            it.icon:SetTexture(Items.Icon(pending[i]) or 134400)
+            it.icon:SetItem(pending[i])
             local info = Items.Info(pending[i])
-            it.text:SetText(info and info.link or tostring(pending[i]))
+            local q = info and info.quality and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[info.quality]
+            it.text:SetText(info and ((q and ns.QHex(q) or "") .. info.name .. "|r") or L.LOADING)
+            local ty = Council.ItemType(pending[i])
+            it.sub:SetText(ty == "token" and L.LCX_TOKEN or (ty == "set" and (Council.ClassNames(pending[i]) or "") or (info and info.level and L.LCX_ILVL:format(info.level) or "")))
             it:ClearAllPoints()
             it:SetPoint("TOPLEFT", 12, y); it:SetPoint("TOPRIGHT", -12, y)
             it:Show()
-            y = y - 36
+            y = y - 44
         end
         for i = math.min(6, #pending) + 1, #side.items do side.items[i]:Hide() end
         side.empty:SetShown(#pending == 0)
         if #pending == 0 then y = y - 30 - 8 end
         side.start:ClearAllPoints(); side.start:SetPoint("TOPLEFT", 12, y - 4)
-        y = y - 4 - 24 - 18
-        side.council:ClearAllPoints(); side.council:SetPoint("TOPLEFT", 12, y)
-        y = y - 18
+        side:SetHeight(-(y - 4 - 26) + 14)
         -- the council members: in the group (or online) bright, the rest muted
         local inGroup = {}
         for _, key in ns.GroupUnits() do inGroup[key] = true end
         local grouped = IsInGroup and IsInGroup()
-        local x, n = 12, 0
+        local x, n = 14, 0
+        y = -34
         for _, m in ipairs(ns.Admin and ns.Admin.CouncilMembers() or {}) do
             n = n + 1
             local c = side.chips[n]
             if not c then
-                c = CreateFrame("Frame", nil, side)
+                c = CreateFrame("Frame", nil, side2, "BackdropTemplate")
                 UI.Round(c, 3, true)
                 UI.Skin(c, "row", "row")
-                c:SetHeight(19)
+                c:SetHeight(22)
                 c.text = UI.Text(c, 10.5, "text", "LEFT", nil, true)
-                c.text:SetPoint("LEFT", 6, 0)
+                c.text:SetPoint("LEFT", 8, 0)
                 side.chips[n] = c
             end
             local key = Names.Key(m.name)
             local here = grouped and inGroup[key] or (not grouped and m.online)
-            local first = (Names.Display(m.name) or ""):match("^(%S+)") or m.name
-            c.text:SetText(here and ns.ColorName(first, m.class) or Theme.HexColor("muted", first .. " · " .. L.LCS_OFFLINE))
-            local w = math.ceil(c.text:GetStringWidth() or 40) + 12
-            if x > 12 and x + w > SIDE_W - 12 then x, y = 12, y - 23 end
+            c.text:SetText(here and ns.ColorName(Names.Display(m.name), m.class) or (ns.ColorName(Names.Display(m.name), m.class) .. Theme.HexColor("muted", " · " .. L.LCS_OFFLINE)))
+            c:SetAlpha(here and 1 or 0.55)
+            local w = math.ceil(c.text:GetStringWidth() or 40) + 16
+            if x > 14 and x + w > SIDE_W - 14 then x, y = 14, y - 26 end
             c:ClearAllPoints(); c:SetPoint("TOPLEFT", x, y); c:SetWidth(w); c:Show()
-            x = x + w + 4
+            x = x + w + 5
         end
         for i = n + 1, #side.chips do side.chips[i]:Hide() end
-        side.council:SetShown(n > 0)
+        side2:SetShown(n > 0)
+        side2:SetHeight(-(y - 22) + 14)
+        fillAddon(Council.TestRunning() or (not IsInRaid() and #(Council.testFakes or {}) > 0))
     end
     page.councilSide = side
 
@@ -734,43 +840,112 @@ UI.AddPage("council", L.PAGE_COUNCIL, 40, function(content, page)
         if qc then return qc.r, qc.g, qc.b end
         return 0.4, 0.4, 0.4
     end
+    local K = ns.CouncilKit
+    local lootRows = {}
+    local function lootRowsSet(r) lootRows = r end
+    local lootSel
+    lootSel = K.Selection(function() if lists.history then lists.history:Draw() end; if history.UpdateSel then history.UpdateSel() end end)
     lists.history = UI.List(history, {
         sortKey = "t", sortDesc = true, rowHeight = 40,
         columns = {
-            { key = "item", title = L.COL_ITEM, flex = true, minWidth = 180, icon = itemIcon, iconSize = 34, iconBorder = qualityColor, wrap = true,
+            { key = "sel", title = "", width = 30, noSort = true, text = function() return "" end },
+            { key = "item", title = L.COL_ITEM, flex = true, minWidth = 170, icon = itemIcon, iconSize = 30, iconBorder = qualityColor, wrap = true,
               text = function(row)
                   local r = row.r
                   local where = r.b or r.z or ""
-                  if filter.evening == "all" then where = date("%a %d.%m.", r.t or 0) .. (where ~= "" and ("  ·  " .. where) or "") end
-                  return itemCell(row) .. "\n" .. Theme.HexColor("muted", where)
+                  if filter.evening == "all" or filter.evening == "week" then where = date("%a %d %b", r.t or 0) .. (where ~= "" and (" · " .. where) or "") end
+                  return itemCell(row) .. "\n" .. Theme.HexColor("textDim", where)
               end,
               sort = function(row) return row.r.t or 0 end },
-            { key = "to", title = L.LCS_COL_CHARACTER, width = 170, text = function(row) return winnerText(row.r) end,
+            { key = "to", title = L.LC_WINNER, width = 124, text = function(row) return winnerText(row.r) end,
               sort = function(row) return row.r.to or "" end },
-            { key = "r", title = L.LCS_COL_NEED, width = 104, pillMin = 76,
-              text = function(row) return row.r.r and row.r.r ~= "" and ns.Upper(row.r.r) or Theme.HexColor("muted", "–") end,
+            { key = "r", title = L.LCX_COL_ANSWER, width = 100, pillMin = 64,
+              text = function(row) return row.r.r and row.r.r ~= "" and (dot(responseColor(row.r.rk, row.r.r), 7) .. " " .. row.r.r) or Theme.HexColor("muted", "–") end,
               pill = function(row)
                   if not row.r.r or row.r.r == "" then return nil end
                   local c = responseColor(row.r.rk, row.r.r)
                   return c[1], c[2], c[3]
               end,
               sort = function(row) return row.r.r or "" end },
-            { key = "v", title = L.LC_VOTES, width = 130, optional = 2,
-              text = function(row) return votePips(row.r) end,
+            { key = "v", title = L.LC_VOTES, width = 56, align = "CENTER", optional = 2,
+              text = function(row) return (row.r.v or row.r.vn) and tostring(row.r.v or 0) or Theme.HexColor("muted", "–") end,
               sort = function(row) return row.r.v or 0 end },
-            { key = "trade", title = L.LCS_COL_TRADE, width = 130, align = "RIGHT", optional = 1, text = function(row) return tradeText(row.r, history.where) end,
+            { key = "trade", title = L.LCS_COL_TRADE, width = 110, optional = 1, text = function(row) return tradeState(row.r, history.where) end,
               sort = function(row) return row.r.tr and 2 or 1 end },
-            { key = "time", title = L.LCS_COL_TIME, width = 58, align = "RIGHT",
+            { key = "swap", title = "", width = 26, align = "CENTER", noSort = true,
               text = function(row)
-                  local t = row.r.t or 0
-                  return Theme.HexColor("textDim", filter.evening == "last" and date("%H:%M", t) or date("%d.%m.", t))
+                  if row.r.tr or not Council.CanDeleteRecord(row.r) or ns.Now() - (row.r.t or 0) > 7 * 86400 then return "" end
+                  return UI.Glyph("arrow-left-right", "textDim", 12)
               end,
-              sort = function(row) return row.r.t or 0 end },
+              onClick = function(row)
+                  if row.r.tr or not Council.CanDeleteRecord(row.r) then return end
+                  K.WinnerMenu({ row.r }, function() history.Refresh() end)
+              end,
+              tip = function() return L.LCH_CHANGE_WINNER, { L.LCL_SWAP_TIP } end },
+            { key = "bin", title = "", width = 28, align = "CENTER", noSort = true,
+              text = function(row)
+                  if not Council.CanDeleteRecord(row.r) then return "" end
+                  return UI.Glyph("trash-2", K.Armed("loot:" .. row.key) and "bad" or "muted", 12)
+              end,
+              onClick = function(row)
+                  if not Council.CanDeleteRecord(row.r) then return end
+                  if K.Arm("loot:" .. row.key, function() lists.history:Draw() end) then Council.DeleteSoon({ row.r }) else lists.history:Draw() end
+              end,
+              tip = function(row) return K.Armed("loot:" .. row.key) and L.LCH_BIN_AGAIN or L.LCH_BIN_TIP end },
         },
+        decorate = K.CheckDecorate(lootSel, function() return lootRows end),
+        rowMark = function(row) if lootSel:Has(row.key) then return "accent", 0.1 end end,
         onEnter = function(frame, row) Items.ShowTooltip(frame, row.r.i) end,
-        onClick = function(row) deleteMenu(row) end,
+        onClick = function(row, button) if button == "RightButton" then deleteMenu(row) end end,
     })
     lists.history:SetEmptyText(L.LC_HISTORY_EMPTY)
+    -- the ticked entries: mark traded, change winner, delete
+    local lootBar = K.SelectionBar(history)
+    lootBar.onAll = function() lootSel:All(lootRows, false) end
+    lootBar.onClose = function() lootSel:Clear() end
+    function history.UpdateSel()
+        local n = lootSel:Count()
+        local show = n > 0 and filter.view == "history"
+        local was = lootBar:IsShown()
+        lootBar:SetShown(show)
+        if show then
+            local recs = lootSel:Records(lootRows)
+            lootBar.count:SetText(L.LCH_N_SELECTED:format(#recs))
+            lootBar.note:SetText("")
+            local hot = K.Armed("loot-sel")
+            local buttons = {}
+            if ns.CouncilTrade then
+                buttons[#buttons + 1] = { text = L.LCL_MARK_TRADED, icon = "check", onClick = function()
+                    ns.CouncilTrade.SetTraded(recs, true); lootSel:Clear(); history.Refresh()
+                end }
+            end
+            buttons[#buttons + 1] = { text = L.LCH_CHANGE_WINNER, icon = "arrow-left-right", onClick = function()
+                K.WinnerMenu(recs, function() lootSel:Clear(); history.Refresh() end)
+            end }
+            buttons[#buttons + 1] = { text = hot and L.LCH_CLICK_AGAIN:format(#recs) or L.LCH_DELETE_N:format(#recs), icon = "trash-2", danger = true, armed = hot,
+                onClick = function()
+                    if K.Arm("loot-sel", history.UpdateSel) then Council.DeleteSoon(recs); lootSel:Clear() else history.UpdateSel() end
+                end }
+            lootBar:SetButtons(buttons)
+        else
+            K.Disarm("loot-sel")
+        end
+        if was ~= show and layoutTop then layoutTop() end
+    end
+    -- the line under the table, and the undo
+    local lootHint = CreateFrame("Frame", nil, history)
+    lootHint:SetHeight(36)
+    lootHint.icon = UI.Icon(lootHint, "trash-2", 11, "muted")
+    lootHint.icon:SetPoint("LEFT", 14, 0)
+    lootHint.text = UI.Text(lootHint, 10.5, "textDim")
+    lootHint.text:SetPoint("LEFT", lootHint.icon, "RIGHT", 10, 0); lootHint.text:SetPoint("RIGHT", -12, 0)
+    lootHint.text:SetWordWrap(true); lootHint.text:SetJustifyH("LEFT")
+    lootHint.text:SetText(L.LCL_HINT)
+    lootHint.rule = UI.Fill(lootHint, "borderDim", "ARTWORK")
+    ns.UI.Hair(lootHint.rule)
+    lootHint.rule:SetPoint("TOPLEFT"); lootHint.rule:SetPoint("TOPRIGHT")
+    local lootUndo = K.UndoBar(history)
+    history.lootBar, history.lootHint, history.lootUndo, history.lootSel = lootBar, lootHint, lootUndo, lootSel
 
     -- one session
     local STATE = { voting = { "accent", "LCS_STATE_VOTING" }, awarded = { "good", "LCS_STATE_AWARDED" }, noaward = { "muted", "LMB_NO_AWARD" } }
@@ -842,40 +1017,57 @@ UI.AddPage("council", L.PAGE_COUNCIL, 40, function(content, page)
         -- (the views live in the tabs now: Loot = history, Item Queue = session / looted;
         -- the three-way switch stays for its counts, hidden)
         views:Hide()
-        for _, c in ipairs(kpis) do c:Hide() end
         eveningHead:Hide()
         qviews:SetShown(not hist)
-        share:SetShown(hist); export:SetShown(hist)
-        scope:SetShown(hist); raidChip:SetShown(hist); searchBox:SetShown(hist)
-        side:SetShown(hist)
+        -- (search, export and share live in the History tab now)
+        share:Hide(); export:Hide(); searchBox:Hide()
+        scope:SetShown(hist); raidChip:SetShown(hist)
+        for _, c in ipairs(kpis) do c:SetShown(hist) end
+        side:SetShown(hist); side.card2:SetShown(hist and #side.chips > 0 and side.chips[1]:IsShown()); side.card3:SetShown(hist)
+        history.lootHint:SetShown(hist); history.lootUndo:Update()
+        if not hist then history.lootUndo:Hide() end
+        if not hist then history.lootBar:Hide() end
         scope:ClearAllPoints(); raidChip:ClearAllPoints(); searchBox:ClearAllPoints(); share:ClearAllPoints()
         mlHint:ClearAllPoints(); sessionDD:ClearAllPoints(); qviews:ClearAllPoints()
-        local listTop, listRight = -36, 0
+        local listTop, listRight, listBottom = -36, 0, 0
         if hist then
             scope:SetPoint("TOPLEFT", 0, 0)
-            scope:SetHeight(24)
-            raidChip:SetPoint("LEFT", scope, "RIGHT", 8, 0)
-            raidChip:SetWidth(math.min(200, (raidChip.text:GetStringWidth() or 80) + 34))
+            scope:SetHeight(26)
+            raidChip:SetPoint("LEFT", scope, "RIGHT", 10, 0)
+            raidChip:SetHeight(26)
+            raidChip:SetWidth(math.max(170, math.min(240, (raidChip.text:GetStringWidth() or 80) + 40)))
             local e = currentEvening()
             sessionDD:SetShown(e ~= nil and #e.sessions > 1)
-            local last = raidChip
-            if sessionDD:IsShown() then sessionDD:SetPoint("LEFT", raidChip, "RIGHT", 8, 0); last = sessionDD end
-            searchBox:SetPoint("LEFT", last, "RIGHT", 8, 0)
-            searchBox:SetHeight(24)
-            -- the search takes what is left before Export (80 to 150), or steps aside
-            local free = w - (190 + 8 + raidChip:GetWidth() + 8 + (sessionDD:IsShown() and 178 or 0)) - (8 + 100 + 8 + 150) - 8
-            searchBox:SetWidth(math.max(80, math.min(150, free)))
-            searchBox:SetShown(free >= 80)
-            share:SetPoint("TOPRIGHT", 0, 0)
-            -- the master looter hint when there is room for it
-            local used = 190 + 8 + raidChip:GetWidth() + 8 + (sessionDD:IsShown() and 178 or 0) + 150 + 16 + 100 + 8 + 150 + 16
-            local room = w - used
-            mlHint:SetShown(Council.IsMasterLooter and Council.IsMasterLooter() and room > 120)
-            mlHint:SetPoint("RIGHT", export, "LEFT", -12, 0)
-            mlHint:SetWidth(math.max(10, room))
-            side:ClearAllPoints()
-            side:SetPoint("TOPRIGHT", 0, listTop); side:SetPoint("BOTTOMRIGHT", 0, 0)
+            if sessionDD:IsShown() then sessionDD:SetPoint("LEFT", raidChip, "RIGHT", 8, 0) end
+            local used = 190 + 10 + raidChip:GetWidth() + (sessionDD:IsShown() and 178 or 0) + 20
+            mlHint:SetShown(Council.IsMasterLooter and Council.IsMasterLooter() and w - used > 160 or false)
+            mlHint:SetPoint("TOPRIGHT", 0, -6)
+            mlHint:SetWidth(math.max(10, w - used))
+            -- the numbers: four tiles over the whole width
+            local gap = 10
+            local tw = (w - 3 * gap) / 4
+            for k, c in ipairs(kpis) do
+                c:ClearAllPoints()
+                c:SetPoint("TOPLEFT", (k - 1) * (tw + gap), -38)
+                c:SetWidth(tw)
+            end
+            listTop = -38 - 74 - 12
+            side:ClearAllPoints(); side:SetPoint("TOPRIGHT", 0, listTop)
+            side.card2:ClearAllPoints(); side.card2:SetPoint("TOPRIGHT", side, "BOTTOMRIGHT", 0, -10)
+            side.card3:ClearAllPoints()
+            side.card3:SetPoint("TOPRIGHT", side.card2:IsShown() and side.card2 or side, "BOTTOMRIGHT", 0, -10)
             listRight = -(SIDE_W + 10)
+            if history.lootBar:IsShown() then
+                history.lootBar:ClearAllPoints()
+                history.lootBar:SetPoint("TOPLEFT", 0, listTop); history.lootBar:SetPoint("TOPRIGHT", listRight, listTop)
+                listTop = listTop - 40 - 8
+            end
+            listBottom = 38
+            history.lootHint:ClearAllPoints()
+            history.lootHint:SetPoint("BOTTOMLEFT", 0, 0); history.lootHint:SetPoint("BOTTOMRIGHT", listRight, 0)
+            history.lootUndo:ClearAllPoints()
+            history.lootUndo:SetPoint("BOTTOMLEFT", 0, 0); history.lootUndo:SetPoint("BOTTOMRIGHT", listRight, 0)
+            history.lootUndo:SetFrameLevel(history.lootHint:GetFrameLevel() + 5)
         else
             sessionDD:Hide(); mlHint:Hide()
             qviews:SetPoint("TOPLEFT", 0, 0)
@@ -896,7 +1088,7 @@ UI.AddPage("council", L.PAGE_COUNCIL, 40, function(content, page)
             list:SetShown(key == v)
             list:ClearAllPoints()
             list:SetPoint("TOPLEFT", 0, listTop)
-            list:SetPoint("BOTTOMRIGHT", listRight, 0)
+            list:SetPoint("BOTTOMRIGHT", listRight, key == "history" and listBottom or 0)
         end
     end
     history:HookScript("OnSizeChanged", function() layoutTop() end)
@@ -915,20 +1107,41 @@ UI.AddPage("council", L.PAGE_COUNCIL, 40, function(content, page)
     end
     local function refreshStats()
         local n, main, off, other = 0, 0, 0, 0
-        local votes = 1
+        local votes, awarded, bank = 1, 0, 0
+        local players = {}
+        local waiting, first = 0, nil
+        local where = history.where or {}
         for _, r in ipairs(allRecords()) do
             if inFilter(r) then
                 n = n + 1
                 local k = kind(r)
-                if k == "main" then main = main + 1 elseif k == "off" then off = off + 1 else other = other + 1 end
+                if k == "main" then main = main + 1; if r.to then players[r.to] = true end
+                elseif k == "off" then off = off + 1 else other = other + 1 end
+                if type(r.rk) == "string" and r.rk:lower():find("bank") then bank = bank + 1 end
+                if r.to and not Names.Same(r.to, r.by or "") then awarded = awarded + 1 end
                 votes = math.max(votes, r.v or 0)
+                if not r.tr and r.to and not Names.Same(r.to, r.by or "") and ns.Now() - (r.t or 0) < 6 * 3600 then
+                    local h = where[r.id]
+                    local left = h and (h.expires - GetTime()) or (r.testOnly and r.left) or nil
+                    if left then
+                        waiting = waiting + 1
+                        if not first or left < first then first = left end
+                    end
+                end
             end
         end
+        local np = 0
+        for _ in pairs(players) do np = np + 1 end
         history.maxVotes = votes
-        kpis.items.value:SetText(tostring(n))
+        kpis.items.value:SetText(tostring(n + #(Council.pending or {})))
+        kpis.items.sub:SetText(L.LCL_SUB_ITEMS:format(awarded, #(Council.pending or {})))
         kpis.main.value:SetText(tostring(main))
-        kpis.off.value:SetText(tostring(off))
-        kpis.other.value:SetText(tostring(other))
+        kpis.main.sub:SetText((np == 1 and L.LCL_SUB_PLAYER or L.LCL_SUB_PLAYERS):format(np))
+        kpis.off.value:SetText(tostring(off + other))
+        kpis.off.sub:SetText(L.LCL_SUB_BANK:format(bank))
+        kpis.trade.value:SetText(tostring(waiting))
+        kpis.trade.sub:SetText(first and L.LCL_SUB_FIRST:format(math.max(1, math.ceil(first / 60))) or L.LCL_SUB_NONE)
+        kpis.trade.value:SetTextColor(Theme.Color(waiting > 0 and "bad" or "text"))
         -- the heading: zone, date and items of the evening (or every evening)
         local e = currentEvening()
         if e then
@@ -991,11 +1204,28 @@ UI.AddPage("council", L.PAGE_COUNCIL, 40, function(content, page)
             lootedInfo:SetText(L.LCS_LOOTED_INFO:format(waiting, traded))
             lists.looted:SetRows(rows)
         else
-            lists.history:SetRows(historyRows())
+            local rows = historyRows()
+            -- the newest raid evening: the loot of tonight
+            lists.history:SetRows(rows)
+            lootRowsSet(lists.history.rows)
+            history.UpdateSel()
         end
     end
     layoutTop()
     tabs.history = history
+
+    -- History: every evening, filters, the player's card, clean up
+    local archive = ns.CouncilTabs.History(holder, {
+        evenings = evenings, allRecords = allRecords, eveningKey = eveningKey, matches = matches,
+        qualityColor = qualityColor, winnerText = winnerText, responseColor = responseColor,
+        recordMenu = deleteMenu, kind = kind, exportMenu = exportMenu,
+    })
+    archive:Hide()
+    tabs.archive = archive
+    -- Test: sessions with test data, every window, never into the history
+    local testTab = ns.CouncilTabs.Test(holder)
+    testTab:Hide()
+    tabs.test = testTab
 
     -- setup
     local setup = CreateFrame("Frame", nil, holder)
@@ -1021,20 +1251,15 @@ UI.AddPage("council", L.PAGE_COUNCIL, 40, function(content, page)
     local readOnly = function() return not ns.Admin.CanEditLC() end
     local LOCK = { locked = readOnly, lockTip = L.ADM_LC_ONLY }
 
-    -- shared setup: who changed it last, read-only notice, send again
-    local shared = form:Section(L.ADM_LC_SHARED, { wide = true })
-    shared:Note(L.ADM_LC_SHARED_HINT, { height = 30 })
-    shared:Info(L.ADM_LAST_CHANGE, function() return ns.Admin.ChangedBy(cfg().t, cfg().by, L.ADM_LC_NEVER) end)
-    shared:Info(L.ADM_LC_YOU, function()
-        return readOnly() and Theme.HexColor("muted", L.ADM_LC_READONLY) or Theme.HexColor("good", L.ADM_LC_EDITABLE)
-    end, { col = 2 })
-    shared:Buttons({
-        { L.ADM_LC_RESEND, function() Council.ShareConfig() end, width = 190, icon = "users", tip = L.ADM_LC_RESEND_TIP },
-        { L.PAGE_ADMIN, function() ns.Window.Show("admin") end, width = 150, icon = "shield", tip = L.ADM_OPEN_TIP },
-    }, { locked = readOnly, lockTip = L.ADM_LC_ONLY })
+    -- the band on top: four small previews (live with the settings), a click opens one in full
+    local preview = ns.CouncilTabs.SettingsBand(setup, form)
+    setup.band = preview
 
-    -- shared guild setup first, then what is only for you
-    local who = form:Section(L.LC_ROLES, LOCK)
+    local function word(on) return on and L.LCS2_ON or L.LCS2_OFF end
+    local S = function() return ns.Database.Settings() end
+
+    -- 1 the council: who votes, who is loot master
+    local who = form:Section(L.LCS2_COUNCIL, { locked = readOnly, lockTip = L.ADM_LC_ONLY, open = true })
     who:Dropdown(L.LC_COUNCIL_RANK, function()
         local items = {}
         for i = 0, 9 do
@@ -1047,11 +1272,140 @@ UI.AddPage("council", L.PAGE_COUNCIL, 40, function(content, page)
     who:Edit(L.LC_EXTRA_NAMES_SHORT, function() return namesText(cfg()) end,
         function(v) cfg().names = parseNames(v); changed() end, { placeholder = L.LC_NAMES_PLACEHOLDER, tip = L.LC_EXTRA_NAMES })
     who:Edit(L.LC_LOOT_MASTER_SHORT, function() return cfg().lootMaster end,
-        function(v) cfg().lootMaster = v or ""; changed() end, { col = 2, placeholder = L.LC_LOOT_MASTER_PLACEHOLDER, tip = L.LC_LOOT_MASTER })
+        function(v) cfg().lootMaster = v or ""; changed() end, { placeholder = L.LC_LOOT_MASTER_PLACEHOLDER, tip = L.LC_LOOT_MASTER })
     local _, statusRow = who:Note("", { height = 34, unlocked = true })
 
-    local rules = form:Section(L.LC_RULES, LOCK)
-    rules:Dropdown(L.LC_QUALITY, function()
+    -- 2 the answer buttons, per item type
+    local answers = form:Section(L.LCS2_ANSWERS, { locked = readOnly, lockTip = L.ADM_LC_ONLY, open = true, summary = function()
+        local names = {}
+        for _, r in ipairs(cfg().responses or {}) do names[#names + 1] = r.t end
+        return table.concat(names, " · ")
+    end })
+    local editType = "gear"
+    local function shown() return (Council.SetFor(cfg(), editType)) end
+    local function own() return editType == "gear" or select(2, Council.SetFor(cfg(), editType)) end
+    local typeRow = CreateFrame("Frame", nil, form.body)
+    typeRow.seg = UI.Segmented(typeRow, 290, {
+        { value = "gear", text = L.LCS2_T_GEAR }, { value = "token", text = L.LCS2_T_TOKEN },
+        { value = "weapon", text = L.LCS2_T_WEAPON }, { value = "set", text = L.LCS2_T_SET },
+    }, function() return editType end, function(v) editType = v; setup.Refresh() end)
+    typeRow.seg:SetPoint("LEFT", 14, 0)
+    typeRow.add = UI.Button(typeRow, UI.Glyph("plus", "text", 11) .. " " .. L.LCS2_ADD, 96, 24, function()
+        Council.AddResponse(editType); setup.Refresh()
+    end)
+    typeRow.add:SetPoint("RIGHT", -14, 0)
+    function typeRow:Refresh()
+        self.seg:Refresh()
+        self.add:SetShown(#shown() < 8)
+    end
+    answers:Custom(typeRow, 40, { col = 0 })
+    -- (Custom leaves the row without a control: refreshed with the form all the same)
+    typeRow.control = typeRow
+    answers:Note(L.LCS2_SHARED_SET, { col = 0, height = 22, unlocked = true, show = function() return not own() end })
+    for i = 1, 8 do
+        local exists = function() return shown()[i] ~= nil end
+        local row = CreateFrame("Frame", nil, form.body)
+        row.bg = UI.Fill(row, "panel", "BACKGROUND"); row.bg:SetAllPoints()
+        row.swatch = UI.ColorSwatch(row, nil, function()
+            local r = shown()[i]
+            local c = r and r.c or { 1, 1, 1 }
+            return c[1], c[2], c[3], 1
+        end, function(r, g, b)
+            local resp = Council.EditSet(editType, true)[i]
+            if resp then resp.c = { r, g, b }; changed() end
+        end)
+        row.swatch:SetPoint("LEFT", 14, 0)
+        row.edit = UI.EditBox(row, 200, 24)
+        row.edit:SetPoint("LEFT", row.swatch, "RIGHT", 10, 0)
+        row.edit.onCommit = function(self)
+            local r = Council.EditSet(editType, true)[i]
+            local v = self:GetText()
+            if r and v ~= "" and v ~= r.t then r.t = v; changed() end
+        end
+        row.edit.onEnter = row.edit.onCommit
+        -- NOTE: this answer asks for a note first (click to switch)
+        row.note = CreateFrame("Button", nil, row, "BackdropTemplate")
+        UI.Round(row.note, 3, true)
+        UI.Skin(row.note, "row", "borderDim")
+        row.note:SetSize(54, 20)
+        row.note:SetPoint("LEFT", row.edit, "RIGHT", 10, 0)
+        row.note.text = UI.Text(row.note, 9.5, "muted", "CENTER", nil, true)
+        row.note.text:SetPoint("CENTER")
+        row.note.text:SetText(ns.Upper(L.LCS2_NOTE))
+        row.note:SetScript("OnClick", function()
+            local r = shown()[i]
+            if r and not readOnly() then Council.SetNoteNeeded(i, editType, not r.note); setup.Refresh() end
+        end)
+        row.note:SetScript("OnEnter", function(self) UI.Tooltip(self, L.LCS2_NOTE_NEEDED, { L.LCS2_NOTE_TIP }) end)
+        row.note:SetScript("OnLeave", function() GameTooltip:Hide() end)
+        row.del = UI.IconButton(row, "x", 24, function()
+            Council.RemoveResponse(i, editType)
+            setup.Refresh()
+        end, true)
+        row.del:SetPoint("RIGHT", -12, 0)
+        row.del.tip = L.LC_DELETE_BUTTON
+        function row:Refresh()
+            local r = shown()[i]
+            if r then self.edit:SetText(r.t or "") end
+            self.swatch:Refresh()
+            local on = r and r.note
+            self.note.text:SetTextColor(Theme.Color(on and "warn" or "muted"))
+            if on then self.note:SetBackdropBorderColor(Theme.Color("warn")) else local c = { Theme.Color("borderDim") }; self.note:SetBackdropBorderColor(c[1], c[2], c[3], 1) end
+            self.note:SetShown(r ~= nil and r.k ~= "pass")
+            -- at least two buttons stay; "pass" cannot be deleted
+            self.del:SetShown(r ~= nil and #shown() > 2 and r.k ~= "pass")
+        end
+        answers:Custom(row, 34, { col = 0, show = exists })
+        row.control = row
+    end
+    answers:Dropdown(L.LCS2_NOTE_NEEDED, function()
+        local items = { { value = 0, text = L.LCS2_NO_NOTE } }
+        for k, r in ipairs(shown()) do
+            if r.k ~= "pass" then items[#items + 1] = { value = k, text = ns.Hex(r.c[1], r.c[2], r.c[3], r.t) } end
+        end
+        return items
+    end, function()
+        for k, r in ipairs(shown()) do if r.note then return k end end
+        return 0
+    end, function(v)
+        for k, r in ipairs(shown()) do
+            if (k == v) ~= (r.note == true) then Council.SetNoteNeeded(k, editType, k == v) end
+        end
+        setup.Refresh()
+    end, { col = 0, tip = L.LCS2_NOTE_TIP })
+    -- a card in one of the two columns (Custom makes a card wide)
+    answers.wide = nil
+    answers:Buttons({ { L.LCS2_USE_GEAR, function() Council.DropSet(editType); setup.Refresh() end, width = 220, icon = "rotate-ccw" } },
+        { col = 0, show = function() return editType ~= "gear" and own() end })
+
+    -- 3 voting
+    local vote = form:Section(L.LCS2_VOTING, { locked = readOnly, lockTip = L.ADM_LC_ONLY, collapsed = true, summary = function()
+        local c = cfg()
+        return table.concat({ c.hideVotes and L.LCS2_SUM_HIDDEN or L.LCS2_SUM_OPEN, c.multiVote and L.LCS2_SUM_MULTI or L.LCS2_SUM_ONE,
+            c.selfVote and L.LCS2_SUM_SELF or L.LCS2_SUM_NOSELF }, " · ")
+    end })
+    vote:Toggle(L.LCS2_HIDE_VOTES, function() return cfg().hideVotes end, function(v) cfg().hideVotes = v; changed() end, { tip = L.LCS2_HIDE_VOTES_TIP })
+    vote:Toggle(L.LC_MULTI_VOTE, function() return cfg().multiVote end, function(v) cfg().multiVote = v; changed() end, { tip = L.LC_MULTI_VOTE_TIP })
+    vote:Toggle(L.LC_SELF_VOTE, function() return cfg().selfVote end, function(v) cfg().selfVote = v; changed() end)
+    vote:Toggle(L.LC_ROLLS, function() return cfg().rolls end, function(v) cfg().rolls = v; changed() end, { tip = L.LC_ROLLS_TIP })
+    vote:Edit(L.LC_REASONS, function() return table.concat(cfg().reasons or {}, ", ") end, function(v)
+        local list = {}
+        for part in v:gmatch("[^,;]+") do
+            part = part:gsub("^%s+", ""):gsub("%s+$", "")
+            if part ~= "" then list[#list + 1] = part end
+        end
+        cfg().reasons = list
+        changed()
+    end, { col = 0, width = 300, tip = L.LC_REASONS_TIP })
+
+    -- 4 the session
+    local sess = form:Section(L.LCS2_SESSION, { locked = readOnly, lockTip = L.ADM_LC_ONLY, collapsed = true, summary = function()
+        local c = cfg()
+        local t = c.timeout or 120
+        return table.concat({ L.LCS2_SUM_TIME:format(t >= 120 and ((t / 60) .. " min") or (t .. " s")), L.LCS2_SUM_ORDER,
+            c.jumpNext and L.LCS2_SUM_JUMP or nil }, " · ")
+    end })
+    sess:Dropdown(L.LC_QUALITY, function()
         local items = {}
         for q = 2, 5 do
             local c = ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[q]
@@ -1060,93 +1414,31 @@ UI.AddPage("council", L.PAGE_COUNCIL, 40, function(content, page)
         end
         return items
     end, function() return cfg().quality end, function(v) cfg().quality = v; changed() end)
-    rules:Segment(L.LC_TIMEOUT, {
+    sess:Segment(L.LC_TIMEOUT, {
         { value = 60, text = "60s" }, { value = 90, text = "90s" }, { value = 120, text = "2m" },
         { value = 180, text = "3m" }, { value = 300, text = "5m" },
     }, function() return cfg().timeout end, function(v) cfg().timeout = v; changed() end, { width = 220 })
-    rules:Toggle(L.LC_ANNOUNCE_OPT, function() return cfg().announce end, function(v) cfg().announce = v; changed() end, { col = 2 })
-    rules:Toggle(L.LC_MULTI_VOTE, function() return cfg().multiVote end, function(v) cfg().multiVote = v; changed() end,
-        { col = 2, tip = L.LC_MULTI_VOTE_TIP })
-    rules:Toggle(L.LC_SELF_VOTE, function() return cfg().selfVote end, function(v) cfg().selfVote = v; changed() end, { col = 2 })
+    sess:Toggle(L.LCS2_JUMP, function() return cfg().jumpNext end, function(v) cfg().jumpNext = v; changed() end, { tip = L.LCS2_JUMP_TIP })
+    sess:Toggle(L.LC_WHISPERS, function() return cfg().whispers end, function(v) cfg().whispers = v; changed() end, { tip = L.LC_WHISPERS_TIP })
+    sess:Toggle(L.LC_ANNOUNCE_OPT, function() return cfg().announce end, function(v) cfg().announce = v; changed() end)
 
-    rules:Toggle(L.LC_ROLLS, function() return cfg().rolls end, function(v) cfg().rolls = v; changed() end, { tip = L.LC_ROLLS_TIP })
-    rules:Toggle(L.LC_WHISPERS, function() return cfg().whispers end, function(v) cfg().whispers = v; changed() end,
-        { col = 2, tip = L.LC_WHISPERS_TIP })
-    rules:Edit(L.LC_REASONS, function() return table.concat(cfg().reasons or {}, ", ") end, function(v)
-        local list = {}
-        for part in v:gmatch("[^,;]+") do
-            part = part:gsub("^%s+", ""):gsub("%s+$", "")
-            if part ~= "" then list[#list + 1] = part end
-        end
-        cfg().reasons = list
-        changed()
-    end, { col = 0, width = 360, tip = L.LC_REASONS_TIP })
-
-    local answers = form:Section(L.LC_RESPONSES, LOCK)
-    answers:Note(L.LC_RESPONSES_HINT, { unlocked = true })
-    for i = 1, 8 do
-        local exists = function() return cfg().responses[i] ~= nil end
-        local row = CreateFrame("Frame", nil, form.body)
-        row.bg = UI.Fill(row, "panel", "BACKGROUND"); row.bg:SetAllPoints()
-        row.label = UI.Text(row, 12, "text"); row.label:SetPoint("LEFT", 14, 0); row.label:SetText(L.LC_BUTTON_N:format(i))
-        row.edit = UI.EditBox(row, 220, 24)
-        row.edit:SetPoint("LEFT", 140, 0)
-        row.edit.onCommit = function(self)
-            local r = cfg().responses[i]
-            local v = self:GetText()
-            if r and v ~= "" and v ~= r.t then r.t = v; changed() end
-        end
-        row.edit.onEnter = row.edit.onCommit
-        row.color = UI.ColorSwatch(row, nil, function()
-            local r = cfg().responses[i]
-            local c = r and r.c or { 1, 1, 1 }
-            return c[1], c[2], c[3], 1
-        end, function(r, g, b)
-            local resp = cfg().responses[i]
-            if resp then resp.c = { r, g, b }; changed() end
-        end)
-        row.color:SetPoint("LEFT", row.edit, "RIGHT", 14, 0)
-        row.del = UI.IconButton(row, "x", 24, function()
-            Council.RemoveResponse(i)
-            setup.Refresh()
-        end, true)
-        row.del:SetPoint("RIGHT", -12, 0)
-        row.del.tip = L.LC_DELETE_BUTTON
-        function row:Refresh()
-            local r = cfg().responses[i]
-            if r then self.edit:SetText(r.t or "") end
-            self.color:Refresh()
-            -- at least two buttons stay; "pass" cannot be deleted
-            self.del:SetShown(r ~= nil and #cfg().responses > 2 and r.k ~= "pass")
-        end
-        row.control = row
-        answers:Custom(row, 36, { col = 0, show = exists })
-    end
-    answers:Buttons({
-        { L.LC_ADD_BUTTON, function() Council.AddResponse(); setup.Refresh() end, width = 170, icon = "sparkles" },
-    })
-
-    -- announcing awards
-    local ann = form:Section(L.LC_ANNOUNCE_SECTION)
-    ann:Segment(L.LC_ANNOUNCE_CHANNEL, { { value = "RAID", text = L.LC_CH_RAID }, { value = "RAID_WARNING", text = L.LC_CH_RW },
-        { value = "NONE", text = L.LC_CH_NONE } }, function() return cfg().announce == false and "NONE" or (cfg().announceChannel or "RAID") end,
-        function(v) cfg().announce = v ~= "NONE"; cfg().announceChannel = v; changed() end, { col = 0, width = 330, tip = L.LC_ANNOUNCE_CHANNEL_TIP,
-            locked = readOnly, lockTip = L.ADM_LC_ONLY })
-    ns.Messages.Rows(ann, { "lcAward", "lcRoll" })
-
-    -- only for you (every raider): your answer popup and how items get into the queue
-    local mine = form:Section(L.LC_PERSONAL_SECTION)
-    mine:Toggle(L.LC_AUTOPASS, function() return ns.Database.Settings().lcAutoPass end,
-        function(v) ns.Database.Settings().lcAutoPass = v end, { tip = L.LC_AUTOPASS_TIP })
+    -- 5 raiders: the answer popup (only for you)
+    local mine = form:Section(L.LCS2_RAIDERS, { collapsed = true, summary = function()
+        local st = S()
+        return table.concat({ st.lcHideUnusable ~= false and L.LCS2_SUM_HIDE or L.LCS2_SUM_SHOWALL, L.LCS2_SUM_LEAVE,
+            L.LCS2_SUM_SOUND:format(word(st.lcSound ~= false)) }, " · ")
+    end })
+    mine:Toggle(L.LCS2_HIDE_UNUSABLE, function() return S().lcHideUnusable ~= false end, function(v) S().lcHideUnusable = v end, { tip = L.LCS2_HIDE_UNUSABLE_TIP })
+    mine:Toggle(L.LC_AUTOPASS, function() return S().lcAutoPass end, function(v) S().lcAutoPass = v end, { tip = L.LC_AUTOPASS_TIP })
+    mine:Toggle(L.LCS2_SOUND, function() return S().lcSound ~= false end, function(v) S().lcSound = v end)
     local q = ns.CouncilQueue.Options
     mine:Dropdown(L.LC_CLICK_MOD, function()
         local items = {}
         for _, m in ipairs(ns.CouncilQueue.MODS) do items[#items + 1] = { value = m, text = L["LC_MOD_" .. m] } end
         return items
     end, function() return q().clickMod end, function(v) q().clickMod = v end, { tip = L.LC_CLICK_MOD_TIP })
-    mine:Toggle(L.LC_AUTO_ADD, function() return q().autoAdd end, function(v) q().autoAdd = v end, { col = 2, tip = L.LC_AUTO_ADD_TIP })
+    mine:Toggle(L.LC_AUTO_ADD, function() return q().autoAdd end, function(v) q().autoAdd = v end, { tip = L.LC_AUTO_ADD_TIP })
     mine:Toggle(L.LC_BAG_BOE, function() return q().boe end, function(v) q().boe = v end, { tip = L.LC_BAG_BOE_TIP })
-    mine:Buttons({ { L.LC_OPEN_QUEUE, function() ns.CouncilWindow.ShowQueue() end } }, { col = 2 })
     -- popup texts: size here (0 = as before), outline / colour in the "⋮"
     local P = function() return ns.CouncilPopup.Options() end
     local PS = function() return ns.CouncilText.Store(P()) end
@@ -1156,12 +1448,48 @@ UI.AddPage("council", L.PAGE_COUNCIL, 40, function(content, page)
         { fmt = autoFmt, more = function(pop) ns.QoLKit.TextOptions(PS, "item", nil, popRedraw, true, { noColor = true })(pop) end,
           moreTitle = L.LCX_POPUP_ITEM })
     mine:Slider(L.LCX_POPUP_TIME, 0, 40, 1, function() return P().timeSize or 0 end, function(v) P().timeSize = v; popRedraw() end,
-        { col = 2, fmt = autoFmt, more = function(pop)
+        { fmt = autoFmt, more = function(pop)
             ns.QoLKit.TextOptions(PS, "time", nil, popRedraw, true, { color = { Theme.Color("text") } })(pop)
         end, moreTitle = L.LCX_POPUP_TIME })
+    mine:Buttons({ { L.LC_OPEN_QUEUE, function() ns.CouncilWindow.ShowQueue() end } }, { col = 0 })
+
+    -- 6 loot mode: the question when the raid forms
+    local mode = form:Section(L.LCS2_MODE, { locked = readOnly, lockTip = L.ADM_LC_ONLY, collapsed = true, summary = function()
+        return cfg().askMode and L.LCS2_SUM_ASK or L.LCS2_SUM_NOASK
+    end })
+    mode:Toggle(L.LCS2_ASK_MODE, function() return cfg().askMode end, function(v) cfg().askMode = v; changed() end, { tip = L.LCS2_ASK_MODE_TIP })
+    mode:Buttons({ { L.LCS2_ASK_NOW, function() ns.CouncilAlerts.LootMode(not (IsInRaid and IsInRaid())) end, width = 190, icon = "crown" } },
+        { col = 0, unlocked = true })
+
+    -- 7 reminders: trade time
+    local rem = form:Section(L.LCS2_REMIND, { collapsed = true, summary = function()
+        local m = cfg().remind or 0
+        return table.concat({ m > 0 and L.LCS2_SUM_WARN:format(m) or L.LCS2_SUM_NOWARN, S().lcWinnerPopup ~= false and L.LCS2_SUM_WINNER or nil }, " · ")
+    end })
+    rem:Segment(L.LCS2_REMIND_AT, { { value = 0, text = L.LCS2_OFF }, { value = 10, text = "10m" }, { value = 20, text = "20m" }, { value = 30, text = "30m" } },
+        function() return cfg().remind or 0 end, function(v) cfg().remind = v; changed() end,
+        { width = 220, tip = L.LCS2_REMIND_TIP, locked = readOnly, lockTip = L.ADM_LC_ONLY })
+    rem:Toggle(L.LCS2_WINNER_POPUP, function() return S().lcWinnerPopup ~= false end, function(v) S().lcWinnerPopup = v end, { tip = L.LCS2_WINNER_POPUP_TIP })
+
+    -- 8 notes and versions
+    local nv = form:Section(L.LCS2_NOTES, { locked = readOnly, lockTip = L.ADM_LC_ONLY, collapsed = true, summary = function()
+        return table.concat({ L.LCS2_SUM_NOTES:format(word(cfg().notes)), cfg().versionCheck and L.LCS2_SUM_VERSIONS or L.LCS2_SUM_NOVERSIONS }, " · ")
+    end })
+    nv:Toggle(L.LCS2_NOTES_OPT, function() return cfg().notes end, function(v) cfg().notes = v; changed() end, { tip = L.LCS2_NOTES_TIP })
+    nv:Toggle(L.LCS2_VERSIONS_OPT, function() return cfg().versionCheck end, function(v) cfg().versionCheck = v; changed() end, { tip = L.LCS2_VERSIONS_TIP })
+    nv:Buttons({ { L.LCS2_VERSIONS_NOW, function() ns.CouncilAlerts.Versions(not (IsInRaid and IsInRaid())) end, width = 190, icon = "users" } },
+        { col = 0, unlocked = true })
+
+    -- announcing awards
+    local ann = form:Section(L.LC_ANNOUNCE_SECTION, { collapsed = true })
+    ann:Segment(L.LC_ANNOUNCE_CHANNEL, { { value = "RAID", text = L.LC_CH_RAID }, { value = "RAID_WARNING", text = L.LC_CH_RW },
+        { value = "NONE", text = L.LC_CH_NONE } }, function() return cfg().announce == false and "NONE" or (cfg().announceChannel or "RAID") end,
+        function(v) cfg().announce = v ~= "NONE"; cfg().announceChannel = v; changed() end, { col = 0, width = 330, tip = L.LC_ANNOUNCE_CHANNEL_TIP,
+            locked = readOnly, lockTip = L.ADM_LC_ONLY })
+    ns.Messages.Rows(ann, { "lcAward", "lcRoll" })
 
     -- loot master options (personal)
-    local ml = form:Section(L.LC_ML_SECTION)
+    local ml = form:Section(L.LC_ML_SECTION, { collapsed = true })
     local o = Council.MLOptions
     ml:Note(L.LC_ML_HINT, { col = 0, height = 30 })
     ml:Toggle(L.LCA_OPTION, function() return ns.CouncilAssign.Enabled() end, function(v) o().ownPicker = v end, { tip = L.LCA_OPTION_TIP })
@@ -1185,7 +1513,7 @@ UI.AddPage("council", L.PAGE_COUNCIL, 40, function(content, page)
     end
 
     -- handing won items over in the trade window
-    local ho = form:Section(L.LCT_SECTION)
+    local ho = form:Section(L.LCT_SECTION, { collapsed = true })
     local HO = function() return ns.CouncilTrade.Options() end
     ho:Note(L.LCT_HINT, { col = 0, height = 30 })
     ho:Toggle(L.LCT_AUTO_OPT, function() return HO().autoAdd end, function(v) HO().autoAdd = v end, { tip = L.LCT_AUTO_OPT_TIP })
@@ -1193,7 +1521,7 @@ UI.AddPage("council", L.PAGE_COUNCIL, 40, function(content, page)
     ho:Buttons({ { L.LCT_TEST_BUTTON, function() ns.CouncilTrade.Test() end, width = 190, icon = "sparkles" } }, { col = 0 })
 
     -- companion bar for the loot master
-    local cb = form:Section(L.LCB_TITLE)
+    local cb = form:Section(L.LCB_TITLE, { collapsed = true })
     local B = function() return ns.CouncilBar.Settings() end
     local relayout = function() ns.CouncilBar.Layout() end
     cb:Note(L.LMB_HINT, { col = 0, height = 30 })
@@ -1226,7 +1554,7 @@ UI.AddPage("council", L.PAGE_COUNCIL, 40, function(content, page)
         { L.LMB_TEST, function() ns.Test.Bar() end, width = 170, icon = "sparkles" } }, { col = 0 })
 
     -- trade expiration timers
-    local tt = form:Section(L.TT_TITLE)
+    local tt = form:Section(L.TT_TITLE, { collapsed = true })
     local T = function() return ns.TradeTimers.Settings() end
     local function ttRelayout() ns.TradeTimers.Layout() end
     tt:Note(L.TT_HINT, { col = 0, height = 30 })
@@ -1249,6 +1577,19 @@ UI.AddPage("council", L.PAGE_COUNCIL, 40, function(content, page)
         { L.MOVE_ELEMENTS, function() ns.Window.ToggleMovers() end, width = 170, icon = "move" } }, { col = 0 })
     UI.ClickThroughRow(tt, "tradeTimers")
 
+    -- shared setup: who changed it last, read-only notice, send again
+    local shared = form:Section(L.ADM_LC_SHARED, { wide = true, collapsed = true, summary = function() return ns.Admin.ChangedBy(cfg().t, cfg().by, L.ADM_LC_NEVER) end })
+    shared:Note(L.ADM_LC_SHARED_HINT, { height = 30 })
+    shared:Info(L.ADM_LAST_CHANGE, function() return ns.Admin.ChangedBy(cfg().t, cfg().by, L.ADM_LC_NEVER) end)
+    shared:Info(L.ADM_LC_YOU, function()
+        return readOnly() and Theme.HexColor("muted", L.ADM_LC_READONLY) or Theme.HexColor("good", L.ADM_LC_EDITABLE)
+    end, { col = 2 })
+    shared:Buttons({
+        { L.ADM_LC_RESEND, function() Council.ShareConfig() end, width = 190, icon = "users", tip = L.ADM_LC_RESEND_TIP },
+        { L.PAGE_ADMIN, function() ns.Window.Show("admin") end, width = 150, icon = "shield", tip = L.ADM_OPEN_TIP },
+    }, { locked = readOnly, lockTip = L.ADM_LC_ONLY })
+
+
     function setup.Refresh()
         local members = {}
         for _, key in ns.GroupUnits() do
@@ -1258,10 +1599,12 @@ UI.AddPage("council", L.PAGE_COUNCIL, 40, function(content, page)
         statusRow.text:SetText(Theme.HexColor(me and "good" or "muted", me and L.LC_YOU_ARE_COUNCIL or L.LC_YOU_ARE_NOT_COUNCIL) ..
             (#members > 0 and ("\n" .. L.LC_COUNCIL_IN_GROUP .. ": " .. table.concat(members, ", ")) or ""))
         form:Refresh()
+        preview.Refresh()
     end
     tabs.setup = setup
 
     local bar = UI.SubTabs(content, { { key = "history", title = L.LCS_TAB_LOOT }, { key = "queue", title = L.LCS_TAB_QUEUE },
+        { key = "archive", title = L.LCH_TAB }, { key = "test", title = L.LCH_TEST_TAB },
         { key = "setup", title = L.SETTINGS_TAB } }, function(key)
         -- Loot and Item Queue are the same frame with a different view
         if key == "history" then filter.view = "history"
@@ -1271,17 +1614,17 @@ UI.AddPage("council", L.PAGE_COUNCIL, 40, function(content, page)
         tabs[frameKey].Refresh()
     end)
     bar:SetPoint("TOPLEFT", 0, 0)
-    bar:SetPoint("TOPRIGHT", content, "TOPLEFT", 322, 0)
+    bar:SetPoint("TOPRIGHT", content, "TOPLEFT", 470, 0)
     bar:Select("history")
     -- the buttons start right after the last tab (more room for their names)
     local lastTab = bar.buttons[#bar.buttons]
     if lastTab then
         toolbar:ClearAllPoints()
-        toolbar:SetPoint("LEFT", lastTab, "RIGHT", 16, 0)
-        toolbar:SetPoint("TOP", content, "TOP", 0, -6)
-        toolbar:SetPoint("RIGHT", content, "RIGHT", -(ns.Window.SearchReserve() + 12), 0)
+        toolbar:SetPoint("TOPLEFT", lastTab, "TOPRIGHT", 16, 0)
+        toolbar:SetPoint("TOPRIGHT", content, "TOPRIGHT", -(ns.Window.SearchReserve() + 12), -6)
     end
     ns.CouncilPage = { ShowSetup = function() bar:Select("setup") end, ShowHistory = function() bar:Select("history") end, bar = bar,
+        ShowArchive = function() bar:Select("archive") end, ShowTest = function() bar:Select("test") end,
         -- one of the loot views: "session", "looted", "history"
         ShowView = function(view)
             filter.view = view

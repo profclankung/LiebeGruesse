@@ -14,6 +14,7 @@
 	<Binding name="LG_PULLCANCEL" category="ADDONS">LiebeGruesse_Binding("PULLCANCEL")</Binding>
 	<Binding name="LG_READY" category="ADDONS">LiebeGruesse_Binding("READY")</Binding>
 	<Binding name="LG_READYWINDOW" category="ADDONS">LiebeGruesse_Binding("READYWINDOW")</Binding>
+	<Binding name="LG_ANALYSIS" category="ADDONS">LiebeGruesse_Binding("ANALYSIS")</Binding>
 	<Binding name="LG_COUNCIL" category="ADDONS">LiebeGruesse_Binding("COUNCIL")</Binding>
 	<Binding name="LG_ASSIGN" category="ADDONS">LiebeGruesse_Binding("ASSIGN")</Binding>
 	<Binding name="LG_SMART" category="ADDONS">LiebeGruesse_Binding("SMART")</Binding>

@@ -15,6 +15,7 @@ ignore:
 # module folders: each one an addon of its own (written by release_prep.js)
 move-folders:
   LiebeGruesse/LiebeGruesse_Achievements: LiebeGruesse_Achievements
+  LiebeGruesse/LiebeGruesse_Analysis: LiebeGruesse_Analysis
   LiebeGruesse/LiebeGruesse_Attune: LiebeGruesse_Attune
   LiebeGruesse/LiebeGruesse_Blessings: LiebeGruesse_Blessings
   LiebeGruesse/LiebeGruesse_Community: LiebeGruesse_Community

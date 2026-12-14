@@ -1154,6 +1154,7 @@ function RC.StopTest(keepWindow)
     if RC.state and RC.state.test then
         RC.state = nil
         if win and not keepWindow then win:Hide() end
+        if not keepWindow and ns.Analysis and ns.Analysis.EndTestBoard then ns.Analysis.EndTestBoard() end
         updateRuntime()
         draw()
     end
@@ -1246,6 +1247,8 @@ function RC.Test()
     RC.state = st
     RC.Show()
     ns.Print(L.TEST_TAG .. " " .. L.RK_TEST_NOTE)
+    -- the raid analysis board of cooldowns not ready, as at a real check
+    if ns.Analysis and ns.Analysis.TestBoard then ns.Safe(ns.Analysis.TestBoard) end
 end
 
 -- one test second: some sample players answer

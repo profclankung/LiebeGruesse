@@ -202,6 +202,9 @@ local function knownSpell(spell)
     return false
 end
 
+-- (the spell book now, talents included – the raid analysis asks this)
+Cooldowns.KnownSpell = knownSpell
+
 local function groupSend(text, opts)
     local channel = ns.GroupChannel()
     if not channel then return end

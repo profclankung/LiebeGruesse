@@ -47,22 +47,81 @@ function Council.Upgrade(cfg)
     end
     if cfg.rolls == nil then cfg.rolls = true end
     if cfg.whispers == nil then cfg.whispers = true end
+    -- 2.0: votes hidden until you voted, answer sets per item type, reminders,
+    -- the loot-mode question, council notes and the version check
+    if cfg.hideVotes == nil then cfg.hideVotes = true end
+    if type(cfg.sets) ~= "table" then cfg.sets = {} end
+    if cfg.sets.token == nil then cfg.sets.token = Council.CopySet(Council.TOKEN_RESPONSES) end
+    if cfg.remind == nil then cfg.remind = 20 end
+    if cfg.askMode == nil then cfg.askMode = true end
+    if cfg.notes == nil then cfg.notes = true end
+    if cfg.versionCheck == nil then cfg.versionCheck = true end
+    if cfg.jumpNext == nil then cfg.jumpNext = true end
     return cfg
 end
 
-function Council.AddResponse()
+-- the answer buttons of tier tokens (own set by default)
+Council.TOKEN_RESPONSES = {
+    { k = "tset",  t = "Need for set", c = { 0.95, 0.55, 0.15 } },
+    { k = "toff",  t = "Off set",      c = { 0.35, 0.65, 0.95 } },
+    { k = "pass",  t = "Pass",         c = { 0.50, 0.50, 0.50 } },
+}
+function Council.CopySet(list)
+    local out = {}
+    for i, r in ipairs(list or {}) do out[i] = { k = r.k, t = r.t, c = { r.c[1], r.c[2], r.c[3] }, note = r.note } end
+    return out
+end
+-- the item types with their own answer buttons (gear = the normal buttons)
+Council.ITEM_TYPES = { "gear", "token", "weapon", "set" }
+
+-- the buttons of one item type in a setup: its own set, else the normal buttons
+function Council.SetFor(cfg, ty)
+    cfg = cfg or Council.Config()
+    local own = ty and ty ~= "gear" and type(cfg.sets) == "table" and cfg.sets[ty]
+    if type(own) == "table" and #own >= 2 then return own, true end
+    return cfg.responses, false
+end
+
+-- the editable list of an item type (gear = the normal buttons); own = make it its own set
+function Council.EditSet(ty, own)
     local cfg = Council.Config()
-    if #cfg.responses >= 8 then return end
-    local n = #cfg.responses + 1
-    local color = EXTRA_COLORS[(n % #EXTRA_COLORS) + 1]
-    table.insert(cfg.responses, #cfg.responses, { k = "r" .. ns.Now() .. n, t = L.LC_NEW_BUTTON, c = { color[1], color[2], color[3] } })
+    if not ty or ty == "gear" then return cfg.responses end
+    if own and not (type(cfg.sets[ty]) == "table" and #cfg.sets[ty] >= 2) then
+        cfg.sets[ty] = Council.CopySet(cfg.responses)
+        for _, r in ipairs(cfg.sets[ty]) do if r.k ~= "pass" then r.k = ty .. "_" .. r.k end end
+    end
+    return (Council.SetFor(cfg, ty))
+end
+
+-- back to the normal buttons for this type
+function Council.DropSet(ty)
+    local cfg = Council.Config()
+    if not ty or ty == "gear" then return end
+    cfg.sets[ty] = false
     Council.ConfigChanged()
 end
 
-function Council.RemoveResponse(index)
-    local cfg = Council.Config()
-    if #cfg.responses <= 2 or not cfg.responses[index] then return end
-    table.remove(cfg.responses, index)
+function Council.AddResponse(ty)
+    local list = Council.EditSet(ty, true)
+    if #list >= 8 then return end
+    local n = #list + 1
+    local color = EXTRA_COLORS[(n % #EXTRA_COLORS) + 1]
+    table.insert(list, #list, { k = "r" .. ns.Now() .. n, t = L.LC_NEW_BUTTON, c = { color[1], color[2], color[3] } })
+    Council.ConfigChanged()
+end
+
+function Council.RemoveResponse(index, ty)
+    local list = Council.EditSet(ty, true)
+    if #list <= 2 or not list[index] then return end
+    table.remove(list, index)
+    Council.ConfigChanged()
+end
+
+-- a button needs a note before the answer goes out
+function Council.SetNoteNeeded(index, ty, on)
+    local list = Council.EditSet(ty, true)
+    if not list[index] then return end
+    list[index].note = on and true or nil
     Council.ConfigChanged()
 end
 
@@ -166,6 +225,14 @@ function Council.ResponseInfo(key, session)
     for i, r in ipairs(list) do
         if r.k == key then return r, i end
     end
+    -- the buttons of the other item types (tokens, weapons, set pieces)
+    local sets = (session and session.sets) or Council.Config().sets
+    for _, ty in ipairs(Council.ITEM_TYPES) do
+        local own = type(sets) == "table" and sets[ty]
+        if type(own) == "table" then
+            for i, r in ipairs(own) do if r.k == key then return r, i end end
+        end
+    end
     if key == "none" then return { k = "none", t = L.LC_NO_RESPONSE, c = { 0.5, 0.5, 0.5 } }, 99 end
     if key == "wait" then return { k = "wait", t = L.LC_WAITING, c = { 0.6, 0.6, 0.6 } }, 98 end
     if key == "autopass" then return { k = key, t = L.LC_AUTOPASSED, c = { 0.45, 0.45, 0.45 } }, 96 end
@@ -194,9 +261,12 @@ local function newSession(data, test)
         id = data.id, ml = data.ml, items = {}, council = data.council or {}, responses = data.responses or Council.Config().responses,
         timeout = data.timeout or 120, started = data.started or ns.Now(), test = test, multiVote = data.multiVote,
         selfVote = data.selfVote, rolls = data.rolls, cand = {}, votes = {}, mine = {}, receivedAt = GetTime(),
+        hideVotes = data.hideVotes, sets = type(data.sets) == "table" and data.sets or nil, view = test and data.view or nil,
     }
     for i, item in ipairs(data.items or {}) do
-        s.items[i] = { s = item.s, awarded = item.awarded, ar = item.ar }
+        -- ty: item type (own answer buttons), x: trade time left in seconds when sent
+        local left = tonumber(item.x)
+        s.items[i] = { s = item.s, awarded = item.awarded, ar = item.ar, ty = item.ty, tradeUntil = left and (GetTime() + left) or nil }
         s.cand[i] = {}
         s.votes[i] = {}
     end
@@ -206,6 +276,8 @@ end
 function Council.AmCouncil(session)
     session = session or Council.session
     if not session then return false end
+    -- a test seen as a raider: no council window, only the answer popup
+    if session.test and session.view == "raider" then return false end
     local me = Names.Me()
     if Names.Same(session.ml, me) then return true end
     for _, key in ipairs(session.council) do
@@ -216,8 +288,67 @@ end
 
 function Council.AmML(session)
     session = session or Council.session
+    if session and session.test and session.view and session.view ~= "ml" then return false end
     return session ~= nil and Names.Same(session.ml, Names.Me())
 end
+
+-- who gives the loot out, as shown (a test seen as raider or council: a simulated loot master)
+Council.TEST_ML = "Benny Blaster"
+function Council.MLName(s)
+    if s and s.test and s.view and s.view ~= "ml" then return Council.TEST_ML end
+    return Names.Display(s and s.ml or "")
+end
+
+-- the answer buttons of item i (its type's own set, else the session's buttons)
+function Council.ItemResponses(s, i)
+    local item = s and s.items[i]
+    local ty = item and item.ty
+    local own = ty and ty ~= "gear" and type(s.sets) == "table" and s.sets[ty]
+    if type(own) == "table" and #own >= 2 then return own end
+    return s and s.responses or Council.Config().responses
+end
+
+-- the trade time left of item i in seconds (nil when unknown)
+function Council.TradeLeft(s, i)
+    local item = s and s.items[i]
+    if not item or not item.tradeUntil then return nil end
+    return math.max(0, item.tradeUntil - GetTime())
+end
+
+-- the items of a session in the order of their trade time (least first; unknown last)
+function Council.ItemOrder(s)
+    local order = {}
+    for i in ipairs(s and s.items or {}) do order[#order + 1] = i end
+    table.sort(order, function(a, b)
+        local ia, ib = s.items[a], s.items[b]
+        if (ia.awarded ~= nil) ~= (ib.awarded ~= nil) then return ib.awarded ~= nil end
+        local ta, tb = ia.tradeUntil or 1e12, ib.tradeUntil or 1e12
+        if ta ~= tb then return ta < tb end
+        return a < b
+    end)
+    return order
+end
+
+-- the next item nobody got yet after item i (in trade-time order), or nil
+function Council.NextOpen(s, i)
+    for _, k in ipairs(Council.ItemOrder(s)) do
+        if k ~= i and not s.items[k].awarded then return k end
+    end
+end
+
+-- the session as sent to the group (start, re-announce, late join)
+local function sessionData(s, extra)
+    local items = {}
+    for i, item in ipairs(s.items) do
+        local left = Council.TradeLeft(s, i)
+        items[i] = { s = item.s, awarded = item.awarded, ar = item.ar, ty = item.ty, x = left and math.floor(left) or nil }
+    end
+    local d = { id = s.id, ml = s.ml, items = items, council = s.council, responses = s.responses, timeout = s.timeout,
+        started = s.started, multiVote = s.multiVote, selfVote = s.selfVote, rolls = s.rolls, hideVotes = s.hideVotes, sets = s.sets }
+    for k, v in pairs(extra or {}) do d[k] = v end
+    return d
+end
+Council.SessionData = sessionData
 
 local function changed()
     ns.Fire("LG_COUNCIL")
@@ -232,8 +363,10 @@ function Council.DropSession()
     return true
 end
 
--- Starts a session with the given item strings/links (loot master only)
-function Council.Start(itemList, test)
+-- Starts a session with the given item strings/links (loot master only).
+-- opts (tests): view = "raider" | "council" | "ml", council = extra council keys
+function Council.Start(itemList, test, opts)
+    opts = opts or {}
     if Council.session and not Council.session.ended then
         ns.Print(L.LC_ALREADY_RUNNING)
         return
@@ -242,10 +375,24 @@ function Council.Start(itemList, test)
         if not IsInGroup() then ns.Print(L.NOT_IN_GROUP); return end
         if not Council.MayStart() then ns.Print(L.LC_NOT_ML); return end
     end
+    -- each item with its type (own answer buttons) and its trade time left
+    local holdings = (not test and ns.CouncilTrade) and ns.CouncilTrade.Holdings(true) or {}
+    local used = {}
     local items = {}
-    for _, item in ipairs(itemList) do
+    for k, item in ipairs(itemList) do
         local s = Items.String(item) or item
-        if s then items[#items + 1] = { s = s } end
+        if s then
+            local x
+            for hi, h in ipairs(holdings) do
+                if not used[hi] and (h.s == s or (h.id or Items.ID(h.s)) == Items.ID(s)) then
+                    used[hi] = true
+                    x = math.floor(math.max(0, h.expires - GetTime()))
+                    break
+                end
+            end
+            if test and opts.left then x = opts.left[k] end
+            items[#items + 1] = { s = s, ty = Council.ItemType(s), x = x }
+        end
     end
     if #items == 0 then ns.Print(L.LC_NO_ITEMS); return end
     local cfg = Council.Config()
@@ -253,6 +400,7 @@ function Council.Start(itemList, test)
     local me = Names.Me()
     if test then
         council[1] = me
+        for _, key in ipairs(opts.council or {}) do council[#council + 1] = key end
     else
         for _, key in ns.GroupUnits() do
             if Council.IsCouncilMember(key, cfg) then council[#council + 1] = key end
@@ -263,9 +411,10 @@ function Council.Start(itemList, test)
     end
     local data = {
         id = me .. ":" .. ns.Now(), ml = me, items = items, council = council, responses = cfg.responses,
-        timeout = cfg.timeout, started = ns.Now(), multiVote = cfg.multiVote, selfVote = cfg.selfVote, rolls = cfg.rolls,
+        timeout = opts.timeout or cfg.timeout, started = ns.Now(), multiVote = cfg.multiVote, selfVote = cfg.selfVote, rolls = cfg.rolls,
+        hideVotes = cfg.hideVotes, sets = Council.SessionSets(cfg), view = test and opts.view or nil,
     }
-    wipe(Council.pending)
+    if not test then wipe(Council.pending) end
     send("LS", { s = data }, { test = test })
     return data
 end
@@ -319,11 +468,16 @@ end
 
 function Council.Award(i, candidate, reason)
     local s = Council.session
-    if not s or not Council.AmML(s) then return end
+    if not s or not (Council.AmML(s) or (s.test and Names.Same(s.ml, Names.Me()))) then return end
     local cand = s.cand[i] and s.cand[i][candidate]
     local r = reason and ("reason:" .. reason) or (cand and cand.r or "none")
-    send("LA", { id = s.id, i = i, c = candidate, r = r, name = cand and cand.name }, s)
+    -- an item already given: the award changes (announced, old trade off, new one planned)
+    local ch = s.items[i] and s.items[i].awarded ~= nil or nil
+    local left = Council.TradeLeft(s, i)
+    send("LA", { id = s.id, i = i, c = candidate, r = r, name = cand and cand.name, ch = ch, tl = left and math.floor(left) or nil }, s)
 end
+-- the same, said as what it is
+function Council.ChangeAward(i, candidate, reason) return Council.Award(i, candidate, reason) end
 
 -- Clears the votes of an item (council can vote again)
 function Council.ResetVotes(i)
@@ -336,10 +490,7 @@ end
 function Council.Reannounce()
     local s = Council.session
     if not s or s.ended or not Council.AmML(s) or s.test then return end
-    local items = {}
-    for i, item in ipairs(s.items) do items[i] = { s = item.s, awarded = item.awarded, ar = item.ar } end
-    Comm.Send("LS", { s = { id = s.id, ml = s.ml, items = items, council = s.council, responses = s.responses, timeout = s.timeout,
-        started = s.started, multiVote = s.multiVote, selfVote = s.selfVote, rolls = s.rolls } }, "GROUP", { priority = "alert" })
+    Comm.Send("LS", { s = sessionData(s) }, "GROUP", { priority = "alert" })
     ns.Print(L.LC_REANNOUNCED)
 end
 
@@ -443,8 +594,112 @@ for class, list in pairs(WEAPONS) do
     for _, id in ipairs(list) do weaponSet[class][id] = true end
 end
 
+-- the own answer sets a session takes along (only sets with at least two buttons)
+function Council.SessionSets(cfg)
+    local out
+    for _, ty in ipairs(Council.ITEM_TYPES) do
+        local own = type(cfg.sets) == "table" and cfg.sets[ty]
+        if ty ~= "gear" and type(own) == "table" and #own >= 2 then
+            out = out or {}
+            out[ty] = own
+        end
+    end
+    return out
+end
+
+-- The classes an item is made for ("Classes: Warrior, Rogue" in its tooltip):
+-- { WARRIOR = true, ... } or nil when every class may use it. Read once per item.
+local classCache = {}
+local classByName
+local function classTokens()
+    if classByName then return classByName end
+    classByName = {}
+    for token, name in pairs(LOCALIZED_CLASS_NAMES_MALE or {}) do classByName[name:lower()] = token end
+    for token, name in pairs(LOCALIZED_CLASS_NAMES_FEMALE or {}) do classByName[name:lower()] = token end
+    return classByName
+end
+local scanTip
+local function tooltipLines(item)
+    local link = Items.Link(item) or item
+    local out = {}
+    if C_TooltipInfo and C_TooltipInfo.GetHyperlink then
+        local data = ns.Call(C_TooltipInfo.GetHyperlink, link)
+        for _, line in ipairs(type(data) == "table" and data.lines or {}) do
+            if type(line.leftText) == "string" then out[#out + 1] = line.leftText end
+        end
+        if #out > 0 then return out end
+    end
+    if not CreateFrame or not GameTooltip then return out end
+    if not scanTip then
+        scanTip = CreateFrame("GameTooltip", "LiebeGruesseCouncilScan", nil, "GameTooltipTemplate")
+        scanTip:SetOwner(WorldFrame or UIParent, "ANCHOR_NONE")
+    end
+    scanTip:ClearLines()
+    if not pcall(scanTip.SetHyperlink, scanTip, link) then return out end
+    for k = 1, math.min(30, scanTip:NumLines() or 0) do
+        local fs = _G["LiebeGruesseCouncilScanTextLeft" .. k]
+        local t = fs and fs:GetText()
+        if type(t) == "string" then out[#out + 1] = t end
+    end
+    return out
+end
+function Council.ItemClasses(item)
+    local id = Items.ID(item)
+    if not id then return nil end
+    if classCache[id] ~= nil then return classCache[id] or nil end
+    local fmt = ITEM_CLASSES_ALLOWED
+    if type(fmt) ~= "string" then return nil end
+    local pattern = "^" .. fmt:gsub("([%(%)%.%+%-%*%?%[%]%^%$])", "%%%1"):gsub("%%s", "(.+)") .. "$"
+    local lines = tooltipLines(item)
+    if #lines == 0 then return nil end   -- not loaded yet: ask again later
+    local found = false
+    for _, text in ipairs(lines) do
+        local list = text:match(pattern)
+        if list then
+            found = {}
+            local names = classTokens()
+            for part in list:gmatch("[^,]+") do
+                local token = names[part:gsub("^%s+", ""):gsub("%s+$", ""):lower()]
+                if token then found[token] = true end
+            end
+            if not next(found) then found = false end
+            break
+        end
+    end
+    classCache[id] = found
+    return found or nil
+end
+-- "Warrior, Hunter, Rogue, Priest" (the classes of a token or set piece)
+function Council.ClassNames(item)
+    local cls = Council.ItemClasses(item)
+    if not cls then return nil end
+    local out = {}
+    for token in pairs(cls) do out[#out + 1] = (LOCALIZED_CLASS_NAMES_MALE or {})[token] or token end
+    table.sort(out)
+    return table.concat(out, ", ")
+end
+
+-- gear (normal buttons), token (tier token), weapon or set (a piece of a class set)
+function Council.ItemType(item)
+    local instant = (C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant
+    local _, _, _, equipLoc, _, classID = ns.Call(instant, item)
+    local equippable = type(equipLoc) == "string" and equipLoc ~= "" and equipLoc ~= "INVTYPE_NON_EQUIP_IGNORE"
+    if classID == 2 then return "weapon" end
+    local cls = Council.ItemClasses(item)
+    -- quest items and other non-gear drops of a boss (tokens, bindings): token buttons
+    if not equippable and (cls or classID == 12 or classID == 15) then return "token" end
+    if equippable then
+        local setID = select(16, ns.Call((C_Item and C_Item.GetItemInfo) or GetItemInfo, item))
+        if (tonumber(setID) or 0) > 0 or cls then return "set" end
+    end
+    return "gear"
+end
+
 function Council.CanUse(item, class)
     if not class then class = select(2, ns.Call(UnitClass, "player")) end
+    -- tier tokens and set pieces of other classes
+    local cls = class and Council.ItemClasses(item)
+    if cls and not cls[class] then return false end
     local instant = (C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant
     local _, _, _, equipLoc, _, classID, subclassID = ns.Call(instant, item)
     if not classID or not class or not ARMOR[class] then return true end
@@ -501,13 +756,19 @@ Comm.Register("LR", function(data, sender, ch)
         il = tonumber(data.il), c = data.c, name = data.name or key, t = ns.Now(), roll = tonumber(data.roll),
         whisper = data.relay and true or nil,
     }
+    if s.test and data.fake then
+        local info = Council.ResponseInfo(s.cand[i][key].r, s)
+        Council.TestLog(L.LCT2_LOG_ANSWER, Names.Display(data.name or key), info.t, Items.Link(s.items[i].s) or "?")
+    end
     changed()
 end)
 
-Comm.Register("LV", function(data, sender)
+Comm.Register("LV", function(data, sender, ch)
     local s = current(data.id)
     local i = tonumber(data.i)
     if not s or not i or not s.votes[i] or type(data.c) ~= "string" then return end
+    -- tests: the other council members are simulated
+    if ch == "LOCAL" and type(data.fv) == "string" then sender = data.fv end
     local isCouncil = Names.Same(s.ml, sender)
     for _, key in ipairs(s.council) do if Names.Same(key, sender) then isCouncil = true end end
     if not isCouncil then return end
@@ -518,8 +779,24 @@ Comm.Register("LV", function(data, sender)
     end
     votes[data.c] = votes[data.c] or {}
     votes[data.c][sender] = data.on and true or nil
+    if s.test and data.on then
+        local c = s.cand[i] and s.cand[i][data.c]
+        Council.TestLog(L.LCT2_LOG_VOTE, Names.Display(sender), Names.Display(c and c.name or data.c), Items.Link(s.items[i].s) or "?")
+    end
     changed()
 end)
+
+-- have I voted on item i already? (votes stay hidden until then when the setup says so)
+function Council.HaveVoted(s, i)
+    for _, voters in pairs(s and s.votes[i] or {}) do
+        if voters[Names.Me()] then return true end
+    end
+    return false
+end
+function Council.VotesHidden(s, i)
+    if not s or not s.hideVotes or not s.items[i] or s.items[i].awarded or s.ended then return false end
+    return not Council.HaveVoted(s, i)
+end
 
 -- last killed boss (for the export's boss column); counts for 15 minutes
 local lastBoss, lastBossTime = nil, 0
@@ -560,6 +837,71 @@ Council.HistoryAdd = historyAdd
 
 -- test records of /lg test lchistory: only in memory, never stored or sent
 Council.testHistory = {}
+
+-- a record of the history (or the test history) by its id
+function Council.FindRecord(id)
+    for _, r in ipairs(ns.Database.Guild().lootHistory) do if r.id == id then return r end end
+    for _, r in ipairs(Council.testHistory) do if r.id == id then return r end end
+    if ns.CouncilTrade then for _, r in ipairs(ns.CouncilTrade.testRecords or {}) do if r.id == id then return r end end end
+end
+
+-- the winner (and answer) of a record changed: the old trade is off, the new one planned
+function Council.ReplaceRecord(old, new)
+    old.to, old.r, old.rk = new.to, new.r or old.r, new.rk or old.rk
+    old.v, old.vo, old.vn = new.v or old.v, new.vo or old.vo, new.vn or old.vn
+    old.tr = nil
+    old.ch = (tonumber(old.ch) or 0) + 1
+    if Council.ForgetEvenings then Council.ForgetEvenings() end
+    ns.Debounce("lc-history-redraw", 0.2, function() ns.Window.Refresh("council") end)
+    ns.Fire("LG_COUNCIL")
+end
+
+-- Change the winner of a record given out earlier (loot master of it, or an officer):
+-- the guild gets the new record, the raid hears it, the trade follows the new winner
+function Council.ChangeRecord(r, newKey, newName)
+    if not r or not newKey or not Council.CanDeleteRecord(r) then return false end
+    local before = r.to
+    if Names.Same(before or "", newKey) then return false end
+    local copy = {}
+    for k, v in pairs(r) do copy[k] = v end
+    copy.to = newKey
+    Council.ReplaceRecord(r, copy)
+    if r.testOnly or r.test then return true end
+    if IsInGuild() then Comm.Send("LH", { h = r, ch = true }, "GUILD", { priority = "normal" }) end
+    local chatType = Council.Config().announce and Council.AnnounceChannel()
+    if chatType then
+        ns.SendChat(L.LC_AWARD_CHANGED_CHAT:format(Items.Link(r.i) or "?", Names.Display(newName or newKey), Names.Display(before or "?")), chatType)
+    end
+    return true
+end
+
+-- What a player won in the last days: count and the records (newest first)
+function Council.WonRecent(key, days)
+    local since = ns.Now() - (days or 30) * 86400
+    local out = {}
+    local all = Council.AllRecords and Council.AllRecords() or ns.Database.Guild().lootHistory
+    for _, r in ipairs(all) do
+        if (r.t or 0) >= since and r.to and Names.Same(r.to, key) and not Names.Same(r.to, r.by or "")
+            and not (type(r.rk) == "string" and r.rk:find("^reason:")) then out[#out + 1] = r end
+    end
+    table.sort(out, function(a, b) return (a.t or 0) > (b.t or 0) end)
+    return #out, out
+end
+
+-- the guild rank of a player ("Officer"), or nil
+function Council.RankName(key)
+    local g = key and ns.Guild.Find(key)
+    return g and g.rank or nil
+end
+
+-- what happened in the running test (Test tab), newest last
+Council.testLog = {}
+function Council.TestLog(fmt, ...)
+    local ok, text = pcall(string.format, fmt or "%s", ...)
+    table.insert(Council.testLog, { t = ns.Now(), text = ok and text or tostring(fmt) })
+    while #Council.testLog > 60 do table.remove(Council.testLog, 1) end
+    ns.Fire("LG_COUNCIL_TESTLOG")
+end
 
 -- may I delete this record (for the whole guild)?
 function Council.CanDeleteRecord(r)
@@ -610,6 +952,54 @@ function Council.RemoveHistory(records)
     return n
 end
 
+-- Deleting with an undo: the entries leave the lists at once, the real delete
+-- (for the whole guild) follows after 10 seconds unless undone.
+Council.softDeleted = {}
+Council.softStamp = 0
+local soft
+local function softRedraw()
+    Council.softStamp = Council.softStamp + 1
+    if Council.ForgetEvenings then Council.ForgetEvenings() end
+    ns.Fire("LG_COUNCIL_UNDO")
+    ns.Window.Refresh("council")
+end
+function Council.FlushDelete()
+    local p = soft
+    soft = nil
+    wipe(Council.softDeleted)
+    local n = p and Council.RemoveHistory(p.list) or 0
+    softRedraw()
+    return n
+end
+function Council.DeleteSoon(records)
+    if soft then Council.FlushDelete() end
+    local ok = {}
+    for _, r in ipairs(records or {}) do
+        if Council.CanDeleteRecord(r) and not Council.softDeleted[r.id] then
+            ok[#ok + 1] = r
+            Council.softDeleted[r.id] = true
+        end
+    end
+    if #ok == 0 then
+        ns.Print(L.LC_DELETE_NOT_ALLOWED)
+        return 0
+    end
+    local mine = { list = ok, untilT = GetTime() + 10, n = #ok, guild = false }
+    for _, r in ipairs(ok) do if not r.testOnly then mine.guild = true end end
+    soft = mine
+    ns.After(10.05, function() if soft == mine then Council.FlushDelete() end end)
+    softRedraw()
+    return #ok
+end
+function Council.UndoDelete()
+    soft = nil
+    wipe(Council.softDeleted)
+    softRedraw()
+end
+-- the delete waiting for its undo: { n, untilT, guild } or nil
+function Council.PendingDelete() return soft end
+ns.On("PLAYER_LOGOUT", function() if soft then pcall(Council.FlushDelete) end end)
+
 -- deletions from the guild: each record checks who deleted it
 Comm.Register("HD", function(data, sender, channel)
     if channel ~= "GUILD" or type(data.r) ~= "table" or not ns.Guild.IsMember(sender) then return end
@@ -639,6 +1029,7 @@ Comm.Register("LA", function(data, sender)
     local i = tonumber(data.i)
     if not s or not i or not s.items[i] or not Names.Same(s.ml, sender) then return end
     local item = s.items[i]
+    local before = item.awarded
     item.awarded, item.ar = data.c, data.r
     local votes, others = 0, 0
     for _ in pairs(s.votes[i] and s.votes[i][data.c] or {}) do votes = votes + 1 end
@@ -652,18 +1043,38 @@ Comm.Register("LA", function(data, sender)
     local zone, _, diff, _, size, _, _, mapID = ns.Call(GetInstanceInfo)
     local record = { id = s.id .. ":" .. i, t = ns.Now(), i = item.s, to = data.c, r = info.t, rk = data.r, by = s.ml, v = votes, vo = others, vn = seats > 0 and seats or nil, test = s.test,
         z = zone, d = diff, m = mapID, gs = size, b = Council.LastBoss() }
-    if not s.test then historyAdd(record) end
+    local changedAward = data.ch and before and not Names.Same(before, data.c)
+    if not s.test then
+        if data.ch and before then
+            local old = Council.FindRecord(record.id)
+            if old then
+                record.t, record.z, record.d, record.m, record.gs, record.b = old.t, old.z, old.d, old.m, old.gs, old.b
+                Council.ReplaceRecord(old, record)
+            else
+                historyAdd(record)
+            end
+        else
+            historyAdd(record)
+        end
+    end
+    if s.test then
+        Council.TestLog(changedAward and L.LCT2_LOG_CHANGED or L.LCT2_LOG_AWARD, Items.Link(item.s) or "?", Names.Display(data.name or data.c))
+    end
+    item.tradeUntil = item.tradeUntil or (tonumber(data.tl) and GetTime() + tonumber(data.tl)) or nil
     if Names.Same(data.c, Names.Me()) then
-        ns.UI.Toast(L.LC_YOU_WON, Items.Link(item.s), Items.Icon(item.s))
+        ns.Fire("LG_COUNCIL_WON", s, i, { left = tonumber(data.tl), response = info.t, votes = votes })
+    elseif changedAward and Names.Same(before, Names.Me()) then
+        ns.UI.Toast(L.LC_AWARD_TAKEN, Items.Link(item.s), Items.Icon(item.s))
     end
     if Council.AmML(s) and not s.test then
         if IsInGuild() then
-            Comm.Send("LH", { h = record }, "GUILD", { priority = "bulk" })
+            Comm.Send("LH", { h = record, ch = (data.ch and before) and true or nil }, "GUILD", { priority = "bulk" })
             if ns.Feed then ns.Feed.Add({ id = "lc:" .. record.id, t = record.t, k = "lc", a = data.c,
                 d = { i = item.s, r = info.t, m = record.b, ins = type(zone) == "string" and zone ~= "" and zone or nil, v = votes } }, { broadcast = true }) end
         end
         if Council.Config().announce then
             local text = ns.Messages.Format("lcAward", { item = Items.Link(item.s) or "?", player = Names.Display(data.name or data.c), response = info.t })
+            if changedAward then text = L.LC_AWARD_CHANGED_CHAT:format(Items.Link(item.s) or "?", Names.Display(data.name or data.c), Names.Display(before)) end
             ns.AfterCombat("lc-announce-" .. record.id, function()
                 local chatType = Council.AnnounceChannel()
                 if chatType then ns.SendChat(text, chatType) end
@@ -804,18 +1215,23 @@ Council.CleanRecord = cleanRecord
 Comm.Register("LH", function(data, sender, channel)
     if channel ~= "GUILD" then return end
     local r = cleanRecord(data.h)
-    if r and Names.Same(r.by, sender) and r.t >= ns.Now() - LIVE_AGE then historyAdd(r) end
+    if not r then return end
+    -- a changed award: the record is replaced (by its loot master or an officer, within a week)
+    if data.ch then
+        local old = Council.FindRecord(r.id)
+        if old and (Names.Same(old.by or "", sender) or ns.Guild.IsOfficer(sender)) and (old.t or 0) >= ns.Now() - 7 * 86400 then
+            Council.ReplaceRecord(old, r)
+            return
+        end
+    end
+    if Names.Same(r.by, sender) and r.t >= ns.Now() - LIVE_AGE then historyAdd(r) end
 end)
 
 -- Late joiners and /reload: ask the loot master for the full state
 Comm.Register("LQ", function(_, _, _, raw)
     local s = Council.session
     if not s or s.ended or s.test or not Council.AmML(s) then return end
-    local items = {}
-    for i, item in ipairs(s.items) do items[i] = { s = item.s, awarded = item.awarded, ar = item.ar } end
-    Comm.Send("LF", { s = { id = s.id, ml = s.ml, items = items, council = s.council, responses = s.responses,
-        timeout = s.timeout, started = s.started, multiVote = s.multiVote, selfVote = s.selfVote },
-        cand = s.cand, votes = s.votes }, "WHISPER", { target = raw, priority = "normal" })
+    Comm.Send("LF", { s = sessionData(s), cand = s.cand, votes = s.votes }, "WHISPER", { target = raw, priority = "normal" })
 end)
 
 Comm.Register("LF", function(data, sender)
@@ -871,6 +1287,8 @@ function Council.CleanConfig(cfg)
         selfVote = flag(cfg.selfVote, true), rolls = flag(cfg.rolls, true), whispers = flag(cfg.whispers, true),
         announceChannel = CHANNELS[cfg.announceChannel] and cfg.announceChannel or nil,
         t = tonumber(cfg.t) or 0, by = str(cfg.by, 60), names = {}, reasons = {}, responses = {},
+        hideVotes = flag(cfg.hideVotes, true), remind = num(cfg.remind, 0, 120, 20), askMode = flag(cfg.askMode, true),
+        notes = flag(cfg.notes, true), versionCheck = flag(cfg.versionCheck, true), jumpNext = flag(cfg.jumpNext, true), sets = {},
     }
     if type(cfg.names) == "table" then
         for _, n in ipairs(cfg.names) do
@@ -884,19 +1302,34 @@ function Council.CleanConfig(cfg)
             if text and text ~= "" and #out.reasons < 10 then out.reasons[#out.reasons + 1] = text end
         end
     end
-    local keys = {}
-    for _, r in ipairs(cfg.responses) do
-        if type(r) == "table" and #out.responses < 8 then
-            local k, text = str(r.k, 40), str(r.t, 30)
-            if k and k ~= "" and text and not keys[k] then
-                keys[k] = true
-                local c = type(r.c) == "table" and r.c or {}
-                local function ch(v) v = tonumber(v) or 1; return math.max(0, math.min(1, v)) end
-                out.responses[#out.responses + 1] = { k = k, t = text, c = { ch(c[1]), ch(c[2]), ch(c[3]) } }
+    local function cleanList(list)
+        local keys, res = {}, {}
+        for _, r in ipairs(type(list) == "table" and list or {}) do
+            if type(r) == "table" and #res < 8 then
+                local k, text = str(r.k, 40), str(r.t, 30)
+                if k and k ~= "" and text and not keys[k] then
+                    keys[k] = true
+                    local c = type(r.c) == "table" and r.c or {}
+                    local function ch(v) v = tonumber(v) or 1; return math.max(0, math.min(1, v)) end
+                    res[#res + 1] = { k = k, t = text, c = { ch(c[1]), ch(c[2]), ch(c[3]) }, note = r.note == true or nil }
+                end
+            end
+        end
+        return res
+    end
+    out.responses = cleanList(cfg.responses)
+    if #out.responses < 2 then return nil end
+    if type(cfg.sets) == "table" then
+        for _, ty in ipairs(Council.ITEM_TYPES) do
+            if ty ~= "gear" then
+                if cfg.sets[ty] == false then out.sets[ty] = false
+                elseif type(cfg.sets[ty]) == "table" then
+                    local list = cleanList(cfg.sets[ty])
+                    if #list >= 2 then out.sets[ty] = list end
+                end
             end
         end
     end
-    if #out.responses < 2 then return nil end
     return out
 end
 
@@ -988,8 +1421,9 @@ end
 -- target name for an item of this quality ("me" = yourself), or nil
 local function assignTarget(quality)
     local o = Council.MLOptions()
-    if not o.autoAssign then return nil end
-    local t = o.assign[quality]
+    local t = o.autoAssign and o.assign[quality] or nil
+    -- loot mode "everything to the loot master" (raid start question)
+    if (not t or t == "") and o.lootAll and quality >= 2 and quality < 5 then t = "me" end
     if not t or t == "" then return nil end
     if t == "me" then return Names.Unit("player") end
     return t
@@ -1012,6 +1446,9 @@ function Council.AutoAssign()
                 if cand and Names.Same(Names.Key(cand), Names.Key(target)) then
                     ns.Call(GiveMasterLoot, slot, i)
                     given = given + 1
+                    -- everything to the loot master: what the council votes on goes into the queue
+                    if Council.MLOptions().lootAll and (info.quality or 0) >= (Council.Config().quality or 4)
+                        and not Council.IsIgnored(s, info) then table.insert(Council.pending, s) end
                     break
                 end
             end
@@ -1038,6 +1475,8 @@ Council.LootItems = lootItems
 
 ns.On("LOOT_OPENED", function()
     if ns.Database.Settings().modules.council == false then return end
+    -- "No council tonight"
+    if ns.CouncilMode and ns.CouncilMode.Off() then return end
     if not Council.IsMasterLooter() then return end
     ns.Safe(Council.AutoAssign)
     local items = lootItems()
@@ -1107,34 +1546,204 @@ function Council.TestHistory(off)
     ns.Window.Refresh("council")
 end
 
-function Council.Test()
-    if Council.session and not Council.session.ended then Council.session.ended = true end
-    local items = {}
-    for _, slot in ipairs({ 1, 5, 16, 13 }) do
-        local s = Items.String(ns.Call(GetInventoryItemLink, "player", slot))
-        if s then items[#items + 1] = s end
+-- Test sessions (Test tab): a local session with simulated raiders – nothing is
+-- sent to the raid, nothing goes into the history. opts:
+--   view = "ml" | "council" | "raider", size = 10 | 20 | 40, items = 1 | 4 | 8,
+--   speed = "now" | "raid" | "slow", silent (some never answer), unusable,
+--   token (tier token + set piece), votes (other council members vote)
+Council.TEST_NAMES = {
+    "Nia Storm", "Ida Fern", "Oskar Brand", "Benny Blaster", "Jora Pike", "Sven Hollow", "Bullimon Bright", "Tomas Reed",
+    "Lina Gale", "Kira Vale", "Lev Ash", "Revo Dark", "Ali Frost", "Mily Moon", "Arwen Silverleaf", "Borin Ironfist",
+    "Celia Morningdew", "Dorn Shadowpath", "Elara Stormcall", "Finn Greengrove", "Greta Hale", "Hagen Stone", "Ilse Brook",
+    "Jonas Vey", "Karla Wynd", "Lars Embers", "Maren Holt", "Nils Rook", "Olga Thorn", "Piet Marsh", "Rina Cole",
+    "Sora Quill", "Tilda Ash", "Ulf Grim", "Vera Lake", "Wim Rowe", "Xena Frost", "Yann Pike", "Zora Bell",
+}
+Council.TEST_CLASSES = { "WARRIOR", "PRIEST", "ROGUE", "MAGE", "HUNTER", "PALADIN", "DRUID", "WARLOCK", "SHAMAN" }
+Council.TEST_COUNCIL = { "Mily Moon", "Ali Frost", "Bullimon Bright" }
+-- items of the tests: gear, a weapon, a ring, a tier token and a class set piece
+local TEST_ITEMS = { "item:17076", "item:18814", "item:17063", "item:18817", "item:16901", "item:19138", "item:18823" }
+-- the test items this client can show: loaded ones first, then your own gear
+-- (a server without an item leaves it "loading" forever), the rest last
+function Council.TestItems()
+    local instant = (C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant
+    local ready, later, seen = {}, {}, {}
+    for _, it in ipairs(TEST_ITEMS) do
+        local id = Items.ID(it)
+        local known = ns.Call(instant, it)
+        if known then
+            if Items.Info(it) then ready[#ready + 1] = it else later[#later + 1] = it end
+            seen[id] = true
+        end
     end
-    if #items == 0 then items = { "item:19019", "item:16901", "item:18814" } end
-    local data = Council.Start(items, true)
+    if #ready < 4 then
+        for slot = 1, 18 do
+            local link = ns.Call(GetInventoryItemLink, "player", slot)
+            local s = link and Items.String(link)
+            local id = s and Items.ID(s)
+            if s and id and not seen[id] and slot ~= 4 and Items.Info(s) then seen[id] = true; ready[#ready + 1] = "item:" .. id end
+            if #ready >= 6 then break end
+        end
+    end
+    for _, it in ipairs(later) do ready[#ready + 1] = it end
+    if #ready == 0 then return TEST_ITEMS end
+    return ready
+end
+-- several of each: the first one this server knows is taken
+local TEST_TOKENS = { "item:20928", "item:20932", "item:19716", "item:19717" }
+local TEST_SETS = { "item:16954", "item:16921", "item:16905", "item:16963", "item:16939" }
+local function firstKnown(list)
+    for _, it in ipairs(list) do if Items.Info(it) then return it end end
+    for _, it in ipairs(list) do
+        if ns.Call((C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant, it) then return it end
+    end
+    return list[1]
+end
+local TEST_LEFT = { 2880, 720, 3900, 6700, 6720, 5100, 4400, 7000 }
+Council.testFakes = {}
+
+function Council.TestOptions()
+    local st = ns.Database.Settings()
+    st.lcTest = type(st.lcTest) == "table" and st.lcTest or {}
+    local o = st.lcTest
+    o.view = o.view or "ml"
+    o.size = o.size or 20
+    o.items = o.items or 4
+    o.speed = o.speed or "raid"
+    if o.silent == nil then o.silent = true end
+    if o.unusable == nil then o.unusable = true end
+    if o.token == nil then o.token = true end
+    if o.votes == nil then o.votes = true end
+    return o
+end
+
+local testRun = 0
+function Council.TestSession(opts)
+    opts = opts or Council.TestOptions()
+    if Council.session and not Council.session.ended then Council.session.ended = true end
+    testRun = testRun + 1
+    local run = testRun
+    wipe(Council.testLog)
+    wipe(Council.testFakes)
+    local items, left = {}, {}
+    local n = math.max(1, math.min(8, tonumber(opts.items) or 4))
+    for k = 1, n do
+        local pool = Council.TestItems()
+        local it = pool[(k - 1) % #pool + 1]
+        if opts.token and n >= 3 and k == n - 1 then it = firstKnown(TEST_TOKENS) end
+        if opts.token and n >= 2 and k == n then it = firstKnown(TEST_SETS) end
+        items[#items + 1] = it
+        left[#left + 1] = TEST_LEFT[(k - 1) % #TEST_LEFT + 1]
+    end
+    -- unusable for you: a set piece of a class that is not yours stays in the list
+    if opts.unusable and n == 1 then items[1] = firstKnown(TEST_SETS) end
+    local council = {}
+    for _, name in ipairs(Council.TEST_COUNCIL) do council[#council + 1] = Names.Key(name) end
+    local data = Council.Start(items, true, { view = opts.view, council = council, left = left, timeout = 120 })
     if not data then return end
-    ns.Print(L.LC_TEST_STARTED)
+    Council.TestLog(L.LCT2_LOG_START, #items, (tonumber(opts.size) or 20) - 1)
     -- the loot master bar is shown during the test (5 min)
-    if ns.CouncilBar then
+    if ns.CouncilBar and opts.view == "ml" then
         ns.CouncilBar.testUntil = GetTime() + 300
         ns.CouncilBar.Layout()
         ns.After(301, ns.CouncilBar.Layout)
     end
-    local responses = Council.Config().responses
-    for f, fake in ipairs(FAKE) do
-        for i = 1, #items do
-            ns.After(1.5 + f * 0.7 + i * 0.3, function()
-                local r = responses[math.random(1, #responses)]
-                local key = Names.Key(fake[1])
-                Comm.Send("LR", { id = data.id, i = i, r = r.k, fake = key, name = fake[1], c = fake[2],
-                    il = math.random(55, 75), g = { items[i] }, n = (math.random() < 0.3) and L.LC_TEST_NOTE or nil }, "LOCAL")
+    local size = math.max(2, math.min(40, tonumber(opts.size) or 20))
+    local spread = opts.speed == "now" and 1 or (opts.speed == "slow" and 70 or 25)
+    local cfg = Council.Config()
+    for f = 1, size - 1 do
+        local name = Council.TEST_NAMES[(f - 1) % #Council.TEST_NAMES + 1]
+        local class = Council.TEST_CLASSES[(f - 1) % #Council.TEST_CLASSES + 1]
+        local key = Names.Key(name)
+        local silent = opts.silent and (f % 7 == 3)
+        Council.testFakes[#Council.testFakes + 1] = { key = key, name = name, class = class, silent = silent }
+        if not silent then
+            for i, it in ipairs(items) do
+                ns.After(0.6 + math.random() * spread + i * 0.2, function()
+                    local s = Council.session
+                    if testRun ~= run or not s or s.id ~= data.id or s.ended then return end
+                    local list = Council.ItemResponses(s, i)
+                    local r
+                    if not Council.CanUse(it, class) then r = { k = "autopass" }
+                    else r = list[math.random(1, #list)] end
+                    local note = (r.note or math.random() < 0.25) and L.LC_TEST_NOTE or nil
+                    Comm.Send("LR", { id = data.id, i = i, r = r.k, fake = key, name = name, c = class,
+                        il = math.random(60, 75) + 0.1 * math.random(0, 9), g = { TEST_ITEMS[(i % #TEST_ITEMS) + 1] }, n = note,
+                        roll = math.random(1, 100) }, "LOCAL")
+                end)
+            end
+        end
+    end
+    -- the other council members vote for the best answer
+    if opts.votes then
+        for v, voter in ipairs(council) do
+            for i in ipairs(items) do
+                ns.After(spread + 3 + v * 2 + i, function()
+                    local s = Council.session
+                    if testRun ~= run or not s or s.id ~= data.id or s.ended or s.items[i].awarded then return end
+                    local best, bo
+                    for key, c in pairs(s.cand[i] or {}) do
+                        local _, order = Council.ResponseInfo(c.r, s)
+                        if c.r ~= "pass" and c.r ~= "autopass" and (not bo or order < bo or (order == bo and math.random() < 0.4)) then best, bo = key, order end
+                    end
+                    if best then Comm.Send("LV", { id = data.id, i = i, c = best, on = true, fv = voter }, "LOCAL") end
+                end)
+            end
+        end
+    end
+    -- seen as a raider or council: the (simulated) loot master gives the items out
+    if opts.view ~= "ml" then
+        for i in ipairs(items) do
+            ns.After(spread + 25 + i * 6, function()
+                local s = Council.session
+                if testRun ~= run or not s or s.id ~= data.id or s.ended or s.items[i].awarded then return end
+                local best, bv = nil, -1
+                for key in pairs(s.cand[i] or {}) do
+                    local nv = 0
+                    for _ in pairs(s.votes[i][key] or {}) do nv = nv + 1 end
+                    if nv > bv and s.cand[i][key].r ~= "pass" and s.cand[i][key].r ~= "autopass" then best, bv = key, nv end
+                end
+                -- the raider view: now and then you win (winner popup)
+                if opts.view == "raider" and i == 1 and s.mine[1] and s.mine[1] ~= "pass" then best = Names.Me() end
+                if best then
+                    local c = s.cand[i][best]
+                    Comm.Send("LA", { id = data.id, i = i, c = best, r = c and c.r or "none", name = c and c.name, tl = TEST_LEFT[i] }, "LOCAL")
+                end
             end)
         end
     end
+    -- a test ends by itself after 10 minutes
+    ns.After(600, function()
+        local s = Council.session
+        if testRun == run and s and s.id == data.id and not s.ended then Council.StopTest() end
+    end)
+    ns.Fire("LG_COUNCIL_TESTLOG")
+    return data
+end
+
+function Council.StopTest()
+    testRun = testRun + 1
+    local s = Council.session
+    if s and s.test then
+        s.ended = true
+        Council.TestLog(L.LCT2_LOG_STOP)
+        changed()
+    end
+end
+
+function Council.TestRunning()
+    local s = Council.session
+    return s ~= nil and s.test and not s.ended or false
+end
+
+-- the old test button: a session as the loot master with the settings of the Test tab
+function Council.Test()
+    local o = Council.TestOptions()
+    local copy = {}
+    for k, v in pairs(o) do copy[k] = v end
+    copy.view = "ml"
+    local data = Council.TestSession(copy)
+    if data then ns.Print(L.LC_TEST_STARTED) end
+    return data
 end
 
 ---------------------------------------------------------------------------
@@ -1431,3 +2040,38 @@ ns.On("LG_READY", function()
         Comm.Send("HQ", { since = newest }, "GUILD", { priority = "bulk" })
     end)
 end)
+
+---------------------------------------------------------------------------
+-- A session with sample answers for the previews in the settings (never sent,
+-- never Council.session): the real windows draw it with the current settings
+---------------------------------------------------------------------------
+function Council.SampleSession(view, answered)
+    local cfg = Council.Config()
+    local me = Names.Me()
+    local s = newSession({
+        id = "preview", ml = me, council = { me, Names.Key(Council.TEST_COUNCIL[1]), Names.Key(Council.TEST_COUNCIL[2]) },
+        responses = cfg.responses, timeout = cfg.timeout or 120, multiVote = cfg.multiVote, selfVote = cfg.selfVote,
+        hideVotes = cfg.hideVotes, sets = Council.SessionSets(cfg), view = view,
+        items = {
+            { s = Council.TestItems()[1], ty = Council.ItemType(Council.TestItems()[1]), x = 6720 },
+            { s = Council.TestItems()[2] or TEST_ITEMS[2], ty = "gear", x = 720 },
+            { s = Council.TestItems()[3] or TEST_ITEMS[3], ty = "gear", x = 3900 },
+        },
+    }, true)
+    s.preview = true
+    s.receivedAt = GetTime() - 11
+    -- six players with answers in the order of the buttons, two votes on the first
+    for i = 1, #s.items do
+        local list = Council.ItemResponses(s, i)
+        for f = 1, 6 do
+            local name = Council.TEST_NAMES[f]
+            local r = list[math.min(#list, ((f + i) % #list) + 1)]
+            s.cand[i][Names.Key(name)] = { r = r.k, name = name, c = Council.TEST_CLASSES[f], il = 62 + f, g = { TEST_ITEMS[(f % #TEST_ITEMS) + 1] },
+                n = f == 2 and L.LC_TEST_NOTE or nil, t = ns.Now(), roll = 10 + f * 13 }
+        end
+        local first = Names.Key(Council.TEST_NAMES[1])
+        s.votes[i][first] = { [Names.Key(Council.TEST_COUNCIL[1])] = true, [Names.Key(Council.TEST_COUNCIL[2])] = true }
+    end
+    if answered then s.mine[2] = (Council.ItemResponses(s, 2)[2] or {}).k end
+    return s
+end

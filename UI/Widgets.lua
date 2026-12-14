@@ -1238,7 +1238,11 @@ function UI.Tooltip(owner, title, lines)
     local r, g, b = Theme.Color("textDim")
     -- a bare string is one line (UI.Button .tip is a list, UI.IconButton .tip a string)
     if type(lines) == "string" then lines = { lines } end
-    for _, line in ipairs(lines or {}) do GameTooltip:AddLine(line, r, g, b, true) end
+    -- ({ left, right }: two columns – a name and what is about it)
+    for _, line in ipairs(lines or {}) do
+        if type(line) == "table" then GameTooltip:AddDoubleLine(line[1] or "", line[2] or "", r, g, b, r, g, b)
+        else GameTooltip:AddLine(line, r, g, b, true) end
+    end
     GameTooltip:Show()
 end
 
@@ -3624,6 +3628,12 @@ function UI.RememberPosition(frame, key, default)
         self:ClearAllPoints()
         self:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", left, top)
     end)
+end
+-- back to the saved place (after the frame sat docked to another one)
+function UI.RestorePosition(frame)
+    local p = windowPositions()[frame.lgPosKey] or frame.lgPosDefault or { "CENTER", "CENTER", 0, 0 }
+    frame:ClearAllPoints()
+    frame:SetPoint(p[1], UIParent, p[2], p[3], p[4])
 end
 function UI.ResetWindowPosition(frame, key, default)
     windowPositions()[key] = nil

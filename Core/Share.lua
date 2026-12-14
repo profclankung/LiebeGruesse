@@ -134,7 +134,9 @@ local function create()
     dialog:SetSize(560, 360)
     dialog.defaultSize = { 560, 360 }
     dialog:SetPoint("CENTER")
-    ns.UI.Float(dialog)
+    -- (above every other window: the bug report sits in the middle at the same
+    -- level and hid the copy text behind it)
+    ns.UI.Float(dialog, "FULLSCREEN_DIALOG")
     dialog:EnableMouse(true)
     dialog:SetMovable(true)
     dialog:RegisterForDrag("LeftButton")

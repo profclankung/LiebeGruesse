@@ -145,7 +145,7 @@ Database.MODULE_NEEDS = { greet = "quickbar" }
 -- always on: folders of their own, but without a switch (no switch on the Modules
 -- page, in the setup, the guide or the menu); switched off in the addon list, the
 -- next login switches them back on and asks for a reload
-Database.MODULE_REQUIRED = { council = true, professions = true }
+Database.MODULE_REQUIRED = { council = true, professions = true, analysis = true }
 function Database.ModuleRequired(key) return Database.MODULE_REQUIRED[key] == true end   -- greetings wait as quick action lines
 Database.MODULE_ADDON = {
     cooldowns = "LiebeGruesse_Cooldowns", council = "LiebeGruesse_Council", blessings = "LiebeGruesse_Blessings",
@@ -154,7 +154,7 @@ Database.MODULE_ADDON = {
     stats = "LiebeGruesse_Stats", runs = "LiebeGruesse_Runs", achievements = "LiebeGruesse_Achievements",
     quickbar = "LiebeGruesse_QuickBar", greet = "LiebeGruesse_QuickBar",
     tooltips = "LiebeGruesse_Tooltips", notifylog = "LiebeGruesse_NotifyLog", features = "LiebeGruesse_Features",
-    qol = "LiebeGruesse_QoL",
+    qol = "LiebeGruesse_QoL", analysis = "LiebeGruesse_Analysis",
     -- the debug module only exists in the development build (Core/DevBuild.lua)
     debug = ns.devBuild and "LiebeGruesse_Debug" or nil,
 }

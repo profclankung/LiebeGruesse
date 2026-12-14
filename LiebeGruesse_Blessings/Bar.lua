@@ -62,13 +62,30 @@ local function usable(unit)
     return ns.Call(UnitExists, unit) and not ns.Call(UnitIsDeadOrGhost, unit) and ns.Call(UnitIsConnected, unit) ~= false
 end
 
+-- units sorted by the time blessing b has left on them, shortest first
+local function byLeft(pool, b)
+    local list = {}
+    for i, u in ipairs(pool or {}) do list[i] = u end
+    if not b then return list end
+    local function left(u)
+        local k = B.unitKey[u]
+        local h = k and B.unitHas[k]
+        return h and h.has[b] or 0
+    end
+    table.sort(list, function(x, y) return left(x) < left(y) end)
+    return list
+end
+Bar.ByLeft = byLeft
+
 -- a unit of that class to cast on: someone who misses it and is in range first
--- (pool: who may get it at all, default the whole class)
-local function pickUnit(class, spellName, needList, pool)
+-- (pool: who may get it at all, default the whole class). Nobody missing it:
+-- the one whose blessing runs out first, so each click renews the next one.
+local function pickUnit(class, spellName, needList, pool, blessing)
     pool = pool or B.classUnits[class] or {}
     for _, unit in ipairs(needList or {}) do
         if usable(unit) and inRange(spellName, unit) then return unit end
     end
+    pool = byLeft(pool, blessing)
     for _, unit in ipairs(pool) do
         if usable(unit) and inRange(spellName, unit) then return unit end
     end
@@ -92,6 +109,43 @@ local function attr(button, key)
     return v
 end
 
+-- A greater blessing reaches only who is in sight. Option "waitAll" (on by
+-- default, like PallyPower): it waits until every player of the class who
+-- gets it is in sight – dead and offline ones do not count. Returns the names
+-- of those out of sight, nil when nobody is missing.
+function Bar.OutOfSight(units)
+    if opt().waitAll == false or B.test then return nil end
+    local out
+    for _, u in ipairs(units or {}) do
+        if ns.Call(UnitExists, u) and not ns.Call(UnitIsDeadOrGhost, u) and ns.Call(UnitIsConnected, u) ~= false
+            and ns.Call(UnitIsVisible, u) == false then
+            local k = B.unitKey[u]
+            local m = k and B.members[k]
+            out = out or {}
+            out[#out + 1] = m and (ns.Names.Display(m.name) or m.name) or u
+        end
+    end
+    return out
+end
+-- right before a left click (out of combat): a waiting greater blessing casts
+-- nothing and says who is missing; once everyone is there it casts again.
+-- Returns false when the click casts nothing.
+function Bar.WaitCheck(button, mouse)
+    local w = button.lgWait
+    if not w or mouse ~= "LeftButton" then return true end
+    local away = Bar.OutOfSight(w.units)
+    if away then
+        setSecure(button, { type1 = false })
+        if GetTime() - (button.lgWaitSaid or 0) > 1 then   -- (down and up both come here)
+            button.lgWaitSaid = GetTime()
+            ns.Print(L.BLESS_WAITING:format(w.spell, table.concat(away, ", ")))
+        end
+        return false
+    end
+    if not attr(button, "type1") then setSecure(button, { type1 = "spell", spell1 = w.spell, unit1 = w.unit }) end
+    return true
+end
+
 -- after a click: remember whom the blessing went to (auras are hidden in combat)
 local function noteClick(button, mouse)
     local which = (mouse == "RightButton") and "2" or "1"
@@ -106,6 +160,7 @@ end
 -- may get the spell of that mouse button (nil: only the chosen one).
 local function rangeFix(button, mouse)
     if inCombat() or B.test then return end
+    if not Bar.WaitCheck(button, mouse) then return end
     local which = (mouse == "RightButton") and "2" or "1"
     local spell, unit = attr(button, "spell" .. which), attr(button, "unit" .. which)
     if not (spell and unit) or (usable(unit) and inRange(spell, unit)) then return end
@@ -325,7 +380,7 @@ end
 ---------------------------------------------------------------------------
 -- Self buffs: aura, seal, Righteous Fury (cast on yourself, shown green while on)
 ---------------------------------------------------------------------------
-Bar.AURAS = { { 465 }, { 7294 }, { 19746 }, { 19876 }, { 19888 }, { 19891 }, { 20218 } }
+Bar.AURAS = B.AURAS   -- (Blessings.lua: shared with the aura assignments)
 -- Seal of Fury (WoW: Forever): 1311656 is rank 2; rank 1 is found by name in the spell book
 Bar.SEALS = { { 21084, 20154 }, { 21082 }, { 20165 }, { 20166 }, { 20164 }, { 20375 }, { 1311656 } }
 Bar.FURY = { 25780 }
@@ -405,6 +460,19 @@ local function choice(kind)
     for _, ids in ipairs(list) do if ids[1] == want then return ids end end
     -- nothing chosen: the first one you know
     for _, ids in ipairs(list) do local _, k = knownId(ids); if k then return ids end end
+end
+
+-- pick an aura or seal for the bar; your aura is your aura assignment too:
+-- the other paladins see it (sync)
+function Bar.SetSelfSpell(kind, v)
+    opt()[kind .. "Spell"] = v
+    local me = B.Me()
+    if kind == "aura" and me then
+        me.aura = B.OwnAura()
+        B.Share(me)
+        ns.Fire("LG_BLESSINGS")
+    end
+    Bar.Update()
 end
 
 -- the chosen (or first known) aura / seal: its first id
@@ -599,6 +667,8 @@ local function makeRow(i)
                 end
                 if #singles > 0 then GameTooltip:AddLine(L.BLESS_TIP_SINGLES:format(table.concat(singles, ", ")), 0.55, 0.75, 1, true) end
                 if #miss > 0 then GameTooltip:AddLine(L.BLESS_TIP_MISSING:format(table.concat(miss, ", ")), 1, 0.4, 0.4, true) end
+                local away = self.lgWait and Bar.OutOfSight(self.lgWait.units)
+                if away then GameTooltip:AddLine(L.BLESS_WAITING_TIP:format(table.concat(away, ", ")), 1, 0.7, 0.2, true) end
             end
             GameTooltip:AddLine(L.BLESS_ROW_TIP, 0.5, 0.5, 0.5, true)
             GameTooltip:Show()
@@ -680,8 +750,7 @@ local function makeSelfButton(kind)
             local pos = 0
             for i, it in ipairs(items) do if it.value == current then pos = i end end
             pos = ((pos - 1 + (delta < 0 and 1 or -1)) % #items) + 1
-            opt()[kind .. "Spell"] = items[pos].value
-            Bar.Update()
+            Bar.SetSelfSpell(kind, items[pos].value)
             if self:IsMouseOver() then self:GetScript("OnEnter")(self) end
         end)
     end
@@ -698,7 +767,7 @@ local function makeSelfButton(kind)
             return
         end
         local items = Bar.SelfChoices(kind == "aura" and Bar.AURAS or Bar.SEALS)
-        UI.OpenMenu(self, items, function(v) opt()[kind .. "Spell"] = v; Bar.Update() end, 200, opt()[kind .. "Spell"])
+        UI.OpenMenu(self, items, function(v) Bar.SetSelfSpell(kind, v) end, 200, opt()[kind .. "Spell"])
     end)
     b:Hide()
     selfButtons[kind] = b
@@ -1109,9 +1178,9 @@ function Bar.Update()
     local n = 0
     local nextCast
     local shortest
-    local function candidate(score, spell, unit, blessing, pick)
+    local function candidate(score, spell, unit, blessing, pick, wait)
         if not nextCast or score > nextCast.score then
-            nextCast = { score = score, spell = spell, unit = unit, blessing = blessing, pick = pick }
+            nextCast = { score = score, spell = spell, unit = unit, blessing = blessing, pick = pick, wait = wait }
         end
     end
     for _, class in ipairs(B.CLASSES) do
@@ -1145,7 +1214,7 @@ function Bar.Update()
                 local sSpell, sUnit, sPool
                 if normal and #rs.classNeed > 0 then
                     sSpell, sPool = normal, rs.classUnits
-                    sUnit = pickUnit(class, normal, rs.classNeed, rs.classUnits)
+                    sUnit = pickUnit(class, normal, rs.classNeed, rs.classUnits, classB)
                 else
                     for _, e in ipairs(rs.players) do
                         if e.single and not e.has and usable(e.unit) then
@@ -1155,25 +1224,38 @@ function Bar.Update()
                     end
                     if not sSpell and normal and #rs.classUnits > 0 then
                         sSpell, sPool = normal, rs.classUnits
-                        sUnit = pickUnit(class, normal, nil, rs.classUnits)
+                        sUnit = pickUnit(class, normal, nil, rs.classUnits, classB)
                     end
                 end
-                local gUnit = greater and pickUnit(class, greater, rs.classNeed)
+                local gUnit = greater and pickUnit(class, greater, rs.classNeed, nil, classB)
+                -- a greater blessing waits until everyone of the class is in sight (option)
+                local away = greater and Bar.OutOfSight(rs.classUnits)
                 -- who else may get it when the chosen one is out of range at the click
                 local classList = pickList(rs.classNeed, rs.classUnits)
                 local sList = (sPool == rs.classUnits) and classList or nil
-                r.lgPick1 = greater and classList or sList
+                -- left click: always the blessing the row shows – the class blessing
+                -- (greater, else the normal one on someone of the class who gets it);
+                -- only a row of singles casts the next single. Singles of a class
+                -- row: right click, pop-out, "Cast next".
+                local lSpell, lUnit, lPick
+                if greater then lSpell, lUnit, lPick = greater, gUnit, classList
+                elseif normal and #rs.classUnits > 0 then
+                    lSpell, lUnit, lPick = normal, pickUnit(class, normal, rs.classNeed, rs.classUnits, classB), classList
+                elseif not classUsed then lSpell, lUnit, lPick = sSpell, sUnit, sList end
+                r.lgPick1 = lPick
                 r.lgPick2 = sList
+                r.lgWait = (greater and opt().waitAll ~= false) and { units = rs.classUnits, spell = greater, unit = gUnit } or nil
                 setSecure(r, {
-                    type1 = (greater or sSpell) and "spell" or nil, spell1 = greater or sSpell, unit1 = greater and gUnit or sUnit,
+                    type1 = (lSpell and lUnit and not away) and "spell" or nil, spell1 = lUnit and lSpell or nil, unit1 = lUnit,
                     type2 = (sSpell and sUnit) and "spell" or nil, spell2 = sUnit and sSpell or nil, unit2 = sUnit,
                 })
-                rotation(r, class, sUnit, sPool == rs.classUnits and rs.classNeed or nil, sPool or {})
+                rotation(r, class, sUnit, sPool == rs.classUnits and rs.classNeed or nil, byLeft(sPool or {}, classB))
                 fillFly(n, r, classPlayers(class))
                 -- the next cast: the class with the most missing, then the shortest time left;
                 -- class blessings first (a greater one replaces your single on that class)
-                if (#rs.classNeed > 0 or (left and left < ao.renew)) and (greater or normal) then
-                    candidate(1000000 + #rs.classNeed * 10000 - (left or 0), greater or normal, greater and gUnit or sUnit, classB, greater and classList or sList)
+                -- (a waiting greater blessing is skipped: the next class comes first)
+                if (#rs.classNeed > 0 or (left and left < ao.renew)) and classUsed and lSpell and lUnit and not away then
+                    candidate(1000000 + #rs.classNeed * 10000 - (left or 0), lSpell, lUnit, classB, lPick, r.lgWait)
                 end
                 for _, e in ipairs(rs.players) do
                     local spell = e.single and B.SpellName(B.SpellFor(e.blessing, "single"))
@@ -1208,6 +1290,7 @@ function Bar.Update()
         ns.Safe(ns.BlessNative.Layout, live)
     end
     auto.lgPick1 = nextCast and nextCast.pick or nil
+    auto.lgWait = nextCast and nextCast.wait or nil
     setSecure(auto, { type1 = nextCast and "spell" or nil, spell1 = nextCast and nextCast.spell, unit1 = nextCast and nextCast.unit })
     auto.left:SetText(showTimes() and shortest and fmtLeft(shortest) or "")
     auto.left:SetTextColor(Theme.Color(shortest and shortest < ao.renew and "warn" or "good"))

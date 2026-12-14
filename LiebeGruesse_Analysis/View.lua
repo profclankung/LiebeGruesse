@@ -1,0 +1,812 @@
+-- Raid analysis: the two views (one pull, the raid night). The page and the own
+-- window build them both.
+local _, ns = ...
+local A = ns.Analysis
+local UI, Theme, L, Names = ns.UI, ns.Theme, ns.L, ns.Names
+local RA = ns.RaidAnalysis
+
+local ICON = 18
+local views = {}
+
+---------------------------------------------------------------------------
+-- Names and icons
+---------------------------------------------------------------------------
+local cache = {}
+local function spellIcon(v)
+    if type(v) ~= "number" then return 134400 end
+    local k = "s" .. v
+    if cache[k] == nil then cache[k] = ns.Call(C_Spell and C_Spell.GetSpellTexture or GetSpellTexture, v) or false end
+    return cache[k] or 134400
+end
+local function spellName(v)
+    if type(v) == "string" then return v end
+    local name = ns.Call(C_Spell and C_Spell.GetSpellName or GetSpellInfo, v)
+    return type(name) == "string" and name or L.AN_UNKNOWN
+end
+local function itemIcon(id) return ns.Items.Icon(id) end
+-- an icon inside a text (tooltips)
+local function inlineIcon(tex) return ("|T%s:16:16:0:0:64:64:5:59:5:59|t"):format(tostring(tex or 134400)) end
+-- a spell icon inside a text (grey: not scored)
+local function cdIcon(id, grey)
+    local tex = spellIcon(id) or 134400
+    return ("|T%s:18:18:0:0:64:64:5:59:5:59%s|t"):format(tostring(tex), grey and ":140:140:140" or "")
+end
+local function itemName(id) return ns.Items.NameText(id) end
+
+local function role(r) return r == "t" and L.AN_ROLE_TANK or r == "h" and L.AN_ROLE_HEALER or L.AN_ROLE_DAMAGE end
+local function x(role_) return { { glyph = "x", role = role_ or "bad", size = 13, label = L.AN_NONE } } end
+local function tintFor(v)
+    if v == nil then return nil end
+    if v <= 0 then return "bad", 0.13 elseif v < 1 then return "warn", 0.10 end
+end
+local function potCount(r)
+    local n = 0
+    for _, c in pairs(r.p or {}) do n = n + c end
+    return n
+end
+
+---------------------------------------------------------------------------
+-- Small parts: pills (a word on a rounded tag) and the pull chips on top
+---------------------------------------------------------------------------
+local function selected()
+    local p = A.selected and A.ByID(A.selected)
+    if p then return p end
+    local list = A.Sorted()
+    return list[1]
+end
+A.Selected = selected
+
+-- a pill: optional dot or icon, a text; :Set(text, role, icon) – role colours dot and text
+local function makePill(parent)
+    local f = UI.Panel(parent, "input", "borderDim")
+    UI.Round(f, 3)
+    f:SetHeight(22)
+    f.dot = f:CreateTexture(nil, "ARTWORK")
+    f.dot:SetSize(10, 10); f.dot:SetPoint("LEFT", 8, 0)
+    f.text = UI.Text(f, 11, "textDim", nil, nil, true)
+    function f:Set(text, roleName, icon)
+        local lead = 0
+        if icon or roleName then
+            self.dot:SetTexture(Theme.Icon(icon or "dot", 16))
+            self.dot:SetVertexColor(Theme.Color(roleName or "textDim"))
+            self.dot:Show()
+            lead = 14
+        else
+            self.dot:Hide()
+        end
+        self.text:ClearAllPoints()
+        self.text:SetPoint("LEFT", 8 + lead, 0)
+        self.text:SetText(roleName and Theme.HexColor(roleName, text) or text)
+        self:SetWidth(math.ceil((self.text:GetStringWidth() or 60) + 16 + lead))
+    end
+    return f
+end
+
+-- the pulls as chips in one row, newest first; arrows page through older ones
+local CHIP_MIN, CHIP_GAP = 116, 8
+local function makeChips(parent)
+    local row = CreateFrame("Frame", nil, parent)
+    row:SetHeight(46)
+    row.page = 1
+    row.chips = {}
+    row.prev = UI.IconButton(row, "chevron-left", 18, function() row.page = row.page - 1; row:Draw(true) end)
+    row.next = UI.IconButton(row, "chevron-right", 18, function() row.page = row.page + 1; row:Draw(true) end)
+    row.prev:SetPoint("LEFT", 0, 0); row.next:SetPoint("RIGHT", 0, 0)
+    local function chip(i)
+        local c = row.chips[i]
+        if c then return c end
+        c = CreateFrame("Button", nil, row, "BackdropTemplate")
+        UI.Round(c, 3)
+        c.lgCustom = true
+        c:SetHeight(46)
+        c.sel = UI.Fill(c, "accent", "BACKGROUND")
+        c.sel:SetPoint("TOPLEFT", 1, -1); c.sel:SetPoint("BOTTOMRIGHT", -1, 1)
+        c.dot = c:CreateTexture(nil, "ARTWORK")
+        c.dot:SetSize(10, 10); c.dot:SetPoint("TOPLEFT", 9, -9)
+        c.dot:SetTexture(Theme.Icon("dot", 16))
+        c.title = UI.Text(c, 12, "text", nil, nil, true)
+        c.title:SetPoint("LEFT", c.dot, "RIGHT", 5, 0); c.title:SetPoint("RIGHT", -8, 0)
+        c.sub = UI.Text(c, 11, "muted")
+        c.sub:SetPoint("TOPLEFT", 10, -26); c.sub:SetPoint("RIGHT", -8, 0)
+        c:SetScript("OnClick", function(self) A.selected = self.pull.id; A.Redraw() end)
+        c:SetScript("OnEnter", function(self) if not self.on then self:SetBackdropBorderColor(Theme.Color("textDim")) end end)
+        c:SetScript("OnLeave", function(self) row:Paint(self) end)
+        row.chips[i] = c
+        return c
+    end
+    function row:Paint(c)
+        if c.on then
+            c:SetBackdropColor(0.086, 0.078, 0.075, 1)
+            c:SetBackdropBorderColor(Theme.Color("accent"))
+            c.sel:SetAlpha(0.14); c.sel:Show()
+        else
+            c:SetBackdropColor(0.086, 0.078, 0.075, 1)
+            c:SetBackdropBorderColor(0.227, 0.212, 0.204, 1)
+            c.sel:Hide()
+        end
+    end
+    -- keep: the page stays where the arrows put it (else it jumps to the selected pull)
+    function row:Draw(keep)
+        local list = A.Sorted()
+        local sel = selected()
+        local w = self:GetWidth() or 0
+        if w <= 0 then w = 900 end
+        local per = math.max(1, math.floor((w + CHIP_GAP) / (CHIP_MIN + CHIP_GAP)))
+        local paged = #list > per
+        if paged then per = math.max(1, math.floor((w - 2 * 26 + CHIP_GAP) / (CHIP_MIN + CHIP_GAP))) end
+        local pages = math.max(1, math.ceil(#list / per))
+        if not keep and sel then
+            for i, p in ipairs(list) do if p == sel then self.page = math.floor((i - 1) / per) + 1 end end
+        end
+        self.page = math.max(1, math.min(pages, self.page))
+        self.prev:SetShown(paged); self.next:SetShown(paged)
+        if paged then
+            self.prev:SetEnabled(self.page > 1); self.next:SetEnabled(self.page < pages)
+            self.prev:SetAlpha(self.page > 1 and 1 or 0.35); self.next:SetAlpha(self.page < pages and 1 or 0.35)
+        end
+        local left, right = paged and 26 or 0, paged and 26 or 0
+        local first = (self.page - 1) * per
+        local count = math.min(per, #list - first)
+        -- (the chips fill the row; a night of two pulls keeps them from getting huge)
+        local slots = paged and per or math.max(count, math.min(per, 5))
+        local cw = count > 0 and (w - left - right - (slots - 1) * CHIP_GAP) / slots or 0
+        local newestNight = list[1] and A.Night(list[1])
+        for i = 1, math.max(#self.chips, count) do
+            local p = list[first + i]
+            local c = (i <= count) and chip(i) or self.chips[i]
+            if c then
+                c:SetShown(p ~= nil and i <= count)
+                if p and i <= count then
+                    c.pull, c.on = p, p == sel
+                    c:ClearAllPoints()
+                    c:SetPoint("TOPLEFT", self, "TOPLEFT", left + (i - 1) * (cw + CHIP_GAP), 0)
+                    c:SetWidth(cw)
+                    local kill = A.Killed(p)
+                    c.dot:SetVertexColor(Theme.Color(kill and "good" or "bad"))
+                    c.title:SetText(("#%d %s"):format(A.Number(p), p.n or L.AN_UNKNOWN))
+                    local res = (kill and L.AN_KILL or L.AN_WIPE) .. " " .. A.Clock(A.Length(p))
+                    if first + i == 1 then res = L.AN_LAST .. " · " .. res
+                    elseif A.Night(p) ~= newestNight then res = date("%d.%m.", (p.at or 0)) .. " · " .. res end
+                    c.sub:SetText(res)
+                    self:Paint(c)
+                end
+            end
+        end
+    end
+    row:SetScript("OnSizeChanged", function(self) self:Draw(true) end)
+    return row
+end
+
+---------------------------------------------------------------------------
+-- Tiles
+---------------------------------------------------------------------------
+local function makeTile(parent)
+    local t = UI.Panel(parent, "panel", "borderDim")
+    UI.Round(t, 3)
+    t:SetHeight(66)
+    t.bar = UI.Fill(t, "accent", "ARTWORK")
+    t.bar:SetPoint("TOPLEFT", 1, -1); t.bar:SetPoint("BOTTOMLEFT", 1, 1); t.bar:SetWidth(3)
+    t.icon = t:CreateTexture(nil, "ARTWORK")
+    t.icon:SetSize(14, 14); t.icon:SetPoint("TOPLEFT", 13, -9)
+    t.label = UI.Text(t, 10, "textDim", nil, nil, true)
+    t.label:SetPoint("LEFT", t.icon, "RIGHT", 6, 0); t.label:SetPoint("RIGHT", t, "TOPRIGHT", -6, -16)
+    t.value = UI.Text(t, 20, "text", nil, nil, true)
+    t.value:SetPoint("TOPLEFT", 13, -27)
+    t.sub = UI.Text(t, 10, "muted")
+    t.sub:SetPoint("TOPLEFT", 13, -50); t.sub:SetPoint("RIGHT", -6, 0)
+    t.sub:SetWordWrap(false)
+    t:EnableMouse(true)
+    t:SetScript("OnEnter", function(self) if self.lines then UI.Tooltip(self, self.label:GetText(), self.lines) end end)
+    t:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    function t:Set(label, value, sub, roleName, icon)
+        self.label:SetText(ns.Upper(label))
+        self.value:SetText(value)
+        self.sub:SetText(sub or "")
+        self.bar:SetVertexColor(Theme.Color(roleName or "muted"))
+        self.icon:SetTexture(Theme.Icon(icon or "dot", 16))
+        self.icon:SetVertexColor(Theme.Color(roleName or "muted"))
+    end
+    return t
+end
+local function layoutTiles(tiles, w)
+    local n = #tiles
+    local tw = math.max(60, ((w or 600) - (n - 1) * 8) / n)
+    for _, t in ipairs(tiles) do t:SetWidth(tw) end
+end
+
+-- who a tile is about: one line per player, worst first (hover a tile)
+local function tileLines(p)
+    local out = { {}, {}, {}, {}, {}, {} }
+    local noPot, pots = {}, {}
+    local keys = {}
+    for key in pairs(p.p) do keys[#keys + 1] = key end
+    table.sort(keys, function(a, b) return Names.Display(a) < Names.Display(b) end)
+    -- (two columns: the name left, what is about it right)
+    local function line(key, r, text) return { ns.ColorName(Names.Display(key), r.c), text } end
+    for _, key in ipairs(keys) do
+        local r = p.p[key]
+        if not r.x then
+            local fv = A.FlaskValue(r)
+            if fv < 1 then
+                out[1][#out[1] + 1] = line(key, r, Theme.HexColor("bad", #r.fx == 0 and L.AN_TT_NOTHING or L.AN_TT_ONE_ELIXIR))
+            end
+            if r.w == 0 then out[2][#out[2] + 1] = line(key, r, Theme.HexColor("bad", L.AN_TT_NO_STONE)) end
+        end
+        local n = potCount(r)
+        if n > 0 then
+            -- icons with their count, most used first (the potions cell names them)
+            local ids = {}
+            for id in pairs(r.p or {}) do ids[#ids + 1] = id end
+            table.sort(ids, function(a, b) if r.p[a] ~= r.p[b] then return r.p[a] > r.p[b] end return a < b end)
+            local parts = {}
+            for _, id in ipairs(ids) do
+                parts[#parts + 1] = inlineIcon(itemIcon(id)) .. Theme.HexColor("text", " " .. r.p[id])
+            end
+            pots[#pots + 1] = { n = n, line = line(key, r, table.concat(parts, "   ")) }
+        else noPot[#noPot + 1] = ns.ColorName(Names.Display(key), r.c) end
+        for _, t in ipairs(r.t or {}) do
+            if (t[3] or 0) > 0 and t[2] < t[3] then
+                out[4][#out[4] + 1] = line(key, r, Theme.HexColor("bad", t[2] .. " / " .. t[3]) .. "  " .. Theme.HexColor("muted", itemName(t[1])))
+            end
+        end
+        if r.r == "d" then
+            for _, c in ipairs(r.cd or {}) do
+                if (c[3] or 0) > 0 and c[2] < c[3] then
+                    out[5][#out[5] + 1] = line(key, r, spellName(c[1]) .. " " .. Theme.HexColor("bad", c[2] .. " / " .. c[3]))
+                end
+            end
+        end
+        if r.d then out[6][#out[6] + 1] = line(key, r, Theme.HexColor("bad", L.AN_TT_DIED:format(A.Clock(r.d)))) end
+    end
+    table.sort(pots, function(a, b) return a.n > b.n end)
+    for _, e in ipairs(pots) do out[3][#out[3] + 1] = e.line end
+    if #noPot > 0 then out[3][#out[3] + 1] = Theme.HexColor("muted", L.AN_TT_NO_POT .. " ") .. table.concat(noPot, ", ") end
+    for i = 1, 6 do if #out[i] == 0 then out[i][1] = Theme.HexColor("good", L.AN_TT_ALL_GOOD) end end
+    out[5][#out[5] + 1] = Theme.HexColor("muted", L.AN_TT_CDS_NOTE)
+    return out
+end
+
+local function frac(n, of) return n .. Theme.HexColor("muted", " / " .. of) end
+local function fillTiles(tiles, p)
+    local s = A.Summary(p)
+    local n = math.max(1, s.n)
+    tiles[1]:Set(L.AN_T_FLASK, frac(s.flask, s.n), L.AN_T_FLASK_SUB:format(s.n - s.flask), A.Role(s.flask / n), "flask-conical")
+    tiles[2]:Set(L.AN_T_WEAPON, frac(s.weapon, s.weaponN), L.AN_T_WEAPON_SUB:format(s.weaponN - s.weapon),
+        A.Role(s.weaponN > 0 and s.weapon / s.weaponN or nil), "sword")
+    tiles[3]:Set(L.AN_T_POTS, tostring(s.pots), L.AN_T_POTS_SUB:format(s.potUsers, s.n), A.Role(s.potUsers / n), "droplet")
+    tiles[4]:Set(L.AN_T_TRINKETS, s.trinkets and (s.trinkets .. "%") or "–", L.AN_T_OF_POSSIBLE,
+        s.trinkets and A.ScoreRole(s.trinkets) or "muted", "gem")
+    tiles[5]:Set(L.AN_T_CDS, s.cds and (s.cds .. "%") or "–", L.AN_T_CDS_SUB, s.cds and A.ScoreRole(s.cds) or "muted", "zap")
+    tiles[6]:Set(L.AN_T_DEATHS, tostring(s.deaths), s.deaths > 0 and L.AN_T_DEATHS_SUB:format(s.early) or L.AN_T_NONE,
+        s.deaths == 0 and "good" or "bad", "skull")
+    local lines = tileLines(p)
+    for i, t in ipairs(tiles) do t.lines = lines[i] end
+end
+
+---------------------------------------------------------------------------
+-- The table of one pull
+---------------------------------------------------------------------------
+local function tipList(title, lines) return title, (#lines > 0) and lines or { Theme.HexColor("muted", L.AN_TIP_NONE) } end
+
+local SCORE_COL = 9
+local function makeTable(parent)
+    local list
+    list = UI.List(parent, {
+        rowHeight = 28, noSort = true, cellTips = true, tintGap = true,
+        columns = {
+            { key = "name", title = L.AN_COL_PLAYER, flex = true, minWidth = 120, iconSize = 16, iconSet = function(tex, row)
+                local m = ns.Database.Member and ns.Database.Member(row.key)
+                return ns.SetSpecIcon(tex, row.class ~= "?" and row.class or nil, ns.SpecPoints(m))
+            end, text = function(row)
+                local name = ns.ColorName(Names.Display(row.key), row.class ~= "?" and row.class or nil)
+                if row.none then return name .. Theme.HexColor("muted", "  " .. L.AN_NO_DATA) end
+                if row.r.r ~= "d" then name = name .. Theme.HexColor("muted", "  " .. role(row.r.r)) end
+                return name
+            end, tip = function(row)
+                if row.none then return Names.Display(row.key), { L.AN_TIP_NO_DATA } end
+                return Names.Display(row.key), { role(row.r.r) }
+            end },
+            { key = "flask", title = L.AN_COL_FLASK, width = 118, iconRowSize = ICON, iconRowGap = 3,
+              iconRow = function(row)
+                if row.none or row.r.x then return nil end
+                if #row.r.fx == 0 then return x() end
+                local out = {}
+                for _, v in ipairs(row.r.fx) do out[#out + 1] = { texture = spellIcon(v) } end
+                return out
+              end, text = function(row) return (row.none or row.r.x) and Theme.HexColor("muted", "–") or "" end,
+              tint = function(row) if not row.none then return tintFor(row.parts.flask) end end,
+              tip = function(row)
+                if row.none then return nil end
+                local lines = {}
+                for _, v in ipairs(row.r.fx) do lines[#lines + 1] = spellName(v) end
+                return tipList(L.AN_COL_FLASK, lines)
+              end },
+            { key = "food", title = L.AN_COL_FOOD, width = 70, iconRowSize = ICON,
+              iconRow = function(row)
+                if row.none or row.r.x then return nil end
+                if not row.r.fd then return x() end
+                return { { texture = spellIcon(row.r.fd) } }
+              end, text = function(row) return (row.none or row.r.x) and Theme.HexColor("muted", "–") or "" end,
+              tint = function(row) if not row.none then return tintFor(row.parts.food) end end,
+              tip = function(row)
+                if row.none or not row.r.fd then return nil end
+                return L.AN_COL_FOOD, { spellName(row.r.fd) }
+              end },
+            { key = "weapon", title = L.AN_COL_WEAPON, width = 62, iconRowSize = ICON, iconRowGap = 3,
+              iconRow = function(row)
+                if row.none or row.r.x or not row.r.w or row.r.w < 0 then return nil end
+                if row.r.w == 0 then return x() end
+                local out = {}
+                for _, w in ipairs({ row.r.w, row.r.wo }) do
+                    if w and w > 1 then out[#out + 1] = { texture = itemIcon(w) }
+                    elseif w == 1 then out[#out + 1] = { glyph = "check", role = "good" } end
+                end
+                return out
+              end, text = function(row) return Theme.HexColor("muted", "–") end,
+              tint = function(row) if not row.none then return tintFor(row.parts.weapon) end end,
+              tip = function(row)
+                if row.none then return nil end
+                if not row.r.w or row.r.w < 0 then return L.AN_COL_WEAPON, { L.AN_TIP_WEAPON_OWN } end
+                local lines = {}
+                for _, w in ipairs({ row.r.w, row.r.wo }) do
+                    if w and w > 1 then lines[#lines + 1] = itemName(w) elseif w == 1 then lines[#lines + 1] = L.AN_TIP_WEAPON_OTHER end
+                end
+                return tipList(L.AN_COL_WEAPON, lines)
+              end },
+            { key = "pots", title = L.AN_COL_POTS, width = 120, iconRowSize = ICON, iconRowGap = 2,
+              iconRow = function(row)
+                if row.none then return nil end
+                local out = {}
+                local ids = {}
+                for id in pairs(row.r.p) do ids[#ids + 1] = id end
+                table.sort(ids)
+                -- one icon per item, its count in the corner; the most used first
+                table.sort(ids, function(a, b) if row.r.p[a] ~= row.r.p[b] then return row.r.p[a] > row.r.p[b] end return a < b end)
+                for _, id in ipairs(ids) do out[#out + 1] = { texture = itemIcon(id), count = row.r.p[id] } end
+                if #out == 0 then return x(row.parts.pots == 0 and "bad" or "muted") end
+                return out
+              end, text = function(row) return row.none and Theme.HexColor("muted", "–") or "" end,
+              tint = function(row) if not row.none then return tintFor(row.parts.pots) end end,
+              tip = function(row)
+                if row.none then return nil end
+                local lines = {}
+                for id, n in pairs(row.r.p) do lines[#lines + 1] = ("%s  ×%d"):format(itemName(id), n) end
+                table.sort(lines)
+                if row.parts.pots == nil then lines[#lines + 1] = Theme.HexColor("muted", L.AN_TIP_SHORT) end
+                return tipList(L.AN_COL_POTS, lines)
+              end },
+            { key = "trinkets", title = L.AN_COL_TRINKETS, width = 70, text = function(row)
+                if row.none or row.parts.trinkets == nil then return Theme.HexColor("muted", "–") end
+                local u, p = 0, 0
+                for _, t in ipairs(row.r.t) do u, p = u + math.min(t[2], t[3]), p + t[3] end
+                return Theme.HexColor(A.Role(row.parts.trinkets), tostring(u)) .. Theme.HexColor("muted", " / " .. p)
+              end, tint = function(row) if not row.none then return tintFor(row.parts.trinkets) end end,
+              tip = function(row)
+                if row.none then return nil end
+                local lines = {}
+                for _, t in ipairs(row.r.t) do lines[#lines + 1] = ("%s  %d / %d"):format(itemName(t[1]), t[2], t[3]) end
+                return tipList(L.AN_COL_TRINKETS, lines)
+              end },
+            { key = "cds", title = L.AN_COL_CDS, flex = 1.3, minWidth = 150, text = function(row)
+                if row.none then return Theme.HexColor("muted", "–") end
+                -- icon + uses / possible; grey: not scored (tank, healer, or a
+                -- long cooldown kept in a wipe)
+                local parts = {}
+                local kill = row.r.ok == 1
+                for _, c in ipairs(row.r.cd) do
+                    -- in colour: a damage dealer's cooldown that was ready (long ones too,
+                    -- though they are not scored); grey: not ready, or tank / healer
+                    local shown = row.r.r == "d" and c[3] > 0
+                    local text = ("%d/%d"):format(c[2], c[3])
+                    parts[#parts + 1] = cdIcon(c[1], not shown) .. " "
+                        .. (shown and Theme.HexColor(A.Role(math.min(c[2], c[3]) / c[3]), text) or Theme.HexColor("muted", text))
+                end
+                for _, c in ipairs(row.r.ci) do
+                    parts[#parts + 1] = cdIcon(c[1], true) .. " " .. Theme.HexColor("muted", c[2] .. "×")
+                end
+                if #parts == 0 then return Theme.HexColor("muted", "–") end
+                return table.concat(parts, "   ")
+              end, tint = function(row) if not row.none then return tintFor(row.parts.cds) end end,
+              tip = function(row)
+                if row.none then return nil end
+                local lines = {}
+                local kill = row.r.ok == 1
+                for _, c in ipairs(row.r.cd) do
+                    local w = A.CdWeight(c[1])
+                    local note = ""
+                    if row.r.r ~= "d" then note = L.AN_NOT_SCORED
+                    elseif w == 0 then note = L.AN_TIP_LONG end
+                    local col = (row.r.r == "d" and c[3] > 0) and A.Role(math.min(c[2], c[3]) / c[3]) or "muted"
+                    lines[#lines + 1] = ("%s %s  %s%s"):format(cdIcon(c[1]), spellName(c[1]), Theme.HexColor(col, ("%d / %d"):format(c[2], c[3])),
+                        note ~= "" and Theme.HexColor("muted", "  " .. note) or "")
+                end
+                for _, c in ipairs(row.r.ci) do
+                    lines[#lines + 1] = ("%s %s  %d×  %s"):format(cdIcon(c[1]), spellName(c[1]), c[2], Theme.HexColor("muted", L.AN_NOT_SCORED))
+                end
+                return tipList(L.AN_COL_CDS, lines)
+              end },
+            { key = "death", title = L.AN_COL_DEATH, width = 70, iconRowSize = 14,
+              iconRow = function(row)
+                if row.none or not row.r.d then return nil end
+                local r_ = row.parts.death == 0 and "bad" or "muted"
+                return { { glyph = "skull", role = r_, label = A.Clock(row.r.d) } }
+              end, text = function(row)
+                return Theme.HexColor("muted", "–")
+              end, tint = function(row) if not row.none then return tintFor(row.parts.death) end end },
+            { key = "score", title = L.AN_COL_SCORE, width = 96, meterWidth = 50,
+              meter = function(row) if not row.none then return row.score / 100 end end,
+              text = function(row)
+                if row.none then return "" end
+                return Theme.HexColor(A.ScoreRole(row.score), tostring(row.score))
+              end },
+        },
+        decorate = function(line, row)
+            local cell = line.cells[SCORE_COL]
+            if cell and cell.meter and not row.none then cell.meter:SetRole(A.ScoreRole(row.score)) end
+        end,
+    })
+    list:SetEmptyText(L.AN_PULL_EMPTY, nil, "chart-bar-big")
+    return list
+end
+
+-- opts.inWindow: built in the own window (no "Open as window" button there)
+function A.PullsView(parent, opts)
+    opts = opts or {}
+    local v = CreateFrame("Frame", nil, parent)
+    v.chips = makeChips(v)
+    v.chips:SetPoint("TOPLEFT", 0, 0); v.chips:SetPoint("RIGHT", v, "RIGHT", 0, 0)
+    -- the head: name of the boss, pills, test (and "Open as window" on the page)
+    v.title = UI.Text(v, 20, "text", nil, nil, true)
+    v.title:SetPoint("TOPLEFT", 0, -62)
+    v.pills = {}
+    for i = 1, 4 do
+        local pl = makePill(v)
+        if i == 1 then pl:SetPoint("LEFT", v.title, "RIGHT", 12, 0) else pl:SetPoint("LEFT", v.pills[i - 1], "RIGHT", 6, 0) end
+        v.pills[i] = pl
+    end
+    v.test = UI.Button(v, L.AN_TEST, 96, 24, function() A.Test() end, "sparkles")
+    v.test:SetPoint("TOPRIGHT", 0, -58)
+    v.test.tip = L.AN_TEST_TIP
+    local last = v.test
+    if not opts.inWindow then
+        v.open = UI.Button(v, L.AN_OPEN_WINDOW, 150, 24, function() A.Open(A.selected) end, "eye")
+        v.open:SetPoint("RIGHT", v.test, "LEFT", -8, 0)
+        last = v.open
+    end
+    -- to the officers online (whoever missed the raid), or: get it from them
+    v.share = UI.Button(v, L.AN_SHARE, 96, 24, function() A.ShareNight(selected()) end, "share-2")
+    v.share:SetPoint("RIGHT", last, "LEFT", -8, 0)
+    v.share.tip = L.AN_SHARE_TIP
+    v.fetch = UI.Button(v, L.AN_FETCH, 150, 24, function() A.Fetch() end, "users")
+    v.fetch:SetPoint("RIGHT", last, "LEFT", -8, 0)
+    v.fetch.tip = L.AN_FETCH_TIP
+    -- y offset of everything below the chips (0 = with chips)
+    function v:Place(hasChips)
+        local dy = hasChips and 0 or 58
+        self.chips:SetShown(hasChips)
+        self.title:SetPoint("TOPLEFT", 0, -62 + dy)
+        self.test:SetPoint("TOPRIGHT", 0, -58 + dy)
+        self.tiles[1]:SetPoint("TOPLEFT", 0, -94 + dy)
+        self.table:SetPoint("TOPLEFT", 0, (hasChips and -170 or -36))
+    end
+    v.tiles = {}
+    for i = 1, 6 do
+        local t = makeTile(v)
+        if i == 1 then t:SetPoint("TOPLEFT", 0, -94) else t:SetPoint("LEFT", v.tiles[i - 1], "RIGHT", 8, 0) end
+        v.tiles[i] = t
+    end
+    v:SetScript("OnSizeChanged", function(self, w) layoutTiles(self.tiles, w or self:GetWidth()) end)
+    v.table = makeTable(v)
+    v.table:SetPoint("TOPLEFT", 0, -170); v.table:SetPoint("BOTTOMRIGHT", 0, 22)
+    v.foot = UI.Text(v, 11, "muted")
+    v.foot:SetPoint("BOTTOMLEFT", 0, 4)
+    v.note = UI.Text(v, 11, "muted", "RIGHT")
+    v.note:SetPoint("BOTTOMRIGHT", 0, 4)
+    v.note:SetText(L.AN_GREY_NOTE)
+    v.foot:SetPoint("BOTTOMRIGHT", v.note, "BOTTOMLEFT", -16, 0)
+    v.foot:SetWordWrap(false)
+
+    function v:Draw()
+        layoutTiles(self.tiles, self:GetWidth())
+        self.test:SetText(A.testing and L.AN_TEST_END or L.AN_TEST)
+        if self.open then
+            local k = ns.Keys and ns.Keys.Text and ns.Keys.Text("ANALYSIS")
+            self.open:SetText(k and (L.AN_OPEN_WINDOW .. "  " .. Theme.HexColor("muted", k)) or L.AN_OPEN_WINDOW)
+        end
+        self.chips:Draw()
+        local p = selected()
+        self:Place(p ~= nil)
+        self.share:SetShown(p ~= nil and not A.testing)
+        self.fetch:SetShown(p == nil)
+        self.note:SetShown(p ~= nil)
+        if p then self.table:SetEmptyText(L.AN_PULL_EMPTY, nil, "chart-bar-big")
+        else self.table:SetEmptyText(L.AN_EMPTY, L.AN_EMPTY_HINT_SHARE, "chart-bar-big") end
+        for _, t in ipairs(self.tiles) do t:SetShown(p ~= nil) end
+        for _, pl in ipairs(self.pills) do pl:SetShown(p ~= nil) end
+        if not p then
+            self.title:SetText(""); self.foot:SetText("")
+            self.table:SetRows({})
+            return
+        end
+        self.title:SetText(p.n or L.AN_UNKNOWN)
+        local n, total = 0, 0
+        for _ in pairs(p.p) do n = n + 1 end
+        for _ in pairs(p.roster or {}) do total = total + 1 end
+        local kill = A.Killed(p)
+        self.pills[1]:Set((kill and L.AN_KILL or L.AN_WIPE) .. " · " .. A.Clock(A.Length(p)), kill and "good" or "bad")
+        local pullText = L.AN_PULL_N:format(A.Number(p), date("%H:%M", p.at or 0))
+        if A.Sorted()[1] == p then pullText = pullText .. " · " .. L.AN_LAST_PULL end
+        self.pills[2]:Set(pullText)
+        self.pills[3]:Set(L.AN_WITH_DATA:format(n, math.max(n, total)))
+        self.pills[4]:Set(L.AN_OFFICERS_ONLY, nil, "lock")
+        self.pills[4].dot:SetVertexColor(Theme.Color("textDim"))
+        fillTiles(self.tiles, p)
+        local rows = A.Rows(p)
+        self.table:SetRows(rows)
+        -- who sent nothing, below the table
+        local none = {}
+        for _, r in ipairs(rows) do if r.none then none[#none + 1] = ns.ColorName(Names.Display(r.key), r.class) end end
+        self.foot:SetText(#none > 0 and L.AN_NO_DATA_FOOT:format(table.concat(none, ", ")) or "")
+    end
+    v:SetScript("OnShow", function(self) self:Draw() end)
+    views[#views + 1] = v
+    return v
+end
+
+---------------------------------------------------------------------------
+-- The raid night: every player over the night's pulls (newest first)
+---------------------------------------------------------------------------
+local MAX_PULLS = 10
+local WHY = { flask = "AN_WHY_FLASK", food = "AN_WHY_FOOD", weapon = "AN_WHY_WEAPON", pots = "AN_WHY_POTS",
+    trinkets = "AN_WHY_TRINKETS", cds = "AN_WHY_CDS", death = "AN_WHY_DEATH" }
+
+local function nightData(p)
+    local pulls = A.NightPulls(p)
+    local newest = {}
+    for i = #pulls, math.max(1, #pulls - MAX_PULLS + 1), -1 do newest[#newest + 1] = pulls[i] end
+    local players = {}
+    for _, q in ipairs(pulls) do
+        for key, r in pairs(q.p) do
+            local pl = players[key] or { key = key, class = r.c, scores = {}, miss = {}, n = 0 }
+            players[key] = pl
+            local score, parts = A.Score(r)
+            pl.scores[q.id] = score
+            pl.n = pl.n + 1
+            for part, val in pairs(parts) do if val < 1 then pl.miss[part] = (pl.miss[part] or 0) + 1 end end
+        end
+    end
+    local rows = {}
+    for _, pl in pairs(players) do
+        local sum, cnt = 0, 0
+        for _, s in pairs(pl.scores) do sum, cnt = sum + s, cnt + 1 end
+        pl.avg = cnt > 0 and math.floor(sum / cnt + 0.5) or 0
+        local worst, worstN = nil, 0
+        for _, part in ipairs(A.PARTS) do
+            local m = pl.miss[part] or 0
+            if m > worstN then worst, worstN = part, m end
+        end
+        pl.why = worst and L[WHY[worst]]:format(worstN, pl.n) or nil
+        rows[#rows + 1] = pl
+    end
+    table.sort(rows, function(a, b)
+        if a.avg ~= b.avg then return a.avg < b.avg end
+        return a.key < b.key
+    end)
+    -- what keeps coming back: a part missing for a player in every pull of theirs
+    local always = {}
+    for _, pl in ipairs(rows) do
+        for part, m in pairs(pl.miss) do
+            if pl.n >= 2 and m >= pl.n then
+                always[part] = always[part] or {}
+                table.insert(always[part], Names.Display(pl.key))
+            end
+        end
+    end
+    local recurring = {}
+    for _, part in ipairs(A.PARTS) do
+        local list = always[part]
+        if list then
+            table.sort(list)
+            local who = #list <= 3 and table.concat(list, ", ") or ("%s, %s, %s +%d"):format(list[1], list[2], list[3], #list - 3)
+            recurring[#recurring + 1] = { text = L["AN_ALWAYS_" .. part:upper()]:format(#list), who = who, n = #list }
+        end
+    end
+    table.sort(recurring, function(a, b) return a.n > b.n end)
+    return { pulls = pulls, newest = newest, rows = rows, recurring = recurring }
+end
+
+-- the night in numbers (the tiles)
+local function nightStats(d)
+    local s = { kills = 0, secs = 0, pp = 0, flask = 0, weaponN = 0, weapon = 0, tu = 0, tp = 0, deaths = 0, early = 0, never = 0 }
+    local weaponAny = {}
+    for _, q in ipairs(d.pulls) do
+        if A.Killed(q) then s.kills = s.kills + 1 end
+        s.secs = s.secs + A.Length(q)
+        for key, r in pairs(q.p) do
+            s.pp = s.pp + 1
+            if r.x or A.FlaskValue(r) >= 1 then s.flask = s.flask + 1 end
+            if r.w and r.w >= 0 and not r.x then
+                s.weaponN = s.weaponN + 1
+                if r.w > 0 then s.weapon = s.weapon + 1; weaponAny[key] = true
+                elseif weaponAny[key] == nil then weaponAny[key] = false end
+            end
+            for _, t in ipairs(r.t or {}) do
+                if (t[3] or 0) > 0 then s.tu, s.tp = s.tu + math.min(t[2], t[3]), s.tp + t[3] end
+            end
+            if r.d then
+                s.deaths = s.deaths + 1
+                if r.d < 60 then s.early = s.early + 1 end
+            end
+        end
+    end
+    for _, had in pairs(weaponAny) do if not had then s.never = s.never + 1 end end
+    return s
+end
+local function pct(a, b) return b > 0 and math.floor(a / b * 100 + 0.5) or nil end
+
+-- better or worse over the night: the newer half against the older half
+local function trend(pl, pulls)
+    local list = {}
+    for _, q in ipairs(pulls) do if pl.scores[q.id] then list[#list + 1] = pl.scores[q.id] end end
+    if #list < 3 then return "flat" end
+    local half = math.floor(#list / 2)
+    local old, new = 0, 0
+    for i = 1, half do old = old + list[i] end
+    for i = #list - half + 1, #list do new = new + list[i] end
+    local diff = (new - old) / half
+    if diff >= 8 then return "up" elseif diff <= -8 then return "down" end
+    return "flat"
+end
+
+-- opts.showPulls: switches to the pulls tab (a click on a score opens that pull)
+function A.NightView(parent, opts)
+    opts = opts or {}
+    local v = CreateFrame("Frame", nil, parent)
+    v.title = UI.Text(v, 20, "text", nil, nil, true)
+    v.title:SetPoint("TOPLEFT", 0, -4)
+    v.pills = {}
+    for i = 1, 3 do
+        local pl = makePill(v)
+        if i == 1 then pl:SetPoint("LEFT", v.title, "RIGHT", 12, 0) else pl:SetPoint("LEFT", v.pills[i - 1], "RIGHT", 6, 0) end
+        v.pills[i] = pl
+    end
+    v.tiles = {}
+    for i = 1, 5 do
+        local t = makeTile(v)
+        if i == 1 then t:SetPoint("TOPLEFT", 0, -36) else t:SetPoint("LEFT", v.tiles[i - 1], "RIGHT", 8, 0) end
+        v.tiles[i] = t
+    end
+    v:SetScript("OnSizeChanged", function(self, w) layoutTiles(self.tiles, w or self:GetWidth()) end)
+    v.cap = UI.Text(v, 10, "muted", nil, nil, true)
+    v.cap:SetPoint("TOPLEFT", 0, -114)
+    v.cap:SetText(ns.Upper(L.AN_RECURRING))
+    v.lines = {}
+    for i = 1, 3 do
+        local l = UI.Panel(v, "panel", "borderDim")
+        l:SetHeight(28)
+        l:SetPoint("TOPLEFT", 0, -128 - (i - 1) * 32); l:SetPoint("RIGHT", v, "RIGHT", 0, 0)
+        l.bar = UI.Fill(l, "bad", "ARTWORK"); l.bar:SetPoint("TOPLEFT", 1, -1); l.bar:SetPoint("BOTTOMLEFT", 1, 1); l.bar:SetWidth(3)
+        l.text = UI.Text(l, 12, "text", nil, nil, true); l.text:SetPoint("LEFT", 12, 0)
+        l.who = UI.Text(l, 11, "muted", "RIGHT"); l.who:SetPoint("RIGHT", -10, 0)
+        v.lines[i] = l
+    end
+    v.foot = UI.Text(v, 11, "muted")
+    v.foot:SetPoint("BOTTOMLEFT", 0, 4); v.foot:SetPoint("BOTTOMRIGHT", 0, 4)
+    v.foot:SetText(L.AN_NIGHT_FOOT)
+
+    -- one table per number of pull columns (built when first needed)
+    v.tables = {}
+    local function tableFor(n)
+        if v.tables[n] then return v.tables[n] end
+        local cols = { { key = "name", title = L.AN_COL_PLAYER, flex = true, minWidth = 120, iconSize = 16, iconSet = function(tex, row)
+                local m = ns.Database.Member and ns.Database.Member(row.key)
+                return ns.SetSpecIcon(tex, row.class ~= "?" and row.class or nil, ns.SpecPoints(m))
+            end,
+            text = function(row) return ns.ColorName(Names.Display(row.key), row.class) end } }
+        for i = 1, n do
+            cols[#cols + 1] = { key = "p" .. i, title = "", width = 62, pillMin = 44, text = function(row)
+                local q = v.data and v.data.newest[i]
+                local s = q and row.scores[q.id]
+                return s and tostring(s) or Theme.HexColor("muted", "–")
+            end, pill = function(row)
+                local q = v.data and v.data.newest[i]
+                local s = q and row.scores[q.id]
+                if s then return Theme.Color(A.ScoreRole(s)) end
+            end }
+        end
+        cols[#cols + 1] = { key = "avg", title = L.AN_COL_AVG, width = 52, text = function(row)
+            return Theme.HexColor(A.ScoreRole(row.avg), tostring(row.avg))
+        end }
+        -- (icons: the font has no arrow glyphs)
+        cols[#cols + 1] = { key = "trend", title = L.AN_COL_TREND, width = 96, iconRowSize = 14, iconRow = function(row)
+            if row.trend == "up" then return { { glyph = "trending-up", role = "good", label = L.AN_TREND_UP } }
+            elseif row.trend == "down" then return { { glyph = "trending-down", role = "bad", label = L.AN_TREND_DOWN } } end
+            return { { glyph = "dot", role = "muted", size = 8, label = L.AN_TREND_FLAT } }
+        end, text = function() return "" end }
+        cols[#cols + 1] = { key = "why", title = L.AN_COL_WHY, flex = 1.4, minWidth = 140, text = function(row)
+            return Theme.HexColor("muted", row.why or "–")
+        end }
+        local t = UI.List(v, { rowHeight = 28, noSort = true, columns = cols,
+            -- a click on a score: that pull in the pulls tab
+            onClick = function(row, _, line)
+                if not (v.data and line and line.cells) then return end
+                for i = 1, n do
+                    local cell = line.cells[i + 1]
+                    local q = v.data.newest[i]
+                    if cell and q and cell.IsMouseOver and cell:IsMouseOver() and row.scores[q.id] then
+                        A.selected = q.id
+                        if opts.showPulls then opts.showPulls() end
+                        A.Redraw()
+                        return
+                    end
+                end
+            end })
+        t:SetEmptyText(L.AN_EMPTY, L.AN_EMPTY_HINT, "chart-bar-big")
+        t:Hide()
+        v.tables[n] = t
+        return t
+    end
+
+    function v:Draw()
+        layoutTiles(self.tiles, self:GetWidth())
+        local p = selected()
+        self.data = p and nightData(p) or nil
+        local d = self.data
+        local n = d and math.max(1, #d.newest) or 1
+        local tbl = tableFor(n)
+        for k, t in pairs(self.tables) do t:SetShown(k == n) end
+        self.table = tbl
+        for i = 1, n do
+            local h = tbl.header.cells[i + 1]
+            local q = d and d.newest[i]
+            if h then h.text:SetText(q and ns.Upper(("#%d %s"):format(A.Number(q), (q.n or "?"):sub(1, 4))) or "") end
+        end
+        for _, pl in ipairs(self.pills) do pl:SetShown(d ~= nil) end
+        for _, t in ipairs(self.tiles) do t:SetShown(d ~= nil) end
+        if not d then
+            self.title:SetText("")
+            for _, l in ipairs(self.lines) do l:Hide() end
+            self.cap:Hide()
+            tbl:ClearAllPoints(); tbl:SetPoint("TOPLEFT", 0, -36); tbl:SetPoint("BOTTOMRIGHT", 0, 22)
+            tbl:SetRows({})
+            return
+        end
+        local s = nightStats(d)
+        local first, last = d.pulls[1], d.pulls[#d.pulls]
+        self.title:SetText(A.NightTitle(p))
+        self.pills[1]:Set(("%s – %s"):format(date("%H:%M", first.at or 0), date("%H:%M", (last.at or 0) + A.Length(last))), nil, "clock")
+        self.pills[2]:Set(L.AN_NIGHT_PILL:format(#d.pulls, #d.rows))
+        self.pills[3]:Set(L.AN_OFFICERS_ONLY, nil, "lock")
+        local wipes = #d.pulls - s.kills
+        self.tiles[1]:Set(L.AN_N_KILLS, s.kills .. Theme.HexColor("muted", " / " .. #d.pulls),
+            L.AN_N_KILLS_SUB:format(wipes, math.floor(s.secs / 60 + 0.5)), s.kills > 0 and "good" or "bad", "shield")
+        local fp = pct(s.flask, s.pp)
+        self.tiles[2]:Set(L.AN_T_FLASK, fp and (fp .. "%") or "–", L.AN_N_OF_PP, fp and A.ScoreRole(fp) or "muted", "flask-conical")
+        local wp = pct(s.weapon, s.weaponN)
+        self.tiles[3]:Set(L.AN_T_WEAPON, wp and (wp .. "%") or "–", s.never > 0 and L.AN_N_NEVER:format(s.never) or L.AN_TT_ALL_GOOD,
+            wp and A.ScoreRole(wp) or "muted", "sword")
+        local tp = pct(s.tu, s.tp)
+        self.tiles[4]:Set(L.AN_T_TRINKETS, tp and (tp .. "%") or "–", L.AN_T_OF_POSSIBLE, tp and A.ScoreRole(tp) or "muted", "gem")
+        self.tiles[5]:Set(L.AN_T_DEATHS, tostring(s.deaths), s.deaths > 0 and L.AN_T_DEATHS_SUB:format(s.early) or L.AN_T_NONE,
+            s.deaths == 0 and "good" or "bad", "skull")
+        self.cap:SetShown(#d.recurring > 0)
+        for i, l in ipairs(self.lines) do
+            local r = d.recurring[i]
+            l:SetShown(r ~= nil)
+            if r then l.text:SetText(r.text); l.who:SetText(r.who) end
+        end
+        for _, row in ipairs(d.rows) do row.trend = trend(row, d.pulls) end
+        local top = #d.recurring > 0 and (-128 - math.min(3, #d.recurring) * 32 - 6) or -114
+        tbl:ClearAllPoints()
+        tbl:SetPoint("TOPLEFT", 0, top); tbl:SetPoint("BOTTOMRIGHT", 0, 22)
+        tbl:SetRows(d.rows)
+    end
+    v:SetScript("OnShow", function(self) self:Draw() end)
+    views[#views + 1] = v
+    return v
+end
+
+function A.Redraw()
+    for _, v in ipairs(views) do if v:IsVisible() then v:Draw() end end
+end
+ns.On("LG_ANALYSIS", function() A.Redraw() end)

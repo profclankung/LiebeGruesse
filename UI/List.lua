@@ -18,6 +18,7 @@ end)
                  tip=fn(row) -> title, lines   (tooltip for clickable cells)
   rowHeight, onClick(row, button, frame), onEnter(frame, row), isSelected(row), noHeader
   rowMark(row) -> role [, alpha, noBar]
+  column.tint(row) -> role [, alpha]: a light colour behind one cell
   card (rounded panel-coloured frame), plainRows (no stripes, a faint line per row), decorate(line, row)
   sortKey, sortDesc, noSort (rows keep their order, e.g. grouped lists; column.noSort for one column)
 ]]
@@ -36,6 +37,7 @@ function UI.List(parent, opts)
     local framed = opts.frame
     if framed == nil then framed = not (parent.GetBackdrop and parent:GetBackdrop()) end
     local inset = framed and 1 or 0
+    list.inset = inset
     local pad = framed and 13 or 4
     -- a framed table is a card of the design 2.0: #222020, #2e2a29 edge, 3 px corners
     if framed then UI.Round(list, 3); UI.Skin(list, "panel", "borderDim") end
@@ -450,6 +452,11 @@ function UI.List(parent, opts)
         local max = math.max(0, #self.rows - visible)
         self.bar:SetMinMaxValues(0, max)
         self.bar:SetShown(max > 0)
+        -- (opts.fullWidth: no room kept for the scrollbar while it is not needed)
+        if self.opts.fullWidth and self.barRoom ~= (max > 0) then
+            self.barRoom = max > 0
+            self.body:SetPoint("BOTTOMRIGHT", (max > 0 and -10 or 0) - self.inset, self.inset)
+        end
         for i = 1, visible do
             local line = self:Line(i)
             -- lines follow the header layout even when their own size event comes late
@@ -466,6 +473,24 @@ function UI.List(parent, opts)
                     if hit then text = ns.Highlight(text, q) end
                     -- (no tint box behind the cell: across a wide column it looked like a second selection)
                     cell.hit:Hide()
+                    -- col.tint(row) -> role [, alpha]: a light colour behind the cell (e.g. a missing value)
+                    if col.tint or cell.tint then
+                        local role, alpha
+                        if col.tint then role, alpha = col.tint(row) end
+                        if role and not cell.tint then
+                            cell.tint = cell:CreateTexture(nil, "BACKGROUND")
+                            cell.tint:SetTexture(Theme.WHITE)
+                            if self.opts.tintGap then
+                                cell.tint:SetPoint("TOPLEFT", -4, -2); cell.tint:SetPoint("BOTTOMRIGHT", -2, 2)
+                            else
+                                cell.tint:SetPoint("TOPLEFT", -6, 0); cell.tint:SetPoint("BOTTOMRIGHT", 0, 0)
+                            end
+                        end
+                        if cell.tint then
+                            if role then local r, g, b = Theme.Color(role); cell.tint:SetVertexColor(r, g, b, alpha or 0.12) end
+                            cell.tint:SetShown(role ~= nil)
+                        end
+                    end
                     -- col.iconRow(row) -> { { texture, dim } | { glyph, role } }: a row of real
                     -- textures (inline |T icons get cut to a raw "|T…" when the cell is too narrow)
                     local icons = col.iconRow and col.iconRow(row)
@@ -507,6 +532,32 @@ function UI.List(parent, opts)
                     if col.iconRow then
                         cell.row = cell.row or {}
                         local size, gap = col.iconRowSize or 18, col.iconRowGap or 1
+                        -- more icons than fit: the first ones and "+n" for the rest
+                        local cw = cell:GetWidth() or 0
+                        if cw <= 0 then cw = col.width or 0 end
+                        local fit = cw > 0 and math.max(1, math.floor((cw + gap) / (size + gap))) or 99
+                        local all = icons or {}
+                        icons = all
+                        if #all > fit then
+                            local shown = {}
+                            for k = 1, fit - 1 do shown[k] = all[k] end
+                            icons = shown
+                        end
+                        if not cell.more then
+                            cell.more = UI.Text(cell, 11, "textDim", "LEFT", nil, true)
+                        end
+                        cell.more:ClearAllPoints()
+                        cell.more:SetPoint("LEFT", cell, "LEFT", #icons * (size + gap) + 2, 0)
+                        -- (an entry's label: a word after the icons, e.g. "none" next to an x)
+                        local last = icons[#icons]
+                        if last and last.label then
+                            cell.more:SetText(Theme.HexColor(last.labelRole or last.role or "textDim", last.label))
+                            cell.more:SetShown(true)
+                        else
+                            cell.more:SetText(#all > #icons and ("+" .. (#all - #icons)) or "")
+                            cell.more:SetShown(#all > #icons)
+                        end
+                        cell.counts = cell.counts or {}
                         for k, e in ipairs(icons or {}) do
                             local tx = cell.row[k]
                             if not tx then
@@ -514,8 +565,23 @@ function UI.List(parent, opts)
                                 cell.row[k] = tx
                             end
                             tx:ClearAllPoints()
-                            tx:SetSize(size, size)
-                            tx:SetPoint("LEFT", cell, "LEFT", (k - 1) * (size + gap), 0)
+                            local s = e.size or size
+                            tx:SetSize(s, s)
+                            tx:SetPoint("LEFT", cell, "LEFT", (k - 1) * (size + gap) + (size - s) / 2, 0)
+                            -- e.count > 1: a small number at the icon's lower right corner
+                            local cnt = cell.counts[k]
+                            if e.count and e.count > 1 then
+                                if not cnt then
+                                    cnt = cell:CreateFontString(nil, "OVERLAY")
+                                    Theme.SetFont(cnt, Theme.TextFont(true, 10), Theme.FontSize(10), "OUTLINE")
+                                    cnt:SetTextColor(1, 1, 1)
+                                    cell.counts[k] = cnt
+                                end
+                                cnt:ClearAllPoints()
+                                cnt:SetPoint("BOTTOMRIGHT", tx, "BOTTOMRIGHT", 3, -3)
+                                cnt:SetText(e.count)
+                                cnt:Show()
+                            elseif cnt then cnt:Hide() end
                             if e.glyph then
                                 tx:SetTexture(Theme.Icon(e.glyph, size))
                                 tx:SetTexCoord(0, 1, 0, 1)
@@ -530,7 +596,10 @@ function UI.List(parent, opts)
                             end
                             tx:Show()
                         end
-                        for k = #(icons or {}) + 1, #cell.row do cell.row[k]:Hide() end
+                        for k = #(icons or {}) + 1, #cell.row do
+                            cell.row[k]:Hide()
+                            if cell.counts[k] then cell.counts[k]:Hide() end
+                        end
                     end
                     if cell.toggle then cell.toggle:Refresh() end
                     if cell.icon then

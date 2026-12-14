@@ -28,6 +28,7 @@ Keys.LIST = {
     { key = "PULLCANCEL", group = "raid", run = function() countdown(0) end },
     { key = "READY", group = "raid", run = function() if DoReadyCheck then DoReadyCheck() end end },
     { key = "READYWINDOW", group = "raid", needs = "readycheck", run = function() ns.ReadyCheck.Open() end },
+    { key = "ANALYSIS", group = "raid", needs = "analysis", run = function() if ns.Analysis then ns.Analysis.Toggle() end end },
     { key = "COUNCIL", group = "loot", needs = "council", run = function() ns.CouncilWindow.Toggle() end },
     { key = "ASSIGN", group = "loot", needs = "blessings", run = function() ns.BlessAssign.Toggle() end },
     { key = "SMART", group = "loot", needs = "blessings", run = function()

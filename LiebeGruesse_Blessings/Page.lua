@@ -241,6 +241,7 @@ UI.AddPage("blessings", L.PAGE_BLESSINGS, 33, function(root, page)
         nxt:Slider(L.BLESS_AUTO_RENEW, 1, 15, 1, function() return tonumber(o().autoRenew) or 5 end, function(v) o().autoRenew = v; barUpdate() end,
             { fmt = function(v) return L.BLESS_AUTO_RENEW_FMT:format(v) end, tip = L.BLESS_AUTO_RENEW_TIP })
         nxt:Toggle(L.BLESS_AUTO_SINGLES, function() return o().autoSingles ~= false end, function(v) o().autoSingles = v; barUpdate() end, { tip = L.BLESS_AUTO_SINGLES_TIP })
+        nxt:Toggle(L.BLESS_WAIT_ALL, function() return o().waitAll ~= false end, function(v) o().waitAll = v; barUpdate() end, { tip = L.BLESS_WAIT_ALL_TIP })
         nxt:Control(L.BLESS_NEXT_GLOW, function(row, changed)
             return UI.GlowControl(row, { get = ns.BlessingsBar.GlowGet, set = ns.BlessingsBar.GlowSet }, function() barUpdate(); changed() end)
         end, { width = UI.GLOW_CONTROL_W, tip = L.BLESS_NEXT_GLOW_TIP })
@@ -248,7 +249,7 @@ UI.AddPage("blessings", L.PAGE_BLESSINGS, 33, function(root, page)
         local function choices(list) return function() return ns.BlessingsBar.SelfChoices(list) end end
         selfB:Toggle(L.BLESS_SELF_AURA, function() return o().aura == true end, function(v) o().aura = v; barUpdate() end, { tip = L.BLESS_SELF_TIP })
         selfB:Dropdown(L.BLESS_SELF_AURA_PICK, choices(ns.BlessingsBar.AURAS), function() return o().auraSpell or ns.BlessingsBar.SelfChoice("aura") end,
-            function(v) o().auraSpell = v; barUpdate() end, { show = function() return o().aura == true end })
+            function(v) ns.BlessingsBar.SetSelfSpell("aura", v) end, { show = function() return o().aura == true end })
         selfB:Toggle(L.BLESS_SELF_SEAL, function() return o().seal == true end, function(v) o().seal = v; barUpdate() end, { tip = L.BLESS_SELF_TIP })
         selfB:Dropdown(L.BLESS_SELF_SEAL_PICK, choices(ns.BlessingsBar.SEALS), function() return o().sealSpell or ns.BlessingsBar.SelfChoice("seal") end,
             function(v) o().sealSpell = v; barUpdate() end, { show = function() return o().seal == true end })

@@ -23,7 +23,11 @@ B.LIST = {
     { key = "wisdom", single = { 19742, 19850, 19852, 19853, 19854, 25290 }, greater = { 25894, 25918 }, short = "W" },
 }
 B.BY_KEY = {}
-for i, b in ipairs(B.LIST) do b.order = i; B.BY_KEY[b.key] = b end
+for i, b in ipairs(B.LIST) do b.order = i; b.baseN = #b.single; B.BY_KEY[b.key] = b end
+-- auras in PallyPower's order: Devotion, Retribution, Concentration, Shadow,
+-- Frost, Fire resistance, Sanctity (the bar's aura button uses this list too)
+B.AURAS = { { 465 }, { 7294 }, { 19746 }, { 19876 }, { 19888 }, { 19891 }, { 20218 } }
+local setAura   -- (Auras, below)
 
 B.CLASSES = { "WARRIOR", "PALADIN", "HUNTER", "ROGUE", "PRIEST", "SHAMAN", "MAGE", "WARLOCK", "DRUID" }
 
@@ -183,6 +187,31 @@ function B.Icon(key)
 end
 function B.Name(key) return L["BLESS_" .. tostring(key):upper()] end
 
+-- rank of the highest known normal blessing (0: not known). The rank text of
+-- the spell book first ("Rank 7"), else the place in the id list; ids learned
+-- on WoW: Forever without a rank text count as rank 1.
+function B.OwnRank(key)
+    local b = B.BY_KEY[key]
+    local id = b and B.SpellFor(key, "single")
+    if not id then return 0 end
+    local name = B.SpellName(id)
+    if name and C_Spell and C_Spell.GetSpellInfo then
+        local info = ns.Call(C_Spell.GetSpellInfo, name)
+        if type(info) == "table" and type(info.spellID) == "number" then id = info.spellID end
+    end
+    local sub = (C_Spell and C_Spell.GetSpellSubtext and ns.Call(C_Spell.GetSpellSubtext, id))
+        or (GetSpellSubtext and ns.Call(GetSpellSubtext, id))
+    local n = type(sub) == "string" and not ns.IsSecret(sub) and tonumber(sub:match("(%d+)"))
+    if n then return math.min(n, 15) end
+    for i, sid in ipairs(b.single) do if sid == id and i <= b.baseN then return i end end
+    return 1
+end
+function B.OwnRanks()
+    local out = {}
+    for _, b in ipairs(B.LIST) do out[b.key] = B.OwnRank(b.key) end
+    return out
+end
+
 -- own abilities: { kings = 0/1/2, ... } (1 = single only, 2 = greater)
 function B.OwnSkills()
     local out = {}
@@ -238,7 +267,7 @@ local function ownSet()
     char.blessings = clean(char.blessings or {})
     return char.blessings
 end
--- own single blessings: [player key] = blessing; pinned = set by hand (smart assign keeps them)
+-- own single blessings: [player key] = blessing; pinned = set by hand (shown in tooltips)
 local function ownSingles()
     local char = ns.Database.Char()
     char.blessSingle = clean(char.blessSingle or {})
@@ -301,6 +330,28 @@ local function decodeSkills(text)
     for i, b in ipairs(B.LIST) do can[b.key] = tonumber(tostring(text or ""):sub(i, i)) or 0 end
     return can
 end
+-- ranks: one hex digit per blessing; known auras: "1"/"0" per aura
+local function encodeRanks(rank)
+    local out = {}
+    for i, b in ipairs(B.LIST) do out[i] = ("%x"):format(math.min(15, math.max(0, rank and rank[b.key] or 0))) end
+    return table.concat(out)
+end
+local function decodeRanks(text)
+    local rank = {}
+    for i, b in ipairs(B.LIST) do rank[b.key] = tonumber(text:sub(i, i), 16) or 0 end
+    return rank
+end
+local function encodeAuraCan(can)
+    local out = {}
+    for i in ipairs(B.AURAS) do out[i] = (can and can[i]) and "1" or "0" end
+    return table.concat(out)
+end
+local function decodeAuraCan(text)
+    local can = {}
+    for i in ipairs(B.AURAS) do if text:sub(i, i) == "1" then can[i] = true end end
+    return can
+end
+B.EncodeRanks, B.DecodeRanks = encodeRanks, decodeRanks
 
 ---------------------------------------------------------------------------
 -- Group roster: paladins and class counts (rebuilt on roster changes)
@@ -331,6 +382,9 @@ end
 local function mine(p)
     p.addon, p.me = "lg", true
     p.can = B.OwnSkills()
+    p.rank = B.OwnRanks()
+    p.auraCan = B.OwnAuras()
+    p.aura = B.OwnAura()
     p.set = ownSet()
     p.single, p.pinned = ownSingles()
 end
@@ -837,7 +891,7 @@ function B.WheelClass(p, class, delta, keep)
 end
 
 -- Single blessing for one player (replaces this paladin's class blessing on him).
--- Set by hand = pinned: smart assign keeps it. blessing nil removes it.
+-- Set by hand = pinned (smart assign replaces it anyway). blessing nil removes it.
 function B.SetSingle(p, key, blessing, auto)
     if not B.CanEdit(p) or type(key) ~= "string" then return false end
     p.single = p.single or {}
@@ -916,6 +970,7 @@ end
 function B.Clear(p)
     if not B.CanEdit(p) then return false end
     p.set, p.single, p.pinned = {}, {}, {}
+    setAura(p, nil)
     changed(p)
     return true
 end
@@ -924,9 +979,148 @@ end
 -- Smart assign: class blessings from what the players of each class play,
 -- then single blessings for players who want something else than their
 -- class gets (feral druid among restoration druids, a tank among holy
--- paladins). Singles set by hand stay; paladins you may not change keep
--- their blessings and count as given.
+-- paladins). It starts fresh: every assignment you may change is replaced,
+-- singles set by hand too; paladins you may not change keep their blessings
+-- and count as given. Only classes in the group get something.
 ---------------------------------------------------------------------------
+-- rank of a blessing a paladin knows (0: unknown – guests without data)
+local function rankOf(p, b) return (p and p.rank and p.rank[b]) or 0 end
+B.RankOf = rankOf
+
+-- Raid with two or more paladins and no Kings from a paladin you may not
+-- change: the editable paladin who knows Kings and has the weakest Might and
+-- Wisdom ranks (ties: who gives Kings now) gives it to every class.
+function B.KingsPaladin(edit, fixed, classes, W)
+    if not (ns.InRaid() or B.test) then return nil end
+    local n = #edit
+    for _, p in ipairs(fixed) do
+        if next(p.set or {}) then n = n + 1 end
+        for _, b in pairs(p.set or {}) do if b == "kings" then return nil end end
+    end
+    if n < 2 then return nil end
+    local wanted = false
+    for _, class in ipairs(classes) do if (W[class].kings or 0) > 0 then wanted = true end end
+    if not wanted then return nil end
+    local best, bestV
+    for _, p in ipairs(edit) do
+        if canCast(p, "kings") then
+            local v = rankOf(p, "might") + rankOf(p, "wisdom")
+            for _, b in pairs(p.set or {}) do if b == "kings" then v = v - 0.5; break end end
+            if not bestV or v < bestV then best, bestV = p, v end
+        end
+    end
+    return best
+end
+
+---------------------------------------------------------------------------
+-- Auras: one per paladin. An aura only reaches the paladin's own group (in a
+-- raid his subgroup), so within a group no aura twice. Your own aura is the
+-- one the bar casts (Settings auraSpell). Index = PallyPower's aura number.
+---------------------------------------------------------------------------
+B.AURA_KEYS = { "devotion", "retribution", "concentration", "shadow", "frost", "fire", "sanctity" }
+-- smart assign: Devotion, Concentration, Retribution, the resistances, Sanctity
+B.AURA_ORDER = { 1, 3, 2, 4, 5, 6, 7 }
+function B.AuraName(i)
+    local ids = B.AURAS[i]
+    return ids and B.SpellName(ids[1]) or L["BLESS_AURA_" .. tostring(B.AURA_KEYS[i]):upper()]
+end
+function B.AuraIcon(i)
+    local ids = B.AURAS[i]
+    local get = (C_Spell and C_Spell.GetSpellTexture) or GetSpellTexture
+    return ids and get and ns.Call(get, ids[1]) or 135893
+end
+function B.KnownAny(ids)
+    for _, id in ipairs(ids or {}) do if known(id) then return true end end
+    return ids and ids[1] and knownByName(ids[1]) or false
+end
+function B.OwnAuras()
+    local out = {}
+    for i, ids in ipairs(B.AURAS) do if B.KnownAny(ids) then out[i] = true end end
+    return out
+end
+function B.OwnAura()
+    local want = B.Settings().auraSpell
+    for i, ids in ipairs(B.AURAS) do if ids[1] == want then return i end end
+end
+setAura = function(p, i)
+    if not B.AURAS[i or 0] then i = nil end
+    if p.me and not B.test then B.Settings().auraSpell = i and B.AURAS[i][1] or nil end
+    p.aura = i
+end
+-- may this paladin use aura i (no data: every aura but the Sanctity talent)
+local function auraCan(p, i)
+    if p.auraCan then return p.auraCan[i] == true end
+    return i ~= 7
+end
+B.AuraCan = auraCan
+-- raid subgroup of a paladin (party / solo: 1)
+function B.Subgroup(p)
+    if B.test then return p and p.testGroup or 1 end
+    local n = p and p.unit and tostring(p.unit):match("^raid(%d+)$")
+    if not n then return 1 end
+    local _, _, sub = ns.Call(GetRaidRosterInfo, tonumber(n))
+    return tonumber(sub) or 1
+end
+-- the paladin in p's group who has aura i already (not p), or nil
+function B.AuraTakenBy(p, i)
+    if not i then return nil end
+    local g = B.Subgroup(p)
+    for _, o in pairs(B.paladins) do
+        if o ~= p and o.aura == i and B.Subgroup(o) == g then return o end
+    end
+end
+function B.SetAura(p, i)
+    if not B.CanEdit(p) then return false end
+    setAura(p, i)
+    changed(p)
+    return true
+end
+-- mouse wheel: the next aura he knows that nobody in his group has, then none
+function B.CycleAura(p, delta)
+    if not B.CanEdit(p) then return false end
+    local options = {}
+    for i in ipairs(B.AURAS) do
+        if auraCan(p, i) and not B.AuraTakenBy(p, i) then options[#options + 1] = i end
+    end
+    options[#options + 1] = false
+    local pos = #options
+    for n, v in ipairs(options) do if v == (p.aura or false) then pos = n end end
+    pos = ((pos - 1 + (delta < 0 and 1 or -1)) % #options) + 1
+    setAura(p, options[pos] or nil)
+    changed(p, true)
+    ns.Debounce("bless-wheel-share", 1, function() B.Share(p) end)
+    return true
+end
+-- smart assign: per group the auras in B.AURA_ORDER, each to a paladin who
+-- knows it (who has it now first); auras of fixed paladins count as taken.
+-- Returns { [paladin key] = aura index }
+function B.SuggestAuras(edit, fixed)
+    local out, groups = {}, {}
+    for _, p in ipairs(edit) do
+        local g = B.Subgroup(p)
+        groups[g] = groups[g] or {}
+        table.insert(groups[g], p)
+    end
+    for g, free in pairs(groups) do
+        local taken = {}
+        for _, p in ipairs(fixed) do if p.aura and B.Subgroup(p) == g then taken[p.aura] = true end end
+        for _, i in ipairs(B.AURA_ORDER) do
+            if not taken[i] and #free > 0 then
+                local pick
+                for n, p in ipairs(free) do
+                    if auraCan(p, i) and (not pick or (p.aura == i and free[pick].aura ~= i)) then pick = n end
+                end
+                if pick then
+                    out[free[pick].key] = i
+                    taken[i] = true
+                    table.remove(free, pick)
+                end
+            end
+        end
+    end
+    return out
+end
+
 local function weights(members)
     local w = {}
     for _, m in ipairs(members) do
@@ -946,26 +1140,20 @@ local function ordered(w)
 end
 
 -- group members by class with what they play: { [class] = { { key, unit, kind, wishes } } }
+-- Only classes that are really there (solo: only yourself – Rebuild puts you
+-- into classUnits); a class joining later is filled in by FillNew.
 function B.GroupWishes()
     local members, classes = {}, {}
-    if ns.InGroup() or B.test then
-        for _, class in ipairs(B.CLASSES) do
-            local units = classUnits[class]
-            if units and #units > 0 then
-                classes[#classes + 1] = class
-                members[class] = {}
-                for _, unit in ipairs(units) do
-                    local key = B.unitKey[unit]
-                    local kind, source = B.UnitType(unit, key, class)
-                    table.insert(members[class], { key = key, unit = unit, kind = kind, source = source, wishes = B.Wishes(kind, class) })
-                end
-            end
-        end
-    else
-        -- solo there is nobody to count: plan every class for later
-        for _, class in ipairs(B.CLASSES) do
+    for _, class in ipairs(B.CLASSES) do
+        local units = classUnits[class]
+        if units and #units > 0 then
             classes[#classes + 1] = class
-            members[class] = { { kind = CLASS_TYPE[class], wishes = B.Wishes(CLASS_TYPE[class], class) } }
+            members[class] = {}
+            for _, unit in ipairs(units) do
+                local key = B.unitKey[unit]
+                local kind, source = B.UnitType(unit, key, class)
+                table.insert(members[class], { key = key, unit = unit, kind = kind, source = source, wishes = B.Wishes(kind, class) })
+            end
         end
     end
     return members, classes
@@ -998,7 +1186,8 @@ end
 -- Singles: a player whose wishes differ from his class (feral druid among
 -- restoration druids, a retribution paladin among holy ones) gets from a
 -- paladin whose blessing he does not want or already has the best wish still
--- open. Singles set by hand stay; paladins you may not change count as given.
+-- open. Paladins you may not change count as given. A paladin whose singles
+-- cover a whole class with one blessing gives it as the class blessing instead.
 function B.Suggest(onlyMe)
     local list = {}
     for _, p in ipairs(B.PaladinList()) do if B.CanEdit(p) or not ns.InGroup() then list[#list + 1] = p end end
@@ -1024,13 +1213,28 @@ function B.Suggest(onlyMe)
         W[class] = weights(members[class])
         order[class] = ordered(W[class])
     end
-    -- class blessings for one order of the editable paladins (out = nil: only the score)
+    -- raid with two or more paladins: one of them gives Kings to every class
+    -- (like PallyPower) – the one who knows it with the weakest Might and
+    -- Wisdom, so the strong ranks stay free for the class blessings
+    local perms, given = edit, fixed
+    local kingsP = B.KingsPaladin(edit, fixed, classes, W)
+    if kingsP then
+        perms, given = {}, { kingsP }
+        for _, p in ipairs(edit) do if p ~= kingsP then perms[#perms + 1] = p end end
+        for _, p in ipairs(fixed) do given[#given + 1] = p end
+        for _, class in ipairs(classes) do
+            if (W[class].kings or 0) > 0 then new[kingsP.key][class] = "kings" end
+        end
+    end
+    -- class blessings for one order of the editable paladins (out = nil: only
+    -- the score). Higher ranks score a little more: of two paladins the one
+    -- with Might rank 7 gives Might, not the one with rank 2.
     local function fill(perm, out)
         local score = 0
         for _, class in ipairs(classes) do
             local taken = {}
-            for _, p in ipairs(fixed) do
-                local b = p.set and p.set[class]
+            for _, p in ipairs(given) do
+                local b = new[p.key][class]
                 if b then taken[b] = true end
             end
             for _, p in ipairs(perm) do
@@ -1040,7 +1244,7 @@ function B.Suggest(onlyMe)
                 end
                 if pick then
                     taken[pick] = true
-                    score = score + W[class][pick] * 100
+                    score = score + W[class][pick] * 100 + rankOf(p, pick) * 2
                     if p.set and p.set[class] == pick then score = score + 1 end
                 end
                 if out then out[p.key][class] = pick end
@@ -1049,25 +1253,25 @@ function B.Suggest(onlyMe)
         return score
     end
     local best, bestScore
-    for _, perm in ipairs(permutations(edit)) do
+    for _, perm in ipairs(permutations(perms)) do
         local score = fill(perm)
         if not bestScore or score > bestScore then best, bestScore = perm, score end
     end
-    fill(best or edit, new)
+    fill(best or perms, new)
 
-    -- singles: pinned ones stay (and those of paladins we may not change)
+    -- singles start fresh (only those of paladins we may not change stay)
     local singles = {}
     for _, p in ipairs(all) do
         local s = {}
-        for key, b in pairs(p.single or {}) do
-            if not editable(p) or (p.pinned and p.pinned[key]) then s[key] = b end
+        if not editable(p) then
+            for key, b in pairs(p.single or {}) do s[key] = b end
         end
         singles[p.key] = s
     end
     for _, class in ipairs(classes) do
         for _, m in ipairs(members[class]) do
             if m.key then
-                local function locked(p) return not editable(p) or (p.pinned and p.pinned[m.key]) end
+                local function locked(p) return not editable(p) end
                 -- as many wishes as paladins can give him: one paladin = his first wish only
                 local givers = #edit
                 for _, p in ipairs(fixed) do
@@ -1092,37 +1296,63 @@ function B.Suggest(onlyMe)
                     end
                 end
                 -- open wishes: first from paladins giving him something unwanted or doubled, then from idle ones
-                local pool = {}
-                for _, p in ipairs(redo) do pool[#pool + 1] = p end
-                for _, p in ipairs(idle) do pool[#pool + 1] = p end
                 local used = {}
                 for i, b in ipairs(m.wishes) do
                     if not covered[b] then
-                        for _, p in ipairs(pool) do
-                            -- an idle paladin only helps within the wishes there are givers for
-                            local isIdle = not new[p.key][class]
-                            if not used[p] and canCast(p, b) and (i <= givers or not isIdle) then
-                                if b ~= new[p.key][class] then singles[p.key][m.key] = b end
-                                used[p], covered[b] = true, true
-                                break
+                        -- the highest rank among those giving him something unwanted, else among the idle ones
+                        local pick
+                        for _, group in ipairs({ redo, idle }) do
+                            for _, p in ipairs(group) do
+                                -- an idle paladin only helps within the wishes there are givers for
+                                local isIdle = not new[p.key][class]
+                                if not used[p] and canCast(p, b) and (i <= givers or not isIdle)
+                                    and (not pick or rankOf(p, b) > rankOf(pick, b)) then pick = p end
                             end
+                            if pick then break end
+                        end
+                        if pick then
+                            if b ~= new[pick.key][class] then singles[pick.key][m.key] = b end
+                            used[pick], covered[b] = true, true
                         end
                     end
                 end
             end
         end
     end
+    -- singles that cover a whole class with the same blessing (one player in
+    -- the class, or all want the same): that is the class blessing then
+    for _, class in ipairs(classes) do
+        for _, p in ipairs(edit) do
+            local same
+            for _, m in ipairs(members[class]) do
+                local b = m.key and singles[p.key][m.key]
+                if not b or (same and b ~= same) then same = nil; break end
+                same = b
+            end
+            if same then
+                for _, o in ipairs(all) do
+                    if o ~= p and new[o.key][class] == same then same = nil; break end
+                end
+            end
+            if same then
+                new[p.key][class] = same
+                for _, m in ipairs(members[class]) do singles[p.key][m.key] = nil end
+            end
+        end
+    end
+    -- auras: one per paladin, none twice in a (raid) group; not on the first
+    -- start of the bar (onlyMe), where your own pick stays
+    local auras = not onlyMe and B.SuggestAuras(edit, fixed) or {}
     local guests = {}
     for _, p in ipairs(all) do
         if editable(p) then
-            local before = B.Describe(p.set) or ""
+            local before = (B.Describe(p.set) or "") .. tostring(p.aura)
             p.set = new[p.key]
-            local pinned = {}
-            for key in pairs(p.pinned or {}) do if singles[p.key][key] then pinned[key] = true end end
-            p.single, p.pinned = singles[p.key], pinned
+            p.single, p.pinned = singles[p.key], {}
+            if not onlyMe then setAura(p, auras[p.key]) end
             if not p.addon and not p.me then
                 p.planned = true
-                if (B.Describe(p.set) or "") ~= before or next(p.single) then guests[#guests + 1] = p end
+                if (B.Describe(p.set) or "") .. tostring(p.aura) ~= before or next(p.single) then guests[#guests + 1] = p end
             end
             changed(p)
         end
@@ -1236,8 +1466,14 @@ end
 B.DescribeSingles = describeSingles
 
 -- one paladin's blessings as chat lines (class blessings, singles)
+-- "... / Aura: Devotion Aura" behind a paladin's line
+local function withAura(text, p)
+    if not p.aura then return text end
+    local a = L.BLESS_AURA_LINE:format(B.AuraName(p.aura) or "?")
+    return text and (text .. " / " .. a) or a
+end
 local function whisperLines(p)
-    local text, single = describe(p.set), describeSingles(p)
+    local text, single = withAura(describe(p.set), p), describeSingles(p)
     if not (text or single) then return nil end
     local msg = ns.Messages.Format("blessWhisper", { blessings = text or single, player = Names.Display(p.name) })
     return msg, text and single or nil
@@ -1286,7 +1522,7 @@ function B.Announce()
         ns.Print(L.TEST_TAG .. " " .. L.BLESS_ANNOUNCE_HEAD)
         for _, p in ipairs(B.PaladinList()) do
             local name = ns.ColorName(p.name, "PALADIN")
-            local text = describe(p.set, true)
+            local text = withAura(describe(p.set, true), p)
             if text then ns.Print(L.TEST_TAG .. " " .. name .. "  " .. text) end
             local single = describeSingles(p, true)
             if single then ns.Print(L.TEST_TAG .. " " .. name .. "  " .. single) end
@@ -1297,7 +1533,7 @@ function B.Announce()
     if not channel then ns.Print(L.NOT_IN_GROUP); return end
     ns.SendChat(L.BLESS_ANNOUNCE_HEAD, channel)
     for _, p in ipairs(B.PaladinList()) do
-        local text = describe(p.set)
+        local text = withAura(describe(p.set), p)
         if text then ns.SendChat(("%s - %s"):format(Names.Display(p.name), text), channel) end
         local single = describeSingles(p)
         if single then ns.SendChat(("%s - %s"):format(Names.Display(p.name), single), channel) end
@@ -1346,13 +1582,18 @@ end
 local function ppSkills()
     local out = {}
     for _, key in ipairs(PP_SKILLS) do
-        local id, rank = key and B.SpellFor(key, "single"), nil
-        for i, sid in ipairs(key and B.BY_KEY[key].single or {}) do if sid == id then rank = i end end
-        out[#out + 1] = rank and ("%x0"):format(rank) or "nn"
+        local rank = key and B.OwnRank(key) or 0
+        out[#out + 1] = rank > 0 and ("%x0"):format(rank) or "nn"
     end
     return table.concat(out)
 end
-B.PPSet, B.PPParse, B.PPSkills = ppSet, ppParse, ppSkills
+-- own auras for PallyPower ("ASELF"): rank and talent per aura, then the aura
+local function ppAuras(p)
+    local out = {}
+    for i in ipairs(B.AURAS) do out[i] = (p.auraCan and p.auraCan[i]) and "10" or "nn" end
+    return table.concat(out) .. "@" .. tostring(p.aura or 0)
+end
+B.PPSet, B.PPParse, B.PPSkills, B.PPAuras = ppSet, ppParse, ppSkills, ppAuras
 
 -- PallyPower single blessings: "NASSIGN <paladin> <class no.> <player> <digit>", names with
 -- "_" instead of the space, up to five per message joined by "@"; digit 0 = removed
@@ -1394,7 +1635,8 @@ function B.Share(p)
     p = p or B.Me()
     if not p then return end
     local mine = Names.Same(p.key, me)
-    Comm.Send("BL", { p = p.key, s = encode(p.set), i = encodeSingles(p), c = mine and encodeSkills(p.can) or nil, f = mine and (B.Settings().freeAssign and 1 or nil) or nil },
+    Comm.Send("BL", { p = p.key, s = encode(p.set), i = encodeSingles(p), c = mine and encodeSkills(p.can) or nil, f = mine and (B.Settings().freeAssign and 1 or nil) or nil,
+        r = mine and encodeRanks(p.rank) or nil, ak = mine and encodeAuraCan(p.auraCan) or nil, a = p.aura or 0 },
         "GROUP", { priority = "normal" })
     -- PallyPower users (guests without this addon) see it too
     local channel = ns.GroupChannel()
@@ -1402,10 +1644,12 @@ function B.Share(p)
         if mine then
             if not isPaladin() then return end
             Comm.SendRaw(PP, "SELF " .. ppSkills() .. "@" .. ppSet(p.set), channel, { priority = "normal" })
+            Comm.SendRaw(PP, "ASELF " .. ppAuras(p), channel, { priority = "normal" })
             sendPPSingles(p, channel)
             Comm.SendRaw(PP, "FREEASSIGN " .. (B.Settings().freeAssign and "YES" or "NO"), channel, { priority = "normal" })
         elseif senderMayAssign(me, p.key) then
             Comm.SendRaw(PP, ("PASSIGN %s@%s"):format(p.name or Names.Display(p.key), ppSet(p.set, p.ppOther)), channel, { priority = "normal" })
+            Comm.SendRaw(PP, ("AASSIGN %s %d"):format(p.name or Names.Display(p.key), p.aura or 0), channel, { priority = "normal" })
             sendPPSingles(p, channel)
             -- a guest answers REQ with SELF: shows whether the change arrived
             if p.addon == "pp" then
@@ -1469,6 +1713,18 @@ Comm.Register("BL", function(data, sender)
     local single, pinned = decodeSingles(data.i)
     apply(target, decode(data.s), data.c and decodeSkills(data.c) or nil, data.c and (data.f == 1) or nil, "lg", nil,
         single and { single, pinned } or nil)
+    p = B.paladins[target]
+    if not p then return end
+    -- ranks, known auras (from the paladin himself) and his aura (older versions send none)
+    if not p.me and type(data.r) == "string" then p.rank = decodeRanks(data.r) end
+    if not p.me and type(data.ak) == "string" then p.auraCan = decodeAuraCan(data.ak) end
+    if type(data.a) == "number" then
+        local i = data.a > 0 and data.a or nil
+        if p.aura ~= i then
+            setAura(p, i)
+            if ns.BlessingsBar then ns.BlessingsBar.Update() end
+        end
+    end
 end)
 
 Comm.Register("BLQ", function()
@@ -1495,13 +1751,35 @@ local function hearPallyPower(text, senderKey)
     if skills then
         local p = B.paladins[senderKey]
         if not p or #skills < 6 then return end
-        local can = {}
+        local can, rank = {}, {}
         for i, k in ipairs(PP_SKILLS) do
             local c = skills:sub(2 * i - 1, 2 * i - 1)
-            if k then can[k] = (c == "" or c == "n") and 0 or 2 end
+            if k then
+                can[k] = (c == "" or c == "n") and 0 or 2
+                rank[k] = tonumber(c, 16) or 0
+            end
         end
         local s, other = ppParse(set)
-        if p.addon ~= "lg" then apply(senderKey, s, can, nil, "pp", other) end
+        if p.addon ~= "lg" then
+            apply(senderKey, s, can, nil, "pp", other)
+            p = B.paladins[senderKey]
+            if p then p.rank = rank end
+        end
+        return
+    end
+    -- auras of a PallyPower paladin: "ASELF <rank+talent per aura>@<aura>"
+    local aSkills, aura = text:match("^ASELF ([0-9a-fn]*)@([0-9n]*)")
+    if aSkills then
+        local p = B.paladins[senderKey]
+        if not p or p.addon == "lg" then return end
+        p.auraCan = {}
+        for i in ipairs(B.AURAS) do
+            local c = aSkills:sub(2 * i - 1, 2 * i - 1)
+            if c ~= "" and c ~= "n" then p.auraCan[i] = true end
+        end
+        setAura(p, tonumber(aura))
+        if p.addon ~= "lg" then p.addon = "pp" end
+        ns.Fire("LG_BLESSINGS")
         return
     end
     local function target(name)
@@ -1514,6 +1792,17 @@ local function hearPallyPower(text, senderKey)
         for c, b in pairs(p.set or {}) do s[c] = b end
         for c, d in pairs(p.ppOther or {}) do o[c] = d end
         return s, o
+    end
+    local aName, aNo = text:match("^AASSIGN (.*) (%d+)$")
+    if aName then
+        local key = target(aName)
+        local p = key and B.paladins[key]
+        if p then
+            setAura(p, tonumber(aNo))
+            if p.me then changed(p, true) else ns.Fire("LG_BLESSINGS") end
+            if ns.BlessingsBar then ns.BlessingsBar.Update() end
+        end
+        return
     end
     local name, classIdx, digit = text:match("^ASSIGN (.*) (%d+) (%d+)$")
     if name then
@@ -1569,7 +1858,13 @@ local function hearPallyPower(text, senderKey)
         return
     end
     if text:find("^CLEAR") then
-        for key in pairs(B.paladins) do if senderMayAssign(senderKey, key) then apply(key, {}, nil, nil, "pp", {}) end end
+        local auras = not text:find("SKIP")   -- "CLEAR SKIP": auras stay
+        for key in pairs(B.paladins) do
+            if senderMayAssign(senderKey, key) then
+                apply(key, {}, nil, nil, "pp", {})
+                if auras and B.paladins[key] then setAura(B.paladins[key], nil) end
+            end
+        end
     end
 end
 
@@ -1647,7 +1942,7 @@ ns.On("SPELLS_CHANGED", function()
     if not isPaladin() then return end
     ns.Debounce("bless-skills", 2, function()
         local p = B.Me()
-        if p then p.can = B.OwnSkills() end
+        if p then p.can, p.rank, p.auraCan = B.OwnSkills(), B.OwnRanks(), B.OwnAuras() end
     end)
 end)
 -- raids fire UNIT_AURA constantly: one scan at most every 1.5 s (5 s in combat);
@@ -1724,17 +2019,21 @@ function B.Test(seconds)
     local function keyOf(unit) return B.unitKey[unit] end
     local me = Names.Me()
     local full = { kings = 2, might = 2, wisdom = 2 }
+    local allAuras = { true, true, true, true, true, true }
     -- you: Might / Wisdom (your own blessing per class); Wisdom for the protection paladin by hand
     B.paladins[me] = { key = me, name = Names.Unit("player") or Names.Display(me), unit = "player", addon = "lg", me = true,
         can = isPaladin() and B.OwnSkills() or full, set = { WARRIOR = "might", ROGUE = "might", HUNTER = "might", PALADIN = "wisdom",
             PRIEST = "wisdom", MAGE = "wisdom", WARLOCK = "wisdom", DRUID = "wisdom" },
-        single = { [keyOf("lgtest-druid-3")] = "might" }, pinned = {} }
+        single = { [keyOf("lgtest-druid-3")] = "might" }, pinned = {},
+        rank = isPaladin() and B.OwnRanks() or { kings = 1, might = 7, wisdom = 6 }, auraCan = isPaladin() and B.OwnAuras() or allAuras, aura = 1, testGroup = 1 }
     B.paladins["test lightbringer"] = { key = "test lightbringer", name = "Test Lightbringer", addon = "lg", can = full,
-        set = { WARRIOR = "kings", ROGUE = "kings", HUNTER = "kings", PRIEST = "kings", MAGE = "kings", WARLOCK = "kings", DRUID = "kings", PALADIN = "kings" } }
+        set = { WARRIOR = "kings", ROGUE = "kings", HUNTER = "kings", PRIEST = "kings", MAGE = "kings", WARLOCK = "kings", DRUID = "kings", PALADIN = "kings" },
+        rank = { kings = 1, might = 5, wisdom = 4 }, auraCan = allAuras, aura = 3, testGroup = 1 }
     -- a paladin without the addon: what he gives was seen on the players
     B.paladins["test silverhand"] = { key = "test silverhand", name = "Test Silverhand", can = { kings = 0, might = 1, wisdom = 1 },
-        set = { PALADIN = "might", HUNTER = "wisdom" }, seen = { PALADIN = "might", HUNTER = "wisdom" }, single = {}, pinned = {} }
-    B.paladins["test pallypower"] = { key = "test pallypower", name = "Test PallyPower", addon = "pp", can = full, set = {} }
+        set = { PALADIN = "might", HUNTER = "wisdom" }, seen = { PALADIN = "might", HUNTER = "wisdom" }, single = {}, pinned = {}, testGroup = 2 }
+    B.paladins["test pallypower"] = { key = "test pallypower", name = "Test PallyPower", addon = "pp", can = full, set = {},
+        rank = { kings = 1, might = 7, wisdom = 2 }, auraCan = allAuras, aura = 2, testGroup = 2 }
     B.TestScan()
     if ns.BlessingsBar then ns.BlessingsBar.Update() end
     ns.Window.Show("blessings")

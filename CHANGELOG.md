@@ -2,6 +2,24 @@
 
 All notable changes to Liebe Grüße – Guild Tools. Newest first.
 
+## [1.5.2] – 2026-12-14
+
+- feat(loot council): Council window 2.0 – items sorted by trade time left (red under 15 min), raiders without an answer on top, rank and "won in 30 days" per player, a Vote button per row, votes hidden until you voted, jumps to the next open item after an award
+- feat(loot council): Answer popup 2.0 – a compact card per item with what you wear, the note behind a pencil, answered items fold away, items your class can never use are hidden and passed, a sound when it opens, a note can be required per button
+- feat(loot council): Own answer buttons for tier tokens, weapons and set pieces
+- feat(loot council): Change an award afterwards – announced, the trade follows the new winner, the history is updated for the guild
+- feat(loot council): Winner popup with "Open trade" and the trade time; trade time warning for the loot master and the council
+- feat(loot council): Loot mode question when the raid forms (master looter, loot mule, no council tonight), shared council notes, addon version check with whispers
+- feat(loot council): History tab with search, filters, a player card and clean up; delete with the bin or by ticking rows (Shift for a range), undo for 10 seconds
+- feat(loot council): Test tab – a simulated raid seen as raider, council or loot master, every window with test data, never in the history
+- change(loot council): Settings as cards with a preview band – the real popup, council window, winner popup and expiry warning drawn small with your settings – and "Open as raider / council / loot master"
+- feat(raid analysis): Raid analysis for officers and the raid lead – every pull at a glance: flask and elixirs, food, weapon oil, potions, trinkets and the big DPS cooldowns (Death Wish, Adrenaline Rush, Arcane Power, Rage of the Farseer …) as icons with uses / possible (Recklessness shown when ready, never scored), deaths and a score; pulls as chips on top; the raid night with tiles, a score per pull and a trend per player; also as an own window with a key; weighting and the potion minimum set by officers for the whole guild; pulls kept as a setting; officers share pulls with whoever missed the raid
+- feat(raid analysis): Not-ready board at the ready check – only the cooldowns of your Raid Cooldowns list that are not ready, with the time left
+- change(blessings): Smart assign starts fresh – only the classes in your group, higher ranks first, one paladin gives Kings in a raid, every paladin gets an aura (none twice per group)
+- feat(blessings): Greater blessings wait until everyone of the class is in sight (can be switched off); renewing picks whoever runs out first
+- fix(blessings): The class button of the blessing bar always casts the class blessing – no single blessing in between
+- fix(presets): "Your talents changed" no longer shows when you log in on another character – only after a real respec
+
 ## [1.5.1]
 
 - fix(qol): Righteous Fury no longer warns about a tank at every boss pull – the game hides other players' buffs in a boss fight

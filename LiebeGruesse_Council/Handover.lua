@@ -28,9 +28,10 @@ end
 H.testRecords = {}
 function Council.AllRecords()
     local out = {}
-    for _, r in ipairs(ns.Database.Guild().lootHistory) do out[#out + 1] = r end
-    for _, r in ipairs(Council.testHistory or {}) do out[#out + 1] = r end
-    for _, r in ipairs(H.testRecords) do out[#out + 1] = r end
+    local gone = Council.softDeleted or {}
+    for _, r in ipairs(ns.Database.Guild().lootHistory) do if not gone[r.id] then out[#out + 1] = r end end
+    for _, r in ipairs(Council.testHistory or {}) do if not gone[r.id] then out[#out + 1] = r end end
+    for _, r in ipairs(H.testRecords) do if not gone[r.id] then out[#out + 1] = r end end
     return out
 end
 
@@ -394,7 +395,8 @@ local function buildRow(i)
     r.name:SetPoint("TOPLEFT", r.icon, "TOPRIGHT", 8, 0)
     r.name:SetWordWrap(false)
     r.sub = UI.Text(r, 11, "muted")
-    r.sub:SetPoint("BOTTOMLEFT", r.icon, "BOTTOMRIGHT", 8, 0)
+    r.sub:SetPoint("TOPLEFT", r.icon, "TOPRIGHT", 8, -16)
+    r.sub:SetHeight(13)
     r.add = UI.Button(r, L.LCT_ADD, 104, 22, function(self)
         if not self.rec then return end
         local ok, why = H.AddToTrade(self.rec)
@@ -486,7 +488,8 @@ function H.Refresh()
         row.state:SetShown(inTrade)
         row.state.text:SetText(UI.Glyph("check", "good", 10) .. " " .. ns.Upper(L.LCT_IN_TRADE))
         row.state:SetBackdropBorderColor(Theme.Color("good"))
-        row.name:SetPoint("RIGHT", row, "RIGHT", -118, 0)
+        row.name:SetPoint("TOPRIGHT", row, "TOPRIGHT", -118, -((ROW_H - 4) / 2 - 14))
+        row.name:SetHeight(14)
         if not inTrade then open = open + 1 end
         row:Show()
     end

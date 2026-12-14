@@ -61,6 +61,8 @@ local LIST = {
     { 14751, "PRIEST", 180, "offensive", "off", "Inner Focus" },
     { 13750, "ROGUE", 300, "offensive", "off", "Adrenaline Rush" },
     { 13877, "ROGUE", 120, "offensive", "off", "Blade Flurry" },
+    { 14177, "ROGUE", 180, "offensive", "off", "Cold Blood" },
+    { 401977, "PRIEST", 300, "offensive", "off", "Shadowfiend" },
     { 16188, "SHAMAN", 180, "offensive", "off", "Nature's Swiftness" },
     { 16166, "SHAMAN", 180, "offensive", "off", "Elemental Mastery" },
     { 425336, "SHAMAN", 180, "offensive", "off", "Rage of the Farseer" },
