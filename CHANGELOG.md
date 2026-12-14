@@ -2,6 +2,11 @@
 
 All notable changes to Liebe Grüße – Guild Tools. Newest first.
 
+## [1.5.3] – 2026-12-14
+
+- fix(qol): No more short hitches when you change target – the debuff display searched every frame of the game for the target frame
+- perf(cooldowns): Finding the group's unit frames makes no more garbage
+
 ## [1.5.2] – 2026-12-14
 
 - feat(loot council): Council window 2.0 – items sorted by trade time left (red under 15 min), raiders without an answer on top, rank and "won in 30 days" per player, a Vote button per row, votes hidden until you voted, jumps to the next open item after an award

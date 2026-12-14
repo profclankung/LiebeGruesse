@@ -1150,6 +1150,13 @@ local function frameScore(f, hint)
     if hint and hint ~= "" and lower:find(hint, 1, true) then score = score + 10 end
     return score
 end
+-- the unit of a visible frame (no new function per frame: the scan walks every frame)
+local function frameUnitOf(f)
+    if f.IsForbidden and f:IsForbidden() then return nil end
+    if not f:IsVisible() then return nil end
+    local u = f.GetAttribute and f:GetAttribute("unit") or f.unit
+    return type(u) == "string" and not ns.IsSecret(u) and u or nil
+end
 local function scanUnitFrames()
     frameCache = {}
     frameCacheTime = GetTime()
@@ -1159,12 +1166,7 @@ local function scanUnitFrames()
     local count = 0
     while f and count < 20000 do
         count = count + 1
-        local ok, unit = pcall(function()
-            if f.IsForbidden and f:IsForbidden() then return nil end
-            if not f:IsVisible() then return nil end
-            local u = f.GetAttribute and f:GetAttribute("unit") or f.unit
-            return type(u) == "string" and not ns.IsSecret(u) and u or nil
-        end)
+        local ok, unit = pcall(frameUnitOf, f)
         if ok and unit and (unit == "player" or unit:find("^party%d") or unit:find("^raid%d")) then
             local score = frameScore(f, hint)
             if score then

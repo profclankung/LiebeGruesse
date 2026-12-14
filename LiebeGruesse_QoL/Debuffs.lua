@@ -721,8 +721,12 @@ local function frameName(f)
     if ok and type(n) == "string" and not ns.IsSecret(n) then return n end
 end
 
+local lastScan = -1e9
 function DB.FindTargetFrame(force)
     if targetFrame and not force and frameUnit(targetFrame) == "target" then return targetFrame end
+    -- the full scan below walks every frame: never twice within a minute unless asked
+    -- (a frame found before stays in use until then)
+    if not force and GetTime() - lastScan < 60 then return targetFrame end
     targetFrame = nil
     local want = (DB.Settings().frameName or ""):gsub("^%s+", ""):gsub("%s+$", "")
     if want ~= "" then
@@ -740,6 +744,7 @@ function DB.FindTargetFrame(force)
         if type(f) == "table" and f.GetObjectType then targetFrame = f; return f end
     end
     if not EnumerateFrames then return _G.TargetFrame end
+    lastScan = GetTime()
     local best, bestScore = nil, -1
     local f = EnumerateFrames()
     local count = 0
@@ -747,7 +752,8 @@ function DB.FindTargetFrame(force)
         count = count + 1
         -- forbidden frames (the game's own, e.g. nameplates in restricted
         -- content) refuse every call from an addon: left out
-        local okF, forbidden = pcall(function() return f.IsForbidden and f:IsForbidden() end)
+        local okF, forbidden = true, false
+        if f.IsForbidden then okF, forbidden = pcall(f.IsForbidden, f) end
         -- the outermost frame only (bars and icons inside carry the unit as well)
         local isTarget = okF and not forbidden and frameUnit(f) == "target"
         local parent
@@ -951,9 +957,23 @@ local function create()
     if ns.Movers and ns.Movers.Attach then ns.Movers.Attach("qolDebuffs", frame) end
 end
 
+-- a target frame found earlier may be the wrong one (e.g. found while nothing was
+-- targeted). Searching again walks every frame of the game (tens of thousands with
+-- big UI addons, a visible hitch): only when there is a target and the frame still
+-- does not show a moment later, never in a fight, at most once a minute
+local lastSearch = -1e9
+local function checkTargetFrame()
+    if not (frame and DB.Settings().attach and targetFrame) then return end
+    if not UnitExists("target") or targetFrame:IsVisible() then return end
+    if InCombatLockdown() or GetTime() - lastSearch < 60 then return end
+    lastSearch = GetTime()
+    DB.FindTargetFrame(true)
+    DB.Place()
+end
 ns.On("PLAYER_TARGET_CHANGED", function()
-    -- a target frame found while nothing was targeted may be the wrong one
-    if DB.Settings().attach and targetFrame and not targetFrame:IsVisible() then DB.FindTargetFrame(true) end
+    if DB.Settings().attach and targetFrame and UnitExists("target") and not targetFrame:IsVisible() then
+        ns.Debounce("qol-debuff-frame", 0.5, checkTargetFrame)
+    end
     refreshNatives()
     DB.Update()
 end)
