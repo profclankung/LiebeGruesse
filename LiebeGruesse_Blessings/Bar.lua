@@ -776,7 +776,7 @@ end
 
 local function smartAssign()
     if inCombat() then ns.Print(L.BLESS_WHEEL_COMBAT); return end
-    if B.Suggest() then ns.Print(L.BLESS_SUGGESTED) else ns.Print(L.BLESS_CANT_EDIT) end
+    B.SmartAssign()
 end
 
 local function create()
@@ -843,7 +843,7 @@ local function create()
         if button == "LeftButton" then noteClick(auto, button) end
         if down then return end
         if button == "RightButton" and not inCombat() then
-            if B.Suggest() then ns.Print(L.BLESS_SUGGESTED) end
+            B.SmartAssign()
         end
     end)
     auto:SetScript("OnEnter", function(self)

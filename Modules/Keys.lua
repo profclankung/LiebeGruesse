@@ -32,7 +32,7 @@ Keys.LIST = {
     { key = "COUNCIL", group = "loot", needs = "council", run = function() ns.CouncilWindow.Toggle() end },
     { key = "ASSIGN", group = "loot", needs = "blessings", run = function() ns.BlessAssign.Toggle() end },
     { key = "SMART", group = "loot", needs = "blessings", run = function()
-        if ns.Blessings.Suggest() then ns.Print(L.BLESS_SUGGESTED) else ns.Print(L.BLESS_CANT_EDIT) end
+        ns.Blessings.SmartAssign()
     end },
     { key = "BLESSBAR", group = "loot", needs = "blessings", run = function() ns.BlessingsBar.ToggleShown() end },
     -- (only in the development build: the debug module)

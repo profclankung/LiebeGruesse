@@ -239,7 +239,7 @@ local function create()
     frame.refresh:SetPoint("RIGHT", frame.gear, "LEFT", -4, 0)
     frame.refresh.tip, frame.refresh.tipLines = L.BLESS_REFRESH, { L.BLESS_REFRESH_TIP }
     frame.smart = UI.Button(frame, L.BLESS_SMART, 126, 28, function()
-        if B.Suggest() then ns.Print(L.BLESS_SUGGESTED) else ns.Print(L.BLESS_CANT_EDIT) end
+        B.SmartAssign()
     end, "sparkles")
     frame.smart:SetPoint("RIGHT", frame.refresh, "LEFT", -12, 0)
     frame.smart.tip = { L.BLESS_SMART_TIP }

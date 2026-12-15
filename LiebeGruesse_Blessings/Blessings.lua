@@ -387,6 +387,8 @@ local function mine(p)
     p.aura = B.OwnAura()
     p.set = ownSet()
     p.single, p.pinned = ownSingles()
+    local char = ns.Database.Char()
+    p.rev, p.revBy = tonumber(char.blessRev), char.blessRevBy
 end
 
 -- B.incomplete: a group member the game does not know yet (just joined: no
@@ -777,7 +779,21 @@ end
 ---------------------------------------------------------------------------
 -- Changing assignments
 ---------------------------------------------------------------------------
+-- Every assignment carries a revision (server time of the change, and who
+-- made it). The sync only takes a plan that is not older than the one we
+-- have: a paladin who missed the raid lead's smart assign (combat, boss
+-- fight) and answers with his old blessings no longer undoes it – the one
+-- who made the newer plan sends it to him again instead.
+local receiving = false   -- applying a plan from the sync: it keeps its revision
+local function stamp(p, rev, by)
+    p.rev, p.revBy = rev, by
+    if p.me and not B.test then
+        local char = ns.Database.Char()
+        char.blessRev, char.blessRevBy = rev, by
+    end
+end
 local function changed(p, quiet)
+    if not receiving then stamp(p, ns.Now(), Names.Me()) end
     if p.me and not B.test then
         -- p.set usually IS the saved table (Rebuild): wiping it would lose
         -- every assignment, so copy only when they are different tables
@@ -1188,11 +1204,21 @@ end
 -- paladin whose blessing he does not want or already has the best wish still
 -- open. Paladins you may not change count as given. A paladin whose singles
 -- cover a whole class with one blessing gives it as the class blessing instead.
+-- Whoever clicks gets the same plan: the paladins are taken by name (not
+-- yourself first), and a second click without changes in the raid changes
+-- nothing. Returns true and how many paladins got a new plan (0: it stood).
+local function planOf(p)
+    local singles = {}
+    for key, b in pairs(p.single or {}) do singles[#singles + 1] = key .. "=" .. b end
+    table.sort(singles)
+    return encode(p.set) .. "|" .. table.concat(singles, ",") .. "|" .. tostring(p.aura)
+end
 function B.Suggest(onlyMe)
     local list = {}
     for _, p in ipairs(B.PaladinList()) do if B.CanEdit(p) or not ns.InGroup() then list[#list + 1] = p end end
     if #list == 0 then return false end
     local all = B.PaladinList()
+    table.sort(all, function(a, b) return a.key < b.key end)
     local members, classes = B.GroupWishes()
     local function editable(p) return B.CanEdit(p) and (not onlyMe or p.me) end
 
@@ -1217,7 +1243,8 @@ function B.Suggest(onlyMe)
     -- (like PallyPower) – the one who knows it with the weakest Might and
     -- Wisdom, so the strong ranks stay free for the class blessings
     local perms, given = edit, fixed
-    local kingsP = B.KingsPaladin(edit, fixed, classes, W)
+    -- (not on the first start of the bar: every new paladin would pick himself)
+    local kingsP = not onlyMe and B.KingsPaladin(edit, fixed, classes, W) or nil
     if kingsP then
         perms, given = {}, { kingsP }
         for _, p in ipairs(edit) do if p ~= kingsP then perms[#perms + 1] = p end end
@@ -1343,22 +1370,35 @@ function B.Suggest(onlyMe)
     -- auras: one per paladin, none twice in a (raid) group; not on the first
     -- start of the bar (onlyMe), where your own pick stays
     local auras = not onlyMe and B.SuggestAuras(edit, fixed) or {}
-    local guests = {}
+    local guests, count = {}, 0
     for _, p in ipairs(all) do
         if editable(p) then
-            local before = (B.Describe(p.set) or "") .. tostring(p.aura)
+            local before = planOf(p)
+            local hadPins = next(p.pinned or {}) ~= nil
             p.set = new[p.key]
             p.single, p.pinned = singles[p.key], {}
             if not onlyMe then setAura(p, auras[p.key]) end
-            if not p.addon and not p.me then
-                p.planned = true
-                if (B.Describe(p.set) or "") .. tostring(p.aura) ~= before or next(p.single) then guests[#guests + 1] = p end
+            if not p.addon and not p.me then p.planned = true end
+            -- unchanged: nothing is sent and the revision stays
+            if planOf(p) ~= before or hadPins then
+                count = count + 1
+                if not p.addon and not p.me then guests[#guests + 1] = p end
+                changed(p)
             end
-            changed(p)
         end
     end
     if not onlyMe and #guests > 0 and B.Settings().whisperGuests then B.WhisperGuests(guests) end
-    return true
+    return true, count
+end
+
+-- the Smart assign button (page, bar, quick window, raid menu, key binding)
+function B.SmartAssign()
+    if InCombatLockdown and InCombatLockdown() then ns.Print(L.BLESS_WHEEL_COMBAT); return false end
+    local ok, count = B.Suggest()
+    if not ok then ns.Print(L.BLESS_CANT_EDIT)
+    elseif count == 0 then ns.Print(L.BLESS_SUGGEST_SAME)
+    else ns.Print(L.BLESS_SUGGESTED) end
+    return ok
 end
 
 ---------------------------------------------------------------------------
@@ -1402,10 +1442,11 @@ function B.FillNew(classes)
             for _, b in ipairs(order) do wanted[b] = true end
             local pick
             if myMain and wanted[myMain] and not taken[myMain] and canCast(me, myMain) then pick = myMain end
-            for pass = 1, 2 do
-                if pick then break end
+            -- never the main blessing of another paladin (Kings of the Kings
+            -- paladin): every paladin fills in at the same moment, he takes it
+            if not pick then
                 for _, b in ipairs(order) do
-                    if not taken[b] and canCast(me, b) and (pass == 2 or not othersMain[b]) then pick = b; break end
+                    if not taken[b] and canCast(me, b) and not othersMain[b] then pick = b; break end
                 end
             end
             if pick then
@@ -1636,7 +1677,8 @@ function B.Share(p)
     if not p then return end
     local mine = Names.Same(p.key, me)
     Comm.Send("BL", { p = p.key, s = encode(p.set), i = encodeSingles(p), c = mine and encodeSkills(p.can) or nil, f = mine and (B.Settings().freeAssign and 1 or nil) or nil,
-        r = mine and encodeRanks(p.rank) or nil, ak = mine and encodeAuraCan(p.auraCan) or nil, a = p.aura or 0 },
+        r = mine and encodeRanks(p.rank) or nil, ak = mine and encodeAuraCan(p.auraCan) or nil, a = p.aura or 0,
+        v = p.rev or 0, vb = p.rev and p.revBy or nil },
         "GROUP", { priority = "normal" })
     -- PallyPower users (guests without this addon) see it too
     local channel = ns.GroupChannel()
@@ -1709,12 +1751,35 @@ Comm.Register("BL", function(data, sender)
     if not target or not senderMayAssign(sender, target) then return end
     if Names.Same(sender, Names.Me()) then return end
     local p = B.paladins[target]
+    if not p then B.Rebuild(); p = B.paladins[target] end
     if p and Names.Same(target, sender) then p.addon = "lg" end
+    -- an older plan than ours (he missed the newer one): keep ours, and
+    -- whoever made ours sends it again. Older versions send no revision.
+    local v = tonumber(data.v)
+    if p and v and p.rev and v < p.rev then
+        if not p.me and Names.Same(target, sender) then
+            if data.c then p.can, p.free = decodeSkills(data.c), data.f == 1 end
+            if type(data.r) == "string" then p.rank = decodeRanks(data.r) end
+            if type(data.ak) == "string" then p.auraCan = decodeAuraCan(data.ak) end
+        end
+        if p.me or Names.Same(p.revBy, Names.Me()) then
+            ns.Debounce("bless-resend-" .. target, 1 + math.random() * 2, function()
+                local q = B.paladins[target]
+                if q then B.Share(q) end
+            end)
+        end
+        return
+    end
     local single, pinned = decodeSingles(data.i)
-    apply(target, decode(data.s), data.c and decodeSkills(data.c) or nil, data.c and (data.f == 1) or nil, "lg", nil,
+    receiving = true
+    local ok, err = pcall(apply, target, decode(data.s), data.c and decodeSkills(data.c) or nil, data.c and (data.f == 1) or nil, "lg", nil,
         single and { single, pinned } or nil)
+    receiving = false
+    if not ok then error(err, 0) end
     p = B.paladins[target]
     if not p then return end
+    if v then stamp(p, v, type(data.vb) == "string" and Names.Key(data.vb) or sender)
+    elseif p.me then stamp(p, ns.Now(), sender) end
     -- ranks, known auras (from the paladin himself) and his aura (older versions send none)
     if not p.me and type(data.r) == "string" then p.rank = decodeRanks(data.r) end
     if not p.me and type(data.ak) == "string" then p.auraCan = decodeAuraCan(data.ak) end

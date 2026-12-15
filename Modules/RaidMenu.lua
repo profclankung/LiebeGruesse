@@ -68,7 +68,7 @@ function RM.Sections()
     local bless = {}
     if e.bless and moduleOn("blessings") then
         bless[#bless + 1] = { kind = "item", icon = "sparkles", text = L.BLESS_SMART, run = function()
-            if ns.Blessings.Suggest() then ns.Print(L.BLESS_SUGGESTED) else ns.Print(L.BLESS_CANT_EDIT) end
+            ns.Blessings.SmartAssign()
         end }
         bless[#bless + 1] = { kind = "item", icon = "arrow-left-right", text = L.KEY_ASSIGN, run = function() ns.BlessAssign.Toggle() end }
         bless[#bless + 1] = { kind = "item", icon = "layout-grid", text = L.KEY_BLESSBAR, run = function() ns.BlessingsBar.ToggleShown() end }

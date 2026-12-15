@@ -212,7 +212,7 @@ UI.AddPage("blessings", L.PAGE_BLESSINGS, 33, function(root, page)
         strip:Toggle(L.BLESS_AUTO_NEW, function() return o().autoNew ~= false end, function(v) o().autoNew = v end, { tip = L.BLESS_AUTO_NEW_TIP })
         strip:Buttons({
             { L.BLESS_OPEN_STRIP, function() ns.BlessAssign.Show() end, width = 190, icon = "layout-grid" },
-            { L.BLESS_SMART, function() if B.Suggest() then ns.Print(L.BLESS_SUGGESTED) else ns.Print(L.BLESS_CANT_EDIT) end end, width = 150, icon = "sparkles", tip = L.BLESS_SMART_TIP },
+            { L.BLESS_SMART, function() B.SmartAssign() end, width = 150, icon = "sparkles", tip = L.BLESS_SMART_TIP },
             { L.BLESS_ANNOUNCE, function() B.Announce() end, width = 130, icon = "megaphone" },
         })
 

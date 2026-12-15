@@ -6,6 +6,7 @@ All notable changes to Liebe Grüße – Guild Tools. Newest first.
 
 - feat(loot council): Export for website – every raider with spec, items won in 30 days and full gear (enchants and gems), the item queue and the running session as one text for the loot council website, also before the first boss; old gear can be inspected first
 - fix(loot council): The loot mode question no longer sets master loot – set it in the game yourself, so it can always be changed there
+- fix(blessings): Smart assign is set once – one paladin gives Kings, clicking again changes nothing, a paladin who missed the plan in a fight no longer undoes it; not in combat
 
 ## [1.5.3] – 2026-12-14
 
