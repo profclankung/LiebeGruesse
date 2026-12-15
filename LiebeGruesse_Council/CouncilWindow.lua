@@ -261,6 +261,12 @@ local function updatePrepButtons()
     frame.recent:SetEnabled(open > 0)
     frame.clear:SetShown(prep and #Council.pending > 0)
     frame.back:SetShown(prep and s ~= nil)
+    if prep then
+        local after = (frame.back:IsShown() and frame.back) or (frame.clear:IsShown() and frame.clear) or nil
+        frame.webExport:ClearAllPoints()
+        if after then frame.webExport:SetPoint("LEFT", after, "RIGHT", 8, 0) else frame.webExport:SetPoint("BOTTOMLEFT", 16, 12) end
+        frame.webExport:SetShown(Council.MayExportRaid())
+    end
 end
 
 local function refreshPrep()
@@ -410,8 +416,15 @@ local function refresh()
     local ml = Council.AmML(s) and not s.ended
     frame.later:SetShown(ml and not item.awarded)
     frame.reannounce:SetShown(ml and not s.test)
-    if not frame.reannounce:IsShown() then frame.later:SetPoint("RIGHT", frame.itemMore, "LEFT", -8, 0)
-    else frame.later:SetPoint("RIGHT", frame.reannounce, "LEFT", -8, 0) end
+    frame.webExport:SetShown(Council.AmCouncil(s))
+    frame.webExport:ClearAllPoints()
+    frame.webExport:SetPoint("RIGHT", frame.itemMore, "LEFT", -8, 0)
+    local right = frame.webExport:IsShown() and frame.webExport or frame.itemMore
+    frame.reannounce:ClearAllPoints()
+    frame.reannounce:SetPoint("RIGHT", right, "LEFT", -8, 0)
+    if frame.reannounce:IsShown() then right = frame.reannounce end
+    frame.later:ClearAllPoints()
+    frame.later:SetPoint("RIGHT", right, "LEFT", -8, 0)
     CouncilWindow.UpdateStats()
     -- raiders outside the council: only their own answer
     local outsider = not Council.AmCouncil(s)
@@ -739,6 +752,9 @@ local function create()
     frame.clear:SetPoint("BOTTOMLEFT", 16, 12)
     frame.back = UI.Button(frame, L.LC_BACK_TO_SESSION, 150, 26, function() state.prep = false; refresh() end)
     frame.back:SetPoint("LEFT", frame.clear, "RIGHT", 8, 0)
+    -- the raid for the loot council website (also before a session)
+    frame.webExport = UI.Button(frame, L.LCW2_BTN, 150, 26, function() Council.ExportForWebsite() end, "link")
+    frame.webExport.tip = { L.LCW2_TIP }
 
     -- the players
     list = UI.List(frame, {

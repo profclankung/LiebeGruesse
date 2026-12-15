@@ -262,6 +262,7 @@ local function newSession(data, test)
         timeout = data.timeout or 120, started = data.started or ns.Now(), test = test, multiVote = data.multiVote,
         selfVote = data.selfVote, rolls = data.rolls, cand = {}, votes = {}, mine = {}, receivedAt = GetTime(),
         hideVotes = data.hideVotes, sets = type(data.sets) == "table" and data.sets or nil, view = test and data.view or nil,
+        zone = type(data.z) == "string" and data.z or nil, boss = type(data.b) == "string" and data.b or nil,
     }
     for i, item in ipairs(data.items or {}) do
         -- ty: item type (own answer buttons), x: trade time left in seconds when sent
@@ -409,10 +410,14 @@ function Council.Start(itemList, test, opts)
         for _, key in ipairs(council) do if Names.Same(key, me) then found = true end end
         if not found then council[#council + 1] = me end
     end
+    local zone, kind = ns.Call(GetInstanceInfo)
+    if kind ~= "raid" and kind ~= "party" then zone = nil end
     local data = {
         id = me .. ":" .. ns.Now(), ml = me, items = items, council = council, responses = cfg.responses,
         timeout = opts.timeout or cfg.timeout, started = ns.Now(), multiVote = cfg.multiVote, selfVote = cfg.selfVote, rolls = cfg.rolls,
         hideVotes = cfg.hideVotes, sets = Council.SessionSets(cfg), view = test and opts.view or nil,
+        -- where and after which boss (the website export)
+        z = zone, b = Council.LastBoss(),
     }
     if not test then wipe(Council.pending) end
     send("LS", { s = data }, { test = test })
@@ -1944,6 +1949,268 @@ function Council.HistoryExport(format, days)
         lines[1] = "[" .. table.concat(items, ",") .. "]"
     end
     return table.concat(lines, "\n"), #list
+end
+
+---------------------------------------------------------------------------
+-- Website export (lglc-raid): the raid as one JSON text for the loot
+-- council website – every raider with gear, the queue and the session
+---------------------------------------------------------------------------
+-- A small JSON encoder. Objects keep their key order: Council.JsonObject("k1", v1,
+-- "k2", v2 …) (a nil value is written as null); arrays: Council.JsonArray(list).
+-- A plain table is an object with its keys sorted (numbers as text keys).
+local JSON_ESC = { ['"'] = '\\"', ["\\"] = "\\\\", ["\b"] = "\\b", ["\f"] = "\\f", ["\n"] = "\\n", ["\r"] = "\\r", ["\t"] = "\\t" }
+local function jsonString(s)
+    return '"' .. s:gsub('[%c"\\]', function(c) return JSON_ESC[c] or ("\\u%04x"):format(c:byte()) end) .. '"'
+end
+function Council.JsonObject(...) return { jsonObj = { n = select("#", ...), ... } } end
+function Council.JsonArray(list) return { jsonArr = list or {} } end
+
+local function jsonEncode(v, out)
+    local ty = type(v)
+    if v == nil then
+        out[#out + 1] = "null"
+    elseif ty == "boolean" then
+        out[#out + 1] = v and "true" or "false"
+    elseif ty == "number" then
+        -- NaN and infinity have no JSON form
+        if v ~= v or v == math.huge or v == -math.huge then out[#out + 1] = "null"
+        elseif v == math.floor(v) and math.abs(v) < 2 ^ 53 then out[#out + 1] = ("%.0f"):format(v)
+        else out[#out + 1] = ("%.14g"):format(v) end
+    elseif ty == "string" then
+        out[#out + 1] = jsonString(v)
+    elseif ty == "table" and v.jsonObj then
+        local o = v.jsonObj
+        out[#out + 1] = "{"
+        for k = 1, o.n, 2 do
+            if k > 1 then out[#out + 1] = "," end
+            out[#out + 1] = jsonString(tostring(o[k])) .. ":"
+            jsonEncode(o[k + 1], out)
+        end
+        out[#out + 1] = "}"
+    elseif ty == "table" and v.jsonArr then
+        out[#out + 1] = "["
+        for i, x in ipairs(v.jsonArr) do
+            if i > 1 then out[#out + 1] = "," end
+            jsonEncode(x, out)
+        end
+        out[#out + 1] = "]"
+    elseif ty == "table" then
+        local keys = {}
+        for k in pairs(v) do keys[#keys + 1] = k end
+        table.sort(keys, function(a, b)
+            local na, nb = tonumber(a), tonumber(b)
+            if na and nb then return na < nb end
+            return tostring(a) < tostring(b)
+        end)
+        out[#out + 1] = "{"
+        for i, k in ipairs(keys) do
+            if i > 1 then out[#out + 1] = "," end
+            out[#out + 1] = jsonString(tostring(k)) .. ":"
+            jsonEncode(v[k], out)
+        end
+        out[#out + 1] = "}"
+    else
+        out[#out + 1] = "null"
+    end
+    return out
+end
+function Council.JsonEncode(v) return table.concat(jsonEncode(v, {})) end
+
+local function textOrNil(v) return type(v) == "string" and v ~= "" and v or nil end
+local function numOrNil(v) return type(v) == "number" and v or tonumber(v) end
+-- unix seconds, whole
+local function timeOrNil(v) v = numOrNil(v); return v and math.floor(v) end
+
+-- "Name Surname-Realm": the name as the player writes it (answer, profile), else from the key
+local function webName(key, raw)
+    local m = key and ns.Database.Guild().members[Names.Key(key) or ""]
+    local name = Names.Strip(raw) or Names.Strip(m and m.name)
+    if not name or Names.Key(name) ~= Names.Key(key or name) then name = Names.Display(key or raw) end
+    if name == "?" then return nil end
+    return fullName(name)
+end
+local function classOf(key)
+    key = Names.Key(key)
+    if not key then return nil end
+    local g = ns.Guild.members[key]
+    local m = ns.Database.Guild().members[key]
+    return textOrNil(g and g.class) or textOrNil(m and m.c)
+end
+
+-- answers that are no answer (still waiting, timed out): not exported
+local NO_ANSWER = { wait = true, none = true }
+-- gear older than this counts as old (the export asks to update it first)
+Council.GEAR_FRESH = 1800
+
+-- the worn items by slot ("1"–"18", no shirt and tabard), itemStrings unchanged
+local function slotMap(g)
+    if type(g) ~= "table" then return nil end
+    local out, any = {}, false
+    for _, slot in ipairs(Items.SLOTS) do
+        local s = g[slot.id] or g[tostring(slot.id)]
+        if type(s) == "string" and s ~= "" then out[tostring(slot.id)] = s; any = true end
+    end
+    return any and out or nil
+end
+
+-- a test raid is exported while a test session is shown (and outside a group after it)
+local function testRaid()
+    local s = Council.session
+    return s and s.test and (not s.ended or not IsInGroup()) and s or nil
+end
+
+-- The raid as the export sees it: { key, name, unit, class, spec, gear, source, t }
+-- (yourself read live, the others from the synced profile or an inspect, the newer one)
+function Council.RaidMembers()
+    local list = {}
+    local function add(key, name, unit, class)
+        local m = ns.Database.Member(key)
+        local x = { key = key, name = name, unit = unit, class = class or classOf(key) }
+        if Names.Same(key, Names.Me()) then
+            x.gear, x.source, x.t = ns.Profile.ReadGear("player"), "live", ns.Now()
+            x.spec = m and m.sp
+        elseif m and ns.Inspect then
+            local g, _, source, t = ns.Inspect.Gear(m)
+            if g and next(g) then x.gear, x.source, x.t = g, source, t end
+            x.spec = (source == "inspect" and m.insp and m.insp.sp) or m.sp or (m.insp and m.insp.sp)
+        end
+        list[#list + 1] = x
+    end
+    if testRaid() then
+        local _, class = ns.Call(UnitClass, "player")
+        add(Names.Me(), Names.Unit("player"), "player", class)
+        for _, f in ipairs(Council.testFakes) do add(f.key, f.name, nil, f.class) end
+    else
+        for unit, key, name in ns.GroupUnits() do
+            local _, class = ns.Call(UnitClass, unit)
+            add(key, name, unit, class)
+        end
+    end
+    return list
+end
+
+-- How many raiders have old gear (older than GEAR_FRESH) or none; units = the ones to inspect
+function Council.RaidGearStatus()
+    local old, none, units = 0, 0, {}
+    for _, x in ipairs(Council.RaidMembers()) do
+        if x.source ~= "live" then
+            if not x.gear then none = none + 1 elseif ns.Now() - (x.t or 0) > Council.GEAR_FRESH then old = old + 1 end
+            if (not x.gear or ns.Now() - (x.t or 0) > Council.GEAR_FRESH) and x.unit then units[#units + 1] = x.unit end
+        end
+    end
+    return old, none, units
+end
+
+-- Inspects the given raiders one after another (the inspect cooldown and the no-combat
+-- rule of Inspect.Request apply; out of range is skipped), then calls done
+local gearRun = 0
+function Council.UpdateRaidGear(units, done)
+    gearRun = gearRun + 1
+    local run, k, tries = gearRun, 1, 0
+    local function step()
+        if run ~= gearRun then return end
+        if k > #units or ns.InCombat() then
+            -- the last inspect answer needs a moment
+            ns.After(#units > 0 and 2 or 0, function() if run == gearRun and done then done() end end)
+            return
+        end
+        if ns.Try(ns.Inspect.Request, units[k], true) or tries >= 2 then k, tries = k + 1, 0 else tries = tries + 1 end
+        ns.After(1.2, step)
+    end
+    step()
+end
+
+-- The raid as JSON for the loot council website: every raider with spec, won items and
+-- full gear, the loot master's queue and the session. nil outside a group (and no test).
+function Council.RaidExport()
+    local test = testRaid()
+    if not test and not IsInGroup() then return nil end
+    local zone, kind, _, _, _, _, _, mapID = ns.Call(GetInstanceInfo)
+    if kind ~= "raid" and kind ~= "party" then zone, mapID = nil, nil end
+    local raiders = {}
+    for _, x in ipairs(Council.RaidMembers()) do
+        local gear = slotMap(x.gear)
+        raiders[#raiders + 1] = Council.JsonObject(
+            "name", webName(x.key, x.name), "class", textOrNil(x.class), "spec", textOrNil(x.spec),
+            "won30", (Council.WonRecent(x.key, 30)), "gearSource", gear and x.source or nil,
+            "gearUpdated", gear and timeOrNil(x.t) or nil, "gear", gear)
+    end
+    local queue = {}
+    for _, it in ipairs(Council.pending) do
+        local s = Items.String(it) or it
+        if type(s) == "string" then queue[#queue + 1] = s end
+    end
+    local s = Council.session
+    if s and s.test and not test then s = nil end
+    local session
+    if s then
+        local items = {}
+        for i, item in ipairs(s.items) do
+            local list = {}
+            for key, c in pairs(s.cand and s.cand[i] or {}) do
+                if type(c) == "table" and not NO_ANSWER[c.r or "none"] then
+                    local info, order = Council.ResponseInfo(c.r, s)
+                    list[#list + 1] = { key = key, c = c, info = info, order = order or 99 }
+                end
+            end
+            -- the answer buttons' order, then by name
+            table.sort(list, function(a, b)
+                if a.order ~= b.order then return a.order < b.order end
+                return a.key < b.key
+            end)
+            local responses = {}
+            for _, x in ipairs(list) do
+                local gear = {}
+                for _, g in ipairs(type(x.c.g) == "table" and x.c.g or {}) do
+                    if type(g) == "string" and g ~= "" then gear[#gear + 1] = g end
+                end
+                responses[#responses + 1] = Council.JsonObject("name", webName(x.key, x.c.name), "response", textOrNil(x.info.t),
+                    "responseKey", textOrNil(x.c.r), "note", type(x.c.n) == "string" and x.c.n or "", "gear", Council.JsonArray(gear))
+            end
+            local won = item.awarded and s.cand and s.cand[i] and s.cand[i][item.awarded]
+            items[#items + 1] = Council.JsonObject("item", item.s,
+                "awarded", item.awarded and webName(item.awarded, won and won.name) or nil, "responses", Council.JsonArray(responses))
+        end
+        session = Council.JsonObject("id", tostring(s.id), "started", timeOrNil(s.started), "items", Council.JsonArray(items))
+    end
+    local mode = ns.CouncilMode and ns.CouncilMode.Get()
+    return Council.JsonEncode(Council.JsonObject(
+        "format", "lglc-raid", "v", 1, "addon", ns.version, "exported", timeOrNil(ns.Now()), "test", test and true or false,
+        "zone", textOrNil(zone) or textOrNil(s and s.zone), "mapID", numOrNil(mapID),
+        "lootMode", textOrNil(mode) or (test and "ml" or nil),
+        "ml", webName(test and test.ml or Council.LootMasterKey()), "lastBoss", Council.LastBoss() or textOrNil(s and s.boss),
+        "raiders", Council.JsonArray(raiders), "queue", Council.JsonArray(queue), "session", session))
+end
+
+-- may I export? the loot master, the raid lead and assistants, council members; a test always
+function Council.MayExportRaid()
+    if testRaid() then return true end
+    if not IsInGroup() then return false end
+    return Council.MayStart() or Council.IsCouncilMember(Names.Me(), Council.Config())
+end
+
+-- The button: asks to update old gear first (out of combat), then shows the text to copy
+function Council.ExportForWebsite()
+    if not testRaid() and not IsInGroup() then ns.Print(L.LCW2_NO_GROUP); return end
+    if not Council.MayExportRaid() then ns.Print(L.LCW2_NOT_ALLOWED); return end
+    local function show()
+        local text = Council.RaidExport()
+        if not text then ns.Print(L.LCW2_NO_GROUP); return end
+        local old, none = Council.RaidGearStatus()
+        local hint = L.LCW2_HINT
+        if old + none > 0 then hint = hint .. " " .. L.LCW2_HINT_OLD:format(old, none) end
+        ns.Share.ShowText(L.LCW2_TITLE, hint, text)
+    end
+    local old, none, units = Council.RaidGearStatus()
+    if #units == 0 or ns.InCombat() or not ns.Inspect then return show() end
+    ns.UI.Confirm({
+        title = L.LCW2_TITLE, text = L.LCW2_ASK:format(old, none, #units),
+        confirmText = L.LCW2_UPDATE, cancelText = L.LCW2_NOW, onCancel = show,
+        onConfirm = function()
+            ns.Print(L.LCW2_UPDATING:format(#units))
+            Council.UpdateRaidGear(units, show)
+        end,
+    })
 end
 
 -- Manual share: send the history of the last days to the guild

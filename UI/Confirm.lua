@@ -35,7 +35,12 @@ local function create()
     close:SetPoint("TOPRIGHT", -10, -11)
     close.tip = L.CLOSE
     dialog.closeX = close
-    dialog.cancel = UI.Button(dialog, L.RM_CANCEL, 110, 28, function() dialog:Hide() end)
+    -- Cancel, or a second action (opts.cancelText + opts.onCancel)
+    dialog.cancel = UI.Button(dialog, L.RM_CANCEL, 110, 28, function()
+        local fn = dialog.onCancel
+        dialog:Hide()
+        if fn then ns.Safe(fn) end
+    end)
     dialog.cancel:SetPoint("BOTTOMRIGHT", -16, 16)
     dialog.ok = UI.Button(dialog, "", 170, 28, function()
         local fn, reload = dialog.onConfirm, dialog.reload
@@ -47,17 +52,19 @@ local function create()
     end)
     dialog.ok:SetPoint("RIGHT", dialog.cancel, "LEFT", -8, 0)
     if UI.AccentButton then UI.AccentButton(dialog.ok) end
-    dialog:SetScript("OnHide", function() dialog.onConfirm, dialog.reload = nil, nil end)
+    dialog:SetScript("OnHide", function() dialog.onConfirm, dialog.reload, dialog.onCancel = nil, nil, nil end)
 end
 
--- opts: { title, text, confirmText, onConfirm }
+-- opts: { title, text, confirmText, onConfirm, cancelText, onCancel }
 function UI.Confirm(opts)
     if not dialog then create() end
     dialog.title:SetText(opts.title or "")
     dialog.text:SetText(opts.text or "")
     dialog.ok:SetText(opts.confirmText or OKAY or "OK")
+    dialog.cancel:SetText(opts.cancelText or ns.L.RM_CANCEL)
     dialog.onConfirm = opts.onConfirm
     dialog.reload = opts.reload
+    dialog.onCancel = opts.onCancel
     local h = HEAD_H + 14 + (dialog.text:GetStringHeight() or 14) + 18 + 28 + 16
     dialog:SetHeight(math.max(130, h))
     dialog:Show()

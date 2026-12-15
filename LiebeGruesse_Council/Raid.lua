@@ -224,13 +224,13 @@ Mode.current = nil     -- { m = "ml" | "mule" | "off", by = key, all, greens }
 function Mode.Get() return Mode.current and Mode.current.m or nil end
 function Mode.Off() return Mode.Get() == "off" end
 
--- the choice of the raid leader: set the loot method, tell the raid
+-- the choice of the raid leader: tell the raid. Master loot is never set here – the
+-- raid leader sets it (and who loots) in the game, so it can always be changed there;
+-- loot mule and no council switch to group loot
 function Mode.Send(m, all, greens)
     if m ~= "ml" and m ~= "mule" and m ~= "off" then return end
-    local me = Names.Unit("player")
-    if IsInRaid() and ns.IsGroupLead("player") and SetLootMethod then
-        if m == "ml" then ns.Call(SetLootMethod, "master", me)
-        else ns.Call(SetLootMethod, "group") end
+    if m ~= "ml" and IsInRaid() and ns.IsGroupLead("player") and SetLootMethod then
+        ns.Call(SetLootMethod, "group")
     end
     local o = Council.MLOptions()
     o.lootAll = (m == "ml" and all) and true or false

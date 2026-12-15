@@ -379,6 +379,7 @@ UI.AddPage("council", L.PAGE_COUNCIL, 40, function(content, page)
         { text = L.LC_BTN_PREPARE, width = 40, icon = "package", onClick = function() ns.CouncilWindow.ShowQueue() end, tip = L.LC_PREPARE .. " – " .. L.LC_PREPARE_TIP },
         { text = L.LC_BTN_TEST, width = 40, icon = "sparkles", onClick = function() ns.CouncilPage.ShowTest() end, tip = L.LC_TEST .. " – " .. L.LC_TEST_TIP },
         { text = L.LC_BTN_SHARE, width = 40, icon = "share-2", onClick = function() Council.ShareConfig() end, tip = L.LC_SHARE .. " – " .. L.LC_SHARE_TIP },
+        { text = L.LCW2_BTN, width = 40, icon = "link", onClick = function() Council.ExportForWebsite() end, tip = L.LCW2_BTN .. " – " .. L.LCW2_TIP },
     })
     toolbar.right = true
     toolbar:SetPoint("TOPLEFT", content, "TOPLEFT", 330, -6)

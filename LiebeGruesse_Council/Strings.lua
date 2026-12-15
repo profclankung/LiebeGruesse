@@ -11,6 +11,16 @@ local strings = {
     LCT2_LOG_START = "Test started · %d items · %d simulated raiders", LCT2_LOG_STOP = "Test stopped",
     LCT2_LOG_ANSWER = "%s answered %s for %s", LCT2_LOG_VOTE = "%s voted for %s on %s",
     LCT2_LOG_AWARD = "%s went to %s", LCT2_LOG_CHANGED = "%s changed to %s",
+    -- raid export for the loot council website
+    LCW2_BTN = "Export for website", LCW2_TITLE = "Raid export for the loot council website",
+    LCW2_TIP = "Every raider with spec, items won in 30 days and full gear, the queue and the session – paste it on the loot council website. Works before the first boss; paste again later to update.",
+    LCW2_HINT = "Ctrl+A, Ctrl+C – then paste it on the loot council website.",
+    LCW2_HINT_OLD = "Gear older than 30 min: %d · none known: %d.",
+    LCW2_ASK = "Gear older than 30 minutes: %d raiders · none known: %d.\n\nUpdate it first? The %d raiders in range are inspected one after another (a few seconds), then the export opens.",
+    LCW2_UPDATE = "Update gear first", LCW2_NOW = "Export now",
+    LCW2_UPDATING = "Updating the gear of %d raiders – the export opens when it is done.",
+    LCW2_NO_GROUP = "Join a raid first – the export lists the raid's players (or start a test session in the Test tab).",
+    LCW2_NOT_ALLOWED = "Only the loot master, the raid lead and the council can export the raid.",
     -- awards
     LC_AWARD_TAKEN = "The award changed – this item goes to somebody else now",
     LC_AWARD_CHANGED_CHAT = "Change: %s goes to %s now (was %s)",
@@ -121,7 +131,7 @@ local strings = {
     LCE_MIN = "%d min", LCE_START_VOTE = "Start a vote for it", LCE_WHISPER = "Whisper %s",
     -- loot mode
     LCM_TITLE = "How is loot handed out?",
-    LCM_ML = "Master looter", LCM_ML_TEXT = "You loot, the council votes, winners get it by trade.",
+    LCM_ML = "Master looter", LCM_ML_TEXT = "Set master loot in the game yourself – the council votes, winners get it by trade.",
     LCM_MULE = "Loot mule", LCM_MULE_TEXT = "Group loot – one player needs everything, the rest pass by themselves.",
     LCM_OFF = "No council tonight", LCM_OFF_TEXT = "Pick-up group: no sessions, no automatic rolls.",
     LCM_ALL = "Loot everything to the loot master", LCM_GREENS = "Greens always to", LCM_NOBODY = "Nobody",
