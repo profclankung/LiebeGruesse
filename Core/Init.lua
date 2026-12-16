@@ -616,6 +616,8 @@ ns.On("ADDON_LOADED", function(_, name)
         ns.Database.Init()
         ns.initDone = true
         startModules()
+        -- the parts that are always on load on demand: here, before the login
+        if ns.Database.LoadRequired then ns.Database.LoadRequired() end
     elseif ns.initDone and type(name) == "string" and name:find("^" .. ADDON .. "_") then
         -- its own saved data first (Database.OwnData), then its start
         ns.Database.AttachOwn(name)

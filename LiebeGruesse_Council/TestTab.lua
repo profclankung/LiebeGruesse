@@ -179,7 +179,6 @@ function ns.CouncilTabs.Test(holder)
         { L.LCT_W_TRADE, L.LCT_W_TRADE_SUB, function() if ns.CouncilTrade then ns.CouncilTrade.Test() end end },
         { L.LCT_W_WINNER, L.LCT_W_WINNER_SUB, function() ns.CouncilAlerts.Test("winner") end },
         { L.LCT_W_EXPIRY, L.LCT_W_EXPIRY_SUB, function() ns.CouncilAlerts.Test("expiry") end },
-        { L.LCT_W_MODE, L.LCT_W_MODE_SUB, function() ns.CouncilAlerts.Test("mode") end },
         { L.LCT_W_ASSIGN, L.LCT_W_ASSIGN_SUB, function() if ns.CouncilAssign then ns.CouncilAssign.Test() end end },
     }
     win.buttons = {}
@@ -598,7 +597,7 @@ if ns.Shoot then
             { name = "lc-popup", wait = 2, setup = function() closeAll(); Council.StopTest(); session("raider"); ns.CouncilPopup.Show(true) end,
               target = function() return ns.CouncilPopup.Frame() end, cleanup = closeAll },
         }
-        for _, which in ipairs({ "winner", "expiry", "mode", "versions" }) do
+        for _, which in ipairs({ "winner", "expiry", "versions" }) do
             list[#list + 1] = { name = "lc-" .. which, setup = function() closeAll(); ns.CouncilAlerts.Test(which) end,
                 target = alertShown, cleanup = closeAll }
         end

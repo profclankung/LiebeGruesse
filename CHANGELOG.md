@@ -2,6 +2,20 @@
 
 All notable changes to Liebe Grüße – Guild Tools. Newest first.
 
+## [1.5.6] – 2026-12-16
+
+- feat(loot council): Loot goes into the queue by itself – as master looter every boss's loot lands in the item queue; remove what should not go to the council, then start or add it to the running session
+- feat(loot council): Sync tab – which setup and loot history you have, send them to the guild, fetch the newest or copy everything as text
+- feat(loot council): Item tooltips – who an item is for, how long it can still be traded, the answers so far and who got it before
+- feat(loot council): History by raid evening – a card per evening with raid, items and answers, a click shows only that evening; the date stands once per day
+- feat(loot council): Not picked up – the winner gets a whisper, a second warning at 5 minutes and "Give to … instead"
+- feat(loot council): More export formats – TSV for Excel with item links, TSV for Google Sheets, BBCode SMF and EQdkp-Plus XML
+- change(loot council): The answer popup can be resized, the council window opens bigger; a warning when announcements need a raid warning but you have no assist
+- change(loot council): The loot master bar scrolls with the mouse wheel and folds up into its head when minimised
+- change(settings): Long settings pages get tabs – Simple, All and one per card, the rest under "More"; no preview bands above the Loot council, Blessings, Ready check and Raid menu settings
+- feat(raid analysis): Pick the raid night next to the search – Pulls and Raid Night follow it
+- fix(raid analysis): Flasks and elixirs are recognised – with the item numbers of this server
+
 ## [1.5.4] – 2026-12-15
 
 - feat(loot council): Export for website – every raider with spec, items won in 30 days and full gear (enchants and gems), the item queue and the running session as one text for the loot council website, also before the first boss; old gear can be inspected first

@@ -197,6 +197,15 @@ local function candidateMenu(row)
                 func = function() Council.SetRemoved(i, key, not row.c.removed) end }
         end
     end
+    -- council members (not the loot master): change a player's answer too
+    if not ml and Council.AmCouncil(s) and item and not s.ended and not row.waiting then
+        local responses = {}
+        for _, r in ipairs(Council.ItemResponses(s, i)) do
+            responses[#responses + 1] = { text = ns.Hex(r.c[1], r.c[2], r.c[3], r.t), checked = row.c.r == r.k,
+                func = function() Council.ChangeResponse(i, key, r.k, row.c.name, row.c.c) end }
+        end
+        entries[#entries + 1] = { text = L.LCX_CHANGE_ANSWER, submenu = responses }
+    end
     entries[#entries + 1] = { divider = true }
     if ns.CouncilNotes and ns.CouncilNotes.Allowed() then
         entries[#entries + 1] = { text = UI.Glyph("pencil", "warn", 12) .. " " .. L.LCN_MENU:format(ns.CouncilNotes.Count(key)),
@@ -250,8 +259,9 @@ local function updatePrepButtons()
     local s = Council.session
     local running = s and not s.ended
     for _, b in ipairs({ frame.start, frame.recent, frame.clear, frame.back }) do b:SetShown(prep) end
-    frame.start:SetShown(prep and not running or false)
-    frame.start:SetText(L.LC_START_PENDING:format(#Council.pending))
+    local joins = running and Council.AmML(s)
+    frame.start:SetShown(prep and (not running or joins) or false)
+    frame.start:SetText((joins and L.LC_ADD_PENDING or L.LC_START_PENDING):format(#Council.pending))
     local mayStart = #Council.pending > 0 and (Council.MayStart() or not IsInGroup())
     frame.start:SetEnabled(mayStart)
     frame.start.tip = { mayStart and L.LC_START_TIP or (#Council.pending == 0 and L.LC_START_NEED_ITEMS or L.LC_START_NEED_ML) }
@@ -416,7 +426,7 @@ local function refresh()
     local ml = Council.AmML(s) and not s.ended
     frame.later:SetShown(ml and not item.awarded)
     frame.reannounce:SetShown(ml and not s.test)
-    frame.webExport:SetShown(Council.AmCouncil(s))
+    frame.webExport:SetShown(Council.AmCouncil(s) or Council.MayExportRaid())
     frame.webExport:ClearAllPoints()
     frame.webExport:SetPoint("RIGHT", frame.itemMore, "LEFT", -8, 0)
     local right = frame.webExport:IsShown() and frame.webExport or frame.itemMore
@@ -567,9 +577,10 @@ end
 local function create()
     frame = UI.Panel(UIParent, "bg", "border")
     if frame.SetClipsChildren then frame:SetClipsChildren(true) end
-    frame:SetSize(1000, 610)
-    frame.defaultSize = { 1000, 610 }
-    if not previewing then UI.Resizable(frame, "council", 820, 420, 1800, 1200, function() if frame:IsShown() then refresh() end end) end
+    -- compact by default; narrow, the list drops its optional columns
+    frame:SetSize(860, 520)
+    frame.defaultSize = { 860, 520 }
+    if not previewing then UI.Resizable(frame, "council", 600, 340, 1800, 1200, function() if frame:IsShown() then refresh() end end) end
     frame.lgTitleH = HEAD_H
     UI.Float(frame)
     frame:SetMovable(true)
@@ -743,7 +754,16 @@ local function create()
         target:SetScript("OnReceiveDrag", drop)
         target:HookScript("OnMouseUp", function() if GetCursorInfo and GetCursorInfo() == "item" then drop() end end)
     end
-    frame.start = UI.Button(frame, "", 200, 26, function() Council.Start(Council.pending, false) end)
+    frame.start = UI.Button(frame, "", 200, 26, function()
+        local s = Council.session
+        -- a session runs: the queue joins it
+        if s and not s.ended and Council.AmML(s) then
+            local n = Council.AddItems(Council.pending)
+            if n > 0 then wipe(Council.pending); ns.Fire("LG_COUNCIL"); ns.Print(L.LC_AUTO_ADDED:format(n)) end
+            return
+        end
+        Council.Start(Council.pending, false)
+    end)
     UI.AccentButton(frame.start)
     frame.start:SetPoint("BOTTOMRIGHT", -12, 12)
     frame.recent = UI.Button(frame, "", 220, 26, function() ns.CouncilQueue.AddAll(); refresh() end)
@@ -756,6 +776,13 @@ local function create()
     frame.webExport = UI.Button(frame, L.LCW2_BTN, 150, 26, function() Council.ExportForWebsite() end, "link")
     frame.webExport.tip = { L.LCW2_TIP }
 
+    -- the wheel anywhere over the window (item head, band, foot) scrolls the players
+    frame:EnableMouseWheel(true)
+    frame:SetScript("OnMouseWheel", function(_, delta)
+        local body = list and list.body
+        local fn = body and body:GetScript("OnMouseWheel")
+        if fn then fn(body, delta) end
+    end)
     -- the players
     list = UI.List(frame, {
         rowHeight = 28, noSort = true,

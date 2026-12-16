@@ -313,6 +313,19 @@ local function create()
     frame.empty:SetWordWrap(true)
     frame.empty:SetText(L.LMB_EMPTY)
     frame.more = UI.Text(frame, 10, "muted", "RIGHT")
+    -- more items than rows: the mouse wheel scrolls the list, a thin bar on the right shows where
+    frame.scrollTrack = UI.Fill(frame, "borderDim", "ARTWORK")
+    frame.scrollTrack:SetWidth(2)
+    frame.scrollThumb = UI.Fill(frame, "accent", "OVERLAY")
+    frame.scrollThumb:SetWidth(2)
+    frame:EnableMouseWheel(true)
+    frame:SetScript("OnMouseWheel", function(_, delta)
+        if ns.Movers.IsMinimized("lcBar") and not ns.Movers.active then return end
+        local before = Bar.offset or 0
+        Bar.offset = math.max(0, before - delta)
+        Bar.Layout()
+        if (Bar.offset or 0) ~= before then GameTooltip:Hide() end
+    end)
     frame.footRule = UI.Fill(frame, "borderDim", "ARTWORK")
     ns.UI.Hair(frame.footRule)
     frame.footRule:SetPoint("BOTTOMLEFT", 0, FOOT_H); frame.footRule:SetPoint("BOTTOMRIGHT", 0, FOOT_H)
@@ -359,8 +372,12 @@ function Bar.Layout()
     frame.progress:SetWidth(math.max(1, w * (total > 0 and given / total or 0)))
     frame.progress:SetShown(total > 0 and given > 0)
     local maxRows = math.max(1, o.maxRows or 8)
+    -- scrolled list: rows offset+1 … offset+maxRows (the wheel moves offset, kept in range)
+    local offset = math.max(0, math.min(Bar.offset or 0, #rows - maxRows))
+    Bar.offset = offset
     local n, timed, firstOpen = 0, false, nil
-    for _, row in ipairs(rows) do
+    for idx = offset + 1, #rows do
+        local row = rows[idx]
         if n >= maxRows then break end
         n = n + 1
         local r = frame.rows[n] or buildRow(n)
@@ -436,22 +453,42 @@ function Bar.Layout()
     frame.council:SetShown(o.buttons.window ~= false)
     frame.more:ClearAllPoints()
     frame.more:SetPoint("BOTTOMRIGHT", -8, FOOT_H + 4)
-    frame.more:SetText(#rows > n and L.LMB_MORE:format(#rows - n) or "")
-    local bodyH = (n == 0) and 40 or (n * ROW_H + 4 + (#rows > n and 14 or 0))
+    -- below the list: how many more come further down (scrolled: the wheel shows them)
+    local below = #rows - offset - n
+    frame.more:SetText(below > 0 and L.LMB_MORE:format(below) or "")
+    local scrolls = #rows > maxRows
+    local bodyH = (n == 0) and 40 or (n * ROW_H + 4 + (scrolls and 14 or 0))
+    -- the scroll bar: track over the rows, thumb as long as the shown part
+    local listH = n * ROW_H
+    frame.scrollTrack:ClearAllPoints()
+    frame.scrollTrack:SetPoint("TOPRIGHT", -2, -HEAD_H - 2)
+    frame.scrollTrack:SetHeight(math.max(1, listH))
+    frame.scrollThumb:ClearAllPoints()
+    if scrolls then
+        local thumbH = math.max(12, math.floor(listH * maxRows / #rows))
+        local top = math.floor((listH - thumbH) * offset / math.max(1, #rows - maxRows))
+        frame.scrollThumb:SetHeight(thumbH)
+        frame.scrollThumb:SetPoint("TOPRIGHT", -2, -HEAD_H - 2 - top)
+    end
     -- minimised (control strip): the title with "given x / y" only
     local mini = ns.Movers.IsMinimized("lcBar") and not ns.Movers.active
+    frame.scrollTrack:SetShown(scrolls and not mini)
+    frame.scrollThumb:SetShown(scrolls and not mini)
     if mini then
         for i = 1, #frame.rows do frame.rows[i]:Hide() end
         for i = 1, #frame.buttons do frame.buttons[i]:Hide() end
         frame.council:Hide(); frame.empty:Hide(); frame.more:SetText("")
     end
     frame.footRule:SetShown(not mini)
-    frame:SetHeight(mini and (HEAD_H + 2) or (HEAD_H + bodyH + FOOT_H + 2))
+    local fullH = HEAD_H + bodyH + FOOT_H + 2
+    local h = mini and (HEAD_H + 2) or fullH
+    frame:SetHeight(h)
     ns.UI.Motion.GlideScale(frame, o.scale)
     frame:SetAlpha(o.alpha)
     frame:ClearAllPoints()
     if docked then
-        frame:SetPoint("BOTTOMLEFT", ttAnchor.holder, "TOPLEFT", 0, 2)
+        -- minimised it folds up into its head: the head (with the controls) stays where it was
+        frame:SetPoint("BOTTOMLEFT", ttAnchor.holder, "TOPLEFT", 0, 2 + (fullH - h))
     else
         frame:SetPoint("TOPLEFT", ns.Movers.anchors.lcBar and ns.Movers.anchors.lcBar.holder or UIParent, "TOPLEFT")
     end

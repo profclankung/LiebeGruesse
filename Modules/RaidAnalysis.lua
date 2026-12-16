@@ -34,18 +34,31 @@ RA.DPS_CDS = {
 ---------------------------------------------------------------------------
 -- Consumables: what an aura is (the ready check uses this, too)
 ---------------------------------------------------------------------------
-local FLASK_IDS = { [17626] = true, [17627] = true, [17628] = true, [17629] = true, [17624] = true }
+-- titans, distilled wisdom, supreme power, chromatic resistance, petrification;
+-- WoW: Forever natural accuracy, aggression, precision, swiftness (ids from wowhead/forever, 12-16;
+-- the swiftness buff is named "Flask of Natural Accuracy" in the game data)
+local FLASK_IDS = { [17626] = true, [17627] = true, [17628] = true, [17629] = true, [17624] = true,
+    [1293740] = true, [1293741] = true, [1293742] = true, [1293743] = true }
 local ELIXIR_IDS = {
     [11405] = true, [17538] = true, [17539] = true, [11474] = true, [26276] = true, [21920] = true, [11334] = true,
     [3593] = true, [11348] = true, [24361] = true, [24363] = true, [16323] = true, [16329] = true, [17038] = true,
     [24382] = true, [25804] = true, [11390] = true, [11396] = true, [3166] = true, [7844] = true, [17535] = true,
     [10668] = true, [10692] = true, [10693] = true, [10669] = true, [15233] = true, [16321] = true, [16322] = true,
     [16325] = true, [16326] = true, [16327] = true,
+    [11371] = true, [1310077] = true,                 -- Gift of Arthas; Elixir of Holy Power (Forever: own id)
+    -- WoW: Forever elixirs: cunning, phalanx, greater cleric's, greater fortitude, wicked regeneration,
+    -- owl, sages, greater mageblood, nature power, greater spirit, whale, ferocity, grizzly
+    [1250918] = true, [1250920] = true, [1250926] = true, [1250931] = true, [1250932] = true,
+    [1250940] = true, [1250941] = true, [1250948] = true, [1250972] = true, [1250979] = true,
+    [1250981] = true, [1250985] = true, [1250986] = true,
 }
 local FOOD_IDS = { [19705] = true, [19706] = true, [19708] = true, [19709] = true, [19710] = true, [19711] = true,
     [24799] = true, [25661] = true, [18192] = true, [18193] = true, [18194] = true, [18222] = true, [22730] = true,
     [25694] = true, [25941] = true, [24870] = true }
-local FLASK_WORDS = { "flask", "fläschchen" }
+-- the buffs of the flasks are named without "Flask" (Distilled Wisdom …); WoW: Forever
+-- adds four natural flasks
+local FLASK_WORDS = { "flask", "fläschchen", "distilled wisdom", "supreme power", "chromatic resistance",
+    "petrification", "natural accuracy", "natural aggression", "natural precision", "natural swiftness" }
 local ELIXIR_WORDS = { "elixir", "elixier", "juju", "firewater", "feuerwasser", "zanza", "rumsey" }
 local FOOD_WORDS = { "well fed", "satt", "gut gesättigt" }
 

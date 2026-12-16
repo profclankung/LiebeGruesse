@@ -154,16 +154,7 @@ UI.AddPage("blessings", L.PAGE_BLESSINGS, 33, function(root, page)
         local Q, store = ns.QoLKit, ns.BlessingsBar.LookStore(o)
         local function textMore(prefix, opts, after) return Q and Q.TextOptions(store, prefix, nil, after or barUpdate, nil, opts) or nil end
 
-        -- design 3: the blessing bar with sample classes as a band above the
-        -- settings – every change shows right away
-        local live = UI.LivePreview(ns.BlessingsBar.PaintPreview, { fixed = true })
-        live:SetHeight(290)
-        UI.StickyPreview(form, live, L.BLESS_LIVE_NOTE)
-        UI.PreviewActions(live, {
-            { L.BLESS_OPEN, function() ns.BlessAssign.Toggle() end, icon = "sparkles", width = 150 },
-            { L.MOVE_ELEMENTS, function() ns.Window.ToggleMovers() end, icon = "move", width = 150 },
-        })
-
+        -- (no preview band any more, 12-16: Open and Move sit under the three parts)
         -- the three parts
         local parts = form:Section(L.BLESS_PARTS, { bare = true })
         cards = makeCards({
@@ -183,6 +174,10 @@ UI.AddPage("blessings", L.PAGE_BLESSINGS, 33, function(root, page)
             form:Refresh()
         end)
         parts:Custom(cards, CARD_H)
+        parts:Buttons({
+            { L.BLESS_OPEN, function() ns.BlessAssign.Toggle() end, icon = "sparkles", width = 150 },
+            { L.MOVE_ELEMENTS, function() ns.Window.ToggleMovers() end, icon = "move", width = 150 },
+        })
 
         -- who sees button and strip (no module of its own for the raid lead)
         local who = form:Section(L.BLESS_WHO_SECTION)

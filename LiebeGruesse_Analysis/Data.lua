@@ -169,6 +169,30 @@ end
 function A.Night(p) return date("%Y-%m-%d", (p.at or 0) - NIGHT_SHIFT) end
 function A.NightTitle(p) return date("%a %d %b", (p.at or 0) - NIGHT_SHIFT) end
 
+-- the raid night picked above the views (A.Night key; nil = every night)
+A.night = nil
+-- every raid night, newest first: { key, title, n (pulls), at (first pull) }
+function A.Nights()
+    local out, byKey = {}, {}
+    for _, p in ipairs(A.Sorted()) do
+        local k = A.Night(p)
+        local e = byKey[k]
+        if not e then e = { key = k, title = A.NightTitle(p), n = 0, at = p.at or 0 }; byKey[k] = e; out[#out + 1] = e end
+        e.n = e.n + 1
+        e.at = math.min(e.at, p.at or e.at)
+    end
+    return out, byKey
+end
+-- the pulls the views show: those of the picked night (all when none or it is gone), newest first
+function A.Shown()
+    local list = A.Sorted()
+    if not A.night then return list end
+    local out = {}
+    for _, p in ipairs(list) do if A.Night(p) == A.night then out[#out + 1] = p end end
+    if #out == 0 then A.night = nil; return list end
+    return out
+end
+
 -- the pulls of the night of p, oldest first, and the number of p in it
 function A.NightPulls(p)
     local key, out = A.Night(p), {}

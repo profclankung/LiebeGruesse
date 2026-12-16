@@ -81,6 +81,7 @@ local enUS = {
     LC_NO_ANSWERS = "No answers yet.", LC_VOTED_BY = "Votes: %s",
 
     SETTINGS_GENERAL = "General", SETTINGS_COOLDOWNS = "Cooldown tracker",
+    AREA_SIMPLE = "Simple", AREA_ALL = "All", AREA_MORE = "More",
     SET_MINIMAP = "Show minimap button", SET_TOASTS = "Feed pop-ups", SET_TOASTS_TIP = "Short notifications for new guild feed events.",
     SET_TOOLTIPS = "Extra tooltip lines", SET_TOOLTIPS_TIP = "Item level, spec, professions and main for guild members.",
     SET_MAIN = "Main character of this character (empty = this is a main):", SET_MAIN_PLACEHOLDER = "Name Surname",
@@ -646,6 +647,7 @@ local enUS9 = {
     LCB_DOCK = "Dock onto the trade expiration timers", LCB_DOCK_TIP = "The bar sits on top of the trade timers, takes their width and moves with them. Off: own position in “Move elements”.",
     RESIZE_TIP = "Drag to resize · double-click: default size", LC_MORE = "More",
     LC_FMT_csv = "CSV (Excel, Sheets)", LC_FMT_tsv = "TSV (tab separated)", LC_FMT_discord = "Discord", LC_FMT_bbcode = "BBCode (forum)", LC_FMT_json = "JSON",
+    LC_FMT_excel = "TSV (Excel, with item links)", LC_FMT_sheets = "TSV (Google Sheets / German Excel)", LC_FMT_bbsmf = "BBCode SMF (by player)", LC_FMT_eqxml = "EQdkp-Plus XML",
     LCB_TIP_QUEUE = "Opens the queue: items for the next session (drag items in, Alt-click).",
     LCB_TIP_ADD_ALL = "Queues every tradeable loot item from your bags.",
     LCB_TIP_START_EMPTY = "Nothing queued yet – a click first adds all tradeable loot from your bags, then starts.",

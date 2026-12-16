@@ -53,6 +53,8 @@ function Council.Upgrade(cfg)
     if type(cfg.sets) ~= "table" then cfg.sets = {} end
     if cfg.sets.token == nil then cfg.sets.token = Council.CopySet(Council.TOKEN_RESPONSES) end
     if cfg.remind == nil then cfg.remind = 20 end
+    -- the loot master's loot goes into the queue by itself (prepared, not started)
+    if cfg.autoSession == nil then cfg.autoSession = true end
     if cfg.askMode == nil then cfg.askMode = true end
     if cfg.notes == nil then cfg.notes = true end
     if cfg.versionCheck == nil then cfg.versionCheck = true end
@@ -375,6 +377,12 @@ function Council.Start(itemList, test, opts)
     if not test then
         if not IsInGroup() then ns.Print(L.NOT_IN_GROUP); return end
         if not Council.MayStart() then ns.Print(L.LC_NOT_ML); return end
+        -- raid warning set, but no lead or assist: it would only reach raid chat
+        if Council.Config().announceChannel == "RAID_WARNING" and IsInRaid()
+            and not (ns.Call(UnitIsGroupLeader, "player") or ns.Call(UnitIsGroupAssistant, "player")) then
+            ns.Print(L.LC_RW_NO_ASSIST)
+            if ns.UI and ns.UI.Toast then ns.UI.Toast(L.LC_RW_NO_ASSIST_TITLE, L.LC_RW_NO_ASSIST) end
+        end
     end
     -- each item with its type (own answer buttons) and its trade time left
     local holdings = (not test and ns.CouncilTrade) and ns.CouncilTrade.Holdings(true) or {}
@@ -422,6 +430,28 @@ function Council.Start(itemList, test, opts)
     if not test then wipe(Council.pending) end
     send("LS", { s = data }, { test = test })
     return data
+end
+
+-- More items for the running session (later loot of the evening): the loot master
+-- sends them, every client appends them; the session ends only by hand
+function Council.AddItems(itemList)
+    local s = Council.session
+    if not s or s.ended or not Council.AmML(s) then return 0 end
+    local holdings = (not s.test and ns.CouncilTrade) and ns.CouncilTrade.Holdings(true) or {}
+    local items = {}
+    for _, item in ipairs(itemList or {}) do
+        local str = Items.String(item) or item
+        if type(str) == "string" then
+            local x
+            for _, h in ipairs(holdings) do
+                if h.s == str or (h.id or Items.ID(h.s)) == Items.ID(str) then x = math.floor(math.max(0, h.expires - GetTime())); break end
+            end
+            items[#items + 1] = { s = str, ty = Council.ItemType(str), x = x }
+        end
+    end
+    if #items == 0 then return 0 end
+    send("LI", { id = s.id, items = items, b = Council.LastBoss() }, s)
+    return #items
 end
 
 function Council.End()
@@ -509,8 +539,9 @@ end
 
 -- Sets a candidate's response (e.g. after a whisper or a misclick)
 function Council.ChangeResponse(i, candidate, response, name, class)
-    local s = mlSession()
-    if not s or not s.items[i] then return end
+    -- the loot master and every council member (not only the loot master)
+    local s = Council.session
+    if not s or s.ended or not Council.AmCouncil(s) or not s.items[i] then return end
     send("LCR", { id = s.id, i = i, c = candidate, r = response, name = name, cl = class }, s)
 end
 
@@ -748,6 +779,30 @@ local function current(id)
     local s = Council.session
     if s and s.id == id then return s end
 end
+
+-- items added to the running session (Council.AddItems)
+Comm.Register("LI", function(data, sender)
+    local s = current(data.id)
+    if not s or s.ended or not Names.Same(s.ml, sender) or type(data.items) ~= "table" then return end
+    local added = 0
+    for _, item in ipairs(data.items) do
+        if type(item) == "table" and type(item.s) == "string" and #s.items < 80 then
+            local left = tonumber(item.x)
+            local i = #s.items + 1
+            s.items[i] = { s = item.s, ty = item.ty, tradeUntil = left and (GetTime() + left) or nil }
+            s.cand[i] = {}
+            s.votes[i] = {}
+            added = added + 1
+        end
+    end
+    if added == 0 then return end
+    if type(data.b) == "string" then s.boss = data.b end
+    -- the new items get the full answer time
+    s.receivedAt = GetTime()
+    changed()
+    if ns.Database.Settings().modules.council ~= false and ns.CouncilPopup and ns.CouncilPopup.Show then ns.CouncilPopup.Show() end
+    ns.Fire("LG_COUNCIL_ITEMS", s, added)
+end)
 
 Comm.Register("LR", function(data, sender, ch)
     local s = current(data.id)
@@ -1099,10 +1154,17 @@ Comm.Register("LX", function(data, sender)
     changed()
 end)
 
+-- a sender of the loot master's or the council's messages of a session
+local function councilOf(s, who)
+    if Names.Same(s.ml, who) then return true end
+    for _, key in ipairs(s.council or {}) do if Names.Same(key, who) then return true end end
+    return false
+end
+
 Comm.Register("LCR", function(data, sender)
     local s = current(data.id)
     local i = tonumber(data.i)
-    if not s or not i or not s.cand[i] or not Names.Same(s.ml, sender) or type(data.c) ~= "string" then return end
+    if not s or not i or not s.cand[i] or not councilOf(s, sender) or type(data.c) ~= "string" then return end
     local c = s.cand[i][data.c]
     if not c then
         c = { g = {}, name = data.name or data.c, c = data.cl, t = ns.Now() }
@@ -1293,7 +1355,7 @@ function Council.CleanConfig(cfg)
         announceChannel = CHANNELS[cfg.announceChannel] and cfg.announceChannel or nil,
         t = tonumber(cfg.t) or 0, by = str(cfg.by, 60), names = {}, reasons = {}, responses = {},
         hideVotes = flag(cfg.hideVotes, true), remind = num(cfg.remind, 0, 120, 20), askMode = flag(cfg.askMode, true),
-        notes = flag(cfg.notes, true), versionCheck = flag(cfg.versionCheck, true), jumpNext = flag(cfg.jumpNext, true), sets = {},
+        notes = flag(cfg.notes, true), versionCheck = flag(cfg.versionCheck, true), jumpNext = flag(cfg.jumpNext, true), autoSession = flag(cfg.autoSession, true), sets = {},
     }
     if type(cfg.names) == "table" then
         for _, n in ipairs(cfg.names) do
@@ -1486,6 +1548,30 @@ ns.On("LOOT_OPENED", function()
     ns.Safe(Council.AutoAssign)
     local items = lootItems()
     if #items == 0 then return end
+    -- the loot goes into the queue by itself (each corpse's items once): there it can be
+    -- removed, exported for the website, and started (or added to a running session) by hand
+    if Council.Config().autoSession ~= false and IsInRaid() and Council.MayStart() then
+        Council.lootSeen = Council.lootSeen or {}
+        local fresh, cfg = {}, Council.Config()
+        local corpse = ns.Call(UnitGUID, "target") or "?"
+        for slot = 1, (ns.Call(GetNumLootItems) or 0) do
+            local s = Items.String(ns.Call(GetLootSlotLink, slot))
+            local info = s and Items.Info(s)
+            if info and (info.quality or 0) >= (cfg.quality or 4) and not assignTarget(info.quality or 0) and not Council.IsIgnored(s, info) then
+                local src = GetLootSourceInfo and ns.Call(GetLootSourceInfo, slot) or corpse
+                local key = tostring(src) .. ":" .. slot .. ":" .. s
+                if not Council.lootSeen[key] then Council.lootSeen[key] = true; fresh[#fresh + 1] = s end
+            end
+        end
+        if #fresh > 0 then
+            for _, s in ipairs(fresh) do table.insert(Council.pending, s) end
+            ns.Print(L.LC_AUTO_QUEUED:format(#fresh, #Council.pending))
+            ns.Fire("LG_COUNCIL")
+            if ns.CouncilWindow and ns.CouncilWindow.ShowQueue then ns.CouncilWindow.ShowQueue() end
+        end
+        if lootButton then lootButton:Hide() end
+        return
+    end
     if not lootButton then
         lootButton = ns.UI.Button(UIParent, "", 220, 26, function()
             local list = lootItems()
@@ -1506,6 +1592,42 @@ ns.On("LOOT_OPENED", function()
     lootButton:Show()
 end)
 ns.On("LOOT_CLOSED", function() if lootButton then lootButton:Hide() end end)
+
+---------------------------------------------------------------------------
+-- The loot master's queue for everyone (officers export it for the website
+-- before the loot goes out): sent when it changes, and on request
+---------------------------------------------------------------------------
+local function shareQueue()
+    if not IsInGroup() or not Council.MayStart() then return end
+    local list = {}
+    for i, it in ipairs(Council.pending) do
+        if i > 40 then break end
+        local s = Items.String(it) or it
+        if type(s) == "string" then list[#list + 1] = s end
+    end
+    Comm.Send("LP", { q = list }, "GROUP", { priority = "bulk" })
+end
+Council.ShareQueue = shareQueue
+ns.On("LG_COUNCIL", function()
+    if not IsInGroup() or not Council.MayStart() then return end
+    local sig = table.concat(Council.pending, ";")
+    if sig == Council.sharedSig then return end
+    Council.sharedSig = sig
+    ns.Debounce("lc-share-queue", 1, shareQueue)
+end)
+Comm.Register("LP", function(data, sender, ch)
+    if type(data.q) ~= "table" or not senderMayLead(sender, ch) then return end
+    local items = {}
+    for i, s in ipairs(data.q) do
+        if i > 40 then break end
+        if type(s) == "string" and s:match("^item:") then items[#items + 1] = s end
+    end
+    Council.remoteQueue = { from = sender, items = items, at = GetTime() }
+end)
+Comm.Register("LPQ", function(_, sender)
+    if Names.Same(sender, Names.Me()) then return end
+    ns.Debounce("lc-share-queue", 0.3, shareQueue)
+end)
 
 ---------------------------------------------------------------------------
 -- Test mode: a local session with fake raiders
@@ -1851,7 +1973,7 @@ local function csvCell(v, sep)
     return v
 end
 
-Council.EXPORT_FORMATS = { "rclc", "gargul", "nota", "csv", "tsv", "discord", "bbcode", "json" }
+Council.EXPORT_FORMATS = { "rclc", "gargul", "nota", "csv", "tsv", "excel", "sheets", "discord", "bbcode", "bbsmf", "eqxml", "json" }
 
 -- full name with realm, as the import formats expect it
 local function fullName(name)
@@ -1925,6 +2047,75 @@ function Council.HistoryExport(format, days)
             for i, c in ipairs(cols) do cells[i] = csvCell(x[c], sep) end
             lines[#lines + 1] = table.concat(cells, sep)
         end
+    elseif format == "excel" or format == "sheets" then
+        -- as RCLootCouncil's TSV: the item as a wowhead link formula (Excel takes "," in formulas,
+        -- Google Sheets and German Excel ";")
+        local d = format == "sheets" and ";" or ","
+        lines[1] = table.concat({ "player", "date", "time", "item", "itemID", "itemString", "response", "votes", "class", "instance",
+            "boss", "gear1", "gear2", "responseID", "isAwardReason", "rollType", "subType", "equipLoc", "note", "owner" }, "\t")
+        for _, r in ipairs(list) do
+            local x = row(r)
+            local formula = ('=HYPERLINK("https://www.wowhead.com/forever/item=%s"%s"%s")'):format(x.itemID, d, tostring(x.item):gsub('"', "'"))
+            local v = { x.full, x.date, x.time, formula, x.itemID, x.itemString, x.response, x.votes, x.class, x.instance, x.boss,
+                "", "", x.responseID, "false", "normal", x.subType, x.equipLoc, "", x.owner }
+            for i = 1, #v do v[i] = tostring(v[i]):gsub("[\t\r\n]", " ") end
+            lines[#lines + 1] = table.concat(v, "\t")
+        end
+    elseif format == "bbsmf" then
+        -- BBCode for SMF forums: grouped by player
+        local byPlayer, order = {}, {}
+        for _, r in ipairs(list) do
+            local x = row(r)
+            if not byPlayer[x.player] then byPlayer[x.player] = {}; order[#order + 1] = x.player end
+            table.insert(byPlayer[x.player], x)
+        end
+        table.sort(order)
+        for _, p in ipairs(order) do
+            lines[#lines + 1] = "[b]" .. p .. ":[/b]"
+            lines[#lines + 1] = "[list]"
+            for _, x in ipairs(byPlayer[p]) do
+                lines[#lines + 1] = ("[*][url=https://www.wowhead.com/forever/item=%s]%s[/url] Response: %s."):format(x.itemID, x.item, x.response)
+            end
+            lines[#lines + 1] = "[/list]"
+            lines[#lines + 1] = ""
+        end
+    elseif format == "eqxml" then
+        -- EQdkp-Plus XML (also read by Enjin), as RCLootCouncil writes it
+        local function esc(v) return (tostring(v or ""):gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;")) end
+        local items, members, bosses, zones, bossSeen, zoneSeen = {}, {}, {}, {}, {}, {}
+        local first, last = math.huge, 0
+        for _, r in ipairs(list) do
+            local x = row(r)
+            local t = x.t or 0
+            first, last = math.min(first, t), math.max(last, t)
+            local boss, zone = esc(x.boss:gsub(",", "")), esc(x.instance:gsub(",", ""))
+            items[#items + 1] = ("\t\t<item>\n\t\t\t<itemid>%s</itemid>\n\t\t\t<name>%s</name>\n\t\t\t<member>%s</member>\n\t\t\t<time>%d</time>\n\t\t\t<count>1</count>\n\t\t\t<cost>%s</cost>\n\t\t\t<note>%s</note>\n\t\t\t%s\n\t\t\t%s\n\t\t</item>"):format(
+                esc(x.itemString), esc(x.item), esc(x.player), t, x.votes or 0, esc(x.response),
+                boss ~= "" and ("<boss>" .. boss .. "</boss>") or "<boss />", zone ~= "" and ("<zone>" .. zone .. "</zone>") or "<zone />")
+            members[x.player] = true
+            if boss ~= "" and not bossSeen[boss] then
+                bossSeen[boss] = true
+                bosses[#bosses + 1] = ("\t\t<bosskill>\n\t\t\t<name>%s</name>\n\t\t\t<time>%d</time>\n\t\t</bosskill>"):format(boss, t)
+            end
+            if zone ~= "" and not zoneSeen[zone] then
+                zoneSeen[zone] = true
+                zones[#zones + 1] = ("\t\t<zone>\n\t\t\t<enter>%d</enter>\n\t\t\t<leave>%d</leave>\n\t\t\t<name>%s</name>\n\t\t</zone>"):format(t, t, zone)
+            end
+        end
+        if first == math.huge then first = 0 end
+        local mem = {}
+        for name in pairs(members) do mem[#mem + 1] = ("\t\t<member>\n\t\t\t<name>%s</name>\n\t\t\t<times>\n\t\t\t\t<time type=\"join\">%d</time>\n\t\t\t\t<time type=\"leave\">%d</time>\n\t\t\t</times>\n\t\t</member>"):format(name, first, last) end
+        table.sort(mem)
+        lines[#lines + 1] = "<raidlog><head><export><name>EQdkp Plus XML</name><version>1.0</version></export>"
+            .. "<tracker><name>Liebe Gruesse</name><version>" .. esc(ns.version) .. "</version></tracker>"
+            .. "<gameinfo><game>World of Warcraft</game><language>" .. esc(GetLocale and GetLocale() or "enUS") .. "</language><charactername>"
+            .. esc(Names.Display(Names.Me())) .. "</charactername></gameinfo></head>"
+        lines[#lines + 1] = "<raiddata>"
+        lines[#lines + 1] = "\t<zones>"; for _, z in ipairs(zones) do lines[#lines + 1] = z end; lines[#lines + 1] = "\t</zones>"
+        lines[#lines + 1] = "\t<bosskills>"; for _, b in ipairs(bosses) do lines[#lines + 1] = b end; lines[#lines + 1] = "\t</bosskills>"
+        lines[#lines + 1] = "\t<members>"; for _, m in ipairs(mem) do lines[#lines + 1] = m end; lines[#lines + 1] = "\t</members>"
+        lines[#lines + 1] = "\t<items>"; for _, it in ipairs(items) do lines[#lines + 1] = it end; lines[#lines + 1] = "\t</items>"
+        lines[#lines + 1] = "</raiddata></raidlog>"
     elseif format == "discord" then
         lines[1] = "**" .. L.LC_HISTORY .. "**"
         for _, r in ipairs(list) do
@@ -1935,18 +2126,20 @@ function Council.HistoryExport(format, days)
         lines[1] = "[b]" .. L.LC_HISTORY .. "[/b][list]"
         for _, r in ipairs(list) do
             local x = row(r)
-            lines[#lines + 1] = ("[*]%s – [url=https://www.wowhead.com/classic/item=%s]%s[/url] – %s (%s)"):format(x.date, x.itemID, x.item, x.player, x.response)
+            lines[#lines + 1] = ("[*]%s – [url=https://www.wowhead.com/forever/item=%s]%s[/url] – %s (%s)"):format(x.date, x.itemID, x.item, x.player, x.response)
         end
         lines[#lines + 1] = "[/list]"
-    else -- json
+    else -- json: the fields of RCLootCouncil's JSON export (and the player without realm)
         local items = {}
         for _, r in ipairs(list) do
             local x = row(r)
-            items[#items + 1] = ('{"player":"%s","date":"%s","time":"%s","item":"%s","itemID":%s,"response":"%s","votes":%d}'):format(
-                x.player:gsub('"', '\\"'), x.date, x.time, tostring(x.item):gsub('"', '\\"'), tonumber(x.itemID) or 0,
-                tostring(x.response):gsub('"', '\\"'), x.votes)
+            items[#items + 1] = Council.JsonObject("player", x.full, "playerName", x.player, "date", x.date, "time", x.time,
+                "id", x.id, "itemID", tonumber(x.itemID) or 0, "itemString", x.itemString, "itemName", tostring(x.item),
+                "response", tostring(x.response), "responseID", tostring(x.responseID), "votes", tonumber(x.votes) or 0,
+                "class", x.class, "instance", x.instance, "boss", x.boss, "subType", x.subType, "equipLoc", x.equipLoc,
+                "owner", x.owner, "servertime", x.t)
         end
-        lines[1] = "[" .. table.concat(items, ",") .. "]"
+        lines[1] = Council.JsonEncode(Council.JsonArray(items))
     end
     return table.concat(lines, "\n"), #list
 end
@@ -2136,7 +2329,9 @@ function Council.RaidExport()
             "gearUpdated", gear and timeOrNil(x.t) or nil, "gear", gear)
     end
     local queue = {}
-    for _, it in ipairs(Council.pending) do
+    local source = Council.pending
+    if #source == 0 and Council.remoteQueue and (GetTime() - Council.remoteQueue.at) < 6 * 3600 then source = Council.remoteQueue.items end
+    for _, it in ipairs(source) do
         local s = Items.String(it) or it
         if type(s) == "string" then queue[#queue + 1] = s end
     end
@@ -2187,12 +2382,19 @@ function Council.MayExportRaid()
     if testRaid() then return true end
     if not IsInGroup() then return false end
     return Council.MayStart() or Council.IsCouncilMember(Names.Me(), Council.Config())
+        or ns.Guild.IsOfficer(Names.Me()) == true
 end
 
 -- The button: asks to update old gear first (out of combat), then shows the text to copy
-function Council.ExportForWebsite()
+function Council.ExportForWebsite(asked)
     if not testRaid() and not IsInGroup() then ns.Print(L.LCW2_NO_GROUP); return end
     if not Council.MayExportRaid() then ns.Print(L.LCW2_NOT_ALLOWED); return end
+    -- not the loot master: ask for the loot master's queue first (answer within a moment)
+    if not asked and not testRaid() and not Council.MayStart() then
+        Comm.Send("LPQ", {}, "GROUP", { priority = "alert" })
+        ns.After(1.5, function() Council.ExportForWebsite(true) end)
+        return
+    end
     local function show()
         local text = Council.RaidExport()
         if not text then ns.Print(L.LCW2_NO_GROUP); return end

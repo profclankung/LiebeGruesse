@@ -181,6 +181,21 @@ local function setAddon(addon, on)
     if fn then pcall(fn, addon) end
 end
 
+-- always on (council, professions, analysis): their folders load on demand – the
+-- main addon switches them on and loads them itself, right after its own start.
+-- Switched off in the addon list, they come anyway: no question, no reload.
+function Database.LoadRequired()
+    local api = C_AddOns or {}
+    local load = api.LoadAddOn or LoadAddOn
+    for key in pairs(Database.MODULE_REQUIRED) do
+        local addon = Database.MODULE_ADDON[key]
+        if addon and not addonLoaded(addon) then
+            setAddon(addon, true)
+            if load then pcall(load, addon) end
+        end
+    end
+end
+
 -- a reload is needed when a folder's switch differs from what is loaded
 function Database.ReloadNeeded()
     for key, addon in pairs(Database.MODULE_ADDON) do
@@ -247,6 +262,8 @@ ns.On("PLAYER_LOGIN", function()
     for key, addon in pairs(Database.MODULE_ADDON) do
         if Database.MODULE_REQUIRED[key] then
             st.modules[key] = nil
+            if not addonLoaded(addon) then Database.LoadRequired() end
+            -- (only when it could not be loaded at all, e.g. the folder is missing)
             if not addonLoaded(addon) then
                 setAddon(addon, true)
                 Database.requiredMissing = Database.requiredMissing or {}

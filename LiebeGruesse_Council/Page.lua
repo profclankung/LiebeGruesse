@@ -382,8 +382,8 @@ UI.AddPage("council", L.PAGE_COUNCIL, 40, function(content, page)
         { text = L.LCW2_BTN, width = 40, icon = "link", onClick = function() Council.ExportForWebsite() end, tip = L.LCW2_BTN .. " – " .. L.LCW2_TIP },
     })
     toolbar.right = true
-    toolbar:SetPoint("TOPLEFT", content, "TOPLEFT", 330, -6)
-    toolbar:SetPoint("TOPRIGHT", content, "TOPRIGHT", -(ns.Window.SearchReserve() + 12), -6)
+    toolbar:SetPoint("TOPLEFT", content, "TOPLEFT", 330, -9)
+    toolbar:SetPoint("TOPRIGHT", content, "TOPRIGHT", -(ns.Window.SearchReserve() + 12), -9)
     toolbar:Fit()
     page.toolbar = toolbar
 
@@ -1227,6 +1227,10 @@ UI.AddPage("council", L.PAGE_COUNCIL, 40, function(content, page)
     local testTab = ns.CouncilTabs.Test(holder)
     testTab:Hide()
     tabs.test = testTab
+    -- Sync: what is shared, and one click to send, fetch or copy it
+    local syncTab = ns.CouncilTabs.Sync(holder)
+    syncTab:Hide()
+    tabs.sync = syncTab
 
     -- setup
     local setup = CreateFrame("Frame", nil, holder)
@@ -1252,9 +1256,6 @@ UI.AddPage("council", L.PAGE_COUNCIL, 40, function(content, page)
     local readOnly = function() return not ns.Admin.CanEditLC() end
     local LOCK = { locked = readOnly, lockTip = L.ADM_LC_ONLY }
 
-    -- the band on top: four small previews (live with the settings), a click opens one in full
-    local preview = ns.CouncilTabs.SettingsBand(setup, form)
-    setup.band = preview
 
     local function word(on) return on and L.LCS2_ON or L.LCS2_OFF end
     local S = function() return ns.Database.Settings() end
@@ -1419,6 +1420,7 @@ UI.AddPage("council", L.PAGE_COUNCIL, 40, function(content, page)
         { value = 60, text = "60s" }, { value = 90, text = "90s" }, { value = 120, text = "2m" },
         { value = 180, text = "3m" }, { value = 300, text = "5m" },
     }, function() return cfg().timeout end, function(v) cfg().timeout = v; changed() end, { width = 220 })
+    sess:Toggle(L.LC_AUTO_SESSION, function() return cfg().autoSession ~= false end, function(v) cfg().autoSession = v; changed() end, { tip = L.LC_AUTO_SESSION_TIP })
     sess:Toggle(L.LCS2_JUMP, function() return cfg().jumpNext end, function(v) cfg().jumpNext = v; changed() end, { tip = L.LCS2_JUMP_TIP })
     sess:Toggle(L.LC_WHISPERS, function() return cfg().whispers end, function(v) cfg().whispers = v; changed() end, { tip = L.LC_WHISPERS_TIP })
     sess:Toggle(L.LC_ANNOUNCE_OPT, function() return cfg().announce end, function(v) cfg().announce = v; changed() end)
@@ -1432,6 +1434,7 @@ UI.AddPage("council", L.PAGE_COUNCIL, 40, function(content, page)
     mine:Toggle(L.LCS2_HIDE_UNUSABLE, function() return S().lcHideUnusable ~= false end, function(v) S().lcHideUnusable = v end, { tip = L.LCS2_HIDE_UNUSABLE_TIP })
     mine:Toggle(L.LC_AUTOPASS, function() return S().lcAutoPass end, function(v) S().lcAutoPass = v end, { tip = L.LC_AUTOPASS_TIP })
     mine:Toggle(L.LCS2_SOUND, function() return S().lcSound ~= false end, function(v) S().lcSound = v end)
+    mine:Toggle(L.LCI_OPT, function() return S().lcItemTip ~= false end, function(v) S().lcItemTip = v end, { tip = L.LCI_OPT_TIP })
     local q = ns.CouncilQueue.Options
     mine:Dropdown(L.LC_CLICK_MOD, function()
         local items = {}
@@ -1453,14 +1456,6 @@ UI.AddPage("council", L.PAGE_COUNCIL, 40, function(content, page)
             ns.QoLKit.TextOptions(PS, "time", nil, popRedraw, true, { color = { Theme.Color("text") } })(pop)
         end, moreTitle = L.LCX_POPUP_TIME })
     mine:Buttons({ { L.LC_OPEN_QUEUE, function() ns.CouncilWindow.ShowQueue() end } }, { col = 0 })
-
-    -- 6 loot mode: the question when the raid forms
-    local mode = form:Section(L.LCS2_MODE, { locked = readOnly, lockTip = L.ADM_LC_ONLY, collapsed = true, summary = function()
-        return cfg().askMode and L.LCS2_SUM_ASK or L.LCS2_SUM_NOASK
-    end })
-    mode:Toggle(L.LCS2_ASK_MODE, function() return cfg().askMode end, function(v) cfg().askMode = v; changed() end, { tip = L.LCS2_ASK_MODE_TIP })
-    mode:Buttons({ { L.LCS2_ASK_NOW, function() ns.CouncilAlerts.LootMode(not (IsInRaid and IsInRaid())) end, width = 190, icon = "crown" } },
-        { col = 0, unlocked = true })
 
     -- 7 reminders: trade time
     local rem = form:Section(L.LCS2_REMIND, { collapsed = true, summary = function()
@@ -1590,6 +1585,13 @@ UI.AddPage("council", L.PAGE_COUNCIL, 40, function(content, page)
         { L.PAGE_ADMIN, function() ns.Window.Show("admin") end, width = 150, icon = "shield", tip = L.ADM_OPEN_TIP },
     }, { locked = readOnly, lockTip = L.ADM_LC_ONLY })
 
+    -- tabs above the cards: Simple (Ben's picks, 12-16), All, one per card
+    form:Areas(setup, {
+        L.LC_COUNCIL_RANK, L.LC_EXTRA_NAMES_SHORT, L.LC_LOOT_MASTER_SHORT,
+        L.LCS2_NOTE_NEEDED, L.LC_TIMEOUT, L.LC_QUALITY, L.LC_AUTO_SESSION,
+        L.LC_IGNORE_BOE, L.LC_ANNOUNCE_CHANNEL,
+        L.LCS2_HIDE_UNUSABLE, L.LC_AUTOPASS, L.LCS2_SOUND, L.LCI_OPT,
+    })
 
     function setup.Refresh()
         local members = {}
@@ -1600,13 +1602,12 @@ UI.AddPage("council", L.PAGE_COUNCIL, 40, function(content, page)
         statusRow.text:SetText(Theme.HexColor(me and "good" or "muted", me and L.LC_YOU_ARE_COUNCIL or L.LC_YOU_ARE_NOT_COUNCIL) ..
             (#members > 0 and ("\n" .. L.LC_COUNCIL_IN_GROUP .. ": " .. table.concat(members, ", ")) or ""))
         form:Refresh()
-        preview.Refresh()
     end
     tabs.setup = setup
 
     local bar = UI.SubTabs(content, { { key = "history", title = L.LCS_TAB_LOOT }, { key = "queue", title = L.LCS_TAB_QUEUE },
         { key = "archive", title = L.LCH_TAB }, { key = "test", title = L.LCH_TEST_TAB },
-        { key = "setup", title = L.SETTINGS_TAB } }, function(key)
+        { key = "sync", title = L.LCY_TAB }, { key = "setup", title = L.SETTINGS_TAB } }, function(key)
         -- Loot and Item Queue are the same frame with a different view
         if key == "history" then filter.view = "history"
         elseif key == "queue" and filter.view == "history" then filter.view = "session" end
@@ -1621,11 +1622,12 @@ UI.AddPage("council", L.PAGE_COUNCIL, 40, function(content, page)
     local lastTab = bar.buttons[#bar.buttons]
     if lastTab then
         toolbar:ClearAllPoints()
-        toolbar:SetPoint("TOPLEFT", lastTab, "TOPRIGHT", 16, 0)
-        toolbar:SetPoint("TOPRIGHT", content, "TOPRIGHT", -(ns.Window.SearchReserve() + 12), -6)
+        toolbar:SetPoint("TOPLEFT", lastTab, "TOPRIGHT", 16, -9)  -- centred in the 45 high row, like the magnifier
+        toolbar:SetPoint("TOPRIGHT", content, "TOPRIGHT", -(ns.Window.SearchReserve() + 12), -9)
     end
     ns.CouncilPage = { ShowSetup = function() bar:Select("setup") end, ShowHistory = function() bar:Select("history") end, bar = bar,
         ShowArchive = function() bar:Select("archive") end, ShowTest = function() bar:Select("test") end,
+        ShowSync = function() bar:Select("sync") end,
         -- one of the loot views: "session", "looted", "history"
         ShowView = function(view)
             filter.view = view

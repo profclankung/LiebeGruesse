@@ -603,13 +603,6 @@ UI.AddPage("raidmenu", L.PAGE_RAIDMENU, 88.8, function(content, page)
     form.scroll:SetPoint("BOTTOMRIGHT", -8, 0)
     local o = RM.Settings
     local function set(key) return function(v) o()[key] = v; RM.Update() end end
-    -- design 3: the menu as a band above the settings
-    local live = UI.LivePreview(RM.PaintPreview)
-    UI.StickyPreview(form, live, L.RM_LIVE_NOTE)
-    UI.PreviewActions(live, {
-        { L.RM_TRY, function() RM.Settings().enabled = true; RM.Update(); if RM.button and RM.button:IsShown() then RM.OpenMenu(RM.button) elseif RM.strip then RM.ShowBar() end; form:Refresh() end, icon = "flag", width = 150 },
-        { L.KEY_MOVERS, function() ns.Window.ToggleMovers() end, icon = "move", width = 150 },
-    })
     local function isEdge() return o().style == "edge" end
 
     local look = form:Section(L.RM_SEC_LOOK)
@@ -621,6 +614,11 @@ UI.AddPage("raidmenu", L.PAGE_RAIDMENU, 88.8, function(content, page)
     look:Slider(L.RM_EDGE_POS, 0, 100, 1, function() return o().edgePos end, set("edgePos"), { show = isEdge, fmt = function(v) return v .. "%" end })
     look:Segment(L.RM_OPEN_ON, { { value = "click", text = L.RM_OPEN_CLICK }, { value = "hover", text = L.RM_OPEN_HOVER } },
         function() return o().open end, set("open"), { width = 220, show = function() return not isEdge() end })
+    -- (no preview band any more, 12-16: try it and move it from here)
+    look:Buttons({
+        { L.RM_TRY, function() RM.Settings().enabled = true; RM.Update(); if RM.button and RM.button:IsShown() then RM.OpenMenu(RM.button) elseif RM.strip then RM.ShowBar() end; form:Refresh() end, icon = "flag", width = 150 },
+        { L.KEY_MOVERS, function() ns.Window.ToggleMovers() end, icon = "move", width = 150 },
+    })
 
     -- where and for whom it shows: its own card (design 3)
     local where = form:Section(L.VIS_WHERE)

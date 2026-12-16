@@ -55,6 +55,14 @@ local function create()
 end
 
 function UI.UpdateMinimap()
+    -- no minimap (yet): another interface replaced it, or it is not built – try again later
+    if not Minimap then
+        if C_Timer and not UI.minimapRetry then
+            UI.minimapRetry = true
+            C_Timer.After(2, function() UI.minimapRetry = nil; if Minimap then UI.UpdateMinimap() end end)
+        end
+        return
+    end
     if not button then create() end
     button:SetShown(not ns.Database.Settings().minimap.hide)
 end

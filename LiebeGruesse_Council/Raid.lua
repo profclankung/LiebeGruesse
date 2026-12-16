@@ -259,20 +259,8 @@ ns.On("START_LOOT_ROLL", function(_, rollID)
     ns.Call(RollOnLoot, rollID, 0)
 end)
 
--- the raid forms: ask the raid leader once per evening
-local asked = false
-local function maybeAsk()
-    if asked or not IsInRaid() or not ns.IsGroupLead("player") then return end
-    if ns.Database.Settings().modules.council == false or not Council.Config().askMode then return end
-    if (ns.Call(GetNumGroupMembers) or 0) < 5 then return end
-    local last = tonumber(ns.Database.Settings().lcModeAsked) or 0
-    if ns.Now() - last < 6 * 3600 then asked = true; return end
-    asked = true
-    if ns.CouncilAlerts then ns.CouncilAlerts.LootMode() end
-end
 ns.On("GROUP_ROSTER_UPDATE", function()
     if not IsInGroup() then asked = false; Mode.current = nil; return end
-    ns.Debounce("lc-mode-ask", 3, maybeAsk)
     ns.Debounce("lc-version-ask", 8, function() if Mode.AskVersions then Mode.AskVersions() end end)
 end)
 
@@ -380,6 +368,21 @@ function Mode.Expiring(minutes)
     return out
 end
 
+-- the winner of a given item that is still in the loot master's bags: a whisper
+-- (works without the addon) when the warning starts and again at 5 min
+local whispered = {}
+local function whisperWinner(x, tier)
+    if x.st ~= "given" or not x.to then return end
+    local k = x.key .. ":" .. tier
+    if whispered[k] then return end
+    whispered[k] = true
+    local g = ns.Guild.Find(x.to)
+    local name = g and g.name or Names.Display(x.to)
+    local mins = math.max(1, math.ceil((x.left or 0) / 60))
+    ns.SendChat(L.LCE_WHISPER_WINNER:format(Items.Link(x.s) or "?", mins), "WHISPER", name)
+end
+
+local warned5 = {}
 local function checkExpiry()
     local cfg = Council.Config()
     if (cfg.remind or 0) <= 0 or ns.Database.Settings().modules.council == false then return end
@@ -387,7 +390,9 @@ local function checkExpiry()
     local list = Mode.Expiring(cfg.remind)
     local fresh = false
     for _, x in ipairs(list) do
-        if not warned[x.key] then warned[x.key] = true; fresh = true end
+        if not warned[x.key] then warned[x.key] = true; fresh = true; whisperWinner(x, 1) end
+        -- 5 min left: once more (popup, sound, whisper)
+        if (x.left or 0) <= 300 and not warned5[x.key] then warned5[x.key] = true; fresh = true; whisperWinner(x, 2) end
     end
     if not fresh then return end
     if ns.CouncilAlerts then ns.CouncilAlerts.Expiry(list, Names.Me()) end

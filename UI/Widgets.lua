@@ -3733,6 +3733,20 @@ function UI.Form(parent)
     -- another font size: lines and notes take their new heights
     Theme.OnApply(function() if form.Layout and #form.sections > 0 then ns.Safe(form.Layout, form) end end)
 
+    -- areas (Ben 12-16): a tab row above the cards – "Simple" (the settings the
+    -- page names in form.simple), "All" and one tab per card; a search always
+    -- looks through everything
+    local function searching() return (form.queryText or ""):find("%S") ~= nil end
+    local function areaOn() return form.area ~= nil and not searching() end
+    local function inArea(section, row)
+        if not areaOn() then return true end
+        if form.area == "simple" then
+            local k = type(row.labelText) == "string" and row.labelText:lower()
+            return (k and form.simple and form.simple[k]) and true or false
+        end
+        return form.area == section
+    end
+
     -- a setting that differs from its default gets a small glowing dot left of
     -- its label; a click on it sets the default again
     local function same(a, b)
@@ -4374,6 +4388,7 @@ function UI.Form(parent)
     end
 
     function form:Layout()
+        if self.areaBar then self:PaintAreas() end
         local width = body:GetWidth() or 1000
         if width < 2 then width = 1000 end
         local cols = width >= COLS_MIN and not self.oneColumn
@@ -4402,13 +4417,14 @@ function UI.Form(parent)
             local visibleRows = {}
             local filtering = self.query ~= nil
             for _, row in ipairs(section.rows) do
-                local visible = (filtering or not section.collapsed) and (not row.opts.show or row.opts.show()) and not row.filteredOut
+                local visible = (filtering or areaOn() or not section.collapsed) and (not row.opts.show or row.opts.show()) and not row.filteredOut
+                    and inArea(section, row)
                 row:SetShown(visible)
                 if visible then visibleRows[#visibleRows + 1] = row end
             end
             applyLocks(section, visibleRows)
             -- a search hides cards without a match; opts.show hides a whole card
-            local skip = (filtering and #visibleRows == 0) or (section.show and not section.show())
+            local skip = (filtering and #visibleRows == 0) or (section.show and not section.show()) or (areaOn() and #visibleRows == 0)
             if skip then for _, row in ipairs(section.rows) do row:Hide() end end
             section.card:SetShown(not skip)
             section.head:SetShown(not skip)
@@ -4563,6 +4579,146 @@ function UI.Form(parent)
 
     -- page search: nothing is hidden – matching rows (and card titles) are marked,
     -- cards with a match open, the view scrolls to the first match. Returns the number of hits.
+    -- the tab row: form:Areas(parent, { "label", ... }) after the cards exist;
+    -- labels name the rows of "Simple" (no labels: no Simple tab, "All" first)
+    function form:Areas(parent, simpleLabels, below)
+        local set, n = {}, 0
+        for _, label in ipairs(simpleLabels or {}) do
+            if type(label) == "string" then set[label:lower()] = true; n = n + 1 end
+        end
+        self.simple = n > 0 and set or nil
+        local bar = CreateFrame("Frame", nil, parent)
+        bar:SetHeight(26)
+        bar.buttons = {}
+        self.areaBar = bar
+        -- a sticky preview band (UI.StickyPreview) counts as "below" too
+        self:PlaceAreas(below or self.sticky)
+        local function make(key, title)
+            local b = CreateFrame("Button", nil, bar)
+            b.key = key
+            b.text = UI.Text(b, 12, "muted")
+            b.text:SetPoint("CENTER", 0, 1)
+            b.text:SetText(title)
+            b.line = UI.Fill(b, "accent", "ARTWORK")
+            b.line:SetPoint("BOTTOMLEFT", 4, 0); b.line:SetPoint("BOTTOMRIGHT", -4, 0); b.line:SetHeight(2)
+            b:SetSize(math.ceil(b.text:GetStringWidth() or 40) + 20, 22)
+            b:SetScript("OnClick", function()
+                form.area = b.key ~= "all" and b.key or nil
+                if form.scroll then form.scroll:SetVerticalScroll(0) end
+                form:Layout()
+            end)
+            b:SetScript("OnEnter", function(self) self.text:SetTextColor(Theme.Color("text")) end)
+            b:SetScript("OnLeave", function() form:PaintAreas() end)
+            bar.buttons[#bar.buttons + 1] = b
+            return b
+        end
+        if self.simple then make("simple", ns.L.AREA_SIMPLE or "Simple") end
+        make("all", ns.L.AREA_ALL or "All")
+        for _, section in ipairs(self.sections) do
+            if (section.title or "") ~= "" then make(section, section.title) end
+        end
+        -- what does not fit in the one row goes behind "More ▾" (the open one shows its name there)
+        local more = CreateFrame("Button", nil, bar)
+        more.text = UI.Text(more, 12, "muted")
+        more.text:SetPoint("CENTER", 0, 1)
+        more.line = UI.Fill(more, "accent", "ARTWORK")
+        more.line:SetPoint("BOTTOMLEFT", 4, 0); more.line:SetPoint("BOTTOMRIGHT", -4, 0); more.line:SetHeight(2)
+        more:SetHeight(22)
+        more:SetScript("OnClick", function()
+            local entries = {}
+            for _, b in ipairs(bar.overflow or {}) do
+                local on = b.key == form.area
+                entries[#entries + 1] = { text = b.text:GetText(), checked = on, func = function() b:Click() end }
+            end
+            if #entries > 0 then UI.ContextMenu(entries) end
+        end)
+        more:SetScript("OnEnter", function(self) self.text:SetTextColor(Theme.Color("text")) end)
+        more:SetScript("OnLeave", function() form:PaintAreas() end)
+        more:Hide()
+        bar.more = more
+        self.area = self.simple and "simple" or nil
+        bar:SetScript("OnSizeChanged", function() form:PaintAreas() end)
+        self:PaintAreas()
+        return bar
+    end
+
+    -- below: a band the cards sit under (the row goes between them)
+    function form:PlaceAreas(below)
+        local bar = self.areaBar
+        if not bar then return end
+        bar:ClearAllPoints()
+        if below then
+            bar:SetPoint("TOPLEFT", below, "BOTTOMLEFT", 6, -8)
+            bar:SetPoint("TOPRIGHT", below, "BOTTOMRIGHT", -6, -8)
+        else
+            bar:SetPoint("TOPLEFT", 6, 0)
+            bar:SetPoint("TOPRIGHT", -14, 0)
+        end
+        bar.lastH = nil
+        if bar.buttons[1] then self:PaintAreas() end
+    end
+
+    -- places the tabs in one row, marks the open one, moves the cards below the row;
+    -- the ones that do not fit go into the "More ▾" menu at the end of the row
+    function form:PaintAreas()
+        local bar = self.areaBar
+        if not bar then return end
+        local width = math.max(200, bar:GetWidth() or 600)
+        local vis, total = {}, 0
+        for _, b in ipairs(bar.buttons) do
+            local hidden = type(b.key) == "table" and b.key.show and not b.key.show()
+            if hidden then b:Hide() else vis[#vis + 1] = b; total = total + b:GetWidth() + 2 end
+        end
+        local more = bar.more
+        local overflow = {}
+        local room = width
+        if total - 2 > width and more then
+            -- room for the menu button (its widest label: the open tab's name)
+            local widest = 0
+            for _, b in ipairs(vis) do widest = math.max(widest, b:GetWidth()) end
+            room = width - math.max(80, widest + 22) - 4
+        end
+        local x, full = 0, false
+        for i, b in ipairs(vis) do
+            local w = b:GetWidth()
+            -- (Simple and All always stay in the row; after the first that does not fit, all go to the menu)
+            if full or (x + w > room and i > 2) then
+                full = true
+                overflow[#overflow + 1] = b
+                b:Hide()
+            else
+                b:ClearAllPoints()
+                b:SetPoint("TOPLEFT", x, 0)
+                b:Show()
+                x = x + w + 2
+                local on = (b.key == "all" and self.area == nil) or b.key == self.area
+                b.text:SetTextColor(Theme.Color(on and "text" or "muted"))
+                b.line:SetShown(on)
+            end
+        end
+        bar.overflow = overflow
+        if more then
+            more:SetShown(#overflow > 0)
+            if #overflow > 0 then
+                local open
+                for _, b in ipairs(overflow) do if b.key == self.area then open = b end end
+                local label = open and open.text:GetText() or (ns.L.AREA_MORE or "More") .. " (" .. #overflow .. ")"
+                more.text:SetText(label .. "  " .. UI.Glyph("chevron-down", open and "text" or "muted", 10))
+                more.text:SetTextColor(Theme.Color(open and "text" or "muted"))
+                more.line:SetShown(open ~= nil)
+                more:SetWidth(math.ceil(more.text:GetStringWidth() or 60) + 20)
+                more:ClearAllPoints()
+                more:SetPoint("TOPLEFT", x, 0)
+            end
+        end
+        local h = 26
+        if bar.lastH ~= h then
+            bar.lastH = h
+            bar:SetHeight(h)
+            self.scroll:SetPoint("TOPLEFT", bar, "BOTTOMLEFT", -6, -4)
+        end
+    end
+
     function form:Filter(query)
         local q = (query or ""):lower():gsub("^%s+", ""):gsub("%s+$", "")
         local hq = q ~= "" and query or nil

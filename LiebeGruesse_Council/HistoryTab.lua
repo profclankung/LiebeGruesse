@@ -296,6 +296,37 @@ function ns.CouncilTabs.History(holder, ctx)
     end
 
     local function redraw() if list then list:Draw() end; tab.UpdateBar() end
+
+    -- days (sorted by date): the date stands on the first row of a day, a rule above it
+    local dayFirst, dayStamp = {}, nil
+    local function dayKey(r) return date("%Y-%m-%d", r.t or 0) end
+    local function firstOfDay(row)
+        if not list or list.sortKey ~= "date" then return nil end
+        local rs = list.rows or {}
+        local stamp = tostring(rs) .. ":" .. #rs .. ":" .. tostring(list.sortDesc) .. ":" .. tostring(rs[1] and rs[1].key) .. ":" .. tostring(rs[#rs] and rs[#rs].key)
+        if stamp ~= dayStamp then
+            dayStamp = stamp
+            wipe(dayFirst)
+            local last
+            for i, x in ipairs(rs) do
+                local k = x.r and dayKey(x.r)
+                if k ~= last then dayFirst[x] = i end
+                last = k
+            end
+        end
+        return dayFirst[row] ~= nil, dayFirst[row]
+    end
+    local function dayDecorate(line, row)
+        if not line.dayRule then
+            line.dayRule = UI.Fill(line, "accent", "OVERLAY")
+            line.dayRule:SetHeight(1)
+            line.dayRule:SetPoint("TOPLEFT", 6, 0); line.dayRule:SetPoint("TOPRIGHT", -6, 0)
+            line.dayRule:SetAlpha(0.45)
+        end
+        local first, index = false, nil
+        if row and row.r then first, index = firstOfDay(row) end
+        line.dayRule:SetShown(first == true and (index or 1) > 1)
+    end
     sel = K.Selection(function() redraw() end)
 
     -- the ticked entries
@@ -327,7 +358,11 @@ function ns.CouncilTabs.History(holder, ctx)
         columns = {
             { key = "sel", title = "", width = 30, noSort = true, text = function() return "" end },
             { key = "date", title = L.LCH_COL_DATE, width = 86,
-              text = function(row) return Theme.HexColor("text", date("%a %d %b", row.r.t or 0)) end,
+              text = function(row)
+                  local first = firstOfDay(row)
+                  if first == false then return "" end
+                  return Theme.HexColor("text", date("%a %d %b", row.r.t or 0))
+              end,
               sort = function(row) return row.r.t or 0 end },
             { key = "item", title = L.COL_ITEM, flex = true, minWidth = 160, icon = function(row) return Items.Icon(row.r.i) end, iconSize = 24,
               iconBorder = function(row) return ctx.qualityColor(row) end,
@@ -363,7 +398,7 @@ function ns.CouncilTabs.History(holder, ctx)
               end,
               tip = function(row) return K.Armed("row:" .. row.key) and L.LCH_BIN_AGAIN or L.LCH_BIN_TIP end },
         },
-        decorate = K.CheckDecorate(sel, function() return rows end),
+        decorate = K.CheckDecorate(sel, function() return rows end, dayDecorate),
         rowMark = function(row) if sel:Has(row.key) then return "accent", 0.08 end end,
         onEnter = function(frame, row) Items.ShowTooltip(frame, row.r.i) end,
         onClick = function(row, button)
@@ -566,8 +601,110 @@ function ns.CouncilTabs.History(holder, ctx)
     clean.hint:SetWidth(SIDE_W - 28)
     clean:SetHeight(186)
 
+    -- the raid evenings as cards (newest first): date, raid, items and the answers;
+    -- a click shows only that evening, a second click all again
+    local CARD_H, CARD_MIN, CARD_GAP = 62, 176, 8
+    local strip = CreateFrame("Frame", nil, tab)
+    strip:SetHeight(CARD_H)
+    strip.cards = {}
+    local function evCard(i)
+        local c = strip.cards[i]
+        if c then return c end
+        c = CreateFrame("Button", nil, strip, "BackdropTemplate")
+        UI.Round(c, 3)
+        c.lgCustom = true
+        c:SetHeight(CARD_H)
+        c.bar = UI.Fill(c, "accent", "ARTWORK")
+        c.bar:SetPoint("TOPLEFT", 1, -1); c.bar:SetPoint("BOTTOMLEFT", 1, 1); c.bar:SetWidth(2)
+        c.title = UI.Text(c, 13, "text", "LEFT", nil, true)
+        c.title:SetPoint("TOPLEFT", 12, -9); c.title:SetPoint("RIGHT", -10, 0)
+        c.title:SetWordWrap(false)
+        c.sub = UI.Text(c, 10.5, "textDim", "LEFT")
+        c.sub:SetPoint("TOPLEFT", 12, -27); c.sub:SetPoint("RIGHT", -10, 0)
+        c.sub:SetWordWrap(false)
+        c.answers = UI.Text(c, 10.5, "textDim", "LEFT")
+        c.answers:SetPoint("TOPLEFT", 12, -43); c.answers:SetPoint("RIGHT", -10, 0)
+        c.answers:SetWordWrap(false)
+        c:SetScript("OnClick", function(self)
+            hfilter.evening = (hfilter.evening == self.key) and "all" or self.key
+            tab.Refresh()
+        end)
+        c:SetScript("OnEnter", function(self)
+            if not self.on then self:SetBackdropBorderColor(Theme.Color("textDim")) end
+            UI.Tooltip(self, self.title:GetText(), { self.on and L.LCH_CARD_ALL or L.LCH_CARD_ONLY })
+        end)
+        c:SetScript("OnLeave", function(self) strip.Paint(self); GameTooltip:Hide() end)
+        strip.cards[i] = c
+        return c
+    end
+    function strip.Paint(c)
+        if c.on then
+            c:SetBackdropColor(Theme.Color("panel"))
+            c:SetBackdropBorderColor(Theme.Color("accent"))
+        else
+            c:SetBackdropColor(0.086, 0.078, 0.075, 0.85)
+            c:SetBackdropBorderColor(0.227, 0.212, 0.204, 1)
+        end
+        c.bar:SetShown(c.on == true)
+    end
+    function strip.Fill()
+        local evs = ctx.evenings()
+        local w = strip:GetWidth() or 0
+        if w <= 0 then w = 700 end
+        local per = math.max(1, math.floor((w + CARD_GAP) / (CARD_MIN + CARD_GAP)))
+        local count = math.min(per, #evs)
+        -- (a few evenings keep their size and do not stretch over the whole row)
+        local slots = math.max(count, math.min(per, 4))
+        local cw = (w - (slots - 1) * CARD_GAP) / slots
+        -- the answers of each evening shown (one pass over the records)
+        local tally = {}
+        for k = 1, count do tally[evs[k].key] = {} end
+        for _, r in ipairs(ctx.allRecords()) do
+            local t = tally[ctx.eveningKey(r.t)]
+            if t and r.r and r.r ~= "" then
+                local a = t[r.r]
+                if not a then a = { text = r.r, rk = r.rk, n = 0 }; t[r.r] = a; t[#t + 1] = a end
+                a.n = a.n + 1
+            end
+        end
+        for i = 1, math.max(count, #strip.cards) do
+            local e = evs[i]
+            if i <= count and e then
+                local c = evCard(i)
+                c.key = e.key
+                c.on = hfilter.evening == e.key
+                c:ClearAllPoints()
+                c:SetPoint("TOPLEFT", (i - 1) * (cw + CARD_GAP), 0)
+                c:SetWidth(cw)
+                c.title:SetText(date("%a %d %b", e.t))
+                c.sub:SetText((e.zone and (e.zone .. "  ·  ") or "") .. L.LC_N_ITEMS:format(e.n))
+                local t = tally[e.key] or {}
+                table.sort(t, function(a, b) if a.n ~= b.n then return a.n > b.n end return a.text < b.text end)
+                local parts = {}
+                for k = 1, math.min(3, #t) do
+                    parts[#parts + 1] = Council.Dot(ctx.responseColor(t[k].rk, t[k].text), 7) .. " " .. t[k].text .. " " .. Theme.HexColor("text", tostring(t[k].n))
+                end
+                c.answers:SetText(table.concat(parts, "   "))
+                strip.Paint(c)
+                c:Show()
+            elseif strip.cards[i] then
+                strip.cards[i]:Hide()
+            end
+        end
+        strip.count = count
+    end
+    strip:SetScript("OnSizeChanged", function() strip.Fill() end)
+
     local function layout()
-        local top = bar:IsShown() and -86 or -38
+        local evTop = -38
+        local showStrip = (strip.count or #ctx.evenings()) > 0
+        strip:ClearAllPoints()
+        strip:SetPoint("TOPLEFT", 0, evTop); strip:SetPoint("TOPRIGHT", -(SIDE_W + 12), evTop)
+        strip:SetShown(showStrip)
+        local below = showStrip and (evTop - CARD_H - 10) or evTop
+        bar:ClearAllPoints()
+        bar:SetPoint("TOPLEFT", 0, below); bar:SetPoint("TOPRIGHT", -(SIDE_W + 12), below)
+        local top = bar:IsShown() and (below - 48) or below
         list:ClearAllPoints()
         list:SetPoint("TOPLEFT", 0, top)
         list:SetPoint("BOTTOMRIGHT", -(SIDE_W + 12), 0)
@@ -586,6 +723,7 @@ function ns.CouncilTabs.History(holder, ctx)
             end
         end
         list:SetRows(rows)
+        strip.Fill()
         evDD:Refresh(); ansDD:Refresh(); classDD:Refresh()
         tab.UpdateBar()
         undo:Update()

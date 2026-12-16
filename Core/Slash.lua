@@ -107,6 +107,10 @@ local GROUPS = {
               m.hide = not m.hide
               ns.UI.UpdateMinimap()
           end },
+        { cmd = "web", desc = "Loot council: raid export for the website (officers, loot master, council)",
+          run = function()
+              if ns.Council and ns.Council.ExportForWebsite then ns.Council.ExportForWebsite() else ns.Print("Loot council is not loaded.") end
+          end },
         { cmd = "export", desc = "Export your settings as text",
           run = function() ns.Share.ShowExport() end },
         { cmd = "import", desc = "Import settings from text",
@@ -402,6 +406,23 @@ local GROUPS = {
           run = function(rest) ns.Armory.ModelKeepTest(rest) end },
         { cmd = "test modeldisplay", desc = "Armory model check: your target drawn by the game next to a copy made only from its display id (can a look be stored?)",
           run = function() ns.Armory.DisplayTest() end, suite = false },
+        { cmd = "test weapon", desc = "Prints the temporary weapon enchants (stone, oil): their ID and the line of the weapon's tooltip – for oils the addon does not know yet",
+          run = function()
+              local mh, _, _, mhId, oh, _, _, ohId = ns.Call(GetWeaponEnchantInfo)
+              ns.Print(("main hand: %s  id %s · off hand: %s  id %s"):format(tostring(mh), tostring(mhId), tostring(oh), tostring(ohId)))
+              local tip = CreateFrame("GameTooltip", "LGWeaponScan", nil, "GameTooltipTemplate")
+              for _, slot in ipairs({ 16, 17 }) do
+                  tip:SetOwner(UIParent, "ANCHOR_NONE"); tip:ClearLines()
+                  if tip:SetInventoryItem("player", slot) then
+                      for k = 2, tip:NumLines() do
+                          local fs = _G["LGWeaponScanTextLeft" .. k]
+                          local t = fs and fs:GetText()
+                          if t and t:find("%(%d+ [mMsS]") then ns.Print(("slot %d: %s"):format(slot, t)) end
+                      end
+                  end
+              end
+              tip:Hide()
+          end },
         { cmd = "test compare", desc = "Opens the armory compare: first guild member with gear vs. you",
           run = function() ns.Test.Compare() end },
         { cmd = "test attune", needs = { "attune" }, desc = "Prints which attunements and keys your addon reads for you and opens the page",

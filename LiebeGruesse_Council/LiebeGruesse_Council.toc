@@ -4,8 +4,9 @@
 ## Group: LiebeGruesse
 ## Notes: Loot council: votes, item queue, trade timers, handover.
 ## Author: Liebe Grüße
-## Version: 1.5.4
+## Version: 1.5.6
 ## Dependencies: LiebeGruesse
+## LoadOnDemand: 1
 ## SavedVariables: LiebeGruesse_CouncilDB
 ## IconTexture: Interface\AddOns\LiebeGruesse\Media\icon
 ## X-LG-Module: council
@@ -20,8 +21,10 @@ Alerts.lua
 CouncilWindow.lua
 HistoryTab.lua
 TestTab.lua
+SyncTab.lua
 Page.lua
 Handover.lua
 Assign.lua
 Companion.lua
 TradeTimers.lua
+ItemTip.lua

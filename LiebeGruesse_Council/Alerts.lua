@@ -151,6 +151,27 @@ end)
 -- Loot leaves its trade window soon (loot master and council)
 ---------------------------------------------------------------------------
 local EXP_STATE = { given = "LCE_GIVEN", voting = "LCE_VOTING", novote = "LCE_NOVOTE" }
+
+-- the next in line for an item given to `winner` in the running session: the most
+-- votes among the others who wanted it (not pass, not removed)
+function A.NextInLine(itemString, winner)
+    local s = Council.session
+    if not s or s.ended then return nil end
+    for i, item in ipairs(s.items) do
+        if item.s == itemString and item.awarded and Names.Same(item.awarded, winner) then
+            local best, bestV
+            for key, c in pairs(s.cand[i] or {}) do
+                local r = c.r
+                if not Names.Same(key, winner) and not c.removed and r and r ~= "none" and r ~= "pass" and r ~= "autopass" then
+                    local v = 0
+                    for _ in pairs(s.votes[i] and s.votes[i][key] or {}) do v = v + 1 end
+                    if not bestV or v > bestV then best, bestV = key, v end
+                end
+            end
+            if best then return i, best, bestV end
+        end
+    end
+end
 function A.Expiry(list, holder, test)
     local f = windows.expiry or window("expiry", 420, L.LCE_TITLE, "triangle-alert", "warn")
     if not f.rows then
@@ -168,6 +189,11 @@ function A.Expiry(list, holder, test)
             ns.CouncilWindow.ShowQueue()
         end)
         UI.AccentButton(f.vote)
+        f.nextBtn = UI.Button(f, "", 150, 30, function()
+            if f.nextI and f.nextKey and ns.CouncilWindow and ns.CouncilWindow.ConfirmAward then
+                ns.CouncilWindow.ConfirmAward(f.nextI, f.nextKey)
+            end
+        end)
         f.whisper = UI.Button(f, "", 110, 30, function()
             local key = f.whisperTo
             local g = key and ns.Guild.Find(key)
@@ -202,6 +228,19 @@ function A.Expiry(list, holder, test)
     end
     for k = math.min(5, #list) + 1, #f.rows do f.rows[k]:Hide() end
     f.whisperTo = whisperTo
+    -- given, not picked up: give it to the next in line (the loot master only)
+    local ni, nkey
+    for _, x in ipairs(list) do
+        if x.st == "given" and x.to and not ni and not test and Council.AmML(Council.session) then ni, nkey = A.NextInLine(x.s, x.to) end
+    end
+    f.nextI, f.nextKey = ni, nkey
+    f.nextBtn:SetShown(ni ~= nil)
+    if ni then
+        f.nextBtn:SetText(L.LCE_NEXT:format(firstName(nkey)))
+        f.nextBtn:ClearAllPoints()
+        f.nextBtn:SetPoint("TOPLEFT", PAD, y - 6)
+        y = y - 40
+    end
     f.whisper:SetShown(whisperTo ~= nil)
     f.whisper:SetText(whisperTo and L.LCE_WHISPER:format(firstName(whisperTo)) or "")
     f.whisper:ClearAllPoints()
@@ -215,85 +254,6 @@ function A.Expiry(list, holder, test)
     f:SetHeight(-(y - 6) + 30 + PAD)
     f:Show()
     if not test then if PlaySound then pcall(PlaySound, SOUNDKIT and SOUNDKIT.RAID_WARNING or 8959) end end
-end
-
----------------------------------------------------------------------------
--- How is loot handed out? (raid leader, when the raid forms)
----------------------------------------------------------------------------
-local MODE_ICON = { ml = "crown", mule = "package", off = "power" }
-function A.LootMode(test)
-    local f = windows.mode or window("mode", 380, L.LCM_TITLE)
-    if not f.cards then
-        f.choice, f.all, f.greens = "ml", true, ""
-        f.cards = {}
-        local y = -HEAD_H - 12
-        for k, m in ipairs(ns.CouncilMode.MODES) do
-            local c = CreateFrame("Button", nil, f, "BackdropTemplate")
-            UI.Round(c, 3, true)
-            UI.Skin(c, "row", "borderDim")
-            c:SetPoint("TOPLEFT", PAD, y); c:SetPoint("TOPRIGHT", -PAD, y)
-            c.icon = UI.Icon(c, MODE_ICON[m], 13, "text")
-            c.icon:SetPoint("TOPLEFT", 14, -13)
-            c.title = UI.Text(c, 12.5, "text", nil, nil, true)
-            c.title:SetPoint("TOPLEFT", 38, -11)
-            c.title:SetText(L["LCM_" .. m:upper()])
-            c.text = UI.Text(c, 10.5, "textDim")
-            c.text:SetPoint("TOPLEFT", c.title, "BOTTOMLEFT", 0, -4)
-            c.text:SetPoint("RIGHT", -12, 0)
-            c.text:SetWordWrap(true)
-            c.text:SetJustifyH("LEFT")
-            c.text:SetText(L["LCM_" .. m:upper() .. "_TEXT"])
-            c.text:SetWidth(380 - 2 * PAD - 38 - 12)
-            c:SetHeight(math.ceil(32 + (c.text:GetStringHeight() or 13)))
-            c.tint = UI.Fill(c, "accent", "BACKGROUND")
-            c.tint:SetAllPoints(); c.tint:SetAlpha(0.1)
-            c:SetScript("OnClick", function() f.choice = m; A.LootMode(f.test) end)
-            f.cards[k] = c
-            y = y - c:GetHeight() - 8
-        end
-        f.allLabel = UI.Text(f, 12, "text", nil, nil, true)
-        f.allLabel:SetText(L.LCM_ALL)
-        f.allLabel:SetPoint("TOPLEFT", PAD + 4, y - 10)
-        f.allToggle = UI.Toggle(f, function() return f.all end, function(v) f.all = v end)
-        f.allToggle:SetPoint("RIGHT", f, "TOPRIGHT", -PAD - 4, y - 18)
-        y = y - 40
-        f.greenLabel = UI.Text(f, 12, "text", nil, nil, true)
-        f.greenLabel:SetText(L.LCM_GREENS)
-        f.greenLabel:SetPoint("TOPLEFT", PAD + 4, y - 14)
-        f.greenDD = UI.Dropdown(f, 170, function()
-            local items = { { value = "", text = L.LCM_NOBODY } }
-            if f.test then
-                for k2 = 1, 5 do local fk = Council.TEST_NAMES[k2]; items[#items + 1] = { value = fk, text = fk } end
-            else
-                for _, _, name in ns.GroupUnits() do items[#items + 1] = { value = name, text = Names.Display(name) } end
-            end
-            return items
-        end, function() return f.greens end, function(v) f.greens = v end)
-        f.greenDD:SetPoint("RIGHT", f, "TOPRIGHT", -PAD, y - 18)
-        y = y - 46
-        f.send = UI.Button(f, L.LCM_SEND, 100, 30, function()
-            if f.test then ns.Print(L.TEST_TAG .. " " .. L["LCM_HEARD_" .. f.choice:upper()]:format(Names.Display(Names.Me())))
-            else ns.CouncilMode.Send(f.choice, f.all, f.greens) end
-            f:Hide()
-        end)
-        UI.AccentButton(f.send)
-        f.send:SetPoint("TOPLEFT", PAD, y - 2); f.send:SetPoint("TOPRIGHT", -PAD, y - 2)
-        f:SetHeight(-(y - 2) + 30 + PAD)
-    end
-    f.test = test
-    f.sub:SetText(test and Theme.HexColor("warn", L.LC_TEST_TAG) or "")
-    for k, m in ipairs(ns.CouncilMode.MODES) do
-        local c = f.cards[k]
-        local on = f.choice == m
-        c:SetBackdropBorderColor(Theme.Color(on and "accent" or "borderDim"))
-        c.tint:SetShown(on)
-    end
-    local ml = f.choice == "ml"
-    f.allLabel:SetAlpha(ml and 1 or 0.4)
-    f.allToggle:SetEnabled(ml)
-    f.allToggle:Refresh()
-    f.greenDD:Refresh()
-    f:Show()
 end
 
 ---------------------------------------------------------------------------
@@ -458,7 +418,7 @@ end
 -- test data of each window (Test tab)
 -- a window as a preview (settings): its own instance, filled with the test data
 -- of A.Test – PaintPreview fills it again with the current settings
-local PREVIEW_KEY = { winner = "winner", expiry = "expiry", mode = "mode", versions = "versions" }
+local PREVIEW_KEY = { winner = "winner", expiry = "expiry", versions = "versions" }
 function A.PaintPreview(which, pv)
     local key = PREVIEW_KEY[which]
     local saved = windows[key]
@@ -488,8 +448,6 @@ function A.Test(which)
             { s = Council.TestItems()[2] or "item:17076", left = 18 * 60, st = "voting" },
             { s = Council.TestItems()[3] or "item:17076", left = 19 * 60, st = "novote" },
         }, Names.Key("Benny Blaster"), true)
-    elseif which == "mode" then
-        A.LootMode(true)
     elseif which == "versions" then
         if #(Council.testFakes or {}) == 0 then
             for f = 1, 19 do

@@ -1273,13 +1273,7 @@ end
 UI.AddPage("readycheck", L.PAGE_READYCHECK, 47, function(root, p)
     page = p
     local content, tabs = UI.PageWithSettings(root, p, L.RK_TAB, function(form)
-        -- design 3: a small copy of the window as a band above the settings
-        local live = UI.LivePreview(RC.PaintPreview)
-        UI.StickyPreview(form, live, L.RK_LIVE_NOTE)
-        UI.PreviewActions(live, {
-            { L.RK_TEST, function() RC.Test() end, icon = "sparkles", width = 150 },
-            { L.RK_OPEN, function() RC.Open() end, icon = "eye", width = 150 },
-        })
+        -- (no preview band any more, 12-16: Test and Open sit with the window buttons)
         local s = form:Section(L.RK_SECTION)
         s:Segment(L.RK_OPT_SHOW, { { value = "lead", text = L.RK_SHOW_LEAD }, { value = "always", text = L.RK_SHOW_ALWAYS },
             { value = "never", text = L.RK_SHOW_NEVER } }, function() return RC.Settings().show end,
@@ -1288,8 +1282,9 @@ UI.AddPage("readycheck", L.PAGE_READYCHECK, 47, function(root, p)
             { tip = L.RK_OPT_AUTOCLOSE_TIP })
         s:Slider(L.RK_OPT_DELAY, 3, 60, 1, function() return RC.Settings().closeDelay end, function(v) RC.Settings().closeDelay = v end,
             { fmt = function(v) return L.RK_SECONDS:format(v) end })
-        -- (Open and Test sit in the band above)
         s:Buttons({
+            { L.RK_TEST, function() RC.Test() end, icon = "sparkles", width = 150 },
+            { L.RK_OPEN, function() RC.Open() end, icon = "eye", width = 150 },
             { L.RK_RESET_POS, function()
                 if win then UI.ResetWindowPosition(win, "readyCheck", { "CENTER", "CENTER", 0, 120 }) end
             end, width = 150, icon = "rotate-ccw" },

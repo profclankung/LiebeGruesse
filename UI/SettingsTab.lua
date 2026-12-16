@@ -129,9 +129,12 @@ function UI.StickyPreview(form, live, note)
     live:SetPoint("TOPLEFT", pane, "TOPLEFT", 0, 0)
     live:SetPoint("TOPRIGHT", pane, "TOPRIGHT", -8, 0)
     UI.BandLook(live, note)
+    form.sticky = live
     form.scroll:ClearAllPoints()
     form.scroll:SetPoint("TOPLEFT", live, "BOTTOMLEFT", 0, -12)
     form.scroll:SetPoint("BOTTOMRIGHT", pane, "BOTTOMRIGHT", -8, 0)
+    -- the tab row came first: it moves under the band (the cards follow it)
+    if form.areaBar then form:PlaceAreas(live) end
 end
 
 -- a preview box of its own (Notifications, Quick actions) in the band look:
@@ -207,6 +210,8 @@ end
 function UI.SettingsPane(parent, fill)
     local pane = UI.FormPane(parent)
     ns.Safe(fill, pane.form)
+    -- a tab per card (and "Simple" when the page names its rows in form.simpleLabels)
+    if #pane.form.sections > 2 then ns.Safe(pane.form.Areas, pane.form, pane, pane.form.simpleLabels) end
     pane.form:Layout()
     return pane
 end

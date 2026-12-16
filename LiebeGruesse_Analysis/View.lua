@@ -49,12 +49,32 @@ end
 -- Small parts: pills (a word on a rounded tag) and the pull chips on top
 ---------------------------------------------------------------------------
 local function selected()
+    local list = A.Shown()
     local p = A.selected and A.ByID(A.selected)
-    if p then return p end
-    local list = A.Sorted()
+    if p and (not A.night or A.Night(p) == A.night) then return p end
     return list[1]
 end
 A.Selected = selected
+
+-- the raid night picker (page top row, window head): applies to Pulls and Raid Night
+local pickers = {}
+function A.NightPicker(parent, width)
+    local dd = UI.Dropdown(parent, width or 200, function()
+        local items = { { value = "all", text = L.AN_ALL_NIGHTS } }
+        for k, e in ipairs(A.Nights()) do
+            if k > 40 then break end
+            items[#items + 1] = { value = e.key, text = L.AN_NIGHT_ITEM:format(e.title, e.n) }
+        end
+        return items
+    end, function() return A.night or "all" end, function(v)
+        A.night = v ~= "all" and v or nil
+        A.selected = nil
+        A.Redraw()
+    end)
+    dd.tip = { L.AN_NIGHT_PICK_TIP }
+    pickers[#pickers + 1] = dd
+    return dd
+end
 
 -- a pill: optional dot or icon, a text; :Set(text, role, icon) – role colours dot and text
 local function makePill(parent)
@@ -127,7 +147,7 @@ local function makeChips(parent)
     end
     -- keep: the page stays where the arrows put it (else it jumps to the selected pull)
     function row:Draw(keep)
-        local list = A.Sorted()
+        local list = A.Shown()
         local sel = selected()
         local w = self:GetWidth() or 0
         if w <= 0 then w = 900 end
@@ -808,5 +828,6 @@ end
 
 function A.Redraw()
     for _, v in ipairs(views) do if v:IsVisible() then v:Draw() end end
+    for _, dd in ipairs(pickers) do if dd:IsVisible() then dd:Refresh() end end
 end
 ns.On("LG_ANALYSIS", function() A.Redraw() end)

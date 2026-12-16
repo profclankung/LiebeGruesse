@@ -38,8 +38,9 @@ function Text.Store(tbl)
 end
 
 local frame
-local W, HEAD_H, FOOT_H, PAD = 480, 44, 48, 12
-local MAX_BODY = 420
+-- compact by default; width and list height follow the corner grip (saved)
+local W, HEAD_H, FOOT_H, PAD = 440, 44, 48, 12
+local MAX_BODY = 380
 
 local function dot(c, size)
     if Council.Dot then return Council.Dot(c, size) end
@@ -116,6 +117,13 @@ local function buildCard(parent, i)
     c.icon:EnableMouse(true)
     c.icon:SetScript("OnEnter", function(self) local s = Council.session; local it = s and s.items[i]; if it then Items.ShowTooltip(self, it.s) end end)
     c.icon:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    -- the wheel over a card (buttons, note, chip) scrolls the list of items
+    c:EnableMouseWheel(true)
+    c:SetScript("OnMouseWheel", function(_, delta)
+        local sc = parent and parent:GetParent()
+        local fn = sc and sc:GetScript("OnMouseWheel")
+        if fn then fn(sc, delta) end
+    end)
     -- worn item (or the token chip) on the right
     c.worn = CreateFrame("Frame", nil, c, "BackdropTemplate")
     UI.Round(c.worn, 3, true)
@@ -214,8 +222,22 @@ end
 local function create()
     frame = UI.Panel(UIParent, "bg", "border")
     if frame.SetClipsChildren then frame:SetClipsChildren(true) end
+    -- the size from the corner grip: width, and the list's height (MAX_BODY)
+    local sz = ns.Database.Settings().sizes and ns.Database.Settings().sizes.lcPopup
+    if type(sz) == "table" and tonumber(sz[1]) and tonumber(sz[2]) then
+        W = math.max(380, math.min(900, sz[1]))
+        MAX_BODY = math.max(160, math.min(900, sz[2] - HEAD_H - FOOT_H - 60))
+    end
     frame:SetSize(W, 300)
-    frame.defaultSize = { W, 300 }
+    frame.defaultSize = { 440, 500 }
+    local grip = UI.Resizable(frame, "lcPopup", 380, 220, 900, 1100)
+    local function takeSize()
+        W = math.floor(frame:GetWidth() + 0.5)
+        MAX_BODY = math.max(160, math.floor(frame:GetHeight() + 0.5) - HEAD_H - FOOT_H - 60)
+        if refresh then refresh() end
+    end
+    grip:HookScript("OnMouseUp", takeSize)
+    grip:HookScript("OnDoubleClick", function() W, MAX_BODY = 440, 380; frame:SetWidth(W); if refresh then refresh() end end)
     frame.lgTitleH = HEAD_H
     UI.Float(frame)
     frame:SetMovable(true)
@@ -277,6 +299,12 @@ local function create()
     frame.hidden.text:SetWordWrap(false)
 
     frame.scroll, frame.body = UI.ScrollArea(frame)
+    -- the wheel anywhere over the popup scrolls its items
+    frame:EnableMouseWheel(true)
+    frame:SetScript("OnMouseWheel", function(_, delta)
+        local fn = frame.scroll:GetScript("OnMouseWheel")
+        if fn then fn(frame.scroll, delta) end
+    end)
     frame.cards = {}
 
     -- answered items, folded
@@ -374,6 +402,7 @@ function refresh()
     for _, i in ipairs(open) do shown[#shown + 1] = i end
     if frame.showAnswered then for _, i in ipairs(answeredList) do shown[#shown + 1] = i end end
     local cy = 0
+    frame:SetWidth(W)
     local width = W - 2 * PAD - 12
     for k, i in ipairs(shown) do
         local item = s.items[i]

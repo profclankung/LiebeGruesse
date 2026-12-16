@@ -5,6 +5,7 @@ local L = ns.L
 local T = {
     PAGE_ANALYSIS = "Raid Analysis", AN_TITLE = "Raid Analysis",
     AN_TAB_PULLS = "Pulls", AN_TAB_NIGHT = "Raid Night",
+    AN_ALL_NIGHTS = "All raid nights", AN_NIGHT_ITEM = "%s · %d pulls", AN_NIGHT_PICK_TIP = "Which raid night the pulls and the raid night show.",
     AN_OFFICERS_ONLY = "Officers only", AN_ONLY_OFFICERS = "The raid analysis is only for officers and the raid lead.",
     AN_KEY = "Key: %s", AN_NO_KEY = "Set a key under General › Keys",
     AN_KILL = "Kill", AN_WIPE = "Wipe", AN_UNKNOWN = "Unknown",

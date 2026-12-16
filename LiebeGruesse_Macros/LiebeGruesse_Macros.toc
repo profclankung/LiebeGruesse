@@ -4,7 +4,7 @@
 ## Group: LiebeGruesse
 ## Notes: Shared raid macros.
 ## Author: Liebe Grüße
-## Version: 1.5.4
+## Version: 1.5.6
 ## Dependencies: LiebeGruesse
 ## IconTexture: Interface\AddOns\LiebeGruesse\Media\icon
 ## X-LG-Module: macros

@@ -56,6 +56,12 @@ UI.AddPage("analysis", L.PAGE_ANALYSIS, 48, function(root, page)
     pulls:SetAllPoints()
     local night = A.NightView(tabs.extra.night, { showPulls = function() if page.ShowMain then page.ShowMain() end end })
     night:SetAllPoints()
+    -- the raid night: in the top row left of the page search, for Pulls and Raid Night (not Settings)
+    local pick = A.NightPicker(root, 200)
+    pick:SetPoint("TOPRIGHT", root, "TOPRIGHT", -(ns.Window.SearchReserve() + 12), -9)
+    local function pickShown() pick:SetShown(main:IsShown() or tabs.extra.night:IsShown()) end
+    for _, f in ipairs({ main, tabs.extra.night }) do f:HookScript("OnShow", pickShown); f:HookScript("OnHide", pickShown) end
+    pickShown()
     page.OnShow = function() A.Redraw() end
     tabs.Finish()
 end, { section = "raid", icon = "chart-bar-big", module = "analysis", visible = function() return A.CanSee() end })
