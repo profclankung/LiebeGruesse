@@ -205,10 +205,24 @@ UI.AddPage("blessings", L.PAGE_BLESSINGS, 33, function(root, page)
         strip:Note(L.BLESS_STRIP_NOTE, { col = 0 })
         strip:Toggle(L.BLESS_FREE, function() return o().freeAssign end, function(v) o().freeAssign = v; B.Share(B.Me()) end, { tip = L.BLESS_FREE_TIP })
         strip:Toggle(L.BLESS_AUTO_NEW, function() return o().autoNew ~= false end, function(v) o().autoNew = v end, { tip = L.BLESS_AUTO_NEW_TIP })
+        strip:Toggle(L.BLESS_MA_TANK, function() return o().mainAssistTank == true end, function(v) o().mainAssistTank = v; B.RosterChanged() end,
+            { tip = L.BLESS_MA_TANK_TIP })
+        -- the bench: raid groups from … on are not blessed
+        local benchItems = { { value = 0, text = L.BLESS_BENCH_OFF } }
+        for g = 8, 2, -1 do benchItems[#benchItems + 1] = { value = g, text = g == 8 and L.BLESS_BENCH_ONE:format(8) or L.BLESS_BENCH_FROM:format(g) } end
+        strip:Dropdown(L.BLESS_BENCH, benchItems, function() return tonumber(o().bench) or 0 end,
+            function(v) o().bench = tonumber(v) or 0; B.RosterChanged() end, { width = 160, tip = L.BLESS_BENCH_TIP })
+        strip:Segment(L.BLESS_ANNOUNCE_TO, { { value = "group", text = L.BLESS_ANNOUNCE_GROUP }, { value = "rw", text = L.BLESS_ANNOUNCE_RW },
+            { value = "channel", text = L.BLESS_ANNOUNCE_CHANNEL } },
+            function() return o().announce or "group" end, function(v) o().announce = v; if form then form:Refresh() end end,
+            { width = 270, tip = L.BLESS_ANNOUNCE_TO_TIP })
+        strip:Edit(L.BLESS_ANNOUNCE_CHANNEL_NAME, function() return o().announceChannel or "" end, function(v) o().announceChannel = v end,
+            { width = 160, placeholder = L.BLESS_ANNOUNCE_CHANNEL_PH, show = function() return o().announce == "channel" end })
         strip:Buttons({
             { L.BLESS_OPEN_STRIP, function() ns.BlessAssign.Show() end, width = 190, icon = "layout-grid" },
             { L.BLESS_SMART, function() B.SmartAssign() end, width = 150, icon = "sparkles", tip = L.BLESS_SMART_TIP },
             { L.BLESS_ANNOUNCE, function() B.Announce() end, width = 130, icon = "megaphone" },
+            { L.BLESS_PRESETS, function(self) B.PresetMenu(self) end, width = 130, icon = "layers", tip = L.BLESS_PRESETS_TIP },
         })
 
         -- blessing bar: the bar with sample classes, as it looks with these settings
@@ -237,6 +251,10 @@ UI.AddPage("blessings", L.PAGE_BLESSINGS, 33, function(root, page)
             { fmt = function(v) return L.BLESS_AUTO_RENEW_FMT:format(v) end, tip = L.BLESS_AUTO_RENEW_TIP })
         nxt:Toggle(L.BLESS_AUTO_SINGLES, function() return o().autoSingles ~= false end, function(v) o().autoSingles = v; barUpdate() end, { tip = L.BLESS_AUTO_SINGLES_TIP })
         nxt:Toggle(L.BLESS_WAIT_ALL, function() return o().waitAll ~= false end, function(v) o().waitAll = v; barUpdate() end, { tip = L.BLESS_WAIT_ALL_TIP })
+        nxt:Info(L.BLESS_KEYS, function()
+            local a, b = ns.Keys and ns.Keys.Text("BLESSNEXT"), ns.Keys and ns.Keys.Text("BLESSNORMAL")
+            return L.BLESS_KEYS_VALUE:format(a or L.BLESS_KEY_NONE, b or L.BLESS_KEY_NONE)
+        end, { tipFn = function() return L.BLESS_KEYS_TIP end })
         nxt:Control(L.BLESS_NEXT_GLOW, function(row, changed)
             return UI.GlowControl(row, { get = ns.BlessingsBar.GlowGet, set = ns.BlessingsBar.GlowSet }, function() barUpdate(); changed() end)
         end, { width = UI.GLOW_CONTROL_W, tip = L.BLESS_NEXT_GLOW_TIP })

@@ -2,6 +2,18 @@
 
 All notable changes to Liebe Grüße – Guild Tools. Newest first.
 
+## [1.5.7] – 2026-12-19
+
+- feat(blessings): Mouse wheel in combat – class rows, players, aura, seal and Oath of Light switch in a fight too; the other paladins hear of it afterwards
+- feat(blessings): Real times in combat – the game draws the time left on the players of the pop-out and on seal, Righteous Fury and Oath of Light
+- feat(blessings): Presets, bench and keys – save and load the whole plan, leave raid groups out, two keys for "Cast next" and the next normal blessing
+- change(blessings): Raid Main Tank (optionally Main Assist) counts as tank; "Announce" can write to a raid warning or a chat channel
+- fix(blessings): A player who dies in combat no longer stays green on the bar
+- fix(professions): "!pc" in guild chat no longer makes everybody lag – the price check only looks at item names the game already has
+- fix(raid analysis): WoW: Forever elixirs, food and potions are recognised; "Well Fed XP Boost" and Noggenfogger no longer count
+- fix(ready check): A stone or oil on top of a poison or imbue counts as weapon buff
+- fix(loot council): Awards no longer get lost in the guild feed when they arrive before their history record
+
 ## [1.5.6] – 2026-12-16
 
 - feat(loot council): Loot goes into the queue by itself – as master looter every boss's loot lands in the item queue; remove what should not go to the council, then start or add it to the running session

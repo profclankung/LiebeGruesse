@@ -226,8 +226,180 @@ function Native.Layout(list)
     end
 end
 
+---------------------------------------------------------------------------
+-- Timers: the game writes the time left of an aura into a text of ours, also
+-- in combat when addons only see hidden values. One native aura slot per text
+-- (spell ids as filter, every rank); its duration text is our own font
+-- string over the source text. Display only, like the strip: nothing reads
+-- the text back. combatOnly: shown only in combat (outside the bar's own
+-- times are exact).
+---------------------------------------------------------------------------
+local timers = {}        -- [source font string] = timer
+local template           -- duration text binding, shared by all timers
+local timerState         -- nil = not tried, true / false
+local timersSuspended = false
+local fighting = (InCombatLockdown and InCombatLockdown()) and true or false
+
+local function timerReady()
+    if timerState ~= nil then return timerState end
+    if not Native.Ready() then return false end
+    timerState = (C_DurationUtil and C_DurationUtil.CreateDurationTextBinding and C_StringUtil
+        and C_StringUtil.CreateNumericRuleFormatter and Enum and Enum.NumericRuleFormatRounding) and true or false
+    return timerState
+end
+
+-- "55m" / "40s", like the bar's own times
+local function binding()
+    if template then return template end
+    local round = Enum.NumericRuleFormatRounding.Down
+    local f = C_StringUtil.CreateNumericRuleFormatter()
+    f:AddBreakpoint({ threshold = 0, format = "%ds", components = { { mod = 60, step = 1, rounding = round } } })
+    f:AddBreakpoint({ threshold = 60, format = "%dm", components = { { div = 60, step = 1, rounding = round } } })
+    local b = C_DurationUtil.CreateDurationTextBinding()
+    b:SetFormatter(f)
+    b:SetExpiredText("")
+    b:SetZeroDurationText("")
+    b:SetUpdateInterval(1)
+    template = b
+    return b
+end
+
+-- filter from a list of spell ids
+local function idFilter(ids)
+    local set, sorted = {}, {}
+    for _, id in ipairs(ids or {}) do
+        if type(id) == "number" and not set[id] then set[id] = true; sorted[#sorted + 1] = id end
+    end
+    table.sort(sorted)
+    return { includeSpellIDs = set }, table.concat(sorted, ",")
+end
+Native.IdFilter = idFilter
+
+local function textAlpha(t)
+    if t.text then t.text:SetAlpha((not t.combatOnly or fighting) and 1 or 0) end
+end
+
+local function newTimer(source, owner)
+    local anchor = CreateFrame("Frame", nil, UIParent)
+    anchor:EnableMouse(false)
+    local container = CreateFrame("AuraContainer", nil, anchor, "CustomAuraContainerTemplate")
+    container:EnableMouse(false)
+    if container.EnableMouseWheel then container:EnableMouseWheel(false) end
+    container:SetSize(1, 1)
+    container:SetPoint("TOPLEFT", anchor, "TOPLEFT")
+    container:SetEnabled(false)
+    local t = { anchor = anchor, container = container, owner = owner, source = source, enabled = false,
+        key = tostring(owner:GetName() or "LGBlessTimer") .. "T" }
+    container:AddAuraSlot(t.key, "HELPFUL", {
+        candidateFilters = { includeSpellIDs = {} },
+        sortMethod = AuraContainerSortMethod.ExpirationOnly,
+        initializeFrame = function(frame)
+            frame:EnableMouse(false)
+            if frame.EnableMouseWheel then frame:EnableMouseWheel(false) end
+            frame:SetAllPoints(anchor)
+            for _, k in ipairs({ "Icon", "Count", "Border", "Cooldown", "Duration" }) do
+                local region = rawget(frame, k)
+                if type(region) == "table" and region.SetAlpha then pcall(region.SetAlpha, region, 0) end
+            end
+            local text = frame:CreateFontString(nil, "OVERLAY")
+            text:SetFont(source:GetFont())
+            text:SetShadowColor(source:GetShadowColor())
+            text:SetShadowOffset(source:GetShadowOffset())
+            text:SetJustifyH(source:GetJustifyH() or "RIGHT")
+            text:SetAllPoints(anchor)
+            text:SetTextColor(color("good"))
+            frame:SetDurationText(text, { binding = binding() })
+            t.frame, t.text = frame, text
+        end,
+    })
+    if not t.frame then error("timer slot could not be created") end
+    -- the owner (pop-out, bar) hides: so does the timer
+    owner:HookScript("OnHide", function() anchor:Hide() end)
+    owner:HookScript("OnShow", function() anchor:Show() end)
+    anchor:SetShown(owner:IsVisible())
+    return t
+end
+
+local function stopTimer(t)
+    if t.enabled then
+        t.container:SetAuraSlotEnabled(t.key, false)
+        t.container:SetEnabled(false)
+        t.enabled = false
+    end
+end
+
+-- placed over the source text (right edge), with the owner's scale
+local function placeTimer(t, e)
+    local src, owner = e.source, e.owner
+    local scale = (owner:GetEffectiveScale() or 1) / ((UIParent.GetEffectiveScale and UIParent:GetEffectiveScale()) or 1)
+    t.anchor:SetScale(scale)
+    t.anchor:ClearAllPoints()
+    if e.place then e.place(t.anchor) else t.anchor:SetAllPoints(src) end
+    t.anchor:SetFrameStrata(owner:GetFrameStrata())
+    t.anchor:SetFrameLevel((owner:GetFrameLevel() or 1) + 3)
+    if t.unit ~= e.unit then t.container:SetUnit(e.unit); t.unit = e.unit end
+    local filter, signature = idFilter(e.ids)
+    if t.signature ~= signature then
+        t.container:SetAuraSlotCandidateFilters(t.key, filter)
+        t.signature = signature
+    end
+    t.combatOnly = e.combatOnly
+    textAlpha(t)
+    if not t.enabled and signature ~= "" then
+        t.container:SetEnabled(true)
+        t.container:SetAuraSlotEnabled(t.key, true)
+        t.enabled = true
+    end
+end
+
+local function layoutTimers(list)
+    local used = {}
+    if enabledSetting() and timerReady() then
+        for _, e in ipairs(list) do
+            if e.source and e.owner and e.unit then
+                local t = timers[e.source]
+                if not t then t = newTimer(e.source, e.owner); timers[e.source] = t end
+                placeTimer(t, e)
+                used[e.source] = true
+            end
+        end
+    end
+    for source, t in pairs(timers) do
+        if not used[source] then stopTimer(t) end
+    end
+    timersSuspended = false
+end
+
+-- called by the bar outside of combat: list = { { source, owner, unit, ids, combatOnly, place }, ... }
+-- (place(anchor): where the time goes; default over the source text)
+function Native.Timers(list)
+    if inCombat() or timerState == false then return end
+    local ok, err = pcall(layoutTimers, list or {})
+    if not ok then
+        timerState = false
+        for _, t in pairs(timers) do pcall(stopTimer, t); if t.anchor then t.anchor:Hide() end end
+        ns.Print(L.BLESS_LIVE_FAILED:format(tostring(err)))
+    end
+end
+
+-- does the game draw the time of this text right now (combat)?
+function Native.TimerActive(source)
+    local t = timers[source]
+    return t ~= nil and t.enabled and not timersSuspended and (not t.combatOnly or fighting)
+end
+
+local function combatState(on)
+    fighting = on and true or false
+    for _, t in pairs(timers) do textAlpha(t) end
+end
+ns.On("PLAYER_REGEN_DISABLED", function() combatState(true) end)
+ns.On("PLAYER_REGEN_ENABLED", function() combatState(false) end)
+
 -- unit ids can point to other players after a roster change in combat
 local function suspend()
+    for _, t in pairs(timers) do
+        if t.enabled and t.unit ~= "player" then timersSuspended = true; pcall(stopTimer, t) end
+    end
     if active == 0 then return end
     suspended = true
     for _, list in pairs(segs) do

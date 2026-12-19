@@ -19,5 +19,7 @@
 	<Binding name="LG_ASSIGN" category="ADDONS">LiebeGruesse_Binding("ASSIGN")</Binding>
 	<Binding name="LG_SMART" category="ADDONS">LiebeGruesse_Binding("SMART")</Binding>
 	<Binding name="LG_BLESSBAR" category="ADDONS">LiebeGruesse_Binding("BLESSBAR")</Binding>
+	<Binding name="LG_BLESSNEXT" category="ADDONS">LiebeGruesse_Binding("BLESSNEXT")</Binding>
+	<Binding name="LG_BLESSNORMAL" category="ADDONS">LiebeGruesse_Binding("BLESSNORMAL")</Binding>
 	<Binding name="LG_DEBUGMARK" category="ADDONS">LiebeGruesse_Binding("DEBUGMARK")</Binding>
 </Bindings>

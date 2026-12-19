@@ -255,6 +255,68 @@ local function rotation(button, class, first, needList, pool)
     setSecure(button, attrs)
 end
 
+-- Mouse wheel in combat. Secure attributes cannot follow a Lua change there,
+-- so every choice of a button is prepared outside of combat (lg-wg<i> = left
+-- spell, lg-ws<i> = right spell, lg-wu<i> = target) and this snippet steps
+-- through them in combat. A class row also hands its new class blessing to
+-- the players of its pop-out who have no single one (lg-kid<i>, choice 1 =
+-- "his class blessing"). LGWheel then lets the plan follow (texts, counts,
+-- the sync after the fight). Outside of combat the Lua wheel does it all.
+local WHEEL = [[
+    if not SecureCmdOptionParse("[combat] 1") then return end
+    local n = self:GetAttribute("lg-wn") or 0
+    if n < 2 then return end
+    local i = ((self:GetAttribute("lg-wcur") or 1) - 1 + (offset < 0 and 1 or -1)) % n + 1
+    self:SetAttribute("lg-wcur", i)
+    local g, s, u = self:GetAttribute("lg-wg" .. i), self:GetAttribute("lg-ws" .. i), self:GetAttribute("lg-wu" .. i)
+    if g then self:SetAttribute("spell1", g) end
+    if s and self:GetAttribute("lg-wright") then self:SetAttribute("spell2", s) end
+    if u then self:SetAttribute("unit1", u) end
+    for k = 1, self:GetAttribute("lg-kids") or 0 do
+        local kid = self:GetFrameRef("lg-kid" .. k)
+        if kid and kid:GetAttribute("lg-wclass") then
+            kid:SetAttribute("lg-wg1", g)
+            kid:SetAttribute("lg-ws1", s)
+            if (kid:GetAttribute("lg-wcur") or 1) == 1 and kid:GetAttribute("type1") then
+                kid:SetAttribute("spell1", g)
+                kid:SetAttribute("spell2", s)
+            end
+        end
+    end
+    self:CallMethod("LGWheel", i)
+]]
+-- the insecure half: the choice's apply() (plan, texts)
+local function wheelChanged(self, i)
+    local o = self.lgWheel and self.lgWheel[i]
+    if o and o.apply then ns.Safe(o.apply) end
+end
+-- options: { { g = left spell, s = right spell, u = target, apply = function } }, current: index
+-- right: the right click follows the choice (spell2)
+local function prepWheel(button, options, current, right)
+    if button.lgWheelWrapped == nil then
+        button.lgWheelWrapped = wrap(button, "OnMouseWheel", WHEEL) and true or false
+        button.LGWheel = wheelChanged
+    end
+    if not button.lgWheelWrapped then return end
+    local old = button.lgWheelN or 0
+    local attrs = { ["lg-wn"] = #options, ["lg-wcur"] = current or 1, ["lg-wright"] = right and true or false }
+    for i = 1, math.max(#options, old) do
+        local o = options[i]
+        attrs["lg-wg" .. i] = o and o.g or false
+        attrs["lg-ws" .. i] = o and o.s or false
+        attrs["lg-wu" .. i] = o and o.u or false
+    end
+    button.lgWheelN = #options
+    button.lgWheel = options
+    setSecure(button, attrs)
+end
+-- the Lua wheel in combat: the snippet above did it (without it: say why nothing happens)
+local function wheelInCombat(button)
+    if not inCombat() then return false end
+    if not button.lgWheelWrapped then ns.Print(L.BLESS_WHEEL_COMBAT) end
+    return true
+end
+
 local function fmtLeft(sec)
     local own = ns.Theme.FormatTime(sec); if own then return own end
     if not sec or sec == math.huge then return "" end
@@ -505,6 +567,26 @@ local function readOwnBuffs()
     if reliable then ownBuffs = seen end
     return ownBuffs
 end
+-- in combat your buffs are hidden: your own cast of a seal or Righteous Fury
+-- turns its icon green (a new seal replaces the old one)
+ns.On("UNIT_SPELLCAST_SUCCEEDED", function(_, unit, _, spellId)
+    if unit ~= "player" or not inCombat() or ns.IsSecret(spellId) or type(spellId) ~= "number" then return end
+    local name = B.SpellName(spellId)
+    if not name then return end
+    local hit
+    for kind, b in pairs(selfButtons) do
+        if (kind == "seal" or kind == "fury") and b.spell == name then hit = kind end
+    end
+    if not hit then return end
+    if hit == "seal" then
+        for _, ids in ipairs(Bar.SEALS) do
+            local n = B.SpellName(ids[1])
+            if n and n ~= name then ownBuffs[n] = nil end
+        end
+    end
+    ownBuffs[name] = true
+    Bar.Update()
+end)
 
 ---------------------------------------------------------------------------
 -- Build
@@ -603,7 +685,7 @@ local function playerButton(fly, i)
     b:EnableMouseWheel(true)
     b:SetScript("OnMouseWheel", function(self, delta)
         if not self.key then return end
-        if inCombat() then ns.Print(L.BLESS_WHEEL_COMBAT); return end
+        if wheelInCombat(self) then return end
         B.CycleSingle(B.Me(), self.key, delta)
     end)
     if not wrap(b, "OnLeave", PLAYER_LEAVE) then
@@ -673,12 +755,12 @@ local function makeRow(i)
             GameTooltip:AddLine(L.BLESS_ROW_TIP, 0.5, 0.5, 0.5, true)
             GameTooltip:Show()
         end)
-        -- wheel: change the blessing for this class (secure attributes can only
-        -- follow outside of combat, so it is blocked there)
+        -- wheel: change the blessing for this class (in combat: the prepared
+        -- choices of the WHEEL snippet, without shift)
         r:EnableMouseWheel(true)
         r:SetScript("OnMouseWheel", function(self, delta)
             if not self.cls then return end
-            if inCombat() then ns.Print(L.BLESS_WHEEL_COMBAT); return end
+            if wheelInCombat(self) then return end
             if B.WheelClass(B.Me(), self.cls, delta, true) then
                 self.blessing = B.Me().set[self.cls]
                 if self:IsMouseOver() then self:GetScript("OnEnter")(self) end
@@ -718,6 +800,9 @@ local function makeSelfButton(kind)
     b.icon = b:CreateTexture(nil, "ARTWORK"); b.icon:SetPoint("TOPLEFT", 2, -2); b.icon:SetPoint("BOTTOMRIGHT", -2, 2)
     ns.Theme.Crop(b.icon)
     b.hl = UI.Fill(b, "hover", "HIGHLIGHT"); b.hl:SetAllPoints()
+    -- time left (seal, Righteous Fury, oath): the game writes it here, also in combat
+    b.time = UI.Text(b, 9, "good", "CENTER")
+    b.time:SetPoint("BOTTOMLEFT", 0, 1); b.time:SetPoint("BOTTOMRIGHT", 0, 1); b.time:SetHeight(10)
     b:SetScript("OnEnter", function(self)
         local state = self.active and Theme.HexColor("good", L.BLESS_SELF_ON) or Theme.HexColor("bad", L.BLESS_SELF_OFF)
         if kind == "oath" then state = (self.target or Theme.HexColor("muted", L.BLESS_OATH_YOUR_TARGET)) .. (self.target and ("  " .. state) or "") end
@@ -728,7 +813,7 @@ local function makeSelfButton(kind)
     if kind == "oath" then
         b:EnableMouseWheel(true)
         b:SetScript("OnMouseWheel", function(self, delta)
-            if inCombat() then ns.Print(L.BLESS_WHEEL_COMBAT); return end
+            if wheelInCombat(self) then return end
             local list = Bar.OathTargets()
             if #list == 0 then return end
             local pos = 0
@@ -743,7 +828,7 @@ local function makeSelfButton(kind)
     if kind == "aura" or kind == "seal" then
         b:EnableMouseWheel(true)
         b:SetScript("OnMouseWheel", function(self, delta)
-            if inCombat() then ns.Print(L.BLESS_WHEEL_COMBAT); return end
+            if wheelInCombat(self) then return end
             local items = Bar.SelfChoices(kind == "aura" and Bar.AURAS or Bar.SEALS)
             if #items == 0 then return end
             local current = Bar.SelfChoice(kind)
@@ -851,6 +936,18 @@ local function create()
         UI.Tooltip(self, L.BLESS_AUTO, { L.BLESS_AUTO_TIP_SHORT })
     end)
     auto:SetScript("OnLeave", function(self) self:SetBackdropBorderColor(Theme.Color("border")); GameTooltip:Hide() end)
+    -- the second key: the next missing NORMAL blessing (no button of its own on
+    -- the bar; the key clicks it, see applyKeys)
+    local normalBtn = CreateFrame("Button", "LiebeGruesseBlessNormal", frame, "SecureActionButtonTemplate")
+    normalBtn:SetSize(1, 1)
+    normalBtn:SetPoint("TOPLEFT")
+    normalBtn:SetAlpha(0)
+    normalBtn:EnableMouse(false)
+    normalBtn:RegisterForClicks("AnyUp", "AnyDown")
+    normalBtn:SetScript("PreClick", function(self, button) rangeFix(self, button) end)
+    normalBtn:SetScript("PostClick", function(self, button) noteClick(self, button) end)
+    frame.normalBtn = normalBtn
+    frame:HookScript("OnHide", function() if not inCombat() and ClearOverrideBindings then ClearOverrideBindings(frame); frame.keySig = nil end end)
 
     secureHeader()
     for i = 1, #B.CLASSES do makeRow(i) end
@@ -976,11 +1073,47 @@ local function paintPlayer(b)
         local c = o.barNameColor
         if type(c) == "table" then b.name:SetTextColor(c[1] or 1, c[2] or 1, c[3] or 1) else b.name:SetTextColor(Theme.Color("text")) end
     end
-    b.left:SetText(not b.blessing and "" or (has and (showTimes() and fmtLeft(left) or "") or Theme.HexColor("bad", L.BLESS_SINGLE_MISSING)))
+    -- in combat the game writes the real time over it (Native timers): ours would only be a guess
+    local native = has and inCombat() and ns.BlessNative and ns.BlessNative.TimerActive(b.left)
+    b.left:SetText(not b.blessing and "" or (has and ((showTimes() and not native) and fmtLeft(left) or "") or Theme.HexColor("bad", L.BLESS_SINGLE_MISSING)))
     if has then b.left:SetTextColor(Theme.Color(left and left < 300 and "warn" or "good")) end
     tint(b.bg, has and 1 or 0, b.blessing and 1 or 0, b.blessing ~= nil)
     b.mark:SetShown(b.single or false)
     b:SetAlpha(dead and 0.5 or 1)
+end
+
+-- the wheel of a player button in combat: his class blessing (choice 1, it
+-- follows the row), then every blessing you know as his single one (also the
+-- class blessing of now: the row may change it in the same fight)
+local function playerWheel(b, e, m, class, usableSpell)
+    local me = B.Me()
+    if not (me and m and usableSpell) or B.test then prepWheel(b, {}); return end
+    local key = e.key
+    local classB = me.set and me.set[class]
+    local options, current = {}, 1
+    if classB then
+        local normal = B.SpellName(B.SpellFor(classB, "single"))
+        local greater = B.SpellName(B.SpellFor(classB, "greater"))
+        options[1] = { value = false, g = greater or normal, s = normal, apply = function()
+            b.blessing, b.single = (me.set and me.set[class]) or classB, false
+            B.CombatSingle(me, key, nil)
+        end }
+    end
+    for _, x in ipairs(B.LIST) do
+        if B.CanCast(me, x.key) then
+            local spell = B.SpellName(B.SpellFor(x.key, "single"))
+            if spell then
+                local bk = x.key
+                options[#options + 1] = { value = bk, g = spell, s = spell, apply = function()
+                    b.blessing, b.single = bk, true
+                    B.CombatSingle(me, key, bk)
+                end }
+                if e.single and e.blessing == bk then current = #options end
+            end
+        end
+    end
+    setSecure(b, { ["lg-wclass"] = classB ~= nil })
+    prepWheel(b, options, current, true)
 end
 
 -- fills a pop-out with players (outside of combat): list of { key, blessing, single, pinned }
@@ -1007,9 +1140,15 @@ local function fillFly(i, row, list)
         b.lgPick1 = (ok and greater and row.cls) and B.classUnits[row.cls] or nil
         setSecure(b, { type1 = ok and "spell" or nil, spell1 = ok and (greater or spell) or nil, unit1 = ok and m.unit or nil,
             type2 = (ok and spell) and "spell" or nil, spell2 = ok and spell or nil, unit2 = (ok and spell) and m.unit or nil })
+        playerWheel(b, e, m, row.cls, ok and spell)
         b:Show()
     end
     for j = n + 1, #fly.buttons do fly.buttons[j]:Hide(); fly.buttons[j].key = nil end
+    -- the row hands a class blessing picked in combat to these buttons
+    local kids = {}
+    for j = 1, n do kids[#kids + 1] = fly.buttons[j] end
+    for j, kid in ipairs(kids) do setRef(row, "lg-kid" .. j, kid) end
+    setSecure(row, { ["lg-kids"] = #kids })
     row.hasFly = hasFly
     row.flyList = list
     setSecure(row, { ["lg-hasfly"] = hasFly or false })
@@ -1064,7 +1203,18 @@ local function paintOath(b, combat)
     b.icon:SetTexture((C_Spell and C_Spell.GetSpellTexture and ns.Call(C_Spell.GetSpellTexture, id)) or (GetSpellTexture and ns.Call(GetSpellTexture, id)) or 135981)
     b.target = m and ns.ColorName(m.name, m.class) or nil
     paintState(b, b.active, m ~= nil)
-    if not combat then setSecure(b, { type1 = "spell", spell1 = name, unit1 = unit }) end
+    b.timerIds, b.timerUnit = { Bar.OATH[1], id }, m and m.unit or nil
+    if not combat then
+        setSecure(b, { type1 = "spell", spell1 = name, unit1 = unit })
+        -- wheel in combat: the next player (same order as outside of combat)
+        local options, current = {}, 1
+        for i, t in ipairs(Bar.OathTargets()) do
+            local tkey = t.key
+            options[#options + 1] = { u = t.m.unit, apply = function() opt().oathTarget = tkey; Bar.Update() end }
+            if tkey == key then current = i end
+        end
+        prepWheel(b, options, current)
+    end
     return true
 end
 local function paintSelf(kind, b, combat)
@@ -1081,8 +1231,45 @@ local function paintSelf(kind, b, combat)
     b.active = name and buffs[name] or false
     b.icon:SetTexture(id and ((C_Spell and C_Spell.GetSpellTexture and ns.Call(C_Spell.GetSpellTexture, id)) or (GetSpellTexture and ns.Call(GetSpellTexture, id))) or (kind == "fury" and 135962) or nil)
     paintState(b, b.active, name ~= nil)
-    if not combat then setSecure(b, { type1 = name and "spell" or nil, spell1 = name, unit1 = "player" }) end
+    -- time left: seal and Righteous Fury (an aura has none)
+    b.timerIds, b.timerUnit = nil, nil
+    if kind ~= "aura" and name then
+        local list = {}
+        for _, v in ipairs(ids or {}) do list[#list + 1] = v end
+        if id then list[#list + 1] = id end
+        b.timerIds, b.timerUnit = list, "player"
+    end
+    if not combat then
+        setSecure(b, { type1 = name and "spell" or nil, spell1 = name, unit1 = "player" })
+        -- wheel in combat: the next aura / seal you know
+        if kind == "aura" or kind == "seal" then
+            local options, current = {}, 1
+            local now = Bar.SelfChoice(kind)
+            for i, it in ipairs(Bar.SelfChoices(kind == "aura" and Bar.AURAS or Bar.SEALS)) do
+                local v = it.value
+                options[#options + 1] = { g = B.SpellName(it.id) or it.text, apply = function() Bar.CombatSelfSpell(kind, v) end }
+                if v == now then current = i end
+            end
+            prepWheel(b, options, current)
+        end
+    end
     return name ~= nil
+end
+
+-- aura / seal picked with the wheel in combat: the bar follows now, your aura
+-- reaches the other paladins after the fight
+function Bar.CombatSelfSpell(kind, v)
+    opt()[kind .. "Spell"] = v
+    if kind == "aura" then
+        local me = B.Me()
+        if me then me.aura = B.OwnAura() end
+        ns.AfterCombat("bless-aura-share", function()
+            local p = B.Me()
+            if p then B.Share(p) end
+            ns.Fire("LG_BLESSINGS")
+        end)
+    end
+    Bar.Update()
 end
 
 local function combatRefresh()
@@ -1093,6 +1280,18 @@ local function combatRefresh()
         end
     end
     for kind, b in pairs(selfButtons) do if b:IsShown() then paintSelf(kind, b, true) end end
+end
+
+-- a class blessing picked with the wheel in combat: the row and the players of
+-- its pop-out without a single one show it now, the plan follows
+function Bar.CombatClass(row, class, blessing)
+    local me = B.Me()
+    if not me then return end
+    row.blessing = blessing
+    for _, b in ipairs(row.fly and row.fly.buttons or {}) do
+        if b.key and not b.single then b.blessing = blessing end
+    end
+    B.CombatSet(me, class, blessing)
 end
 
 -- "Cast next": shown, top or bottom, renew below how many minutes, singles too
@@ -1176,11 +1375,17 @@ function Bar.Update()
     end
     local yRows = y
     local n = 0
-    local nextCast
+    local nextCast, nextNormal
     local shortest
     local function candidate(score, spell, unit, blessing, pick, wait)
         if not nextCast or score > nextCast.score then
             nextCast = { score = score, spell = spell, unit = unit, blessing = blessing, pick = pick, wait = wait }
+        end
+    end
+    -- the same for the second key: normal blessings only
+    local function candidateNormal(score, spell, unit, pick)
+        if not nextNormal or score > nextNormal.score then
+            nextNormal = { score = score, spell = spell, unit = unit, pick = pick }
         end
     end
     for _, class in ipairs(B.CLASSES) do
@@ -1205,6 +1410,7 @@ function Bar.Update()
             if present and left and (not shortest or left < shortest) then shortest = left end
             if not present then
                 setSecure(r, { type1 = false, spell1 = false, unit1 = false, type2 = false, spell2 = false, unit2 = false })
+                prepWheel(r, {})
                 fillFly(n, r, {})
             else
                 local greater = classUsed and B.SpellName(B.SpellFor(classB, "greater")) or nil
@@ -1250,6 +1456,22 @@ function Bar.Update()
                     type2 = (sSpell and sUnit) and "spell" or nil, spell2 = sUnit and sSpell or nil, unit2 = sUnit,
                 })
                 rotation(r, class, sUnit, sPool == rs.classUnits and rs.classNeed or nil, byLeft(sPool or {}, classB))
+                -- wheel in combat: every blessing you may give this class
+                local wopts, wcur = {}, 1
+                if classUsed and me and not B.test then
+                    for _, x in ipairs(B.LIST) do
+                        if B.CanCast(me, x.key) and (x.key == classB or not B.TakenBy(me, class, x.key)) then
+                            local nrm = B.SpellName(B.SpellFor(x.key, "single"))
+                            if nrm then
+                                local bk, row = x.key, r
+                                wopts[#wopts + 1] = { value = bk, g = B.SpellName(B.SpellFor(bk, "greater")) or nrm, s = nrm,
+                                    apply = function() Bar.CombatClass(row, class, bk) end }
+                                if bk == classB then wcur = #wopts end
+                            end
+                        end
+                    end
+                end
+                prepWheel(r, wopts, wcur, normal ~= nil and sSpell == normal)
                 fillFly(n, r, classPlayers(class))
                 -- the next cast: the class with the most missing, then the shortest time left;
                 -- class blessings first (a greater one replaces your single on that class)
@@ -1257,10 +1479,15 @@ function Bar.Update()
                 if (#rs.classNeed > 0 or (left and left < ao.renew)) and classUsed and lSpell and lUnit and not away then
                     candidate(1000000 + #rs.classNeed * 10000 - (left or 0), lSpell, lUnit, classB, lPick, r.lgWait)
                 end
+                if classUsed and normal and #rs.classUnits > 0 and (#rs.classNeed > 0 or (left and left < ao.renew)) then
+                    local nUnit = pickUnit(class, normal, rs.classNeed, rs.classUnits, classB)
+                    if nUnit then candidateNormal(1000000 + #rs.classNeed * 10000 - (left or 0), normal, nUnit, classList) end
+                end
                 for _, e in ipairs(rs.players) do
                     local spell = e.single and B.SpellName(B.SpellFor(e.blessing, "single"))
                     if ao.singles and spell and usable(e.unit) and (not e.has or (e.left and e.left < ao.renew)) then
                         candidate(e.has and -(e.left or 0) or 5000, spell, e.unit, e.blessing)
+                        candidateNormal(e.has and -(e.left or 0) or 5000, spell, e.unit)
                     end
                 end
             end
@@ -1289,6 +1516,32 @@ function Bar.Update()
         end
         ns.Safe(ns.BlessNative.Layout, live)
     end
+    -- times drawn by the game: players of the pop-outs (in combat), seal / Righteous Fury / oath
+    if ns.BlessNative and ns.BlessNative.Timers then
+        local list = {}
+        if not B.test and not mini then
+            local tx, ty = num(o.barTimeX), num(o.barTimeY)
+            for i = 1, n do
+                local r = rows[i]
+                for _, b in ipairs((showTimes() and r.fly and r.fly.buttons) or {}) do
+                    local m = b.key and b.blessing and b:IsShown() and B.members[b.key]
+                    if m then
+                        list[#list + 1] = { source = b.left, owner = b, unit = m.unit, ids = Bar.BlessIds(b.blessing), combatOnly = true,
+                            place = function(a) a:SetPoint("RIGHT", b, "RIGHT", -5 + tx, ty); a:SetSize(48, 14) end }
+                    end
+                end
+            end
+            for _, b in pairs(selfButtons) do
+                if b:IsShown() and b.timerIds and b.timerUnit then
+                    list[#list + 1] = { source = b.time, owner = b, unit = b.timerUnit, ids = b.timerIds }
+                end
+            end
+        end
+        ns.Safe(ns.BlessNative.Timers, list)
+    end
+    local nb = frame.normalBtn
+    nb.lgPick1 = nextNormal and nextNormal.pick or nil
+    setSecure(nb, { type1 = nextNormal and "spell" or nil, spell1 = nextNormal and nextNormal.spell, unit1 = nextNormal and nextNormal.unit })
     auto.lgPick1 = nextCast and nextCast.pick or nil
     auto.lgWait = nextCast and nextCast.wait or nil
     setSecure(auto, { type1 = nextCast and "spell" or nil, spell1 = nextCast and nextCast.spell, unit1 = nextCast and nextCast.unit })
@@ -1313,7 +1566,41 @@ function Bar.Update()
     -- "Move elements" shows the bar's real size
     if Bar.holder then Bar.holder:SetSize(width, y + 2) end
     frame:Show()
+    Bar.ApplyKeys()
 end
+
+-- every spell id of a blessing (ranks, single and greater): the game's filter for its timer
+function Bar.BlessIds(key)
+    local b = B.BY_KEY[key]
+    local out = {}
+    for _, kind in ipairs({ "single", "greater" }) do
+        for _, id in ipairs(b and b[kind] or {}) do out[#out + 1] = id end
+    end
+    return out
+end
+
+-- The keys "Cast next" and "Next normal blessing" (Key bindings, LG_BLESSNEXT /
+-- LG_BLESSNORMAL) click the secure buttons of the bar while it is shown; only
+-- set again when the keys changed (setting them fires UPDATE_BINDINGS too).
+local KEY_BUTTONS = { { "LG_BLESSNEXT", "LiebeGruesseBlessAuto" }, { "LG_BLESSNORMAL", "LiebeGruesseBlessNormal" } }
+function Bar.ApplyKeys()
+    if inCombat() or not frame or not (SetOverrideBindingClick and ClearOverrideBindings and GetBindingKey) then return end
+    local keys, sig = {}, {}
+    if frame:IsShown() and not B.test then
+        for _, kb in ipairs(KEY_BUTTONS) do
+            for _, k in ipairs({ GetBindingKey(kb[1]) }) do
+                keys[#keys + 1] = { k, kb[2] }
+                sig[#sig + 1] = k .. "=" .. kb[2]
+            end
+        end
+    end
+    local s = table.concat(sig, ";")
+    if frame.keySig == s then return end
+    frame.keySig = s
+    ClearOverrideBindings(frame)
+    for _, e in ipairs(keys) do SetOverrideBindingClick(frame, true, e[1], e[2], "LeftButton") end
+end
+ns.On("UPDATE_BINDINGS", function() ns.AfterCombat("bless-keys", Bar.ApplyKeys) end)
 
 function Bar.Shown() return frame ~= nil and frame:IsShown() end
 

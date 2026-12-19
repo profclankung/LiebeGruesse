@@ -51,10 +51,24 @@ local ELIXIR_IDS = {
     [1250918] = true, [1250920] = true, [1250926] = true, [1250931] = true, [1250932] = true,
     [1250940] = true, [1250941] = true, [1250948] = true, [1250972] = true, [1250979] = true,
     [1250981] = true, [1250985] = true, [1250986] = true,
+    [1250928] = true, [1250944] = true,               -- elixir of fortitude, lesser mageblood (forever.warcraftlogs, 12-19)
+    [1250925] = true, [1245249] = true,               -- cleric's elixir, elixir of minor force (Forever ids)
+    [3223] = true, [27652] = true,                    -- troll's blood, elixir of resistance
+    [10667] = true, [10671] = true, [10672] = true, [10690] = true,   -- rage of ages; second auras of boar, scorpok, infallible mind
+    [22790] = true,                                   -- kreeg's stout beatdown (like rumsey rum)
 }
+-- named "elixir", but no raid elixir: Noggenfogger (its three forms)
+local NOT_ELIXIR = { [16591] = true, [16593] = true, [16595] = true }
+local NOT_ELIXIR_WORDS = { "noggenfogger" }
 local FOOD_IDS = { [19705] = true, [19706] = true, [19708] = true, [19709] = true, [19710] = true, [19711] = true,
     [24799] = true, [25661] = true, [18192] = true, [18193] = true, [18194] = true, [18222] = true, [22730] = true,
-    [25694] = true, [25941] = true, [24870] = true }
+    [25694] = true, [25941] = true, [24870] = true,
+    -- WoW: Forever "Well Fed" (forever.warcraftlogs, 12-19)
+    [1248406] = true, [1248420] = true, [1248421] = true, [1248422] = true,
+    [1249519] = true, [1249520] = true, [1249926] = true, [1249927] = true }
+-- WoW: Forever gives everybody "Well Fed XP Boost" (1243969) – that is no food
+local NOT_FOOD = { [1243969] = true }
+local NOT_FOOD_WORDS = { "xp", "erfahrung" }
 -- the buffs of the flasks are named without "Flask" (Distilled Wisdom …); WoW: Forever
 -- adds four natural flasks
 local FLASK_WORDS = { "flask", "fläschchen", "distilled wisdom", "supreme power", "chromatic resistance",
@@ -72,7 +86,9 @@ end
 -- "flask" | "elixir" | "food" | nil for an aura { id, name }
 function RA.AuraKind(a)
     if (a.id and FLASK_IDS[a.id]) or has(a.name, FLASK_WORDS) then return "flask" end
+    if (a.id and NOT_ELIXIR[a.id]) or has(a.name, NOT_ELIXIR_WORDS) then return nil end
     if (a.id and ELIXIR_IDS[a.id]) or has(a.name, ELIXIR_WORDS) then return "elixir" end
+    if (a.id and NOT_FOOD[a.id]) or has(a.name, NOT_FOOD_WORDS) then return nil end
     if (a.id and FOOD_IDS[a.id]) or has(a.name, FOOD_WORDS) then return "food" end
 end
 -- the same for a stored value (a spell id, or the name when the id was hidden)
@@ -121,6 +137,49 @@ RA.WEAPON_ITEMS = {
 -- Forever they take stones and oils on top, so these count for them as for
 -- everyone; an imbue or a poison alone is no stone (missing)
 local OWN_WEAPON_BUFFS = { SHAMAN = true, ROGUE = true }
+RA.OWN_WEAPON_BUFFS = OWN_WEAPON_BUFFS
+
+-- A rogue's poison or a shaman's imbue and a stone or oil on the same weapon:
+-- the game names only one enchant id (forever.warcraftlogs 12-19: a rogue with
+-- elemental stones and a shaman with shadow oil came out "none"). Their tooltip
+-- shows every temporary enchant as a line with the time left ("… (29 min)"):
+-- a line named like a stone or oil is that item; two such lines are a poison or
+-- imbue with something on top (counted, shown without a name).
+local STONE_WORDS = { "sharpened", "weighted", "critical +", "geschärft", "beschwert", "kritisch +" }
+local itemNames   -- [lower item name] = item id (in the client's language)
+local function stoneNames()
+    if itemNames then return itemNames end
+    local names, all = {}, true
+    for _, item in pairs(RA.WEAPON_ITEMS) do
+        local n = ns.Call(C_Item and C_Item.GetItemNameByID or GetItemInfo, item)
+        if type(n) == "string" and n ~= "" then names[n:lower()] = item else all = false end
+    end
+    if all then itemNames = names end   -- (not cached yet: asked again next time)
+    return names
+end
+local scanTip
+-- what the tooltip of the weapon in slot 16/17 says: a stone/oil item id, 1 (an
+-- unknown one on top of the class's own), 0 (nothing besides the own) or nil
+function RA.WeaponTooltipStone(slot)
+    if not CreateFrame or not UIParent then return nil end
+    scanTip = scanTip or CreateFrame("GameTooltip", "LGWeaponStoneScan", nil, "GameTooltipTemplate")
+    scanTip:SetOwner(UIParent, "ANCHOR_NONE"); scanTip:ClearLines()
+    if not scanTip:SetInventoryItem("player", slot) then scanTip:Hide(); return nil end
+    local names, timed, found = stoneNames(), 0, nil
+    for k = 2, scanTip:NumLines() do
+        local fs = _G["LGWeaponStoneScanTextLeft" .. k]
+        local t = fs and fs:GetText()
+        if type(t) == "string" and not ns.IsSecret(t) and t:find("%(%d+ [mMsShH]") then
+            timed = timed + 1
+            local name = t:gsub("%s*%(%d+ [^)]*%)%s*$", ""):lower()
+            if names[name] then found = names[name]
+            elseif not found and has(name, STONE_WORDS) then found = 1 end
+        end
+    end
+    scanTip:Hide()
+    if found then return found end
+    return timed >= 2 and 1 or 0
+end
 
 -- consumables used in a fight, counted in the bags before and after
 RA.USED_ITEMS = {
@@ -134,6 +193,13 @@ RA.USED_ITEMS = {
     9421, 19012, 19013, 5510, 19010, 19011,   -- healthstones: major, greater
     11951, 11952,                             -- whipper root tuber, night dragon's breath
     10646, 18641, 15993,                      -- goblin sapper charge, dense dynamite, thorium grenade
+    7676, 9036,                               -- thistle tea, magic resistance potion
+    250934, 250935, 250937,                   -- WoW: Forever spellblasting potions: normal, greater, major
+    13180, 16005, 19440,                      -- stratholme holy water, dark iron bomb, powerful anti-venom
+    -- WoW: Forever: major discolored healing, major frenzy, dragonfire, elemental purging,
+    -- beast slaying potion, potent anti-venom (item ids from warcraft.wiki.gg, 12-19)
+    241650, 250943, 250953, 250954, 250955, 255715,
+    260814, 9224,                             -- SAF-T clever dynamite, potion of demon slaying (Forever name; wowhead, 12-19)
 }
 
 ---------------------------------------------------------------------------
@@ -150,17 +216,19 @@ local function weaponState()
     local hasMH, _, _, mhId, hasOH, _, _, ohId = ns.Call(GetWeaponEnchantInfo)
     if hasMH == nil then return nil end
     local own = OWN_WEAPON_BUFFS[myClass() or ""]
-    local function one(on, id)
+    local function one(on, id, slot)
         if not on then return 0 end
         local item = ns.Num(id) and RA.WEAPON_ITEMS[id]
         if item then return item end
-        -- something else on the weapon: a shaman's imbue, a rogue's poison – or a
-        -- stone or oil the table does not know (counts, shown without a name)
-        return own and 0 or 1
+        -- something else on the weapon: a stone or oil the table does not know
+        -- (counts, shown without a name) – or a shaman's imbue, a rogue's poison:
+        -- then the tooltip tells whether a stone or oil is on top
+        if not own then return 1 end
+        return RA.WeaponTooltipStone(slot) or 0
     end
-    local w = one(hasMH, mhId)
+    local w = one(hasMH, mhId, 16)
     local hasOffhand = ns.Call(GetInventoryItemID, "player", 17)
-    local wo = hasOffhand and ns.Call(IsDualWielding) and one(hasOH, ohId) or nil
+    local wo = hasOffhand and ns.Call(IsDualWielding) and one(hasOH, ohId, 17) or nil
     return w, wo
 end
 

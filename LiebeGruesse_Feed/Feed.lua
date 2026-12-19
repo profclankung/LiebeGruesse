@@ -168,9 +168,11 @@ function Feed.Add(entry, opts)
     table.sort(list, function(a, b) return a.t < b.t end)
     while #list > MAX_ENTRIES do table.remove(list, 1) end
     -- a new event goes out before the history batches (they are "bulk"): it
-    -- must not wait behind someone's login sync
+    -- must not wait behind someone's login sync. opts.priority "bulk": a loot
+    -- council award goes out behind its history record (LH, bulk), which the
+    -- receivers check it against
     if opts.broadcast and IsInGuild() then
-        Comm.Send("FE", { e = entry }, "GUILD", { priority = "normal" })
+        Comm.Send("FE", { e = entry }, "GUILD", { priority = opts.priority or "normal" })
     end
     if opts.toast and ns.Notify then ns.Safe(ns.Notify.Feed, entry) end
     ns.Debounce("feed-redraw", 0.5, function() ns.Window.Refresh("feed"); ns.Window.UpdateStatus() end)
@@ -735,10 +737,36 @@ end
 ---------------------------------------------------------------------------
 -- Sync
 ---------------------------------------------------------------------------
+-- a loot council award whose history record (LH) has not arrived yet: checked
+-- again a few times instead of dropped (older loot masters send it first)
+local LC_RETRY = { 3, 10, 30, 90 }
+local lcWaiting = {}
+local function retryAward(e, sender, n)
+    local key = e.id .. "@" .. sender
+    if n == 1 then
+        if lcWaiting[key] then return end
+        lcWaiting[key] = true
+    end
+    ns.After(LC_RETRY[n], function()
+        if liveOk(e, sender) then
+            lcWaiting[key] = nil
+            Feed.Add(e, { toast = mayToast(sender) })
+        elseif LC_RETRY[n + 1] then
+            retryAward(e, sender, n + 1)
+        else
+            lcWaiting[key] = nil
+        end
+    end)
+end
+
 Comm.Register("FE", function(data, sender, channel)
     if channel ~= "GUILD" then return end
     local e = wellFormed(data.e)
-    if not e or not liveOk(e, sender) then return end
+    if not e then return end
+    if not liveOk(e, sender) then
+        if e.k == "lc" and e.t >= ns.Now() - LIVE_AGE then retryAward(e, sender, 1) end
+        return
+    end
     local isNew = Feed.Add(e, { toast = mayToast(sender) })
     if isNew and e.k == "lvl" then checkFirstLevel(e.a, (e.d and e.d.l) or 0, e.t) end
 end)

@@ -35,6 +35,10 @@ Keys.LIST = {
         ns.Blessings.SmartAssign()
     end },
     { key = "BLESSBAR", group = "loot", needs = "blessings", run = function() ns.BlessingsBar.ToggleShown() end },
+    -- these two click the bar's secure buttons while it is shown (Bar.ApplyKeys);
+    -- the plain action only runs while the bar is not there
+    { key = "BLESSNEXT", group = "loot", needs = "blessings", run = function() ns.Print(L.BLESS_KEY_NO_BAR) end },
+    { key = "BLESSNORMAL", group = "loot", needs = "blessings", run = function() ns.Print(L.BLESS_KEY_NO_BAR) end },
     -- (only in the development build: the debug module)
     { key = "DEBUGMARK", group = "raid", needs = "debug", dev = true, run = function() if ns.Debug then ns.Debug.Mark() end end },
 }

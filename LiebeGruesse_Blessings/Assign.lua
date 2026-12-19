@@ -235,8 +235,12 @@ local function create()
     frame.gear = UI.IconButton(frame, "settings", 22, function() ns.Window.ShowSettings("blessings") end)
     frame.gear:SetPoint("RIGHT", frame.close, "LEFT", -4, 0)
     frame.gear.tip = L.SETTINGS_TAB
+    -- presets: load a saved plan, save this one, delete
+    frame.presets = UI.IconButton(frame, "layers", 22, function(self) B.PresetMenu(self) end)
+    frame.presets:SetPoint("RIGHT", frame.gear, "LEFT", -4, 0)
+    frame.presets.tip, frame.presets.tipLines = L.BLESS_PRESETS, { L.BLESS_PRESETS_TIP }
     frame.refresh = UI.IconButton(frame, "rotate-ccw", 22, function() B.Rebuild(); B.Request(); B.Scan(); A.Draw() end)
-    frame.refresh:SetPoint("RIGHT", frame.gear, "LEFT", -4, 0)
+    frame.refresh:SetPoint("RIGHT", frame.presets, "LEFT", -4, 0)
     frame.refresh.tip, frame.refresh.tipLines = L.BLESS_REFRESH, { L.BLESS_REFRESH_TIP }
     frame.smart = UI.Button(frame, L.BLESS_SMART, 126, 28, function()
         B.SmartAssign()

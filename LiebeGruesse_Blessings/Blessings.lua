@@ -88,6 +88,8 @@ function B.UnitType(unit, key, class)
     if B.test then return B.testTypes[unit] or CLASS_TYPE[class] or "melee", "test" end
     local role = UnitGroupRolesAssigned and ns.Call(UnitGroupRolesAssigned, unit)
     if role == "TANK" and TANKS[class] then return "tank", "role" end
+    -- raid marks: Main Tank (and Main Assist, option) count as tanks
+    if TANKS[class] and B.RaidMark(unit) then return "tank", "mark" end
     local m = key and ns.Database.Member(key)
     local tree = m and ns.SpecTree(ns.SpecPoints(m))
     if not tree and m then
@@ -101,6 +103,19 @@ function B.UnitType(unit, key, class)
     if role == "HEALER" and HEALERS[class] then return "healer", "role" end
     if role == "DAMAGER" and DAMAGE[class] then return DAMAGE[class], "role" end
     return CLASS_TYPE[class] or "melee", "class"
+end
+
+-- Main Tank mark of the raid (Main Assist too with the option "mainAssistTank")
+local function marked(kind, unit)
+    if not GetPartyAssignment then return false end
+    local v = ns.Call(GetPartyAssignment, kind, unit)
+    if v == nil or ns.IsSecret(v) then return false end
+    return v and true or false
+end
+function B.RaidMark(unit)
+    if not unit or not ns.InRaid() then return false end
+    if marked("MAINTANK", unit) then return true end
+    return B.Settings().mainAssistTank == true and marked("MAINASSIST", unit)
 end
 
 local spellOf = {}    -- [spellId] = blessing key
@@ -236,7 +251,7 @@ function B.Settings()
     -- bar: off by default (Setup › Blessings or the page switch it on)
     local d = { bar = false, raidOnly = false, solo = true, scale = 1, freeAssign = false, ppRead = true, ppSync = true, live = true,
         players = true, times = true, counts = true, side = "auto", aura = true, seal = false, fury = false, autoNew = true,
-        compact = false, whisperGuests = true }
+        compact = false, whisperGuests = true, mainAssistTank = false, bench = 0, announce = "group", announceChannel = "" }
     -- 1.3.2: button and strip for paladins only by default (once for everyone; raid leads switch it on under "Who sees it")
     if not o.whoPaladins then o.whoPaladins = true; o.overview = "off" end
     -- 1.0.87: "left" was the stored default; the new default opens toward the screen centre
@@ -393,6 +408,19 @@ end
 
 -- B.incomplete: a group member the game does not know yet (just joined: no
 -- class, name "Unknown") – the roster is read again a moment later
+-- the bench: raid groups from Settings().bench on (0 = off). Paladins there
+-- keep their assignments; their group is only not counted or blessed.
+function B.Benched(unit)
+    local from = tonumber(B.Settings().bench) or 0
+    if from < 2 or not ns.InRaid() then return false end
+    local n = unit and tostring(unit):match("^raid(%d+)$")
+    if not n then return false end
+    local _, _, sub = ns.Call(GetRaidRosterInfo, tonumber(n))
+    if ns.IsSecret(sub) then return false end
+    sub = tonumber(sub)
+    return sub ~= nil and sub >= from
+end
+
 function B.Rebuild()
     if B.test then return end
     wipe(classUnits)   -- (lastGood stays: it checks the GUID behind each unit)
@@ -407,9 +435,12 @@ function B.Rebuild()
         count = count + 1
         if not class or name == unknown then B.incomplete = true end
         if class and name ~= unknown then
-            classUnits[class] = classUnits[class] or {}
-            table.insert(classUnits[class], unit)
-            addMember(unit, key, name, class)
+            -- the bench (raid groups from the option "bench" on) is not blessed or counted
+            if not B.Benched(unit) then
+                classUnits[class] = classUnits[class] or {}
+                table.insert(classUnits[class], unit)
+                addMember(unit, key, name, class)
+            end
             if class == "PALADIN" then
                 seen[key] = true
                 local p = B.paladins[key] or { key = key, set = {}, can = {} }
@@ -504,6 +535,13 @@ local function unitBlessings(unit, out, from)
     end
     return out, reliable
 end
+
+-- dead or a ghost (a hidden answer counts as alive)
+local function isDead(unit)
+    local v = ns.Call(UnitIsDeadOrGhost, unit)
+    return v == true or (v ~= nil and v ~= false and not ns.IsSecret(v) and v ~= 0)
+end
+B.IsDead = isDead
 
 local function rememberedBlessings(unit, out)
     wipe(out)
@@ -682,6 +720,13 @@ function B.Scan()
                 st.total = st.total + 1
                 local key = B.unitKey[unit]
                 local has, reliable = unitBlessings(unit, scratch, fromScratch)
+                -- dead: every blessing is gone. In combat the remembered state
+                -- would keep him green, so it is dropped (rebuffed after the rez).
+                if not reliable and isDead(unit) then
+                    lastGood[unit] = nil
+                    has, reliable = wipe(scratch), true
+                    wipe(fromScratch)
+                end
                 if reliable then
                     remember(unit, has)
                     for b, source in pairs(fromScratch) do
@@ -989,6 +1034,121 @@ function B.Clear(p)
     setAura(p, nil)
     changed(p)
     return true
+end
+
+---------------------------------------------------------------------------
+-- Changes from the bar's mouse wheel in combat. The secure buttons already
+-- cast the new choice; here only the plan follows (bar texts, counts). The
+-- other paladins hear of it once the fight is over.
+---------------------------------------------------------------------------
+local function shareAfterCombat(p)
+    ns.AfterCombat("bless-combat-share", function() if B.paladins[p.key] then B.Share(p) end end)
+end
+function B.CombatSet(p, class, blessing)
+    if not p or not class or not blessing then return end
+    p.set = p.set or {}
+    p.set[class] = blessing
+    changed(p, true)
+    shareAfterCombat(p)
+end
+-- blessing nil: back to his class blessing
+function B.CombatSingle(p, key, blessing)
+    if not p or type(key) ~= "string" then return end
+    p.single, p.pinned = p.single or {}, p.pinned or {}
+    p.single[key], p.pinned[key] = blessing or nil, blessing and true or nil
+    changed(p, true)
+    shareAfterCombat(p)
+end
+
+---------------------------------------------------------------------------
+-- Presets: the whole plan (class blessings, singles and aura of every
+-- paladin) under a name. Loading gives it back to every paladin in the group
+-- you may change; paladins who are not there are named and skipped.
+---------------------------------------------------------------------------
+local function presetStore()
+    local o = B.Settings()
+    o.presets = o.presets or {}
+    return o.presets
+end
+local function copyTable(t)
+    local out = {}
+    for k, v in pairs(t or {}) do out[k] = v end
+    return out
+end
+function B.PresetNames()
+    local list = {}
+    for name in pairs(presetStore()) do list[#list + 1] = name end
+    table.sort(list, function(a, b) return a:lower() < b:lower() end)
+    return list
+end
+function B.Preset(name) return presetStore()[name] end
+function B.SavePreset(name)
+    name = tostring(name or ""):gsub("^%s+", ""):gsub("%s+$", "")
+    if name == "" then return false end
+    local pals, n = {}, 0
+    for _, p in pairs(B.paladins) do
+        if next(p.set or {}) or next(p.single or {}) or p.aura then
+            pals[p.key] = { name = p.name, set = copyTable(p.set), single = copyTable(p.single), aura = p.aura }
+            n = n + 1
+        end
+    end
+    if n == 0 then ns.Print(L.BLESS_PRESET_EMPTY); return false end
+    presetStore()[name] = { saved = ns.Now(), paladins = pals }
+    ns.Print(L.BLESS_PRESET_SAVED:format(name, n))
+    return true
+end
+function B.DeletePreset(name)
+    if presetStore()[name] == nil then return false end
+    presetStore()[name] = nil
+    ns.Print(L.BLESS_PRESET_DELETED:format(name))
+    return true
+end
+-- returns how many paladins got their plan back
+function B.LoadPreset(name)
+    local pr = presetStore()[name]
+    if not pr then return 0 end
+    if ns.InCombat() then ns.Print(L.BLESS_WHEEL_COMBAT); return 0 end
+    B.Rebuild()
+    local done, away, locked = 0, {}, {}
+    for key, e in pairs(pr.paladins or {}) do
+        local p
+        for k, q in pairs(B.paladins) do if Names.Same(k, key) then p = q end end
+        local shown = Names.Display(e.name or key) or key
+        if not p then away[#away + 1] = shown
+        elseif not B.CanEdit(p) then locked[#locked + 1] = shown
+        else
+            p.set = clean(copyTable(e.set))
+            p.single = clean(copyTable(e.single))
+            p.pinned = {}
+            for k in pairs(p.single) do p.pinned[k] = true end
+            setAura(p, e.aura)
+            changed(p)
+            done = done + 1
+        end
+    end
+    ns.Print(L.BLESS_PRESET_LOADED:format(name, done))
+    if #away > 0 then ns.Print(L.BLESS_PRESET_AWAY:format(table.concat(away, ", "))) end
+    if #locked > 0 then ns.Print(L.BLESS_PRESET_LOCKED:format(table.concat(locked, ", "))) end
+    return done
+end
+-- the presets menu (strip header, bar): load, save the current plan, delete
+function B.PresetMenu(anchor)
+    if not (ns.UI and ns.UI.OpenMenu) then return end
+    local items = {}
+    for _, name in ipairs(B.PresetNames()) do
+        items[#items + 1] = { value = "load:" .. name, text = name }
+    end
+    if #items == 0 then items[#items + 1] = { value = "none", text = Theme.HexColor("muted", L.BLESS_PRESET_NONE) } end
+    items[#items + 1] = { value = "save", text = Theme.HexColor("accent", L.BLESS_PRESET_SAVE) }
+    for _, name in ipairs(B.PresetNames()) do
+        items[#items + 1] = { value = "del:" .. name, text = Theme.HexColor("muted", L.BLESS_PRESET_DELETE:format(name)) }
+    end
+    ns.UI.OpenMenu(anchor, items, function(v)
+        if v == "save" then
+            ns.Share.Prompt(L.BLESS_PRESET_SAVE, L.BLESS_PRESET_SAVE_HINT, L.BLESS_PRESET_SAVE_BUTTON, function(text) return B.SavePreset(text) end)
+        elseif v:find("^load:") then B.LoadPreset(v:sub(6))
+        elseif v:find("^del:") then B.DeletePreset(v:sub(5)) end
+    end, 220)
 end
 
 ---------------------------------------------------------------------------
@@ -1570,15 +1730,33 @@ function B.Announce()
         end
         return
     end
-    local channel = ns.InRaid() and "RAID" or (ns.InGroup() and "PARTY") or nil
-    if not channel then ns.Print(L.NOT_IN_GROUP); return end
-    ns.SendChat(L.BLESS_ANNOUNCE_HEAD, channel)
+    local channel, target = B.AnnounceTarget()
+    if not channel then return end
+    local function send(text) ns.SendChat(text, channel, target) end
+    send(L.BLESS_ANNOUNCE_HEAD)
     for _, p in ipairs(B.PaladinList()) do
         local text = withAura(describe(p.set), p)
-        if text then ns.SendChat(("%s - %s"):format(Names.Display(p.name), text), channel) end
+        if text then send(("%s - %s"):format(Names.Display(p.name), text)) end
         local single = describeSingles(p)
-        if single then ns.SendChat(("%s - %s"):format(Names.Display(p.name), single), channel) end
+        if single then send(("%s - %s"):format(Names.Display(p.name), single)) end
     end
+end
+
+-- where "Announce" writes (option "announce"): the group (raid / party), a raid
+-- warning (lead and assists; else the raid) or a chat channel by name.
+-- Returns chat type and target, nil (with a message) when it cannot.
+function B.AnnounceTarget()
+    local o = B.Settings()
+    if o.announce == "channel" then
+        local name = tostring(o.announceChannel or ""):gsub("^%s+", ""):gsub("%s+$", "")
+        local id = name ~= "" and GetChannelName and ns.Call(GetChannelName, name)
+        if type(id) == "number" and id > 0 then return "CHANNEL", id end
+        ns.Print(L.BLESS_ANNOUNCE_NO_CHANNEL:format(name ~= "" and name or "?"))
+        return nil
+    end
+    if not ns.InGroup() then ns.Print(L.NOT_IN_GROUP); return nil end
+    if o.announce == "rw" and ns.InRaid() and ns.IsGroupLead("player") then return "RAID_WARNING" end
+    return ns.InRaid() and "RAID" or "PARTY"
 end
 
 ---------------------------------------------------------------------------

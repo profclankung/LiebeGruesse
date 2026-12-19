@@ -598,29 +598,50 @@ local function scanAge(t, src)
 end
 Craft.ScanAge = scanAge
 
--- item names the addon knows (recipe materials and results, own prices, items seen)
-local nameIndex, nameIndexAt = nil, -999
+-- item names the addon already knows (seen this session or remembered across
+-- sessions – recipe materials, prices and links end up there once seen).
+-- Every guild member's client runs this on each "!pc": it must never ask the
+-- game for items it has not loaded (that loaded thousands from the server at
+-- once and made everybody lag). Built again when names were added (at most
+-- once a minute) or after 10 minutes.
+local nameIndex, nameIndexAt, nameIndexVersion = nil, -999, nil
 local function itemIndex()
-    if nameIndex and GetTime() - nameIndexAt < 30 then return nameIndex end
-    local ids, idx = {}, {}
-    for _, e in pairs(ns.db and ns.db.catalog or {}) do
-        if type(e) == "table" then
-            if e.o then ids[#ids + 1] = e.o end
-            for item in pairs(e.r or {}) do ids[#ids + 1] = item end
-        end
+    local version = ns.Items.nameVersion or 0
+    local age = GetTime() - nameIndexAt
+    if nameIndex and (age < 60 or (nameIndexVersion == version and age < 600)) then return nameIndex end
+    local idx = {}
+    local function add(id, entry)
+        local name = type(entry) == "table" and entry[1]
+        if type(id) == "number" and type(name) == "string" and name ~= "" then idx[name:lower()] = id end
     end
-    for id in pairs(ns.db and ns.db.prices or {}) do ids[#ids + 1] = id end
-    for id in pairs(ns.Items.names) do ids[#ids + 1] = id end
-    for id in pairs(type(ns.db and ns.db.itemNames) == "table" and ns.db.itemNames or {}) do ids[#ids + 1] = id end
-    for _, id in ipairs(ids) do
-        if type(id) == "number" and not idx[id] then
-            local name = itemName(id)
-            if name then idx[name:lower()] = id end
+    for id, e in pairs(type(ns.db and ns.db.itemNames) == "table" and ns.db.itemNames or {}) do add(id, e) end
+    for id, e in pairs(ns.Items.names) do add(id, e) end
+    -- recipe materials, results and priced items: only those the game has loaded
+    -- already (asking for the others would load them from the server)
+    local cached = C_Item and C_Item.IsItemDataCachedByID
+    local getInfo = (C_Item and C_Item.GetItemInfo) or GetItemInfo
+    local seen = {}
+    if cached and getInfo then
+        local function try(id)
+            if type(id) ~= "number" or seen[id] then return end
+            seen[id] = true
+            if ns.Call(cached, id) == true then
+                local name = ns.Call(getInfo, id)
+                if type(name) == "string" and name ~= "" and not ns.IsSecret(name) then idx[name:lower()] = id end
+            end
         end
+        for _, e in pairs(ns.db and ns.db.catalog or {}) do
+            if type(e) == "table" then
+                try(e.o)
+                for item in pairs(e.r or {}) do try(item) end
+            end
+        end
+        for id in pairs(ns.db and ns.db.prices or {}) do try(id) end
     end
-    nameIndex, nameIndexAt = idx, GetTime()
+    nameIndex, nameIndexAt, nameIndexVersion = idx, GetTime(), version
     return idx
 end
+Craft.ItemIndex = itemIndex
 
 -- the item a price check means: a link, a name the game knows, or a known name
 function Craft.FindItem(raw)

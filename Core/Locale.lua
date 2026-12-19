@@ -1780,4 +1780,28 @@ local enUS25 = {
 }
 for k, v in pairs(enUS25) do enUS[k] = v end
 
+-- Blessings 12-19: raid marks, bench, presets, announce channel, keys, wheel in combat, native timers
+local enUS26 = {
+    BLESS_MA_TANK = "Main Assist counts as tank",
+    BLESS_MA_TANK_TIP = "Players marked Main Tank in the raid always count as tanks for smart assign. With this on, the Main Assist does too.",
+    BLESS_BENCH = "Bench (not blessed)", BLESS_BENCH_OFF = "Nobody", BLESS_BENCH_ONE = "Group %d", BLESS_BENCH_FROM = "Groups %d–8",
+    BLESS_BENCH_TIP = "Players in these raid groups are not counted, not shown on the bar and get no blessings from smart assign. Paladins there keep their own assignments.",
+    BLESS_ANNOUNCE_TO = "Announce to", BLESS_ANNOUNCE_GROUP = "Group", BLESS_ANNOUNCE_RW = "Raid warning", BLESS_ANNOUNCE_CHANNEL = "Channel",
+    BLESS_ANNOUNCE_TO_TIP = "Where \"Announce\" writes the plan. A raid warning needs lead or assist (else it goes to the raid chat).",
+    BLESS_ANNOUNCE_CHANNEL_NAME = "Channel name", BLESS_ANNOUNCE_CHANNEL_PH = "e.g. healers",
+    BLESS_ANNOUNCE_NO_CHANNEL = "Blessings: you are not in the chat channel \"%s\" – nothing was announced.",
+    BLESS_PRESETS = "Presets", BLESS_PRESETS_TIP = "Save the whole plan (class blessings, singles, auras of every paladin) under a name and load it again for the next raid.",
+    BLESS_PRESET_NONE = "No presets saved yet", BLESS_PRESET_SAVE = "Save current plan…", BLESS_PRESET_SAVE_BUTTON = "Save",
+    BLESS_PRESET_SAVE_HINT = "Name of the preset (the same name replaces it), e.g. \"Naxx 4 paladins\".",
+    BLESS_PRESET_DELETE = "Delete \"%s\"", BLESS_PRESET_EMPTY = "Blessings: nothing assigned yet – nothing to save.",
+    BLESS_PRESET_SAVED = "Blessings: preset \"%s\" saved (%d paladins).", BLESS_PRESET_DELETED = "Blessings: preset \"%s\" deleted.",
+    BLESS_PRESET_LOADED = "Blessings: preset \"%s\" loaded for %d paladin(s).",
+    BLESS_PRESET_AWAY = "Not in the group (skipped): %s", BLESS_PRESET_LOCKED = "You may not change (skipped): %s",
+    BLESS_KEYS = "Keys", BLESS_KEYS_VALUE = "Cast next: %s · Next normal: %s", BLESS_KEY_NONE = "none",
+    BLESS_KEYS_TIP = "Set them under General › Keys (or the game's key bindings, AddOns › Liebe Grüße).\nCast next = the \"Cast next\" button.\nNext normal = the next missing normal blessing (also singles).\nThey work while the blessing bar is shown.",
+    KEY_BLESSNEXT = "Blessings: cast next", KEY_BLESSNORMAL = "Blessings: next normal blessing",
+    BLESS_KEY_NO_BAR = "This key casts blessings while the blessing bar is shown.",
+}
+for k, v in pairs(enUS26) do enUS[k] = v end
+
 for k, v in pairs(enUS) do L[k] = v end

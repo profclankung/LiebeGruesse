@@ -1130,7 +1130,8 @@ Comm.Register("LA", function(data, sender)
         if IsInGuild() then
             Comm.Send("LH", { h = record, ch = (data.ch and before) and true or nil }, "GUILD", { priority = "bulk" })
             if ns.Feed then ns.Feed.Add({ id = "lc:" .. record.id, t = record.t, k = "lc", a = data.c,
-                d = { i = item.s, r = info.t, m = record.b, ins = type(zone) == "string" and zone ~= "" and zone or nil, v = votes } }, { broadcast = true }) end
+                d = { i = item.s, r = info.t, m = record.b, ins = type(zone) == "string" and zone ~= "" and zone or nil, v = votes } },
+                { broadcast = true, priority = "bulk" }) end   -- (bulk: right behind the LH record the others check it against)
         end
         if Council.Config().announce then
             local text = ns.Messages.Format("lcAward", { item = Items.Link(item.s) or "?", player = Names.Display(data.name or data.c), response = info.t })

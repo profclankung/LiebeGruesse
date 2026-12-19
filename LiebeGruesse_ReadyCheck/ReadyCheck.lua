@@ -234,8 +234,17 @@ function RC.OwnData()
     if hasMH ~= nil then
         -- only sharpening stones, weightstones and oils count – not a shaman's
         -- weapon imbue or a rogue's poison (a client without the enchant id: any)
-        hasMH = hasMH and RC.IsWeaponConsumable(mhId)
-        hasOH = hasOH and RC.IsWeaponConsumable(ohId)
+        -- (a poison or imbue with a stone or oil on top: the game names only one
+        -- enchant – the weapon's tooltip tells, see RaidAnalysis)
+        local RA = ns.RaidAnalysis
+        local function stone(on, id, slot)
+            if not on then return false end
+            if RC.IsWeaponConsumable(id) then return true end
+            local t = RA and RA.WeaponTooltipStone and RA.WeaponTooltipStone(slot)
+            return (t or 0) ~= 0
+        end
+        hasMH = stone(hasMH, mhId, 16)
+        hasOH = stone(hasOH, ohId, 17)
         d.w = (hasMH and ns.Num(mhExp)) and math.max(1, math.floor(mhExp / 1000)) or 0
         if hasOH and ns.Num(ohExp) then d.wo = math.max(1, math.floor(ohExp / 1000)) end
     end

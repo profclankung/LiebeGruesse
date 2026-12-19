@@ -503,6 +503,7 @@ function Items.Remember(id, name, quality)
     local known = type(ns.db.itemNames) == "table" and ns.db.itemNames or {}
     ns.db.itemNames = known
     if not known[id] then
+        Items.nameVersion = (Items.nameVersion or 0) + 1   -- (price check name index: rebuild)
         Items.knownCount = (Items.knownCount or 0) + 1
         if Items.knownCount > 8000 then wipe(known); Items.knownCount = 1 end
     end
