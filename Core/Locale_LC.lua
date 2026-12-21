@@ -12,7 +12,7 @@ local strings = {
     LCS_SEARCH = "Item or character",
     LCS_LAST_RAID = "Last raid", LCS_ALL = "All", LCS_THIS_RAID = "This raid", LCS_WEEK = "Week",
     LCS_TAB_QUEUE = "Item Queue", LCS_QUEUED_NEXT = "Queued next", LCS_START_VOTE = "Start the vote",
-    LCS_COUNCIL_TONIGHT = "Council tonight", LCS_OFFLINE = "offline", 
+    LCS_COUNCIL_TONIGHT = "Council tonight", 
     LCS_QUEUE_EMPTY = "Nothing queued yet – Ctrl + left-click an item in your bags.",
     LCS_ML_HINT = "You are master looter · Ctrl + left-click an item to queue it", LCS_LAST_7 = "Last 7 days",
     LCS_SCOPE_TIP = "Last raid: the newest raid evening (until 6 in the morning). All: every evening.",

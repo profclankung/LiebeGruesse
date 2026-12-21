@@ -415,6 +415,8 @@ ns.Shoot = Shoot
 
 local running
 local WAIT_OPEN, WAIT_SHOT = 0.9, 1.1
+-- the addons' memory in KB (0 where it cannot be read)
+local function mem() local ok, v = pcall(collectgarbage, "count"); return ok and tonumber(v) or 0 end
 
 local function physPixel()
     local _, ph = GetPhysicalScreenSize()
@@ -488,10 +490,28 @@ local function box(r)
     local es = r:GetEffectiveScale() or 1
     return { l = l * es, r = rr * es, t = t * es, b = b * es }
 end
+-- a readable name: its text, the first text inside it, its tooltip title, else the debug name
 local function nameOf(r)
+    local txt = r.GetText and r:GetText()
+    if not txt or txt == "" then
+        for _, g in ipairs({ r.GetRegions and r:GetRegions() }) do
+            if g.GetObjectType and g:GetObjectType() == "FontString" and g:GetText() and g:GetText() ~= "" then txt = g:GetText(); break end
+        end
+    end
+    if (not txt or txt == "") and type(r.tip) == "string" then txt = r.tip end
+    if (not txt or txt == "") and type(r.tipTitle) == "string" then txt = r.tipTitle end
     local n = r.GetDebugName and r:GetDebugName() or nil
-    if not n or n == "" then n = "?" end
-    return (n:gsub("^.*%.", ""))
+    n = (n and n ~= "") and n:gsub("^.*%.", "") or "?"
+    local p = r.GetParent and r:GetParent()
+    local where = ""
+    if p and p.GetLeft and r.GetLeft and r:GetLeft() and p:GetLeft() then
+        where = (" @%d,%d %dx%d"):format(r:GetLeft() - p:GetLeft(), (p:GetTop() or 0) - (r:GetTop() or 0), r:GetWidth() or 0, r:GetHeight() or 0)
+    end
+    if txt and txt ~= "" then
+        txt = tostring(txt):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|T.-|t", "#"):gsub("\n", " ")
+        return "\"" .. txt:sub(1, 30) .. "\"" .. where
+    end
+    return n .. where
 end
 -- the part of a text that is ink: the string inside its region, by its justify
 local function inkBox(fs, b)
@@ -504,9 +524,24 @@ local function inkBox(fs, b)
     local t = jv == "TOP" and b.t or (jv == "BOTTOM" and b.b + h or (b.t + b.b + h) / 2)
     return { l = l, r = l + w, t = t, b = t - h }
 end
+-- a text cut off with "..." is fine where hovering it shows more (a row or button
+-- with a tooltip under the mouse); the check counts those apart
+local function hoverable(r)
+    if r.lgHover then return true end
+    local p = r.GetParent and r:GetParent()
+    for _ = 1, 4 do
+        if not p then return false end
+        if p.lgFullText then return true end
+        -- (a preview of a bar / icon display: names are cut exactly as on the real element)
+        if p.preview == true or p.lgSample then return true end
+        if p.IsMouseEnabled and p:IsMouseEnabled() and p.GetScript and p:GetScript("OnEnter") then return true end
+        p = p.GetParent and p:GetParent()
+    end
+    return false
+end
 local function cross(a, c) return math.min(a.r, c.r) - math.max(a.l, c.l), math.min(a.t, c.t) - math.max(a.b, c.b) end
 function Shoot.Layout(root)
-    local out = { texts = 0, buttons = 0, problems = {}, n = 0 }
+    local out = { texts = 0, buttons = 0, problems = {}, n = 0, hoverCut = 0 }
     local rb = box(root)
     if not rb then out.problems[1] = "window not placed"; out.n = 1; return out end
     local function add(kind, what)
@@ -519,19 +554,40 @@ function Shoot.Layout(root)
         if not f or seen[f] or depth > 40 or not (f.IsVisible and f:IsVisible()) then return end
         -- a small preview of another window (settings band): checked in its own step
         if depth > 0 and f.lgPreview then return end
+        -- (the offline mock draws scaled frames at full size: nothing to check inside them there)
+        if LG_MOCK and depth > 0 and f.GetScale and math.abs((f:GetScale() or 1) - 1) > 0.01 then return end
         seen[f] = true
         local fb = box(f)
         -- a scroll frame (or a frame that clips) limits what its children show
         local scroller = f.GetObjectType and f:GetObjectType() == "ScrollFrame"
+        -- a scroll area with more than fits: the mouse wheel must reach the rest
+        if scroller and fb and depth > 0 then
+            local range = f.GetVerticalScrollRange and f:GetVerticalScrollRange() or 0
+            local child = f.GetScrollChild and f:GetScrollChild()
+            local ch = child and child.GetHeight and child:GetHeight() or 0
+            if ch > (fb.t - fb.b) / (f:GetEffectiveScale() or 1) + 4 and range < 1 then add("cannot scroll", nameOf(f)) end
+            if range >= 1 and f.IsMouseWheelEnabled and not f:IsMouseWheelEnabled() then
+                -- (the wheel may sit on a parent: only when none of them takes it)
+                local p, wheel = f:GetParent(), false
+                for _ = 1, 4 do
+                    if not p then break end
+                    if p.IsMouseWheelEnabled and p:IsMouseWheelEnabled() then wheel = true; break end
+                    p = p:GetParent()
+                end
+                if not wheel then add("no mouse wheel", nameOf(f)) end
+            end
+        end
         if fb and (scroller or (f.DoesClipChildren and f:DoesClipChildren())) then
             -- a list that scrolls cuts its rows on purpose: no "clipped" for those
             clip = { l = math.max(clip.l, fb.l), r = math.min(clip.r, fb.r), t = math.min(clip.t, fb.t), b = math.max(clip.b, fb.b),
-                scroll = clip.scroll or scroller }
+                scroll = clip.scroll or scroller or f.lgScrolls }
         end
         if fb and depth > 0 and f.GetObjectType and f:GetObjectType() == "Button" and (fb.r - fb.l) > 4 then
             out.buttons = out.buttons + 1
             local w, h = cross(fb, clip)
-            if w > 0 and h > 0 and (fb.l < rb.l - 2 or fb.r > rb.r + 2 or fb.t > rb.t + 2 or fb.b < rb.b - 2) then
+            -- (half scrolled out of a list or scroll area: cut there on purpose)
+            local cb = { l = math.max(fb.l, clip.l), r = math.min(fb.r, clip.r), t = math.min(fb.t, clip.t), b = math.max(fb.b, clip.b) }
+            if w > 0 and h > 0 and (cb.l < rb.l - 2 or cb.r > rb.r + 2 or cb.t > rb.t + 2 or cb.b < rb.b - 2) then
                 add("button out of window", nameOf(f))
             end
         end
@@ -549,10 +605,26 @@ function Shoot.Layout(root)
                                 -- scrolled out of sight: not shown, nothing to check
                                 if w > 0 and h > 0 then
                                     out.texts = out.texts + 1
-                                    if r.IsTruncated and r:IsTruncated() then add("cut off", plain(text)) end
-                                    if not clip.scroll and (w < (ink.r - ink.l) - 2 or h < (ink.t - ink.b) - 3) then add("clipped at an edge", plain(text)) end
+                                    -- an item the client had not loaded: "…" where its name belongs
+                                    local raw = text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|H.-|h", ""):gsub("|h", "")
+                                    local dots = ns.L.ITEM_LOADING
+                                    if raw:find("[" .. dots .. "]", 1, true) or raw:match("^%s*" .. dots:gsub("%p", "%%%0") .. "%s*$") then
+                                        out.loading = out.loading or {}
+                                        local ids = {}
+                                        for id in text:gmatch("|Hitem:(%d+)") do ids[#ids + 1] = id end
+                                        out.loading[#out.loading + 1] = plain(text) .. (#ids > 0 and (" (item " .. table.concat(ids, ",") .. ")") or "") .. " in " .. nameOf(r:GetParent())
+                                    end
+                                    if r.IsTruncated and r:IsTruncated() then
+                                        if hoverable(r) then out.hoverCut = out.hoverCut + 1 else add("cut off", plain(text)) end
+                                    end
+                                    if not clip.scroll and (w < (ink.r - ink.l) - 2 or h < (ink.t - ink.b) - 3) then
+                                        add("clipped at an edge", ("%s [%d,%d %dx%d, room %d,%d %dx%d] in %s"):format(plain(text), ink.l - rb.l, rb.t - ink.t, ink.r - ink.l, ink.t - ink.b,
+                                            clip.l - rb.l, rb.t - clip.t, clip.r - clip.l, clip.t - clip.b, nameOf(r:GetParent())))
+                                    end
                                     if ink.l < rb.l - 2 or ink.r > rb.r + 2 or ink.t > rb.t + 2 or ink.b < rb.b - 2 then add("outside the window", plain(text)) end
-                                    inks[#inks + 1] = { box = ink, text = text, r = r }
+                                    -- (only the part that shows: a row half scrolled under a list's edge is cut there)
+                                    local seenBox = { l = math.max(ink.l, clip.l), r = math.min(ink.r, clip.r), t = math.min(ink.t, clip.t), b = math.max(ink.b, clip.b) }
+                                    inks[#inks + 1] = { box = seenBox, text = text, r = r }
                                 end
                             end
                         end
@@ -604,7 +676,7 @@ end
 -- the popups that can be opened without a group or loot (each in a pcall)
 local POPUPS = {
     { "whatsnew", function() ns.WhatsNew.Show("1.3.4") end },
-    { "bug", function() ns.Bugs.ShowDialog() end },
+    { "bug", function() ns.Bugs.Test() end },
     { "idea", function() ns.Features.ShowDialog() end },
     { "notifylog", function() ns.NotifyLog.Show() end },
     { "life", function() ns.LifeWindow.Show() end },
@@ -616,9 +688,23 @@ local POPUPS = {
     { "setupdone", function() ns.Setup.Show(true); ns.Setup.Go("done") end },
 }
 
-local function steps(arg)
+local steps
+function steps(arg)
     local list = {}
     arg = (arg or ""):lower():gsub("^%s+", ""):gsub("%s+$", "")
+    if arg == "raid" then
+        local dones = {}
+        for _, part in ipairs({ "all" }) do for _, st in ipairs(steps(part)) do list[#list + 1] = st end end
+        for _, key in ipairs(Shoot.setOrder) do
+            if key ~= "raid" then
+                local sub = steps(key)
+                for _, st in ipairs(sub) do list[#list + 1] = st end
+                if sub.done then dones[#dones + 1] = sub.done end
+            end
+        end
+        list.done = function() for _, d in ipairs(dones) do pcall(d) end end
+        return list
+    end
     local set = Shoot.sets[arg]
     if set then
         local ok, l = pcall(set.steps)
@@ -647,20 +733,42 @@ local function steps(arg)
     return list
 end
 
+-- the check before a raid: every page, popup and module set in three window sizes
+Shoot.AddSet("raid", "Raid check (all, 3 sizes)", function() return steps("raid") end)
+
 function Shoot.Run(arg)
     if running then ns.Print("shots: already running"); return end
     if InCombatLockdown() then ns.Print("shots: not in combat"); return end
     -- "small" / "mid": the window at its smallest / a middle size for the pictures
     local size
     arg = (arg or ""):lower()
+    -- "raid": everything, in three window sizes, without pictures (the check before a raid)
+    local noshot, sizes = arg:find("noshot") ~= nil, arg:find("sizes") ~= nil
+    if arg:gsub("%s", "") == "raid" then noshot, sizes = true, true end
+    arg = arg:gsub("noshot", ""):gsub("sizes", "")
     if arg:find("small") then size = { 1040, 680 } elseif arg:find("mid") then size = { 1280, 800 } end
     arg = arg:gsub("small", ""):gsub("mid", "")
     local list = steps(arg)
+    if sizes and #list > 0 then
+        local sw, sh = (UIParent:GetWidth() or 1600) - 40, (UIParent:GetHeight() or 1000) - 60
+        local all = { done = list.done }
+        for _, sz in ipairs({ { "small", 1040, 680 }, { "mid", 1280, 800 }, { "big", math.max(1280, math.min(1700, sw)), math.max(800, math.min(1050, sh)) } }) do
+            all[#all + 1] = { name = "size " .. sz[1], resize = { sz[2], sz[3] } }
+            for _, st in ipairs(list) do
+                local c = {}
+                for k, v in pairs(st) do c[k] = v end
+                c.name = sz[1] .. ":" .. (st.name or "?")
+                all[#all + 1] = c
+            end
+        end
+        list = all
+    end
     if #list == 0 then ns.Print("shots: nothing to take (pages, popups, all or a page key)"); return end
     local oldFormat, oldQuality = GetCVar("screenshotFormat"), GetCVar("screenshotQuality")
     SetCVar("screenshotFormat", "png")
     if GetCVar("screenshotFormat") ~= "png" then SetCVar("screenshotFormat", "tga") end
     SetCVar("screenshotQuality", "10")
+    local waitOpen, waitShot = WAIT_OPEN, noshot and 0.15 or WAIT_SHOT
     local pw, ph = GetPhysicalScreenSize()
     local rec = {
         at = date("%Y-%m-%d %H:%M:%S"), format = GetCVar("screenshotFormat"),
@@ -668,9 +776,12 @@ function Shoot.Run(arg)
         windowScale = ns.db and ns.db.theme and ns.db.theme.windowScale,
         steps = {},
     }
-    rec.set = arg ~= "" and arg or "pages"
+    rec.set = (arg:gsub("^%s+", ""):gsub("%s+$", "")) ~= "" and arg:gsub("^%s+", ""):gsub("%s+$", "") or "pages"
+    if sizes then rec.size = "small, mid, big" end
+    rec.noshot = noshot or nil
+    rec.memStart = mem()
     running = rec
-    ns.Print(("shots: %d pictures, about %d s – please do not move the mouse over the window"):format(#list, math.ceil(#list * (WAIT_OPEN + WAIT_SHOT))))
+    ns.Print(("shots: %d steps, about %d s – please do not move the mouse over the window"):format(#list, math.ceil(#list * (waitOpen + waitShot))))
     if size and not ns.Window.Frame() then pcall(ns.Window.Show) end
     local win = ns.Window.Frame()
     local oldW, oldH
@@ -681,8 +792,10 @@ function Shoot.Run(arg)
     end
     local i = 0
     local before
+    if sizes and win and not oldW then oldW, oldH = win:GetSize() end
     local function finish()
         if oldW and win then win:SetSize(oldW, oldH) end
+        rec.memEnd = mem()
         SetCVar("screenshotFormat", oldFormat)
         SetCVar("screenshotQuality", oldQuality)
         if ns.db then ns.db.devShots = rec end
@@ -708,20 +821,54 @@ function Shoot.Run(arg)
                 end
             end
         end
-        local r = { name = st.name, time = date("%H%M%S"), rect = rectOf(target) }
+        local r = { name = st.name, time = date("%H%M%S"), rect = rectOf(target), ms = st.ms, kb = st.kb,
+            fps = GetFramerate and math.floor(GetFramerate() + 0.5) or nil }
         if target then
             local ok, a = pcall(audit, target)
             r.audit = ok and a or { error = tostring(a) }
             r.scale = target:GetEffectiveScale()
             local ok2, lay = pcall(Shoot.Layout, target)
+            -- item names still loading: the window gets 2 s to show them, then it counts
+            if ok2 and lay.loading and (st.tries or 0) < 4 then
+                st.tries = (st.tries or 0) + 1
+                ns.After(0.5, function() shoot(st) end)
+                return
+            end
             r.layout = ok2 and lay or { n = 1, problems = { "check failed: " .. tostring(lay) } }
+            for _, l in ipairs(ok2 and lay.loading or {}) do
+                r.layout.n = (r.layout.n or 0) + 1
+                table.insert(r.layout.problems, 1, "item name missing: " .. l)
+            end
+            -- where it opened: off the screen, or on top of another open window of the addon
+            local rr = r.rect
+            local tb, ub = box(target), box(UIParent)
+            if tb and ub and (tb.l < ub.l - 2 or tb.r > ub.r + 2 or tb.t > ub.t + 2 or tb.b < ub.b - 2) then
+                r.layout.n = (r.layout.n or 0) + 1
+                table.insert(r.layout.problems, 1, ("off screen: %d,%d %dx%d"):format(tb.l - ub.l, ub.t - tb.t, tb.r - tb.l, tb.t - tb.b))
+            end
+            local strip = ns.TestPopup and ns.TestPopup.Frame()
+            local main = ns.Window.Frame()
+            for o in pairs(shownChrome()) do
+                -- (only windows this step opened: one left from an earlier step is not its fault)
+                if o ~= target and o ~= strip and o ~= main and target ~= main and not o.lgPreview and not before[o] then
+                    local orr = rectOf(o)
+                    if rr and orr then
+                        local w = math.min(rr.x + rr.w, orr.x + orr.w) - math.max(rr.x, orr.x)
+                        local h = math.min(rr.y + rr.h, orr.y + orr.h) - math.max(rr.y, orr.y)
+                        if w > 8 and h > 8 then
+                            r.layout.n = (r.layout.n or 0) + 1
+                            table.insert(r.layout.problems, 1, ("window overlap: %s covers %dx%d"):format(nameOf(o), w, h))
+                        end
+                    end
+                end
+            end
             rec.problems = (rec.problems or 0) + (r.layout.n or 0)
         else
             r.error = "no window found"
         end
         rec.steps[#rec.steps + 1] = r
-        if Screenshot then Screenshot() end
-        ns.After(WAIT_SHOT, function()
+        if Screenshot and not noshot then Screenshot() end
+        ns.After(waitShot, function()
             if st.cleanup then pcall(st.cleanup) end
             if st.popup or st.closeNew then
                 local strip = ns.TestPopup.Frame()
@@ -736,11 +883,20 @@ function Shoot.Run(arg)
         if not st then finish(); return end
         before = shownChrome()
         local ok, err = true, nil
+        -- the next window size (sizes: every step again in it)
+        if st.resize then
+            if not ns.Window.Frame() then pcall(ns.Window.Show) end
+            win = ns.Window.Frame()
+            if win then win:SetSize(st.resize[1], st.resize[2]) end
+            nextStep()
+            return
+        end
         if st.error then
             rec.steps[#rec.steps + 1] = { name = st.name, error = st.error }
             nextStep()
             return
         end
+        local t0, m0 = debugprofilestop and debugprofilestop() or 0, mem()
         if st.page then
             ok, err = pcall(ns.Window.Show, st.page)
             if ok and st.setup then ok, err = pcall(st.setup) end
@@ -758,7 +914,10 @@ function Shoot.Run(arg)
         end
         rec.current = st.name
         ns.Fire("LG_SHOTS")
-        ns.After(st.wait or WAIT_OPEN, function() shoot(st) end)
+        -- what opening it cost (the part done at once; drawing later is in the fps)
+        st.ms = debugprofilestop and math.floor((debugprofilestop() - t0) + 0.5) or nil
+        st.kb = math.floor(mem() - m0 + 0.5)
+        ns.After(st.wait or waitOpen, function() shoot(st) end)
     end
     nextStep()
 end

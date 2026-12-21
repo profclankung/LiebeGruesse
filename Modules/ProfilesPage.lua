@@ -436,6 +436,7 @@ UI.AddPage("presets", L.PP_TAB_PRESETS, 2.51, function(content, page)
         r:SetPoint("TOPLEFT", 20, -(44 + (i - 1) * 42)); r:SetPoint("TOPRIGHT", -20, -(44 + (i - 1) * 42))
         r.t = UI.Text(r, 11.5, "text"); r.t:SetPoint("TOPLEFT", 0, -6); r.t:SetText(L["PP_X_" .. k:upper()])
         r.d = Kit.Desc(r, L["PP_X_" .. k:upper() .. "_TEXT"], 10); r.d:SetPoint("TOPLEFT", 0, -22); r.d:SetPoint("TOPRIGHT", -50, -22)
+        UI.FullTextOnHover(r.d)
         r.toggle = UI.Toggle(r, function() return Pre.Settings()[k] end, function(v) Pre.Settings()[k] = v and true or false end)
         r.toggle:SetPoint("RIGHT", 0, 0)
         extras.rows[i] = r

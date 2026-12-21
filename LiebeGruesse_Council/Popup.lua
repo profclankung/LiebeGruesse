@@ -64,7 +64,7 @@ local function worn(info)
     return best, bl, #slots > 0
 end
 
--- "Two-hand sword · ilvl 77", "Tier token · Warrior, Rogue"
+-- "Two-hand sword · P1 BiS for you", "Tier token · Warrior, Rogue"
 local function kindLine(item, info)
     if item.ty == "token" then
         local cls = Council.ClassNames(item.s)
@@ -76,7 +76,7 @@ local function kindLine(item, info)
     if classID == 2 and type(subType) == "string" and subType ~= "" and slot ~= subType then slot = slot .. " " .. subType:lower() end
     local parts = {}
     if slot ~= "" then parts[#parts + 1] = slot end
-    if info and info.level and info.level > 1 then parts[#parts + 1] = L.LCX_ILVL:format(info.level) end
+    -- (no item level: room for the prio hint)
     -- the guild's list: "P1 BiS for you", "P2 close to BiS (−0.6)", "– not on your list"
     local Bis = ns.Bis
     if Bis and Bis.HasData() then
@@ -261,7 +261,9 @@ local function create()
     frame:EnableMouse(true)
     frame:RegisterForDrag("LeftButton")
     frame:SetClampedToScreen(true)
-    frame:SetScript("OnDragStart", frame.StartMoving)
+    -- (dragged: it stays where it was put until the next vote; else it sits
+    -- right of the suggestions / the council window)
+    frame:SetScript("OnDragStart", function(self) self.moved = true; self:StartMoving() end)
     frame:SetScript("OnDragStop", frame.StopMovingOrSizing)
     if not previewing then
         ns.Movers.Attach("lcPopup", frame)
@@ -288,6 +290,9 @@ local function create()
         refresh()
     end)
     frame.sound:SetPoint("RIGHT", frame.time, "LEFT", -12, 0)
+    -- (the line ends before the speaker instead of running under it)
+    frame.title:SetPoint("RIGHT", frame.sound, "LEFT", -8, 0)
+    frame.title:SetWordWrap(false)
     -- time bar: drains while the session waits for answers
     frame.track = UI.Fill(frame, "accent", "ARTWORK")
     frame.track:SetHeight(2)
@@ -433,7 +438,13 @@ function refresh()
         c.name:SetText(info and (qualityHex(info) .. info.name .. "|r") or L.LOADING)
         c.kind:SetText(kindLine(item, info))
         -- right: your worn item and the difference, or the token chip
-        if item.ty == "token" then
+        local s0 = Council.session
+        local ownSet = item.ty == "token" and s0 and type(s0.sets) == "table" and type(s0.sets.token) == "table"
+        if item.ty == "token" and not ownSet then
+            -- (a token: nothing worn to show, the normal buttons)
+            c.worn.s = nil
+            c.worn:Hide()
+        elseif item.ty == "token" then
             c.worn.s = nil
             c.worn.icon:Hide()
             c.worn.text:ClearAllPoints(); c.worn.text:SetPoint("LEFT", 10, 0)
@@ -448,13 +459,9 @@ function refresh()
             if ws then
                 local wi = Items.Info(ws)
                 c.worn.icon:SetTexture(Items.Icon(ws))
-                local d = (info and info.level and wl) and (info.level - wl) or nil
-                -- "you wear: name · ilvl 63  +15 ilvl" – the difference is item level, not damage
-                c.worn.text:SetText(Theme.HexColor("muted", L.LCP_YOU_WEAR .. " ") .. ((wi and wi.name) or "") ..
-                    (wl and Theme.HexColor("muted", " · " .. L.LCP_ILVL_SHORT .. " " .. wl) or "") ..
-                    (d and ("  " .. Theme.HexColor(d > 0 and "good" or (d < 0 and "bad" or "muted"),
-                        (d > 0 and "+" or "") .. math.floor(d) .. " " .. L.LCP_ILVL_SHORT)) or ""))
-                c.worn.tipD = d
+                -- "You wear name" (no item level: room for the name; it is in the tooltip)
+                c.worn.text:SetText(Theme.HexColor("muted", L.LCP_YOU_WEAR .. " ") .. ((wi and wi.name) or ""))
+                c.worn.tipD = nil
             else
                 c.worn.icon:Hide()
                 c.worn.text:ClearAllPoints(); c.worn.text:SetPoint("LEFT", 10, 0)
@@ -468,7 +475,7 @@ function refresh()
         local by = -42
         local needResp = c.need and Council.ResponseInfo(c.need, s)
         local rolls = ns.CouncilPopup.RollAsked(s, i) and not awarded
-        local withNote = item.ty ~= "token" or needResp ~= nil
+        local withNote = item.ty ~= "token" or not ownSet or needResp ~= nil
         local noteText = c.note:GetText() or ""
         local noteOpen = withNote and not awarded and (c.showNote or needResp ~= nil or noteText ~= "")
         -- one row: the answers, the roll when asked, the pencil
@@ -579,7 +586,7 @@ function Popup.Show(quiet)
     local was = frame:IsShown()
     frame:Show()
     refresh()
-    if not was then Popup.AvoidCouncil() end
+    if not was then frame.moved = nil; Popup.AvoidCouncil() end
     -- a sound when it opens (switch it off with the speaker in its head)
     if not was and not quiet and ns.Database.Settings().lcSound ~= false then
         if PlaySound then pcall(PlaySound, SOUNDKIT and SOUNDKIT.RAID_WARNING or 8959) end
@@ -594,7 +601,26 @@ function Popup.Frame() return frame end
 function Popup.AvoidCouncil()
     if not frame or not frame:IsShown() then return end
     local cw = ns.CouncilWindow and ns.CouncilWindow.Frame and ns.CouncilWindow.Frame()
-    if not cw or not cw:IsShown() then return end
+    if not cw or not cw:IsShown() then
+        -- no council window: back to its own place (not beside a hidden one)
+        if frame.docked and not frame.moved and ns.Movers and ns.Movers.Rehome then pcall(ns.Movers.Rehome, "lcPopup", frame) end
+        frame.docked = nil
+        return
+    end
+    -- docked right of the suggestions (or the council window) while there is room
+    if not frame.moved then
+        local p = ns.BisPanel and ns.BisPanel.Frame and ns.BisPanel.Frame()
+        local host = (p and p:IsShown() and p.side ~= "inside") and p or cw
+        local hs = (host:GetEffectiveScale() or 1) / (UIParent:GetEffectiveScale() or 1)
+        local fs = (frame:GetEffectiveScale() or 1) / (UIParent:GetEffectiveScale() or 1)
+        local right = (host:GetRight() or 0) * hs
+        if (UIParent:GetWidth() or 1920) - right >= (frame:GetWidth() or 440) * fs + 8 then
+            frame:ClearAllPoints()
+            frame:SetPoint("TOPLEFT", host, "TOPRIGHT", 8, 0)
+            frame.docked = true
+            return
+        end
+    end
     local function rect(f)
         local s = (f:GetEffectiveScale() or 1) / (UIParent:GetEffectiveScale() or 1)
         local l, b, w, h = f:GetLeft(), f:GetBottom(), f:GetWidth(), f:GetHeight()

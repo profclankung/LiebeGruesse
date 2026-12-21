@@ -952,6 +952,7 @@ UI.AddPage("community", L.PAGE_COMMUNITY, 25, function(content, page)
                 t.icon = UI.Icon(t, "star", 14, "bronze"); t.icon:SetPoint("LEFT", 10, 0)
                 t.label = UI.Text(t, 10, "muted"); t.label:SetPoint("TOPLEFT", 30, -5); t.label:SetWordWrap(false)
                 t.name = UI.Text(t, 12, "text"); t.name:SetPoint("TOPLEFT", 30, -19); t.name:SetWordWrap(false)
+                UI.FullTextOnHover(t.name)
                 awards.tiles[i] = t
             end
             Theme.SetIcon(t.icon, a.def.icon)

@@ -444,9 +444,9 @@ function A.Test(which)
         A.Winner(s, 1, { left = 72 * 60, response = "BiS", votes = 2 }, true)
     elseif which == "expiry" then
         A.Expiry({
-            { s = Council.TestItems()[1] or "item:17076", left = 12 * 60, st = "given", to = Names.Key("Ali Frost") },
-            { s = Council.TestItems()[2] or "item:17076", left = 18 * 60, st = "voting" },
-            { s = Council.TestItems()[3] or "item:17076", left = 19 * 60, st = "novote" },
+            { s = Council.TestItems()[1] or "item:17068", left = 12 * 60, st = "given", to = Names.Key("Ali Frost") },
+            { s = Council.TestItems()[2] or "item:17068", left = 18 * 60, st = "voting" },
+            { s = Council.TestItems()[3] or "item:17068", left = 19 * 60, st = "novote" },
         }, Names.Key("Benny Blaster"), true)
     elseif which == "versions" then
         if #(Council.testFakes or {}) == 0 then

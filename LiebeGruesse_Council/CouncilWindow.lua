@@ -411,7 +411,7 @@ local function refresh()
     local prep = prepVisible()
     frame.prep:SetShown(prep)
     frame.nav:SetShown(not prep)
-    for _, region in ipairs({ frame.itemIcon, frame.itemName, frame.itemInfo, frame.later, frame.reannounce, frame.itemMore, frame.band, list }) do
+    for _, region in ipairs({ frame.itemIcon, frame.itemName, frame.itemInfo, frame.later, frame.itemMore, frame.band, list }) do
         region:SetShown(not prep)
     end
     local ticking = s and not s.ended and not prep
@@ -422,7 +422,7 @@ local function refresh()
         if ns.BisPanel and not previewing then ns.BisPanel.Update(frame, s, nil, true) end
         frame.titleText:SetText(L.LC_PREP_TITLE)
         frame.sub:SetText("")
-        for _, c in ipairs({ frame.chipHidden, frame.chipAnswered, frame.timer }) do c:Hide() end
+        for _, c in ipairs({ frame.chipHidden, frame.chipAnswered, frame.timer, frame.reannounce }) do c:Hide() end
         refreshPrep()
         return
     end
@@ -453,14 +453,10 @@ local function refresh()
     frame.itemInfo:SetText(table.concat(parts, " · "))
     local ml = Council.AmML(s) and not s.ended
     frame.later:SetShown(ml and not item.awarded)
-    frame.reannounce:SetShown(ml and not s.test)
     frame.webExport:SetShown(Council.AmCouncil(s) or Council.MayExportRaid())
     frame.webExport:ClearAllPoints()
     frame.webExport:SetPoint("RIGHT", frame.itemMore, "LEFT", -8, 0)
     local right = frame.webExport:IsShown() and frame.webExport or frame.itemMore
-    frame.reannounce:ClearAllPoints()
-    frame.reannounce:SetPoint("RIGHT", right, "LEFT", -8, 0)
-    if frame.reannounce:IsShown() then right = frame.reannounce end
     frame.later:ClearAllPoints()
     frame.later:SetPoint("RIGHT", right, "LEFT", -8, 0)
     CouncilWindow.UpdateStats()
@@ -579,6 +575,11 @@ function CouncilWindow.UpdateStats()
     frame.chipAnswered.text:SetText(L.LCX_N_OF_ANSWERED:format(answers, total))
     frame.chipAnswered:SetWidth(math.ceil(frame.chipAnswered.text:GetStringWidth() or 80) + 18)
     frame.chipAnswered:Show()
+    -- not everybody answered: send it again (only those without the window or
+    -- an answer get it again – nobody sees it twice)
+    frame.reannounce:SetShown(Council.AmML(s) and not s.ended and answers < total)
+    frame.chipHidden:ClearAllPoints()
+    frame.chipHidden:SetPoint("RIGHT", frame.reannounce:IsShown() and frame.reannounce or frame.chipAnswered, "LEFT", -8, 0)
     frame.chipHidden:SetShown(s.hideVotes and not s.ended or false)
     local left = s.ended and 0 or math.max(0, s.timeout - (GetTime() - s.receivedAt))
     frame.timer:SetShown(not s.ended)
@@ -728,6 +729,11 @@ local function create()
     frame.chipHidden.text:SetText(L.LCX_VOTES_HIDDEN)
     frame.chipHidden:SetWidth(math.ceil(frame.chipHidden.text:GetStringWidth() or 160) + 36)
     frame.chipHidden:SetPoint("RIGHT", frame.chipAnswered, "LEFT", -8, 0)
+    -- send it again (in the head, beside the answers)
+    frame.reannounce = UI.Button(frame, L.LCX_REANNOUNCE, 100, 24, function() Council.Reannounce() end, "rotate-ccw")
+    frame.reannounce:SetPoint("RIGHT", frame.chipAnswered, "LEFT", -8, 0)
+    frame.reannounce.tip = { L.LCX_REANNOUNCE_TIP }
+    frame.reannounce:Hide()
     frame.headRule = UI.Fill(frame, "borderDim", "ARTWORK")
     ns.UI.Hair(frame.headRule)
     frame.headRule:SetPoint("TOPLEFT", 0, -HEAD_H); frame.headRule:SetPoint("TOPRIGHT", 0, -HEAD_H)
@@ -767,11 +773,8 @@ local function create()
     frame.itemIcon:SetPoint("TOPLEFT", NAV_W + 14, -HEAD_H - 12)
     frame.itemMore = UI.MoreButton(frame, function() itemMenu(state.item) end, L.LC_ITEM_MENU, 26)
     frame.itemMore:SetPoint("TOPRIGHT", -16, -HEAD_H - 19)
-    frame.reannounce = UI.Button(frame, L.LCX_REANNOUNCE, 100, 26, function() Council.Reannounce() end)
-    frame.reannounce:SetPoint("RIGHT", frame.itemMore, "LEFT", -8, 0)
-    frame.reannounce.tip = { L.LCX_REANNOUNCE_TIP }
     frame.later = UI.Button(frame, L.LCX_AWARD_LATER, 96, 26, function() Council.AwardLater(state.item) end)
-    frame.later:SetPoint("RIGHT", frame.reannounce, "LEFT", -8, 0)
+    frame.later:SetPoint("RIGHT", frame.itemMore, "LEFT", -8, 0)
     frame.later.tip = { L.LC_AWARD_LATER_TIP }
     frame.itemName = UI.Text(frame, 16, "text", nil, nil, true)
     frame.itemName:SetPoint("TOPLEFT", frame.itemIcon, "TOPRIGHT", 12, -2)
@@ -814,7 +817,9 @@ local function create()
     frame.band.text = UI.Text(frame.band, 11, "textDim")
     frame.band.text:SetPoint("LEFT", 14, 0)
     frame.band.text:SetPoint("RIGHT", frame.award, "LEFT", -12, 0)
-    frame.band.text:SetWordWrap(false)
+    -- (two lines: the prio, then where it jumps – one line cut the names off)
+    frame.band.text:SetWordWrap(true); frame.band.text:SetHeight(30); frame.band.text:SetJustifyH("LEFT")
+    if frame.band.text.SetMaxLines then frame.band.text:SetMaxLines(2) end
 
     -- preparation: queue + tradeable bag items, drag & drop target
     local prep = CreateFrame("Frame", nil, frame)

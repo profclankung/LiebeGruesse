@@ -807,6 +807,9 @@ end
 ---------------------------------------------------------------------------
 function UI.StackPreview(parent)
     local pv = CreateFrame("Frame", nil, parent)
+    -- (never past its box: toasts that grow after the fit stay inside)
+    if pv.SetClipsChildren then pv:SetClipsChildren(true) end
+    pv.lgScrolls = true   -- (the look check: cut here on purpose)
     pv.stage = CreateFrame("Frame", nil, pv)
     pv.stage:SetSize(10, 10)
     pv.qb = CreateFrame("Frame", nil, pv.stage)
@@ -876,6 +879,13 @@ function UI.StackPreview(parent)
         if dir == "up" then self.stage:SetPoint("BOTTOM", self, "BOTTOM", 0, 8 / fit)
         else self.stage:SetPoint("TOP", self, "TOP", 0, -8 / fit) end
         self.count, self.qbShown = count, showQB and true or false
+        -- the toasts take their real height a frame later (wrapped text): fit once more then
+        if not o.refit then
+            local again = {}
+            for k, v in pairs(o) do again[k] = v end
+            again.refit, again.replay = true, nil
+            ns.After(0, function() if self:IsVisible() then self:Update(kinds, again) end end)
+        end
         return count
     end
     return pv

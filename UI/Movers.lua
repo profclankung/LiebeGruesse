@@ -1537,6 +1537,14 @@ function Movers.Place(key)
     local a = anchors[key]
     if a then placeHolder(a) end
 end
+-- a frame that sat somewhere else for a while (docked) back on its element's place
+function Movers.Rehome(key, frame)
+    local a = anchors[key]
+    if not a or not frame then return end
+    placeHolder(a)
+    frame:ClearAllPoints()
+    frame:SetPoint("TOPLEFT", a.holder, "TOPLEFT")
+end
 
 
 ---------------------------------------------------------------------------

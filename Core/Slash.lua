@@ -317,6 +317,8 @@ local GROUPS = {
           toggle = true, active = function() return ns.CooldownBuffs.DiagActive() end, stop = function() ns.CooldownBuffs.StopDiag() end },
         { cmd = "test shots", args = "[pages|popups|all|lc|page] [small|mid]", desc = "Takes a screenshot of every page (or popup, or a module set like lc = the whole loot council) with a layout check (cut off, overlapping, outside), optionally with the window at its smallest or a middle size, and records the pixel geometry for checking the look (saved with the next /reload)",
           run = function(rest) ns.Shoot.Run(rest) end, suite = false },
+        { cmd = "test raidcheck", desc = "Before a raid: opens every page, popup and window of the loot council and the BiS Manager in three window sizes and checks each – cut off, overlapping, outside the window, cannot scroll, slow to open; about 3–4 minutes, then Debug › Copy › shots for the report",
+          run = function() ns.Shoot.Run("raid") end, suite = false },
         { cmd = "test rf", needs = { "qol" }, desc = "Records for 10 minutes what the game still tells about the paladins' Righteous Fury in and out of fights (switch it off in a fight while it runs); run it again for the report (nothing is sent)",
           run = function() ns.RF.ToggleProbe() end, suite = false,
           toggle = true, active = function() return ns.RF.ProbeActive() end, stop = function() ns.RF.StopProbe() end },

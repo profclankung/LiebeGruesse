@@ -509,6 +509,8 @@ local function recapWindow()
     return w
 end
 
+function Raid.RecapFrame() return recap end
+
 -- shows the recap of a raid night; false when there is nothing to show
 function Raid.ShowRecap(day, test)
     day = day or Raid.LastNight(7)

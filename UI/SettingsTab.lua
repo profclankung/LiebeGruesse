@@ -28,6 +28,7 @@ function UI.LivePreview(paint, o)
     f.stage = CreateFrame("Frame", nil, f)
     f.stage:SetPoint("CENTER", 0, -6)
     f.stage:SetSize(10, 10)
+    f.stage.lgSample = true   -- (the look check: texts cut here are cut the same on the real element)
     f:EnableMouse(false)
     if o.title then
         f.title = UI.Text(f, 10, "muted", nil, nil, true)

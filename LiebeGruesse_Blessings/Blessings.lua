@@ -1706,7 +1706,7 @@ function B.WhisperGuests(list)
         local msg, extra = whisperLines(p)
         if msg and p.name then
             if B.test then
-                ns.Print(L.TEST_TAG .. " " .. L.BLESS_WHISPER_TO:format(ns.ColorName(p.name, "PALADIN"), describe(p.set, true) or describeSingles(p, true)))
+                ns.Print(L.TEST_TAG .. " " .. L.BLESS_WHISPER_TO:format(ns.ColorName(p.name, "PALADIN"), describe(p.set, true) or describeSingles(p, true) or ""))
             else
                 ns.SendChatAuto("bless-guest-" .. p.key, msg, "WHISPER", p.name)
                 if extra then ns.SendChatAuto("bless-guest2-" .. p.key, extra, "WHISPER", p.name) end

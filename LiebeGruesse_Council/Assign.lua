@@ -337,6 +337,6 @@ function A.Test()
     local _, myClass = ns.Call(UnitClass, "player")
     cands[#cands + 1] = { name = Names.Unit("player") or "Me", index = #cands + 1, class = myClass }
     cands[2].testWinner = true
-    fill(nil, "item:16800", 4, cands, true)
+    fill(nil, "item:18820", 4, cands, true)
     ns.Print(L.TEST_TAG .. " " .. L.LCA_TEST_STARTED)
 end

@@ -50,8 +50,36 @@ local function choice(parent, title, sub, onClick)
 end
 
 function ns.CouncilTabs.Test(holder)
-    local tab = CreateFrame("Frame", nil, holder)
-    tab:SetAllPoints()
+    -- a low window: the tab scrolls (scenario, windows and the raid need about 700)
+    local MIN_H = 700
+    local outer = CreateFrame("Frame", nil, holder)
+    outer:SetAllPoints()
+    local scroll, tab = UI.ScrollArea(outer)
+    scroll:SetAllPoints()
+    local function fit()
+        local h = outer:GetHeight() or 0
+        -- what the content needs: the scenario card, and the window buttons plus room for the raid list
+        local need = MIN_H
+        local top = tab:GetTop()
+        if top and tab.sc and tab.sc:GetBottom() then need = math.max(need, top - tab.sc:GetBottom() + 8) end
+        if top and tab.win and tab.win:GetBottom() then
+            need = math.max(need, top - tab.win:GetBottom() + 12 + 260 + (tab.stacked and (12 + 220) or 0))
+        end
+        local tall = h < need
+        tab:SetWidth((outer:GetWidth() or 0) - (tall and 14 or 0))
+        if tab.placeCols then
+            local was = tab.stacked
+            tab.placeCols()
+            if was ~= tab.stacked then ns.After(0, fit) end
+        end
+        tab:SetHeight(math.max(h, need))
+        if not tall and scroll.SetVerticalScroll then scroll:SetVerticalScroll(0) end
+        if scroll.UpdateBar then scroll.UpdateBar() end
+    end
+    tab.fit = fit
+    outer:HookScript("OnSizeChanged", fit)
+    outer:HookScript("OnShow", function() ns.After(0, fit) end)
+    scroll:HookScript("OnSizeChanged", fit)
     local O = Council.TestOptions
 
     -- the band: test mode, running time, stop
@@ -153,6 +181,7 @@ function ns.CouncilTabs.Test(holder)
     end)
     restart:SetPoint("LEFT", start, "RIGHT", 8, 0)
     sc:SetHeight(-y + 14 + 30 + 16)
+    tab.sc = sc
 
     -- right: open a window with test data
     local win = card(tab, L.LCT_WINDOWS)
@@ -199,8 +228,10 @@ function ns.CouncilTabs.Test(holder)
             b:SetWidth(bw)
         end
         win:SetHeight(36 + math.ceil(#win.buttons / cols) * 58 + 8)
+        tab.win = win
+        if tab.fit then ns.After(0, tab.fit) end
     end
-    win:HookScript("OnSizeChanged", layoutWindows)
+    win:HookScript("OnSizeChanged", function() layoutWindows(); if tab.placeCols then tab.placeCols() end end)
 
     -- right, below: the simulated raiders of the first item
     local LOG_W = 255
@@ -217,6 +248,11 @@ function ns.CouncilTabs.Test(holder)
     raid.info = UI.Text(raid, 10.5, "textDim", "RIGHT")
     raid.info:SetPoint("TOPRIGHT", -14, -12)
     raid.info:SetWidth(170); raid.info:SetWordWrap(true)
+    -- (a narrow card: the name ends before the info, the info gets less room)
+    raid.name:SetPoint("RIGHT", raid.info, "LEFT", -8, 0)
+    raid:HookScript("OnSizeChanged", function(self, w)
+        raid.info:SetWidth(math.max(60, math.min(170, math.floor((w or 300) * 0.4))))
+    end)
     local list = UI.List(raid, {
         noSort = true, rowHeight = 30,
         columns = {
@@ -238,9 +274,27 @@ function ns.CouncilTabs.Test(holder)
 
     -- right: what happened
     local log = card(tab, L.LCT_LOG)
-    log:SetWidth(LOG_W)
-    log:SetPoint("TOPRIGHT", win, "BOTTOMRIGHT", 0, -12)
-    log:SetPoint("BOTTOMRIGHT", tab, "BOTTOMRIGHT", 0, 0)
+    -- side by side; a narrow right column: the log under the raiders (both its whole width)
+    local STACK_W, RAID_H = 600, 260
+    function tab.placeCols()
+        local stacked = (win:GetWidth() or 800) < STACK_W
+        if tab.stacked == stacked then return end
+        tab.stacked = stacked
+        raid:ClearAllPoints(); log:ClearAllPoints()
+        raid:SetPoint("TOPLEFT", win, "BOTTOMLEFT", 0, -12)
+        if stacked then
+            raid:SetPoint("TOPRIGHT", win, "BOTTOMRIGHT", 0, -12)
+            raid:SetHeight(RAID_H)
+            log:SetPoint("TOPLEFT", raid, "BOTTOMLEFT", 0, -12)
+            log:SetPoint("BOTTOMRIGHT", tab, "BOTTOMRIGHT", 0, 0)
+        else
+            raid:SetPoint("BOTTOMRIGHT", -(LOG_W + 14), 0)
+            log:SetWidth(LOG_W)
+            log:SetPoint("TOPRIGHT", win, "BOTTOMRIGHT", 0, -12)
+            log:SetPoint("BOTTOMRIGHT", tab, "BOTTOMRIGHT", 0, 0)
+        end
+    end
+    tab.placeCols()
     log.lines = {}
     log.clear = UI.Button(log, L.LCT_CLEAR, LOG_W - 28, 26, function()
         Council.StopTest()
@@ -273,6 +327,7 @@ function ns.CouncilTabs.Test(holder)
             end
             local d = math.max(0, (e.t or t0) - t0)
             l.time:SetText(("%d:%02d"):format(math.floor(d / 60), d % 60))
+            e.text = (ns.Items.MendText(e.text))
             l.text:SetText(e.text)
             l.text:SetWidth(LOG_W - 14 - 40 - 14)
             l.text:SetHeight(0)
@@ -378,7 +433,9 @@ function ns.CouncilTabs.Test(holder)
     tab:HookScript("OnSizeChanged", function() if tab:IsVisible() then fillLog() end end)
     ns.On("LG_COUNCIL_TESTLOG", function() if tab:IsVisible() then tab.Refresh() end end)
     ns.On("LG_COUNCIL", function() if tab:IsVisible() then fillRaid() end end)
-    return tab
+    outer.Refresh = tab.Refresh
+    outer.tab = tab
+    return outer
 end
 
 ---------------------------------------------------------------------------
@@ -592,6 +649,11 @@ if ns.Shoot then
               target = function() return ns.CouncilWindow.Frame() end, cleanup = closeAll },
             { name = "lc-window-council", wait = 4, setup = function() closeAll(); session("council"); ns.CouncilWindow.Show() end,
               target = function() return ns.CouncilWindow.Frame() end, cleanup = closeAll },
+            -- the suggestions beside the council window, the answer window docked to them
+            { name = "lc-suggestions", wait = 4, setup = function() closeAll(); session("ml"); ns.CouncilWindow.Show() end,
+              target = function() return ns.BisPanel and ns.BisPanel.Frame() end, cleanup = closeAll },
+            { name = "lc-popup-docked", wait = 4, setup = function() closeAll(); session("ml"); ns.CouncilWindow.Show(); ns.CouncilPopup.Show(true) end,
+              target = function() return ns.CouncilPopup.Frame() end, cleanup = closeAll },
             { name = "lc-queue-window", setup = function() closeAll(); Council.StopTest(); ns.CouncilWindow.ShowQueue() end,
               target = function() return ns.CouncilWindow.Frame() end, cleanup = closeAll },
             { name = "lc-popup", wait = 2, setup = function() closeAll(); Council.StopTest(); session("raider"); ns.CouncilPopup.Show(true) end,

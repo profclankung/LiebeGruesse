@@ -21,17 +21,18 @@ local function makeRow(parent)
     r.n:SetPoint("TOPLEFT", 8, -8)
     r.n:SetWidth(20)
     r.name = UI.Text(r, 12, "text", "LEFT", nil, true)
+    -- (top corners on both sides: a "RIGHT" point would also pull the height to the row's middle)
     r.name:SetPoint("TOPLEFT", 36, -7)
-    r.name:SetPoint("RIGHT", -8, 0)
-    r.name:SetWordWrap(false)
+    r.name:SetPoint("TOPRIGHT", -8, -7)
+    r.name:SetWordWrap(false); r.name:SetHeight(15)
     r.status = UI.Text(r, 10.5, "text", "LEFT")
     r.status:SetPoint("TOPLEFT", 36, -24)
-    r.status:SetPoint("RIGHT", -8, 0)
-    r.status:SetWordWrap(false)
+    r.status:SetPoint("TOPRIGHT", -8, -24)
+    r.status:SetWordWrap(false); r.status:SetHeight(13)
     r.extra = UI.Text(r, 10, "textDim", "LEFT")
     r.extra:SetPoint("TOPLEFT", 36, -38)
-    r.extra:SetPoint("RIGHT", -8, 0)
-    r.extra:SetWordWrap(false)
+    r.extra:SetPoint("TOPRIGHT", -8, -38)
+    r.extra:SetWordWrap(false); r.extra:SetHeight(12)
     r.mark = UI.Fill(r, "accent", "BACKGROUND")
     r.mark:SetAllPoints()
     r.mark:SetAlpha(0.10)
@@ -41,9 +42,12 @@ local function makeRow(parent)
         if ns.Items.ShowTooltip then ns.Items.ShowTooltip(self.worn) end
     end)
     r:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    -- a click: this one gets the vote (and is picked in the council window)
     r:SetScript("OnClick", function(self)
+        if not self.key or self.out then return end
+        panel.pick = self.key
         local cw = ns.CouncilWindow
-        if cw and self.key then
+        if cw then
             local st = cw.State()
             st.selected = self.key
             cw.Refresh()
@@ -152,17 +156,12 @@ local function create(host)
     panel.vote = UI.Button(panel, "", 150, 28, function()
         local cw = ns.CouncilWindow
         local s = Council.session
-        if not cw or not s or not panel.top then return end
-        Council.Vote(cw.State().item, panel.top, true)
+        if not cw or not s or not panel.target then return end
+        Council.Vote(cw.State().item, panel.target, true)
     end)
-    panel.give = UI.Button(panel, "", 150, 28, function()
-        local cw = ns.CouncilWindow
-        if cw and panel.top then cw.ConfirmAward(cw.State().item, panel.top) end
-    end)
-    UI.AccentButton(panel.give)
-    panel.give:SetPoint("BOTTOMRIGHT", -12, 44)
-    panel.vote:SetPoint("BOTTOMLEFT", 12, 44)
-    panel.vote:SetPoint("RIGHT", panel.give, "LEFT", -8, 0)
+    -- (awarding goes through the council window's own button)
+    UI.AccentButton(panel.vote)
+    panel.vote:SetPoint("BOTTOMLEFT", 12, 44); panel.vote:SetPoint("BOTTOMRIGHT", -12, 44)
     panel.agree = CreateFrame("Frame", nil, panel, "BackdropTemplate")
     UI.Round(panel.agree, 3, true)
     UI.Skin(panel.agree, "row", "row")
@@ -218,13 +217,16 @@ function BisPanel.Update(host, s, i, hide)
     local info = Items.Info(item.s)
     panel.sub:SetText(Theme.HexColor("text", info and info.name or L.LOADING) .. " · " .. L.BIS_SUGG_ORDER)
     local list = Bis.Ranking(s, i)
-    local ml = Council.AmML(s) and not s.ended
+    -- the pick holds for this item only
+    if panel.pickItem ~= i or panel.pickSession ~= s then panel.pick, panel.pickItem, panel.pickSession = nil, i, s end
+    local picked
+    for _, ev in ipairs(list) do if panel.pick and not ev.out and Names.Same(ev.key, panel.pick) then picked = ev end end
     local n = 0
     for k, r in ipairs(panel.rows) do
         local ev = list[k]
         if ev then
             n = n + 1
-            r.key, r.worn = ev.key, ev.worn
+            r.key, r.worn, r.out = ev.key, ev.worn, ev.out
             r.n:SetText(ev.out and "–" or tostring(n))
             r.n:SetTextColor(Theme.Color(ev.out and "muted" or (n == 1 and "accent" or "text")))
             local spec = ev.spec and Bis.SpecName(ev.spec) or "?"
@@ -236,7 +238,8 @@ function BisPanel.Update(host, s, i, hide)
             else
                 r.extra:SetText((ev.tonight == 1 and L.BIS_SUGG_COUNT1 or L.BIS_SUGG_COUNTS):format(ev.tonight or 0, ev.won30 or 0))
             end
-            r.mark:SetShown(k == 1 and not ev.out)
+            r.mark:SetShown(not ev.out and ((picked and ev == picked) or (not picked and k == 1)))
+            r.mark:SetAlpha(picked and ev == picked and 0.22 or 0.10)
             r:SetAlpha(ev.out and 0.62 or 1)
             -- (only the rows that fit above the vote box)
             local room = (panel:GetHeight() or 600) - 74 - 130
@@ -269,20 +272,14 @@ function BisPanel.Update(host, s, i, hide)
         local c = most and s.cand[i] and s.cand[i][most]
         panel.agree.text:SetText(Theme.HexColor("warn", L.BIS_SUGG_DIFFER:format(Names.Display(c and c.name or most or "?"))))
     end
-    local name = top and Names.Display(top.name or top.key) or ""
+    -- the vote: for the clicked one, else for the top suggestion
+    local target = picked or top
+    panel.target = target and target.key or nil
+    local name = target and Names.Display(target.name or target.key) or ""
     local open = not item.awarded and not s.ended
     panel.vote:SetText(L.BIS_SUGG_VOTE:format(name))
-    panel.vote:SetShown(top ~= nil and open and Council.AmCouncil(s))
-    panel.vote:SetEnabled(top ~= nil and (s.selfVote or not Names.Same(top.key, Names.Me())))
-    panel.give:SetText(L.BIS_SUGG_GIVE:format(name))
-    panel.give:SetShown(top ~= nil and open and ml)
-    if not panel.give:IsShown() then
-        panel.vote:ClearAllPoints()
-        panel.vote:SetPoint("BOTTOMLEFT", 12, 44); panel.vote:SetPoint("BOTTOMRIGHT", -12, 44)
-    else
-        panel.vote:ClearAllPoints()
-        panel.vote:SetPoint("BOTTOMLEFT", 12, 44); panel.vote:SetPoint("RIGHT", panel.give, "LEFT", -8, 0)
-    end
+    panel.vote:SetShown(target ~= nil and open and Council.AmCouncil(s))
+    panel.vote:SetEnabled(target ~= nil and (s.selfVote or not Names.Same(target.key, Names.Me())))
 end
 
 function BisPanel.Frame() return panel end

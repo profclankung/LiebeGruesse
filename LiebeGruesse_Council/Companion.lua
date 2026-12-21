@@ -158,10 +158,10 @@ function Bar.SampleRows()
     if not Bar.sample then
         Bar.sample = {
             { s = "item:18814", state = "trade", to = "arwen silverleaf", class = "PRIEST", left = 3 * 3600 + 9 * 60, inBags = true, test = true },
-            { s = "item:17069", state = "traded", to = "borin ironfist", class = "WARRIOR", test = true },
+            { s = "item:17068", state = "traded", to = "borin ironfist", class = "WARRIOR", test = true },
             { s = "item:19019", state = "noaward", test = true },
-            { s = "item:16800", state = "trade", to = "celia morningdew", class = "MAGE", left = 22 * 60, inBags = true, test = true },
-            { s = "item:16916", state = "open", answered = 0, total = 12, test = true },
+            { s = "item:18820", state = "trade", to = "celia morningdew", class = "MAGE", left = 22 * 60, inBags = true, test = true },
+            { s = "item:18203", state = "open", answered = 0, total = 12, test = true },
         }
     end
     return Bar.sample

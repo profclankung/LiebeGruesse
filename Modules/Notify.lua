@@ -937,10 +937,18 @@ local function buildPreview(content, onToggle)
     box.chatHead:SetPoint("TOPLEFT", 10, -8)
     box.chatHead:SetText(ns.Upper(L.NTF_CHAT_PREVIEW))
     box.lines = {}
+    -- each line under the one before (a long one wraps instead of running into the next);
+    -- what does not fit is cut at the box
+    if box.chat.SetClipsChildren then box.chat:SetClipsChildren(true) end
+    box.chat.lgScrolls = true   -- (the look check: cut here on purpose)
     for i = 1, 6 do
         local fs = UI.Text(box.chat, 12, "text")
-        fs:SetPoint("TOPLEFT", 10, -26 - (i - 1) * 20)
-        fs:SetPoint("RIGHT", box.chat, "RIGHT", -8, 0)
+        fs:SetJustifyH("LEFT"); fs:SetWordWrap(true)
+        if i == 1 then
+            fs:SetPoint("TOPLEFT", 10, -26); fs:SetPoint("TOPRIGHT", -8, -26)
+        else
+            fs:SetPoint("TOPLEFT", box.lines[i - 1], "BOTTOMLEFT", 0, -5); fs:SetPoint("TOPRIGHT", box.lines[i - 1], "BOTTOMRIGHT", 0, -5)
+        end
         box.lines[i] = fs
     end
     return box

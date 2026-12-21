@@ -27,6 +27,8 @@ function UI.List(parent, opts)
     local list = CreateFrame("Frame", nil, parent, "BackdropTemplate")
     -- nothing may draw outside the list (narrow windows)
     if list.SetClipsChildren then list:SetClipsChildren(true) end
+    -- (it scrolls: the look check may find rows cut at its edges)
+    list.lgScrolls = true
     list.opts = opts
     -- the page this list was built on: its page search marks matches and explains an empty result
     list.page = ns.Window and ns.Window.building

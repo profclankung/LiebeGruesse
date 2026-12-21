@@ -625,7 +625,7 @@ UI.AddPage("council", L.PAGE_COUNCIL, 40, function(content, page)
     side.start = UI.Button(side, L.LCS_START_VOTE, SIDE_W - 24, 24, function() ns.CouncilWindow.ShowQueue() end)
     UI.AccentButton(side.start)
     side.start.tip = { L.LC_PREPARE_TIP }
-    -- the council tonight: a card of its own
+    -- (the old "council tonight" card: kept empty and hidden so the layout code stays simple)
     local side2 = UI.Card(history, 3)
     side2:SetWidth(SIDE_W)
     side.card2 = side2
@@ -742,36 +742,8 @@ UI.AddPage("council", L.PAGE_COUNCIL, 40, function(content, page)
         if #pending == 0 then y = y - 30 - 8 end
         side.start:ClearAllPoints(); side.start:SetPoint("TOPLEFT", 12, y - 4)
         side:SetHeight(-(y - 4 - 26) + 14)
-        -- the council members: in the group (or online) bright, the rest muted
-        local inGroup = {}
-        for _, key in ns.GroupUnits() do inGroup[key] = true end
-        local grouped = IsInGroup and IsInGroup()
-        local x, n = 14, 0
-        y = -34
-        for _, m in ipairs(ns.Admin and ns.Admin.CouncilMembers() or {}) do
-            n = n + 1
-            local c = side.chips[n]
-            if not c then
-                c = CreateFrame("Frame", nil, side2, "BackdropTemplate")
-                UI.Round(c, 3, true)
-                UI.Skin(c, "row", "row")
-                c:SetHeight(22)
-                c.text = UI.Text(c, 10.5, "text", "LEFT", nil, true)
-                c.text:SetPoint("LEFT", 8, 0)
-                side.chips[n] = c
-            end
-            local key = Names.Key(m.name)
-            local here = grouped and inGroup[key] or (not grouped and m.online)
-            c.text:SetText(here and ns.ColorName(Names.Display(m.name), m.class) or (ns.ColorName(Names.Display(m.name), m.class) .. Theme.HexColor("muted", " · " .. L.LCS_OFFLINE)))
-            c:SetAlpha(here and 1 or 0.55)
-            local w = math.ceil(c.text:GetStringWidth() or 40) + 16
-            if x > 14 and x + w > SIDE_W - 14 then x, y = 14, y - 26 end
-            c:ClearAllPoints(); c:SetPoint("TOPLEFT", x, y); c:SetWidth(w); c:Show()
-            x = x + w + 5
-        end
-        for i = n + 1, #side.chips do side.chips[i]:Hide() end
-        side2:SetShown(n > 0)
-        side2:SetHeight(-(y - 22) + 14)
+        -- (no "council tonight" card: the addon card shows who is in the raid)
+        side2:Hide()
         fillAddon(Council.TestRunning() or (not IsInRaid() and #(Council.testFakes or {}) > 0))
     end
     page.councilSide = side
@@ -822,6 +794,7 @@ UI.AddPage("council", L.PAGE_COUNCIL, 40, function(content, page)
     page.councilPickDel = pickDel   -- (tests)
     pickDel:SetPoint("LEFT", pickDD, "RIGHT", 6, 0)
     local sessionInfo = UI.Text(history, 11, "muted")
+    UI.FullTextOnHover(sessionInfo)
     sessionInfo:SetPoint("LEFT", pickDel, "RIGHT", 12, 0)
     local openWindow = UI.Button(history, L.LC_OPEN_WINDOW, 150, 24, function() ns.CouncilWindow.Show() end, "scale")
     local lootedInfo = UI.Text(history, 11, "muted")
@@ -1077,7 +1050,7 @@ UI.AddPage("council", L.PAGE_COUNCIL, 40, function(content, page)
         scope:SetShown(hist); raidChip:SetShown(hist)
         for _, c in ipairs(kpis) do c:SetShown(hist) end
         history.banner:SetShown(hist)
-        side:SetShown(hist); side.card2:SetShown(hist and #side.chips > 0 and side.chips[1]:IsShown()); side.card3:SetShown(hist)
+        side:SetShown(hist); side.card2:SetShown(false); side.card3:SetShown(hist)
         history.lootHint:SetShown(hist); history.lootUndo:Update()
         if not hist then history.lootUndo:Hide() end
         if not hist then history.lootBar:Hide() end

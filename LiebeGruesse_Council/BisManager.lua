@@ -355,7 +355,6 @@ function buildPlan(body)
     for k = 1, 5 do
         local b = CreateFrame("Frame", nil, plan.phase, "BackdropTemplate")
         b:SetSize(22, 22)
-        b:SetPoint("LEFT", 44 + (k - 1) * 28, 0)
         UI.Round(b, 11)
         b.n = UI.Text(b, 11, "text", "CENTER", nil, true)
         b.n:SetPoint("CENTER", 0, 0)
@@ -372,6 +371,19 @@ function buildPlan(body)
         b:SetScript("OnLeave", function() GameTooltip:Hide() end)
         plan.phase.dots[k] = b
     end
+    -- the circles side by side; compact: only the ones that can be clicked (no caption)
+    function plan.phase.Place(compact)
+        local x = compact and 0 or 44
+        for k, b in ipairs(plan.phase.dots) do
+            local show = not compact or b.open or k == plan.phase.cur
+            b:SetShown(show)
+            if show then b:ClearAllPoints(); b:SetPoint("LEFT", x, 0); x = x + 28 end
+        end
+        plan.phase.label:SetShown(not compact)
+        plan.phase:SetWidth(math.max(22, x - 6))
+        plan.phase.compact = compact
+    end
+    plan.phase.Place(false)
     plan.hint = UI.Text(outer, 10.5, "muted", "RIGHT")
     -- in the tab row, right: [hint] phase  class (or Back + raider)  [own window]
     function plan.placeTop()
@@ -387,6 +399,22 @@ function buildPlan(body)
         local left = plan.classDD:IsShown() and plan.classDD or plan.back
         plan.phase:SetPoint("RIGHT", left, "LEFT", -14, 0)
         plan.hint:SetPoint("RIGHT", plan.phase, "LEFT", -14, 0)
+        -- a narrow window: the tabs get what is left of the phase – tighter tabs
+        -- first, then without the phase's caption, then without the hint
+        local bar = host.bar
+        local bl = bar and bar.Fit and bar:GetLeft()
+        plan.phase.Place(false); plan.hint:Show()
+        local pl = plan.phase:GetLeft()
+        if bl and pl then
+            local hl = plan.hint:GetText() ~= "" and plan.hint:GetLeft() or nil
+            bar:Fit((hl or pl) - bl - 12)
+            if bar.mode ~= "natural" and hl then plan.hint:Hide(); bar:Fit(pl - bl - 12) end
+            if bar.mode ~= "natural" then
+                plan.phase.Place(true)
+                pl = plan.phase:GetLeft() or pl
+                bar:Fit(pl - bl - 12)
+            end
+        end
     end
 
     plan.left, plan.right, plan.bottom, plan.rows = {}, {}, {}, {}
@@ -495,6 +523,7 @@ function buildPlan(body)
     det.name = UI.Text(det, 14, "text", "LEFT", nil, true)
     det.name:SetPoint("TOPLEFT", det.icon, "TOPRIGHT", 10, -1)
     det.name:SetWordWrap(false)
+    UI.FullTextOnHover(det.name)
     det.status = UI.Text(det, 11, "textDim", "LEFT")
     det.status:SetPoint("TOPLEFT", det.name, "BOTTOMLEFT", 0, -4)
     det.gain = UI.Text(det, 18, "good", "RIGHT", nil, true)
@@ -518,6 +547,8 @@ function buildPlan(body)
         local lines = math.max(4, det.nCmp or 0)
         local listTop = math.max(72 + lines * 17, 50 + 40 + 10 + (det.from:GetStringHeight() or 14)) + 14
         det.search:ClearAllPoints(); det.search:SetPoint("TOPLEFT", 12, -listTop)
+        -- (one short line beside the search: wrapped beside the buttons it ran into the list)
+        det.hint:ClearAllPoints(); det.hint:SetPoint("TOPLEFT", 12 + 220 + 12, -(listTop + 7)); det.hint:SetPoint("TOPRIGHT", -12, -(listTop + 7))
         det.list:ClearAllPoints()
         det.list:SetPoint("TOPLEFT", 12, -(listTop + 32)); det.list:SetPoint("BOTTOMRIGHT", -12, 76)
     end
@@ -594,7 +625,7 @@ function buildPlan(body)
         if ns.BisDialogs then ns.BisDialogs.Order(specOf(), state.slot) end
     end)
     det.hint = UI.Text(det, 10, "muted", "LEFT")
-    det.hint:SetWordWrap(true)
+    det.hint:SetWordWrap(false)
     det.hint:SetText(L.BISM_DETAIL_HINT)
     det.pending = UI.Text(det, 10.5, "text", "LEFT")
     det.pending:SetWordWrap(false)
@@ -640,7 +671,11 @@ function buildPlan(body)
             det.name:SetPoint("RIGHT", det.gain, "LEFT", -10, 0)
             det.from:SetWidth(half)
             det.cmpCap:ClearAllPoints(); det.cmpCap:SetPoint("TOPLEFT", 28 + half, -52)
+            -- the compare lines end above the buttons and the hint (76 from the bottom)
+            -- (and leave the search and two rows of the list: 14 + 32 + 2 × 40 above the 76)
+            det.cmpRoom = math.max(2, math.floor(((h - top) - 72 - 14 - 32 - 80 - 76) / 17))
             for k, l in ipairs(det.cmp) do
+                if k > det.cmpRoom then for _, fs in pairs(l) do fs:Hide() end end
                 local y = -72 - (k - 1) * 17
                 local x0 = 28 + half
                 l.name:ClearAllPoints(); l.name:SetPoint("TOPLEFT", x0, y)
@@ -652,7 +687,6 @@ function buildPlan(body)
             det.placeList()
             det.suggest:ClearAllPoints(); det.suggest:SetPoint("BOTTOMLEFT", 12, 42)
             det.order:ClearAllPoints(); det.order:SetPoint("LEFT", det.suggest, "RIGHT", 8, 0)
-            det.hint:ClearAllPoints(); det.hint:SetPoint("LEFT", det.order, "RIGHT", 14, 0); det.hint:SetPoint("RIGHT", det, "RIGHT", -12, 0)
             det.pending:ClearAllPoints(); det.pending:SetPoint("BOTTOMLEFT", 14, 16); det.pending:SetPoint("BOTTOMRIGHT", -14, 16)
             return
         end
@@ -841,10 +875,12 @@ local function drawDetail(plan, p, spec, gear, mine, plain)
         return false
     end)
     det.cmpCap:SetShown(#keys > 0)
-    det.nCmp = math.min(#keys, #det.cmp)
+    -- (only as many lines as fit above the buttons; the sorted list puts the big differences first)
+    local room = det.cmpRoom or #det.cmp
+    det.nCmp = math.min(#keys, #det.cmp, room)
     det.placeList()
     for k, l in ipairs(det.cmp) do
-        local key = keys[k]
+        local key = k <= room and keys[k] or nil
         for _, fs in pairs(l) do fs:SetShown(key ~= nil) end
         if key then
             local x, y = a[key] or 0, b[key] or 0
@@ -921,6 +957,7 @@ local function drawPlan()
     local cur = Bis.PhaseNumber(d)
     local kept = Bis.Phases()
     plan.phase:SetShown(d ~= nil)
+    plan.phase.cur = cur
     for k, b in ipairs(plan.phase.dots) do
         local on = k == cur
         b.live, b.open = k == live, k == live or kept[k] ~= nil
@@ -935,6 +972,8 @@ local function drawPlan()
             or (live and k > live and L.BISM_PHASE_LATER)
             or L.BISM_PHASE_NONE
     end
+    -- (again now that the circles know which can be clicked: a narrow window shows only those)
+    plan.placeTop()
     -- spec tabs
     local mid = plan.mid
     local specs = Bis.ClassSpecs(classShown()) or {}
@@ -1035,6 +1074,18 @@ function buildRaiders(body)
     raiders.list:SetPoint("BOTTOMRIGHT", 0, 0)
 end
 
+-- the raiders' counts are kept until their gear, spec, the lists or the weights
+-- change (17 slots × every raider took about 150 ms per open)
+local raiderCache, raiderGen = {}, 0
+ns.On("LG_BIS", function() raiderGen = raiderGen + 1 end)
+ns.On("LG_BIS_WEIGHTS", function() raiderGen = raiderGen + 1 end)
+local function gearSig(gear)
+    if not gear then return "" end
+    local t = {}
+    for k, v in pairs(gear) do t[#t + 1] = tostring(k) .. "=" .. tostring(v) end
+    table.sort(t)
+    return table.concat(t, ",")
+end
 local function drawRaiders()
     local Bis = ns.Bis
     local rows = {}
@@ -1043,6 +1094,13 @@ local function drawRaiders()
         local spec = Bis.SpecOf(key, class)
         local gear = Bis.GearOf(key)
         local r = { key = key, class = class or Bis.ClassOf(key), spec = spec, gear = gear ~= nil, bis = 0, total = 0 }
+        local sig = raiderGen .. "|" .. tostring(spec) .. "|" .. tostring(state.phase) .. "|" .. gearSig(gear)
+        local c = raiderCache[key]
+        if c and c.sig == sig and not Names.Same(key, Names.Me()) then
+            r.bis, r.total = c.bis, c.total
+            rows[#rows + 1] = r
+            return
+        end
         if spec and Bis.HasList(spec) then
             for _, id in ipairs(ALL) do
                 local st = MyBis.SlotState(spec, gear or {}, id)
@@ -1052,6 +1110,7 @@ local function drawRaiders()
                 end
             end
         end
+        raiderCache[key] = { sig = sig, bis = r.bis, total = r.total }
         rows[#rows + 1] = r
     end
     if IsInGroup() then
@@ -1099,9 +1158,13 @@ end
 -- Weights
 ---------------------------------------------------------------------------
 function buildWeights(body)
-    local wv = CreateFrame("Frame", nil, body)
-    wv:SetAllPoints()
-    body.weights = wv
+    -- (scrolls in a low window: the stats and the note below them)
+    local outer = CreateFrame("Frame", nil, body)
+    outer:SetAllPoints()
+    local scroll, wv = UI.ScrollArea(outer)
+    scroll:SetAllPoints()
+    outer.wv = wv
+    body.weights = outer
     wv.title = UI.Text(wv, 14, "text", "LEFT", nil, true)
     wv.title:SetPoint("TOPLEFT", 0, -4)
     wv.sub = UI.Text(wv, 11, "textDim", "LEFT")
@@ -1170,12 +1233,18 @@ function buildWeights(body)
         end
         wv.note:ClearAllPoints()
         wv.note:SetPoint("TOPLEFT", 0, -(94 + rows * 32 + 12)); wv.note:SetWidth(w)
+        local need = 94 + rows * 32 + 12 + math.ceil(wv.note:GetStringHeight() or 14) + 8
+        local h = outer:GetHeight() or 0
+        wv:SetHeight(math.max(h, need))
+        if need <= h and scroll.SetVerticalScroll then scroll:SetVerticalScroll(0) end
+        if scroll.UpdateBar then scroll.UpdateBar() end
     end
     wv:SetScript("OnSizeChanged", wv.layout)
+    outer:HookScript("OnSizeChanged", wv.layout)
 end
 
 local function drawWeights()
-    local wv, Bis = view.weights, ns.Bis
+    local wv, Bis = view.weights.wv, ns.Bis
     local specs = Bis.ClassSpecs(classShown()) or {}
     local ok = false
     for _, s in ipairs(specs) do if s == wv.spec then ok = true end end
@@ -1233,7 +1302,7 @@ function buildSettings(body)
         UI.Round(r, 3, true)
         UI.Skin(r, "row", "borderDim")
         r:SetHeight(40)
-        r:SetPoint("TOPLEFT", 0, -y); r:SetPoint("RIGHT", sv, "CENTER", -6, 0)
+        r:SetPoint("TOPLEFT", 0, -y); r:SetPoint("TOPRIGHT", sv, "TOP", -6, -y)
         r.label = UI.Text(r, 12, "text", "LEFT")
         r.label:SetPoint("LEFT", 14, 0)
         r.label:SetText(label)
@@ -1407,3 +1476,37 @@ ns.On("LG_COUNCIL_START", function(_, s)
     if not s or s.test then return end
     for _, it in ipairs(s.items or {}) do if it.s then MyBis.CheckDrop(it.s) end end
 end)
+
+-- the look check (Debug › Look, /lg test shots bis, part of /lg test raidcheck):
+-- every tab of the BiS Manager, a slot's list, the own window, the raid recap
+if ns.Shoot then
+    ns.Shoot.AddSet("bis", "BiS Manager", function()
+        local function tab(key, extra)
+            return function()
+                if win and win:IsShown() then win:Hide() end
+                state.detail, state.pick, state.who, state.phase = false, nil, nil, nil
+                view.bar:Select(key)
+                if extra then extra() end
+                MyBis.Refresh()
+            end
+        end
+        local list = {
+            { name = "bis-plan", page = "mybis", setup = tab("plan") },
+            { name = "bis-slot", page = "mybis", setup = tab("plan", function() state.slot, state.detail = 1, true end) },
+            { name = "bis-sugg", page = "mybis", setup = tab("sugg") },
+            { name = "bis-weights", page = "mybis", setup = tab("weights") },
+            { name = "bis-settings", page = "mybis", setup = tab("settings") },
+        }
+        if ns.Bis and ns.Bis.MayImport() then table.insert(list, 3, { name = "bis-raiders", page = "mybis", setup = tab("raiders") }) end
+        list[#list + 1] = { name = "bis-window", setup = function() MyBis.Open(); view.bar:Select("plan") end,
+            target = function() return win end, cleanup = function() if win then win:Hide() end end }
+        local R = ns.CommunityRaid
+        if R and R.ShowRecap then
+            list[#list + 1] = { name = "raid-recap", wait = 1.5, setup = function() if ns.Test and ns.Test.Awards then ns.Test.Awards() else R.ShowRecap(nil, true) end end,
+                target = function() return R.RecapFrame and R.RecapFrame() end,
+                cleanup = function() local f = R.RecapFrame and R.RecapFrame(); if f then f:Hide() end end }
+        end
+        list.done = function() if win and win:IsShown() then win:Hide() end; state.detail = false end
+        return list
+    end)
+end

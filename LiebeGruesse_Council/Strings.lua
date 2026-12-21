@@ -5,7 +5,7 @@ local L = ns.L
 
 local strings = {
     -- answer popup: the worn item chip
-    LCP_YOU_WEAR = "You wear", LCP_ILVL_SHORT = "ilvl",
+    LCP_YOU_WEAR = "You wear", 
     LCP_DIFF_TIP = "Green or red: item level of the drop minus the item you wear in that slot (the lower one for rings and trinkets). Item level only – no damage or stat calculation.",
     -- test log
     LCT2_LOG_START = "Test started · %d items · %d simulated raiders", LCT2_LOG_STOP = "Test stopped",
@@ -27,7 +27,7 @@ local strings = {
     -- council window
     LCX_TITLE = "Council", LCX_FROM = "from %s", LCX_ILVL = "ilvl %d", LCX_TRADE_LEFT = "%s trade time left",
     LCX_TOKEN = "Tier token", LCX_ITEMS_CAP = "Items · least trade time first",
-    LCX_NAV_HINT = "Red: under 15 min trade time. Given items step back with a tick.",
+    LCX_NAV_HINT = "Red: under 15 min to trade. Given items get a tick.",
     LCX_VOTES_HIDDEN = "Votes show after your own vote", LCX_N_OF_ANSWERED = "%d of %d answered",
     LCX_WANT = "%d want it", LCX_SET_CAN = "set piece · %d can use",
     LCX_NOT_ANSWERED = "Not answered yet · %d", LCX_ANSWERED = "Answered · %d", LCX_NEVER_ANSWERED = "Never answered · %d",

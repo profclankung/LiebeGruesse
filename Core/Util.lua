@@ -520,13 +520,72 @@ function Items.Name(item)
     return nil
 end
 -- for texts: the name, or "…" while it loads (never the item number)
-function Items.NameText(item) return Items.Name(item) or ns.L.ITEM_LOADING end
+-- items shown before the client had them: asked for, and the open windows mended when they come
+local missingNames = {}
+local function noteMissing(item)
+    local id = Items.ID(item) or tonumber(item)
+    if not id or missingNames[id] then return end
+    missingNames[id] = true
+    if C_Item and C_Item.RequestLoadItemDataByID then pcall(C_Item.RequestLoadItemDataByID, id) end
+end
+Items.noteMissing = noteMissing
+
+-- a text with "[…]" links (built before the item was there): the real links put in
+-- where the item is loaded now; returns the text and how many were mended
+function Items.MendText(t)
+    local loading = ns.L.ITEM_LOADING
+    if type(t) ~= "string" or not t:find(loading, 1, true) then return t, 0 end
+    local pat = "|c%x%x%x%x%x%x%x%x|H(item:[%-%d:]+)|h%[" .. loading:gsub("%p", "%%%0") .. "%]|h|r"
+    return t:gsub(pat, function(itemString)
+        local info = Items.Info(itemString)
+        if info and info.link then return info.link end
+        noteMissing(itemString)
+        return nil
+    end)
+end
+
+-- every shown text of the addon's windows with a "[…]" link: the real link put in
+function Items.MendTexts()
+    local loading = ns.L.ITEM_LOADING
+    local seen = {}
+    local function walk(f, depth)
+        if not f or seen[f] or depth > 30 or not (f.IsVisible and f:IsVisible()) then return end
+        seen[f] = true
+        for _, r in ipairs({ f:GetRegions() }) do
+            if r.GetObjectType and r:GetObjectType() == "FontString" and r:IsVisible() then
+                local t = r:GetText()
+                if t and t:find(loading, 1, true) then
+                    local m, n = Items.MendText(t)
+                    if n > 0 and m ~= t then r:SetText(m) end
+                end
+            end
+        end
+        for _, c in ipairs({ f:GetChildren() }) do walk(c, depth + 1) end
+    end
+    for f in pairs(ns.UI and ns.UI.chromeFrames or {}) do walk(f, 0) end
+    if ns.Window and ns.Window.Frame then walk(ns.Window.Frame(), 0) end
+end
+ns.On("GET_ITEM_INFO_RECEIVED", function(_, id)
+    if not (id and missingNames[id]) then return end
+    missingNames[id] = nil
+    ns.Debounce("items-mend", 0.2, function()
+        Items.MendTexts()
+        -- (lists that show the bare name refresh on this)
+        ns.Fire("LG_ITEM_NAMES")
+    end)
+end)
+
+function Items.NameText(item)
+    local name = Items.Name(item)
+    if not name then noteMissing(item) end
+    return name or ns.L.ITEM_LOADING
+end
 -- a coloured name (link when loaded) for lists
 function Items.LinkText(item)
     local info = Items.Info(item)
     if info and info.link then return info.link end
     local name, q = Items.Name(item)
-    if not name then return ns.Theme and ns.Theme.HexColor("muted", ns.L.ITEM_LOADING) or ns.L.ITEM_LOADING end
+    if not name then noteMissing(item); return ns.Theme and ns.Theme.HexColor("muted", ns.L.ITEM_LOADING) or ns.L.ITEM_LOADING end
     local c = q and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[q]
     return c and (ns.QHex(c) .. name .. "|r") or name
 end
@@ -566,6 +625,7 @@ function Items.Link(item, name, quality)
     if not id then return item end
     local kn, kq = Items.Name(id)
     name, quality = name or kn, quality or kq
+    if not name then noteMissing(id) end
     local c = quality and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[quality]
     local itemString = type(item) == "string" and item:match("item:[%-%d:]+") or ("item:" .. id)
     return ("%s|H%s|h[%s]|h|r"):format(c and ns.QHex(c) or "|cffffffff", itemString, name or ns.L.ITEM_LOADING)

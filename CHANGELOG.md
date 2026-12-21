@@ -2,6 +2,15 @@
 
 All notable changes to Liebe Grüße – Guild Tools. Newest first.
 
+## [1.5.9] – 2026-12-21
+
+- change(loot council): Voting – click a suggestion to vote for it; the answer window sits beside the suggestions and stays movable; "Re-announce" in the head reaches only those who did not answer; tier tokens use the normal BiS · Upgrade · Offspec · Pass buttons; the "council tonight" card is gone
+- fix(loot council): The answer window's head no longer runs into the speaker and leaves out item levels for room; the prio band takes two lines instead of cutting names; the Test tab scrolls in a low window and puts the log under the raiders when narrow; test items are ones that exist on Forever
+- fix(bis & prio): BiS Manager – the settings rows no longer lie on top of each other; in a slot the comparison and the hint leave room for the list; in a narrow window the tabs get tighter and the phase shows only the circles you can click; the weights scroll in a low window; the Raiders tab opens much faster
+- fix(items): Item names the game loads later now show up everywhere once they arrive (no more empty brackets)
+- fix(layout): Small windows – shortened texts (card summaries, QoL overview, item names, roles, awards) show in full on hover; the guild name on Professions no longer slides over the list; the notification preview stays in its box and its chat lines no longer overlap; "new since your last visit" in the feed steps aside instead of lying on the filters
+- fix(blessings): The test mode no longer stops at smart assign
+
 ## [1.5.8] – 2026-12-21
 
 - feat(bis & prio): The guild's BiS lists in game – the Phase 1 lists come with the addon; an officer pastes "Export for addon" from the website and the addon shares newer ones with the guild; an exchange code back for "Import from addon" (raid, gear, awards, answers, suggestions, loot specs)

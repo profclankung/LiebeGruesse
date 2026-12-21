@@ -1145,6 +1145,18 @@ UI.AddPage("feed", L.PAGE_FEED, 20, function(root, page)
     end
     local newText = UI.Text(content, 11, "muted", "RIGHT")
     newText:SetPoint("RIGHT", chips, "RIGHT", 0, 0)
+    -- a narrow window: the chips reach the "new since" line – it goes, the chips stay
+    local function fitNew()
+        local maxR
+        for _, c in pairs(chips.chips or {}) do
+            local l = c:IsShown() and c:GetLeft()
+            if l then maxR = math.max(maxR or 0, l + (c:GetWidth() or 0)) end
+        end
+        local w = newText:GetStringWidth() or 0
+        local r = chips:GetRight()
+        newText:SetShown(not (maxR and r and r - w < maxR + 10))
+    end
+    chips:HookScript("OnSizeChanged", function() ns.After(0, fitNew) end)
     local function fillAside()
         local w = Feed.Week()
         for key, fs in pairs(week.nums) do fs:SetText(tostring(w[key] or 0)) end
@@ -1160,6 +1172,7 @@ UI.AddPage("feed", L.PAGE_FEED, 20, function(root, page)
         for _, tg in ipairs(pops.toggles) do tg:Refresh() end
         local nNew = page.newCount or 0
         newText:SetText(nNew > 0 and L.FEED_NEW_SINCE:format(nNew) or "")
+        fitNew()
     end
 
     -- the card only on "All" with something worth it, and only when the page is high enough
@@ -1173,6 +1186,10 @@ UI.AddPage("feed", L.PAGE_FEED, 20, function(root, page)
         aside:ClearAllPoints()
         aside:SetPoint("TOPRIGHT", chips, "BOTTOMRIGHT", 0, -14)
         aside:SetPoint("BOTTOMRIGHT", content, "BOTTOMRIGHT", 0, 0)
+        -- a low window: the pop-up toggles (last card) only when they fit whole
+        local asideH = (content:GetHeight() or 0) - (chips:GetHeight() or 30) - 18
+        pops:SetShown(asideH >= 150 + 12 + 84 + 12 + 160)
+        liked:SetShown(asideH >= 150 + 12 + 84)
         local right = wide and -(300 + 14) or 0
         card:SetPoint("TOPLEFT", chips, "BOTTOMLEFT", 0, -14)
         card:SetPoint("RIGHT", content, "RIGHT", right, 0)

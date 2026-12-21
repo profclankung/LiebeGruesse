@@ -2414,6 +2414,37 @@ function UI.ScrollBar(scroll, child, x)
     return sb
 end
 
+-- a one-line text that may be cut with "...": hovering its owner shows it whole
+-- (only when it really is cut; the look check counts it as fine)
+function UI.FullTextOnHover(fs, owner, title)
+    if not owner then
+        -- a thin hover area right over the text (clicks go through to what lies under it)
+        owner = CreateFrame("Frame", nil, fs:GetParent())
+        owner:SetAllPoints(fs)
+        owner:SetFrameLevel((fs:GetParent():GetFrameLevel() or 0) + 2)
+        owner:EnableMouse(true)
+        if owner.SetMouseClickEnabled then owner:SetMouseClickEnabled(false) end
+        fs.lgHover = owner
+    end
+    if owner.lgFullText then return end
+    owner.lgFullText = true
+    if owner.EnableMouse and not (owner.IsMouseEnabled and owner:IsMouseEnabled()) then owner:EnableMouse(true) end
+    owner:HookScript("OnEnter", function(self)
+        if not (fs:IsVisible() and fs.IsTruncated and fs:IsTruncated()) then return end
+        local t = fs:GetText()
+        if not t or t == "" then return end
+        if GameTooltip:IsOwned(self) and GameTooltip:IsShown() then
+            GameTooltip:AddLine(t, 0.85, 0.85, 0.85, true); GameTooltip:Show()
+        else
+            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+            if title then GameTooltip:AddLine(title, 1, 1, 1) end
+            GameTooltip:AddLine(t, 0.85, 0.85, 0.85, true)
+            GameTooltip:Show()
+        end
+    end)
+    owner:HookScript("OnLeave", function(self) if GameTooltip:IsOwned(self) then GameTooltip:Hide() end end)
+end
+
 -- Scrollable content frame with the slim scrollbar on the right
 function UI.ScrollArea(parent)
     local scroll = CreateFrame("ScrollFrame", nil, parent)
@@ -3946,6 +3977,7 @@ function UI.Form(parent)
         head.sum:SetWordWrap(false)
         head.sum:SetPoint("RIGHT", head.chevron, "LEFT", -12, 0)
         head.sum:SetPoint("LEFT", head.text, "RIGHT", 16, 0)
+        UI.FullTextOnHover(head.sum, head)
         head.line = UI.Fill(head, "borderDim", "ARTWORK")
         head.line:SetPoint("BOTTOMLEFT", 1, 0); head.line:SetPoint("BOTTOMRIGHT", -1, 0)
         UI.Hair(head.line)

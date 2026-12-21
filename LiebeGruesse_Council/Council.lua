@@ -68,7 +68,14 @@ function Council.Upgrade(cfg)
         if cfg.announceChannel == nil or cfg.announceChannel == "RAID" then cfg.announceChannel = "RAID_WARNING" end
     end
     if type(cfg.sets) ~= "table" then cfg.sets = {} end
-    if cfg.sets.token == nil then cfg.sets.token = Council.CopySet(Council.TOKEN_RESPONSES) end
+    -- 1.5.8: tier tokens answer with the normal buttons (BiS, Upgrade, Offspec, Pass);
+    -- the old default set ("Need for set", "Off set", Pass) goes once, an own one stays
+    if not cfg.token158 then
+        cfg.token158 = true
+        local t = cfg.sets.token
+        if t == nil then cfg.sets.token = false
+        elseif type(t) == "table" and #t == 3 and t[1].k == "tset" and t[2].k == "toff" and t[3].k == "pass" then cfg.sets.token = false end
+    end
     if cfg.remind == nil then cfg.remind = 20 end
     -- the loot master's loot goes into the queue by itself (prepared, not started)
     if cfg.autoSession == nil then cfg.autoSession = true end
@@ -79,7 +86,7 @@ function Council.Upgrade(cfg)
     return cfg
 end
 
--- the answer buttons of tier tokens (own set by default)
+-- an own answer set for tier tokens (made in the settings; none by default)
 Council.TOKEN_RESPONSES = {
     { k = "tset",  t = "Need for set", c = { 0.95, 0.55, 0.15 } },
     { k = "toff",  t = "Off set",      c = { 0.35, 0.65, 0.95 } },
@@ -572,7 +579,8 @@ end
 -- Re-sends the session to the group (for people who missed it)
 function Council.Reannounce()
     local s = Council.session
-    if not s or s.ended or not Council.AmML(s) or s.test then return end
+    if not s or s.ended or not Council.AmML(s) then return end
+    if s.test then ns.Print(L.TEST_TAG .. " " .. L.LC_REANNOUNCED); return end
     -- with the votes and who answered: everybody's answer window opens again
     -- where an answer is missing, lost answers are sent again, the council
     -- gets the votes (and asks for the full answers when some are missing)
@@ -999,6 +1007,20 @@ local function historyAdd(record)
     return true
 end
 Council.HistoryAdd = historyAdd
+
+-- test records of items Forever does not have (the old test items): they only ever showed "…"
+local GONE_TEST_ITEMS = { [16800] = true, [17069] = true, [16802] = true, [16916] = true }
+ns.On("PLAYER_ENTERING_WORLD", function()
+    ns.After(5, function()
+        local ok, g = pcall(ns.Database.Guild)
+        local list = ok and g and g.lootHistory
+        if type(list) ~= "table" then return end
+        for k = #list, 1, -1 do
+            local r = list[k]
+            if type(r) == "table" and r.testOnly and GONE_TEST_ITEMS[ns.Items.ID(r.i) or tonumber(r.i) or 0] then table.remove(list, k) end
+        end
+    end)
+end)
 
 -- test records of /lg test lchistory: only in memory, never stored or sent
 Council.testHistory = {}
@@ -1759,7 +1781,7 @@ function Council.TestHistory(off)
         for key in pairs(ns.Database.Guild().members or {}) do
             if #names < 5 and not Names.Same(key, Names.Me()) then names[#names + 1] = key end
         end
-        local items = { 16800, 16802, 17069, 18814, 19019, 16916, 19138, 18821 }
+        local items = { 18820, 18813, 17068, 18814, 19019, 18203, 19138, 18821 }
         local now = ns.Now()
         local function evening(daysAgo, hour)
             local base = now - daysAgo * 86400
@@ -1801,7 +1823,8 @@ Council.TEST_NAMES = {
 Council.TEST_CLASSES = { "WARRIOR", "PRIEST", "ROGUE", "MAGE", "HUNTER", "PALADIN", "DRUID", "WARLOCK", "SHAMAN" }
 Council.TEST_COUNCIL = { "Mily Moon", "Ali Frost", "Bullimon Bright" }
 -- items of the tests: gear, a weapon, a ring, a tier token and a class set piece
-local TEST_ITEMS = { "item:17076", "item:18814", "item:17063", "item:18817", "item:16901", "item:19138", "item:18823" }
+-- (ones Forever delivers: several classic items exist in the client but never load there)
+local TEST_ITEMS = { "item:17068", "item:18814", "item:17075", "item:18820", "item:19019", "item:19138", "item:18203" }
 -- the test items this client can show: loaded ones first, then your own gear
 -- (a server without an item leaves it "loading" forever), the rest last
 function Council.TestItems()
@@ -1824,15 +1847,24 @@ function Council.TestItems()
             if #ready >= 6 then break end
         end
     end
-    for _, it in ipairs(later) do ready[#ready + 1] = it end
+    -- not loaded (yet): asked for, used only when nothing else is there
+    for _, it in ipairs(later) do
+        if C_Item and C_Item.RequestLoadItemDataByID then ns.Call(C_Item.RequestLoadItemDataByID, Items.ID(it)) end
+        if #ready < 3 then ready[#ready + 1] = it end
+    end
     if #ready == 0 then return TEST_ITEMS end
     return ready
 end
 -- several of each: the first one this server knows is taken
 local TEST_TOKENS = { "item:20928", "item:20932", "item:19716", "item:19717" }
 local TEST_SETS = { "item:16954", "item:16921", "item:16905", "item:16963", "item:16939" }
-local function firstKnown(list)
+local function firstKnown(list, fallback)
     for _, it in ipairs(list) do if Items.Info(it) then return it end end
+    -- none loaded: all asked for (the next test has them), a loaded item meanwhile
+    for _, it in ipairs(list) do
+        if C_Item and C_Item.RequestLoadItemDataByID then ns.Call(C_Item.RequestLoadItemDataByID, Items.ID(it)) end
+    end
+    if fallback and Items.Info(fallback) then return fallback end
     for _, it in ipairs(list) do
         if ns.Call((C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant, it) then return it end
     end
@@ -1869,8 +1901,8 @@ function Council.TestSession(opts)
     for k = 1, n do
         local pool = Council.TestItems()
         local it = pool[(k - 1) % #pool + 1]
-        if opts.token and n >= 3 and k == n - 1 then it = firstKnown(TEST_TOKENS) end
-        if opts.token and n >= 2 and k == n then it = firstKnown(TEST_SETS) end
+        if opts.token and n >= 3 and k == n - 1 then it = firstKnown(TEST_TOKENS, it) end
+        if opts.token and n >= 2 and k == n then it = firstKnown(TEST_SETS, it) end
         items[#items + 1] = it
         left[#left + 1] = TEST_LEFT[(k - 1) % #TEST_LEFT + 1]
     end

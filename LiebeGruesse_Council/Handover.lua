@@ -540,7 +540,7 @@ function H.Test(off)
     local items = {}
     -- tradeable items from your bags first (shows real times), else samples
     for _, h in ipairs(H.Holdings(true)) do if #items < 2 then items[#items + 1] = h.s end end
-    local samples = { "item:16800", "item:18814", "item:17069" }
+    local samples = { "item:18820", "item:18814", "item:17068" }
     for _, s in ipairs(samples) do if #items < 3 then items[#items + 1] = s end end
     local now = ns.Now()
     for i, s in ipairs(items) do

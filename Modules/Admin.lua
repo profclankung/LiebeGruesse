@@ -455,6 +455,7 @@ UI.AddPage("admin", L.PAGE_ADMIN, 32, function(root, page)
         local v = UI.Text(you, 11.5, role or "text", "RIGHT", nil, true)
         v:SetPoint("TOPRIGHT", -12, y)
         v:SetPoint("LEFT", l, "RIGHT", 8, 0)
+        UI.FullTextOnHover(v, nil, label)
         return v
     end
     you.rank = line(L.ADM_YOUR_RANK, -34)
