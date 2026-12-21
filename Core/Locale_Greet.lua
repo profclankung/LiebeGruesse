@@ -25,7 +25,7 @@ for k, v in pairs({
     GREET_EMPTY = "No greetings – \"Add greeting\" starts one.",
     GREET_ADD = "Add greeting", GREET_ADD_TIP = "A new, empty line: enter the characters and the message.",
     GREET_RESET = "Reset to defaults",
-    GREET_RESET_TIP = "Replaces the list with the defaults: Salty Brown / Salty Yellow → “glaun hs”, Mar Cha → “marcha hs”, Rogslay Rog → “ich liebe die oma”.",
+    GREET_RESET_TIP = "Replaces the list with the defaults: Salty Brown / Salty Yellow → “glaun hs”, Mar Cha → “marcha hs”, Rogslay Rog → “ich liebe die oma”, Liebe Grüße → “LG”.",
     GREET_MODULE_OFF = "The module \"Login greeting\" is off (Modules) – no greeting lines show.",
     GREET_TEST_OFF = "switched off",
 }) do L[k] = v end

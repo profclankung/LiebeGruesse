@@ -233,13 +233,25 @@ local function weaponState()
 end
 
 local TRINKET_SLOTS = { 13, 14 }
+-- on-use trinkets with their cooldown: the item's own spell cooldown (the game
+-- knows it before the first use) and when a running cooldown ends (used before the pull)
 local function trinkets()
     local out = {}
     for _, slot in ipairs(TRINKET_SLOTS) do
         local item = ns.Call(GetInventoryItemID, "player", slot)
         if ns.Num(item) then
             local _, spell = ns.Call(C_Item and C_Item.GetItemSpell or GetItemSpell, item)
-            if ns.Num(spell) then out[#out + 1] = { item = item, spell = spell } end
+            if ns.Num(spell) then
+                local t = { item = item, spell = spell, slot = slot }
+                local base = GetSpellBaseCooldown and ns.Call(GetSpellBaseCooldown, spell)
+                if ns.Num(base) and base > 20000 then t.cd = math.floor(base / 1000 + 0.5) end
+                local start, duration = ns.Call(GetInventoryItemCooldown, "player", slot)
+                if ns.Num(duration) and duration > 20 and ns.Num(start) and start > 0 then
+                    t.exp = start + duration
+                    t.cd = t.cd or math.floor(duration + 0.5)
+                end
+                out[#out + 1] = t
+            end
         end
     end
     return out
@@ -367,7 +379,7 @@ end
 local function learnTrinkets(list)
     local known = trinketCooldowns()
     for i, t in ipairs(list) do
-        local start, duration = ns.Call(GetInventoryItemCooldown, "player", TRINKET_SLOTS[i])
+        local start, duration = ns.Call(GetInventoryItemCooldown, "player", t.slot or TRINKET_SLOTS[i])
         if ns.Num(duration) and duration > 20 and ns.Num(start) and start > 0 then known[t.item] = math.floor(duration + 0.5) end
     end
 end
@@ -387,7 +399,11 @@ function RA.Build(f, len, kill)
     local known = trinketCooldowns()
     for _, t in ipairs(base.trinkets or {}) do
         local uses = f.casts[t.spell] or 0
-        r.t[#r.t + 1] = { t.item, uses, RA.Possible(len, known[t.item] or 120, 0) }
+        -- cooldown: as read after an earlier fight, else the item's own, else 2 min;
+        -- a trinket used before the pull is ready only later
+        local cd = known[t.item] or t.cd or 120
+        local readyIn = (t.exp and f.t0) and math.max(0, t.exp - f.t0) or 0
+        r.t[#r.t + 1] = { t.item, uses, math.max(uses, RA.Possible(len, cd, readyIn)) }
     end
     -- own cooldowns: offensive ones count for damage dealers (uses / possible),
     -- the others only show (situational: not scored)

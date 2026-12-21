@@ -131,7 +131,7 @@ end
 function Database.Settings() return ns.db.settings end
 
 -- Module switches (Modules page, setup step 1). Every module is an addon folder of
--- its own (LiebeGruesse_Runs …), like the parts of a UI suite: switched off, the
+-- its own (LiebeGruesse_Stats …), like the parts of a UI suite: switched off, the
 -- game does not load it at all – no code, no data, no time. A switch changes the
 -- folder's state in the game's addon list and needs a reload; until then the
 -- module stays loaded but idle (settings.modules[key] = false).
@@ -149,9 +149,9 @@ Database.MODULE_REQUIRED = { council = true, professions = true, analysis = true
 function Database.ModuleRequired(key) return Database.MODULE_REQUIRED[key] == true end   -- greetings wait as quick action lines
 Database.MODULE_ADDON = {
     cooldowns = "LiebeGruesse_Cooldowns", council = "LiebeGruesse_Council", blessings = "LiebeGruesse_Blessings",
-    readycheck = "LiebeGruesse_ReadyCheck", macros = "LiebeGruesse_Macros", attune = "LiebeGruesse_Attune",
+    readycheck = "LiebeGruesse_ReadyCheck", macros = "LiebeGruesse_Macros",
     community = "LiebeGruesse_Community", professions = "LiebeGruesse_Professions", feed = "LiebeGruesse_Feed",
-    stats = "LiebeGruesse_Stats", runs = "LiebeGruesse_Runs", achievements = "LiebeGruesse_Achievements",
+    stats = "LiebeGruesse_Stats", achievements = "LiebeGruesse_Achievements",
     quickbar = "LiebeGruesse_QuickBar", greet = "LiebeGruesse_QuickBar",
     tooltips = "LiebeGruesse_Tooltips", notifylog = "LiebeGruesse_NotifyLog", features = "LiebeGruesse_Features",
     qol = "LiebeGruesse_QoL", analysis = "LiebeGruesse_Analysis",
@@ -334,9 +334,9 @@ function Database.Member(key, create)
 end
 
 ---------------------------------------------------------------------------
--- Module data in the module's own saved file (LiebeGruesse_RunsDB …): a module
+-- Module data in the module's own saved file (LiebeGruesse_StatsDB …): a module
 -- switched off is not loaded, and neither is its data.
--- paths: "runRooms", "guilds.*.runs", "chars.*.runs" (* = every guild / character).
+-- paths like "guilds.*.x", "chars.*.x" (* = every guild / character).
 -- At the module folder's load its file's values go into ns.db (they win over values
 -- still there from before the split), so every part of the addon finds them where
 -- it always did; at logout (and reload) they move out of ns.db into the module's file.

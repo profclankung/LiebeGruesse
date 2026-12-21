@@ -11,10 +11,9 @@ local UI, Theme, L = ns.UI, ns.Theme, ns.L
 local RM = {}
 ns.RaidMenu = RM
 
-local ENTRIES = { "pull", "ready", "readywin", "role", "bless", "council", "cooldowns", "attune", "runs" }
+local ENTRIES = { "pull", "ready", "readywin", "role", "bless", "council", "cooldowns" }
 RM.ENTRIES = ENTRIES
-local ENTRY_ON = { pull = true, ready = true, readywin = true, role = true, bless = true, council = true, cooldowns = true,
-    attune = false, runs = false }
+local ENTRY_ON = { pull = true, ready = true, readywin = true, role = true, bless = true, council = true, cooldowns = true }
 
 function RM.Settings()
     local s = ns.Database.Settings()
@@ -77,8 +76,6 @@ function RM.Sections()
     local tools = {}
     if e.council and moduleOn("council") then tools[#tools + 1] = { kind = "item", icon = "gem", text = L.KEY_COUNCIL, run = function() ns.CouncilWindow.Toggle() end } end
     if e.cooldowns and moduleOn("cooldowns") then tools[#tools + 1] = { kind = "item", icon = "timer", text = L.RM_COOLDOWNS, run = function() ns.Window.Show("cooldowns") end } end
-    if e.attune and moduleOn("attune") then tools[#tools + 1] = { kind = "item", icon = "shield", text = L.RM_ATTUNE, run = function() ns.Window.Show("attune") end } end
-    if e.runs and moduleOn("runs") then tools[#tools + 1] = { kind = "item", icon = "flag", text = L.RM_RUNS, run = function() ns.Window.Show("runs") end } end
     sec("tools", L.RM_SEC_TOOLS, tools)
     return out
 end

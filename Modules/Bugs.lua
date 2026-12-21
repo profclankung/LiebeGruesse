@@ -75,7 +75,7 @@ end
 -- only errors that come from this addon's files
 function Bugs.IsOwn(msg, stack)
     local hay = (tostring(msg or "") .. "\n" .. tostring(stack or "")):lower():gsub("\\", "/")
-    -- (the main folder and the module folders, LiebeGruesse_Runs …)
+    -- (the main folder and the module folders, LiebeGruesse_Stats …)
     return hay:find("addons/liebegruesse", 1, true) ~= nil or hay:find("liebegruesse[%w_]*/") ~= nil
 end
 

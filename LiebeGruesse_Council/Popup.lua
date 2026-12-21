@@ -77,6 +77,23 @@ local function kindLine(item, info)
     local parts = {}
     if slot ~= "" then parts[#parts + 1] = slot end
     if info and info.level and info.level > 1 then parts[#parts + 1] = L.LCX_ILVL:format(info.level) end
+    -- the guild's list: "P1 BiS for you", "P2 close to BiS (−0.6)", "– not on your list"
+    local Bis = ns.Bis
+    if Bis and Bis.HasData() then
+        local spec = Bis.SpecOf(ns.Names.Me())
+        if spec and Bis.HasList(spec) then
+            local gear = ns.Profile and ns.Profile.ReadGear("player") or {}
+            local ev = Bis.Evaluate(item.s, spec, Bis.WornFor(item.s, spec, gear))
+            local hint
+            if ev.status == "has" then hint = L.BIS_POP_HAS
+            elseif ev.tier == "p1" then hint = L.BIS_POP_P1
+            elseif ev.tier == "p2" then hint = L.BIS_POP_P2:format(Bis.DeltaText(ev.entry))
+            elseif ev.tier == "p3" then hint = L.BIS_POP_P3:format(Bis.DeltaText(ev.entry))
+            else hint = L.BIS_POP_NONE end
+            if ev.status == "better" and ev.tier ~= "none" then hint = L.BIS_POP_BETTER end
+            parts[#parts + 1] = Bis.TierText(ev.tier) .. " " .. Theme.HexColor(ev.tier == "p1" and "text" or "textDim", hint)
+        end
+    end
     return table.concat(parts, " · ")
 end
 
@@ -364,8 +381,10 @@ function refresh()
     if not frame or not s then return end
     local g = ns.Guild.Find(s.ml)
     local mlName = Council.MLName(s)
+    local spec = ns.Bis and ns.Bis.HasData() and ns.Bis.SpecOf(ns.Names.Me()) or nil
     frame.title:SetText(L.LCX_FROM:format(ns.ColorName(mlName, s.view and s.view ~= "ml" and "WARRIOR" or (g and g.class)))
-        .. (s.test and ("  " .. Theme.HexColor("warn", L.LC_TEST_TAG)) or ""))
+        .. (s.test and ("  " .. Theme.HexColor("warn", L.LC_TEST_TAG)) or "")
+        .. (spec and (Theme.HexColor("muted", " · ") .. Theme.HexColor("textDim", L.BIS_POP_SPEC:format(Theme.HexColor("accent", ns.Bis.SpecName(spec))))) or ""))
     local st = ns.Database.Settings()
     frame.sound.icon:SetTexture(Theme.Icon(st.lcSound == false and "volume-x" or "volume-2", 10))
     frame.sound.tip = st.lcSound == false and L.LCP_SOUND_OFF or L.LCP_SOUND_ON
@@ -375,7 +394,7 @@ function refresh()
     for i, item in ipairs(s.items) do
         local info = Items.Info(item.s)
         local answered = s.mine[i]
-        local never = info and unusable(item)
+        local never = unusable(item)
         if not answered and not item.awarded and never and st.lcAutoPass ~= false and not previewing then
             s.mine[i] = "autopass"
             answered = "autopass"
@@ -560,6 +579,7 @@ function Popup.Show(quiet)
     local was = frame:IsShown()
     frame:Show()
     refresh()
+    if not was then Popup.AvoidCouncil() end
     -- a sound when it opens (switch it off with the speaker in its head)
     if not was and not quiet and ns.Database.Settings().lcSound ~= false then
         if PlaySound then pcall(PlaySound, SOUNDKIT and SOUNDKIT.RAID_WARNING or 8959) end
@@ -567,6 +587,40 @@ function Popup.Show(quiet)
 end
 
 function Popup.Frame() return frame end
+
+-- the answer window never sits on the council window or its suggestion panel:
+-- when it would, it moves beside them (right if there is room, else left,
+-- else below) – only for this time, the saved place stays as it is
+function Popup.AvoidCouncil()
+    if not frame or not frame:IsShown() then return end
+    local cw = ns.CouncilWindow and ns.CouncilWindow.Frame and ns.CouncilWindow.Frame()
+    if not cw or not cw:IsShown() then return end
+    local function rect(f)
+        local s = (f:GetEffectiveScale() or 1) / (UIParent:GetEffectiveScale() or 1)
+        local l, b, w, h = f:GetLeft(), f:GetBottom(), f:GetWidth(), f:GetHeight()
+        if not l or not b or not w or not h then return nil end
+        return l * s, b * s, (l + w) * s, (b + h) * s
+    end
+    local l, b, r, t = rect(cw)
+    if not l then return end
+    local p = ns.BisPanel and ns.BisPanel.Frame and ns.BisPanel.Frame()
+    if p and p:IsShown() then
+        local pl, pb, pr, pt = rect(p)
+        if pl then l, b, r, t = math.min(l, pl), math.min(b, pb), math.max(r, pr), math.max(t, pt) end
+    end
+    local fl, fb, fr, ft = rect(frame)
+    if not fl then return end
+    if fr <= l or fl >= r or ft <= b or fb >= t then return end
+    local s = (frame:GetEffectiveScale() or 1) / (UIParent:GetEffectiveScale() or 1)
+    local w, h = fr - fl, ft - fb
+    local W, H = UIParent:GetWidth() or 1920, UIParent:GetHeight() or 1080
+    local x, y
+    if W - r >= w + 8 then x, y = r + 8, math.min(t, H)
+    elseif l >= w + 8 then x, y = l - 8 - w, math.min(t, H)
+    else x, y = math.max(0, math.min(fl, W - w)), math.max(h, b - 8) end
+    frame:ClearAllPoints()
+    frame:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", x / s, y / s)
+end
 
 -- the real popup as a preview (settings): its own instance, drawn with a sample session
 function Popup.Preview(parent)

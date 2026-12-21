@@ -2,6 +2,27 @@
 
 All notable changes to Liebe Grüße – Guild Tools. Newest first.
 
+## [1.5.8] – 2026-12-21
+
+- feat(bis & prio): The guild's BiS lists in game – the Phase 1 lists come with the addon; an officer pastes "Export for addon" from the website and the addon shares newer ones with the guild; an exchange code back for "Import from addon" (raid, gear, awards, answers, suggestions, loot specs)
+- feat(bis & prio): BiS Manager – in the main window or its own, with a key; your plan around your model wearing the BiS, Worn · Stored · To get · Open, one strip with BiS pieces, the 3 biggest upgrades and where your BiS drops; the phase as circles 1–5 (earlier phases stay to look back at); your spec from your talents; an alert with sound when a BiS item of yours drops; Raiders tab for the loot council and officers
+- feat(bis & prio): Slot view – every item with its gain and where it drops, compared stat by stat with what you wear, a search; suggest an item or drag one to a new place, suggestions reach officers who were offline
+- feat(bis & prio): Stat weights for all 30 specs from WoWSims Forever – hit and crit one stat each, haste, expertise, penetration, ranged weapon DPS; the loot council sets them for the whole guild, everyone sees them
+- feat(loot council): Prio in the council – a Prio column, the item's tiers, P1 count, the website's raid night rules beside the window; the answer window shows "P1 BiS for you" and opens beside the council window; Loot council › BiS & Prio with lists, who needs what and the suggestions inbox
+- feat(loot council): Loot tab with the raid's loading screen as a compact strip with the evening's numbers
+- change(loot council): Smoother sessions – votes visible to everybody, "Re-announce" for those who did not answer, won items go into the hand-over by themselves; new defaults: 5 minutes, BiS · Upgrade · Offspec · Pass, own loot into the queue, raid warning; unusable items passed at once
+- fix(loot council): Council window – the item list scrolls, "Wears" fills in for unloaded items and tier tokens and shows the worn item on hover; history cards no longer draw the count over the date; less lag from the trade timers
+- feat(raid night): Recap after the raid – kills, wipes, your loot and new BiS and the awards in a small window
+- feat(tooltips): Your BiS on bosses – hovering a boss shows which of your BiS items it drops (off by default, Tooltips settings)
+- change(notifications): Quiet in the raid – level-ups, joins, achievements and the like wait, one message after the raid says what came in; no boss kill message for your own raid, the raid analysis only when something is missing (at most every 5 minutes), the awards not when you run back as a ghost after a wipe
+- fix(raid analysis): Trinkets count their real cooldown from the first pull, one used before the pull counts as ready later
+- change(help): Help & commands shows the few you need first – the search still finds every one
+- feat(greetings): "Liebe Grüße" comes online → "LG" waits as a quick action
+- change(addon): Attunements and speedruns removed (saved data stays); about 580 unused texts removed
+- fix(characters): "Alts from other accounts" shows each account once
+- fix(blessings): No more "forbidden object" error when a fight starts with the game's blessing timers on
+- fix(active buffs): A full raid no longer stops the buff lists with "script ran too long"
+
 ## [1.5.7] – 2026-12-19
 
 - feat(blessings): Mouse wheel in combat – class rows, players, aura, seal and Oath of Light switch in a fight too; the other paladins hear of it afterwards

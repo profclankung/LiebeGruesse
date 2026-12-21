@@ -537,14 +537,14 @@ end
 ---------------------------------------------------------------------------
 local PICK_GROUPS = {
     { title = "SECTION_GUILD", keys = { "feed", "community", "achievements" } },
-    { title = "SECTION_RAID", keys = { "cooldowns", "council", "blessings", "readycheck", "attune", "macros" } },
-    { title = "SETUP_GROUP_ME", keys = { "professions", "stats", "runs" } },
+    { title = "SECTION_RAID", keys = { "cooldowns", "council", "blessings", "readycheck", "macros" } },
+    { title = "SETUP_GROUP_ME", keys = { "professions", "stats" } },
     { title = "SETUP_MOD_EXTRAS", keys = { "toasts", "notifylog", "quickbar", "tooltips", "greet", "bugs", "features" } },
 }
 -- the quick picks: the modules each one switches on (all others off)
 local PRESETS = {
-    { key = "raider", keys = { "cooldowns", "council", "readycheck", "attune", "feed", "achievements", "tooltips", "notifylog", "toasts", "blessings" } },
-    { key = "officer", keys = { "cooldowns", "council", "readycheck", "attune", "feed", "community", "tooltips", "notifylog", "toasts", "bugs", "features", "blessings" } },
+    { key = "raider", keys = { "cooldowns", "council", "readycheck", "feed", "achievements", "tooltips", "notifylog", "toasts", "blessings" } },
+    { key = "officer", keys = { "cooldowns", "council", "readycheck", "feed", "community", "tooltips", "notifylog", "toasts", "bugs", "features", "blessings" } },
     { key = "crafter", keys = { "professions", "quickbar", "tooltips", "feed", "toasts" } },
     { key = "all" }, { key = "none" },
 }

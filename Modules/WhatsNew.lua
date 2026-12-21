@@ -58,9 +58,9 @@ local AREAS = {
     feed = "Guild feed", toast = "Notifications", notify = "Notifications", quick = "Quick actions", help = "Help", credits = "Credits",
     lc = "Loot Council", council = "Loot Council", cd = "Cooldowns", cooldowns = "Cooldowns", bless = "Blessings",
     blessings = "Blessings", crafts = "Professions", prof = "Professions", professions = "Professions", profsync = "Profession sync", trade = "Trade timer", test = "Test commands",
-    attune = "Attunements", stats = "Statistics", life = "Statistics", tooltip = "Tooltips", tooltips = "Tooltips",
+    stats = "Statistics", life = "Statistics", tooltip = "Tooltips", tooltips = "Tooltips",
     settings = "Settings", greet = "Login greeting", badges = "Badges", community = "Community", versions = "Versions", inspect = "Inspect", profile = "Profile sync",
-    runs = "Speedruns", achievements = "Achievements", bugs = "Bug reports",
+    achievements = "Achievements", bugs = "Bug reports",
 }
 function WN.Area(scope)
     if not scope or scope == "" then return nil end

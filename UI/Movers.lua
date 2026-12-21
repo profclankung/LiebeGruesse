@@ -1228,7 +1228,7 @@ end
 -- camera turns through healer mana, debuffs, timers …); a bar of buttons
 -- (items, blessings, quick actions, raid menu …) keeps the mouse
 local CT_KEYS = { qolMana = true, qolDebuffs = true, qolTTK = true, qolTexts = true, qolLava = true, qolRF = true,
-    cdBuffs = true, runTimer = true, tradeTimers = true }
+    cdBuffs = true, tradeTimers = true }
 -- (or an element that asks for it: Movers.Anchor(..., { clickThrough = true }))
 local function ctAllowed(key)
     local a = key and anchors[key]
@@ -2323,19 +2323,6 @@ if GameTooltip and hooksecurefunc then
     pcall(hooksecurefunc, GameTooltip, "Show", function(self) Movers.TooltipHint(self) end)
     pcall(hooksecurefunc, GameTooltip, "SetOwner", function() tipDone = false end)
     if GameTooltip.HookScript then pcall(GameTooltip.HookScript, GameTooltip, "OnTooltipCleared", function() tipDone = false end) end
-end
-
--- /lg test controls: the sample run timer with its strip out for a few seconds
-function Movers.TestControls()
-    ns.Print(L.MOVE_CTL_TEST)
-    if ns.RunsTimer then ns.RunsTimer.Test() end
-    ns.After(0.2, function()
-        for _, c in ipairs(controls.runTimer or {}) do
-            c.hover = true
-            ctlApply(c)
-            ns.After(5, function() ctlLeave(c) end)
-        end
-    end)
 end
 
 -- drag an element directly (its own lock, outside unlock mode): the

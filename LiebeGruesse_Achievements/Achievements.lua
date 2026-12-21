@@ -13,16 +13,11 @@ Achievements.state = state
 
 local function on() return ns.Database.Settings().modules.achievements ~= false end
 
--- own counters (first-try kills, deathless boss kills, personal bests …)
+-- own counters (first-try kills, deathless boss kills, …)
 function Achievements.Bump(stat, n)
     local a = Badges.AchStats()
     a[stat] = (a[stat] or 0) + (n or 1)
     Badges.Invalidate()
-    Badges.CheckSoon()
-end
-
-function Achievements.RunFinished(rec, pbBefore)
-    if pbBefore and ns.Runs and ns.Runs.Final(rec) < ns.Runs.Final(pbBefore) then Achievements.Bump("pb") end
     Badges.CheckSoon()
 end
 

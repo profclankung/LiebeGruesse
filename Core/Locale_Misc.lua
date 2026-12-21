@@ -70,37 +70,12 @@ for k, v in pairs({
     TT_LOOK_TITLE = "Title", TT_LOOK_NAMES = "Item names", TT_LOOK_TIMES = "Time left",
 }) do L[k] = v end
 
--- Speedruns page (redesign): instance column, hero card, pace bars, My runs tiles and weeks
-for k, v in pairs({
-    RUN_LB_RECORDS = "Records", RUN_LB_NONE = "No runs yet",
-    RUN_PB_RECORD = "PB record", RUN_PB_GAP = "PB %s", RUN_REC_GAP = "Record %s",
-    RUN_HERO_KICK = "%s · Level %d · %d bosses", RUN_YOUR_BEST = "Your best",
-    RUN_GUILD_RUNS = "Guild runs", RUN_GUILD_RUNS_SUB = "verified",
-    RUN_WHICH_GUILD = "Guild", RUN_WHICH_MINE = "With me", RUN_SHOW_INVALID_RUNS = "Show invalid runs",
-    RUN_LB_FOOT = "Top 10 · %s · class tiles: grey = guest, %s = runs with you",
-    RUN_FOOT_PEN = "+%d s per death", RUN_FOOT_NOPEN = "no death penalty",
-    RUN_ROW_TIP = "Click: details · right-click: share",
-    RUN_CHIP_FULL = "Full clear", RUN_SPLITS_VS = "vs #%d %s",
-    RUN_PACE_COLS = "Part · Pace", RUN_PACE_FASTER = "faster", RUN_PACE_SLOWER = "slower",
-    RUN_LIVE_KICK = "Run in progress · %s",
-    RUN_LIVE_SUB = "%d of %d bosses · next: %s · %s", RUN_LIVE_SUB_N = "%d bosses · %s", RUN_LIVE_VS = "%s vs your best",
-    RUN_ST_CLEARS = "Full clears", RUN_ST_CLEARS_SUB = "%d dungeons",
-    RUN_ST_PB = "Personal bests", RUN_ST_PB_SUB = "%d this week",
-    RUN_ST_GUILD = "Guild records", RUN_ST_GUILD_NONE = "none yet", RUN_ST_GUILD_MORE = "%s +%d",
-    RUN_ST_FLAWLESS = "Flawless", RUN_ST_FLAWLESS_SUB = "runs without a death",
-    RUN_COL_VSBEST = "vs your best", RUN_NEW_BEST = "new best", RUN_ST_RANK = "#%d in the guild",
-    RUN_WEEK_THIS = "This week", RUN_WEEK_LAST = "Last week", RUN_WEEK_OF = "Week of %s",
-    RUN_MINE_CLICK = "Click: open in the leaderboard",
-    RUN_BOSS_HEAD = "%d runs · %d wipes", RUN_BOSS_OTHER = "Other",
-}) do L[k] = v end
-
 -- module switches, fresh-install defaults, setup (font, blessings)
 for k, v in pairs({
     PAGE_QUICKBAR = "Quick actions",
     MOD_QUICKBAR_TEXT = "The quick actions bar: craft requests, greetings and other lines that wait for a click. Off by default.",
     MOD_QOL_TEXT = "The quality of life helpers: Righteous Fury and aggro warnings, texts, target debuffs, healer mana, auto need, item manager, time to kill, lava jump. Each one has its own switch on its page.",
     MOD_TOOLTIPS_TEXT = "Extra lines in tooltips: item level, enchants, spec, professions, main/alts of guild members and who can craft an item.",
-    MOD_ATTUNE_TEXT = "Attunements of the guild: who has which raid attunement.",
     FONT_GAME = "Game font",
     SETUP_SEC_FONT = "Font",
     SETUP_FONT_TIP = "The font of the addon's own windows, bars and tooltips. The game's texts and other addons keep their fonts.",

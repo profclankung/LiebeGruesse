@@ -3,7 +3,7 @@
 -- diamond, master and challenger (reachable, but hard).
 --   src "guild": computed by every client from shared data (community events,
 --                pin board, guild feed) – known for every member
---   src "own":   from this character's own data (speedruns, boss stats,
+--   src "own":   from this character's own data (boss stats,
 --                quests …) – others see it through the profile (field "ac")
 -- fun = true: the light-hearted ones (raid night, everyday life).
 -- Unlock dates per character in char.achievements; a new tier pops up as a
@@ -22,13 +22,7 @@ Badges.CATEGORIES = { "dungeon", "world", "raid" }
 -- tiers: what each tier needs (bronze … challenger; fewer when the stat has a natural end)
 Badges.LIST = {
     -- dungeon
-    { id = "delver", short = "dv", cat = "dungeon", src = "own", icon = "castle", stat = "runs", tiers = { 10, 50, 100, 200, 350, 500, 750, 1000 } },
-    { id = "speed", short = "sp", cat = "dungeon", src = "own", icon = "timer", stat = "pb", tiers = { 1, 5, 10, 25, 50, 75, 100, 150 } },
-    { id = "record", short = "rh", cat = "dungeon", src = "own", icon = "trophy", stat = "records", tiers = { 1, 2, 3, 5, 8, 12, 16, 20 } },
-    { id = "flawless", short = "fl", cat = "dungeon", src = "own", icon = "shield", stat = "flawless", tiers = { 5, 25, 50, 100, 175, 250, 400, 600 } },
-    { id = "master", short = "ms", cat = "dungeon", src = "own", icon = "map-pin", stat = "wings", tiers = { 5, 10, 15, 20, 25, 30, 33, 35 } },
     { id = "firsttryd", short = "fd", cat = "dungeon", src = "own", icon = "zap", stat = "firstTryDungeon", tiers = { 25, 100, 200, 400, 700, 1000, 1500, 2500 } },
-    { id = "allguild", short = "ag", cat = "dungeon", src = "own", icon = "users", stat = "allGuild", tiers = { 10, 25, 50, 100, 175, 250, 400, 600 } },
     { id = "interrupter", cat = "dungeon", src = "guild", icon = "swords", stat = "kick", tiers = { 25, 100, 250, 500, 1000, 2000, 3500, 5000 } },
     { id = "afkking", cat = "dungeon", src = "guild", fun = true, icon = "timer", stat = "idleMin", tiers = { 30, 60, 120, 240, 480, 720, 1000, 1500 }, unit = " min" },
     -- open world
@@ -56,8 +50,6 @@ Badges.LIST = {
     { id = "raider", cat = "raid", src = "guild", icon = "shield", stat = "nights", tiers = { 5, 15, 30, 50, 75, 100, 150, 200 } },
     { id = "firsttryr", short = "fr", cat = "raid", src = "own", icon = "zap", stat = "firstTryRaid", tiers = { 5, 15, 30, 50, 75, 100, 150, 250 } },
     { id = "deathless", short = "dl", cat = "raid", src = "own", icon = "shield", stat = "deathless", tiers = { 5, 15, 30, 50, 75, 100, 150, 250 } },
-    { id = "fullclear", short = "fc", cat = "raid", src = "own", icon = "castle", stat = "clears", tiers = { 1, 3, 5, 10, 20, 30, 50, 75 } },
-    { id = "attuned", short = "at", cat = "raid", src = "own", icon = "badge-check", stat = "attuned", tiers = { 1, 2, 3, 4 } },
     { id = "nevergiveup", short = "ng", cat = "raid", src = "own", icon = "swords", stat = "raidWipes", tiers = { 10, 25, 50, 100, 150, 250, 400, 600 } },
     { id = "lucky", cat = "raid", src = "guild", icon = "gem", stat = "epics", tiers = { 5, 10, 20, 35, 50, 75, 100, 150 } },
     { id = "oops", cat = "raid", src = "guild", fun = true, icon = "move", stat = "mispull", tiers = { 3, 10, 20, 35, 50, 75, 100, 150 } },
@@ -198,63 +190,26 @@ end
 
 local function ownOf(charKey, char, out)
     local a = Badges.AchStats(char)
-    for _, k in ipairs({ "pb", "firstTryDungeon", "firstTryRaid", "deathless" }) do out[k] = (out[k] or 0) + (a[k] or 0) end
+    for _, k in ipairs({ "firstTryDungeon", "firstTryRaid", "deathless" }) do out[k] = (out[k] or 0) + (a[k] or 0) end
     local zones = 0
     for _ in pairs(type(a.zones) == "table" and a.zones or {}) do zones = zones + 1 end
     out.zones = math.max(out.zones or 0, zones)
     local rares = 0
     for _ in pairs(type(a.rares) == "table" and a.rares or {}) do rares = rares + 1 end
     out.rares = (out.rares or 0) + rares
-    -- speedruns
-    local wings = out._wings or {}
-    out._wings = wings
-    for _, r in ipairs(type(char.runs) == "table" and char.runs.history or {}) do
-        if r.ok and r.w then
-            local kind = ns.RunsData and ns.RunsData.BY_KEY[r.w] and ns.RunsData.BY_KEY[r.w].kind
-            if kind == "raid" then
-                out.clears = (out.clears or 0) + 1
-            else
-                out.runs = (out.runs or 0) + 1
-                wings[r.w] = true
-                if (r.d or 0) == 0 then out.flawless = (out.flawless or 0) + 1 end
-                local all = #(r.g or {}) > 0
-                for _, m in ipairs(r.g or {}) do
-                    if not (ns.Guild.IsMember(m.k) or Names.Same(m.k, charKey)) then all = false end
-                end
-                if all and #(r.g or {}) >= 3 then out.allGuild = (out.allGuild or 0) + 1 end
-            end
-        end
-    end
     -- boss stats, quests
     local st = type(char.stats) == "table" and char.stats or {}
     out.quests = (out.quests or 0) + (tonumber(st.quests) or 0)
     for _, b in pairs(type(st.bosses) == "table" and st.bosses or {}) do
         if b.kind == "raid" then out.raidWipes = (out.raidWipes or 0) + (b.w or 0) end
     end
-    -- professions at max and raid attunements (own profile)
+    -- professions at max (own profile)
     local m = ns.Database.Member(charKey)
     local points = 0
     for _, p in ipairs(m and type(m.pr) == "table" and m.pr or {}) do
         points = points + math.max(0, math.min(300, tonumber(p.s) or 0))
     end
     out.profPoints = math.max(out.profPoints or 0, points)
-    local att = 0
-    local done = m and ns.Attune and ns.Attune.Parse(m.at) or {}
-    for _, e in ipairs(ns.Attune and ns.Attune.LIST or {}) do if e.kind == "attune" and done[e.key] then att = att + 1 end end
-    out.attuned = math.max(out.attuned or 0, att)
-end
-
--- guild records held: wings where the guild's best run has this character in the group
-local function recordsHeld(keys)
-    local n = 0
-    if not ns.Runs or not ns.RunsData then return 0 end
-    for _, d in ipairs(ns.RunsData.LIST) do
-        local best = ns.Runs.Best(d.key, "guild")
-        if best then
-            for _, m in ipairs(best.g or {}) do if keys[m.k] then n = n + 1; break end end
-        end
-    end
-    return n
 end
 
 -- the own characters (keys) for a scope ("char" or "account")
@@ -275,10 +230,6 @@ function Badges.OwnStats(scope)
         local char = ns.db.chars[key]
         if char then ownOf(key, char, out) end
     end
-    local wings = 0
-    for _ in pairs(out._wings or {}) do wings = wings + 1 end
-    out.wings, out._wings = wings, nil
-    out.records = recordsHeld(ownKeys(scope))
     -- shared stats of the own characters
     local shared = Badges.Stats()
     for key in pairs(ownKeys(scope)) do

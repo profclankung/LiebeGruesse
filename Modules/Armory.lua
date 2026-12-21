@@ -1,5 +1,5 @@
 -- Armory: one member like a character sheet – gear left/right of the model,
--- stats, talents, professions, attunements, alts and where the data comes from.
+-- stats, talents, professions, alts and where the data comes from.
 -- Opened from the roster (click on a member); Back returns to the list.
 local _, ns = ...
 local UI, Theme, L, Names, Items = ns.UI, ns.Theme, ns.L, ns.Names, ns.Items
@@ -250,7 +250,9 @@ local function makeModel(parent)
     -- the model is only rebuilt when member, gear, race or "real/preview"
     -- change; refills (item info arriving, profile syncs, resizing) leave it alone
     local loaded
-    function box:Load(key, gear, force, m)
+    -- dress (optional, My BiS): this model wears these items instead of the
+    -- member's own (only this box: the roster and armory models stay as they are)
+    function box:Load(key, gear, force, m, dress)
         local unit = visibleUnit(key)
         local real = unit ~= nil
         -- went out of sight while open: keep the real model on screen
@@ -265,6 +267,7 @@ local function makeModel(parent)
         local race, sex = Armory.RaceID(m), Armory.ModelSex(m)
         box.member, box.memberKey = m, key
         local parts = { tostring(key), tostring(real), tostring(unit), tostring(cached), tostring(m and m.c), tostring(m and m.tp) }
+        if dress then for slot = 1, 19 do parts[#parts + 1] = "d" .. tostring(dress[slot] or "") end end
         if not real then
             parts[#parts + 1] = tostring(race) .. "/" .. tostring(sex)
             for slot = 1, 19 do parts[#parts + 1] = gear and gear[slot] and tostring(gear[slot]) or "" end
@@ -273,7 +276,8 @@ local function makeModel(parent)
         if sig == loaded and not force then return end
         loaded = sig
         rot = 0
-        box.gear, box.tries = (not real) and gear or nil, 0
+        box.gear, box.tries = dress or ((not real) and gear or nil), 0
+        box.dressing = dress ~= nil
         box.unit = unit
         box.pendingRace, box.reveal, box.cacheWait = nil, nil, nil
         pcall(function()
@@ -282,6 +286,7 @@ local function makeModel(parent)
                 box.Reveal(true)
                 model:SetUnit(unit)
                 if model.Dress then model:Dress() end
+                if dress then box:TryGear() end
                 box.hint:SetText("")
                 box.mode = "real"
             elseif cached then
@@ -363,13 +368,28 @@ local function makeModel(parent)
     function box:TryGear()
         if not box.gear then return end
         if model.Undress then model:Undress() end
+        -- (some clients keep the weapons through Undress)
+        if box.dressing and model.UndressSlot then for slot = 16, 18 do pcall(model.UndressSlot, model, slot) end end
         for _, item in pairs(box.gear) do
             -- the plain item string works without cached item info
             local s = type(item) == "string" and item:match("item:[%-%d:]+")
             local link = s or Items.Link(item)
+            -- an item the game has not loaded yet is not put on: load it,
+            -- dress again when it is there (GET_ITEM_INFO_RECEIVED)
+            local id = box.dressing and tonumber(tostring(link or ""):match("item:(%d+)"))
+            if id and GetItemInfo and not GetItemInfo(id) then
+                box.waiting = box.waiting or {}
+                box.waiting[id] = true
+                if C_Item and C_Item.RequestLoadItemDataByID then pcall(C_Item.RequestLoadItemDataByID, id) end
+            end
             if type(link) == "string" and model.TryOn then pcall(model.TryOn, model, link) end
         end
     end
+    ns.On("GET_ITEM_INFO_RECEIVED", function(_, id)
+        if not (box.dressing and box.waiting and box.waiting[tonumber(id) or 0]) then return end
+        box.waiting[tonumber(id)] = nil
+        ns.Debounce(box, 0.3, function() if box.dressing then pcall(box.TryGear, box) end end)
+    end)
     model:SetScript("OnModelLoaded", function()
         -- the remembered look has loaded (file id 0 = the game knew nothing)
         if box.mode == "cached" and box.cacheWait then
@@ -378,6 +398,7 @@ local function makeModel(parent)
             if okId and id == 0 then return end
             box.hint:SetText(L.ARM_MODEL_CACHED)
             box.Reveal(true)
+            if box.dressing then pcall(box.TryGear, box) end
             return
         end
         -- the hidden base model has loaded: now set the member's race
@@ -405,6 +426,8 @@ local function makeModel(parent)
     end)
     return box
 end
+-- (My BiS uses the same model box)
+Armory.MakeModel = makeModel
 
 ---------------------------------------------------------------------------
 -- Right column cards
@@ -587,11 +610,6 @@ function Armory.Build(parent)
     view.talents.extra:SetWordWrap(true)
     view.talents.extra:SetJustifyH("LEFT")
     view.profs = card(body, L.COL_PROFESSIONS)
-    view.attunes = card(body, L.ATT_ATTUNES)
-    view.attunes.extra = UI.Text(view.attunes, 12, "textDim")
-    view.attunes.extra:SetWordWrap(true)
-    view.attunes.extra:SetJustifyH("LEFT")
-    view.attunes.extra:SetSpacing(5)
     view.badges = card(body, L.BADGES)
     view.char = card(body, L.ARM_CHARACTER)
     view.char.extra = UI.Text(view.char, 12, "textDim")
@@ -791,25 +809,6 @@ function Armory.Fill()
     end)
     if #profs == 0 then profs[1] = { label = Theme.HexColor("muted", L.ARM_NO_DATA) } end
     place(view.profs, profs)
-
-    -- attunements and keys as one line each
-    local at, prog = nil, nil
-    if ns.Attune then at, prog = ns.Attune.Parse(m.at) end
-    if at then
-        local raids, keys = {}, {}
-        for _, e in ipairs(ns.Attune.LIST) do
-            local p = prog[e.key]
-            local t = (at[e.key] and UI.Glyph("badge-check", "good", 11) .. " " or "") .. Theme.HexColor(at[e.key] and "good" or "muted", e.short)
-                .. (p and p.n > 0 and Theme.HexColor("textDim", (" %d%%"):format(math.floor(100 * p.h / p.n))) or "")
-            if e.kind == "attune" then raids[#raids + 1] = t elseif at[e.key] then keys[#keys + 1] = Theme.HexColor("text", e.short) end
-        end
-        -- raids on the first line, keys below with their own label
-        view.attunes.extra:SetText(table.concat(raids, "    ") .. "\n" .. Theme.HexColor("muted", ns.Upper(L.ATT_KEYS)) .. "   "
-            .. (#keys > 0 and table.concat(keys, Theme.HexColor("muted", "  ·  ")) or Theme.HexColor("muted", "–")))
-    else
-        view.attunes.extra:SetText(Theme.HexColor("muted", L.ATT_NO_ADDON))
-    end
-    place(view.attunes, {})
 
     -- guild badges (Modules/Badges.lua)
     if ns.Badges and ns.Database.Settings().modules.community ~= false then

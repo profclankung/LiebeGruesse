@@ -20,6 +20,7 @@ Greet.DEFAULTS = {
     { id = "salty", names = { "Salty Brown", "Salty Yellow" }, text = "glaun hs" },
     { id = "marcha", names = { "Mar Cha" }, text = "marcha hs" },
     { id = "rogslay", names = { "Rogslay Rog" }, text = "ich liebe die oma" },
+    { id = "liebe", names = { "Liebe Grüße" }, text = "LG" },
 }
 
 local function enabled() return ns.Database.ModuleOn("greet") end

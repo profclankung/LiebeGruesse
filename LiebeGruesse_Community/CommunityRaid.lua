@@ -431,25 +431,180 @@ function Raid.ShowAwardsToast(day, test)
     return true
 end
 
--- leaving the raid instance after a night with kills: the awards once per night
+---------------------------------------------------------------------------
+-- The raid night recap: a small window after the raid (kills, wipes, your
+-- loot and new BiS, the awards)
+---------------------------------------------------------------------------
+-- your loot of that raid night: { { i = item, tier = "p1"… } }
+function Raid.MyLoot(day)
+    local C = ns.Council
+    local all = C and C.AllRecords and C.AllRecords() or {}
+    local me, out = Names.Me(), {}
+    local Bis = ns.Bis
+    local spec = Bis and me and Bis.SpecOf(me, select(2, UnitClass("player")))
+    for _, r in ipairs(all) do
+        if r.i and r.to and Names.Same(r.to, me) and Raid.Day(r.t) == day
+            and not (type(r.rk) == "string" and r.rk:find("^reason:")) then
+            out[#out + 1] = { i = r.i, t = r.t, tier = spec and Bis.TierFor(r.i, spec) or "none" }
+        end
+    end
+    table.sort(out, function(a, b) return (a.t or 0) < (b.t or 0) end)
+    return out
+end
+
+local recap
+local RW, ROW = 380, 26
+local function recapWindow()
+    if recap then return recap end
+    local w = UI.Panel(UIParent, "bg", "border")
+    w:SetWidth(RW)
+    w.lgTitleH = 52
+    UI.Float(w)
+    w:EnableMouse(true); w:SetMovable(true); w:RegisterForDrag("LeftButton")
+    w:SetScript("OnDragStart", w.StartMoving)
+    w:SetScript("OnDragStop", w.StopMovingOrSizing)
+    UI.RememberPosition(w, "raidRecap", { "CENTER", "CENTER", 0, 120 })
+    w.title = UI.Text(w, 15, "text", "LEFT", nil, true)
+    w.title:SetPoint("TOPLEFT", 16, -11)
+    w.sub = UI.Text(w, 11, "muted", "LEFT")
+    w.sub:SetPoint("TOPLEFT", 16, -31)
+    UI.CloseX(w, function() w:Hide() end, 18, -10, -12)
+    -- four numbers
+    w.tiles = {}
+    local tw = math.floor((RW - 32 - 3 * 6) / 4)
+    for k = 1, 4 do
+        local t = UI.Panel(w, "panel", "borderDim")
+        t:SetSize(tw, 46)
+        t:SetPoint("TOPLEFT", 16 + (k - 1) * (tw + 6), -62)
+        t.value = UI.Text(t, 17, "text", "LEFT", nil, true); t.value:SetPoint("TOPLEFT", 10, -6)
+        t.cap = UI.Text(t, 9.5, "textDim", "LEFT", nil, true); t.cap:SetPoint("BOTTOMLEFT", 10, 6)
+        w.tiles[k] = t
+    end
+    w.lootCap = UI.Text(w, 10, "accent", "LEFT", nil, true)
+    w.lootCap:SetText(ns.Upper(L.RECAP_LOOT))
+    w.loot = {}
+    for k = 1, 6 do
+        local r = CreateFrame("Button", nil, w)
+        r:SetHeight(ROW)
+        r.icon = UI.ItemIcon(r, 20); r.icon:EnableMouse(false); r.icon:SetPoint("LEFT", 0, 0)
+        r.tier = UI.Text(r, 11, "text", "RIGHT", nil, true); r.tier:SetPoint("RIGHT", 0, 0)
+        r.name = UI.Text(r, 11.5, "text", "LEFT"); r.name:SetPoint("LEFT", 28, 0); r.name:SetPoint("RIGHT", r.tier, "LEFT", -8, 0)
+        r.name:SetWordWrap(false)
+        r:SetScript("OnEnter", function(self) if self.item then ns.Items.ShowTooltip(self, self.item) end end)
+        r:SetScript("OnLeave", function() GameTooltip:Hide() end)
+        w.loot[k] = r
+    end
+    w.awardCap = UI.Text(w, 10, "warn", "LEFT", nil, true)
+    w.awardCap:SetText(ns.Upper(L.AWARDS_TITLE))
+    w.awards = {}
+    for k = 1, 6 do
+        local l = UI.Text(w, 11, "text", "LEFT")
+        l:SetWordWrap(false); l:SetWidth(RW - 32)
+        w.awards[k] = l
+    end
+    w.post = UI.Button(w, L.RECAP_POST, 150, 26, function() if Raid.PostAwards(w.day) then w.post:Disable() end end)
+    w.open = UI.Button(w, L.RECAP_OPEN, 150, 26, function() w:Hide(); ns.Window.Show("community") end)
+    w:Hide()
+    recap = w
+    return w
+end
+
+-- shows the recap of a raid night; false when there is nothing to show
+function Raid.ShowRecap(day, test)
+    day = day or Raid.LastNight(7)
+    if not day then return false end
+    local lr = ns.Database.Char().lastRaid
+    local kills, wipes = 0, 0
+    if lr and lr.day == day then kills, wipes = lr.kills or 0, lr.wipes or 0 end
+    local loot = Raid.MyLoot(day)
+    local awards = Raid.Awards(day)
+    if kills == 0 and #loot == 0 and #awards == 0 then return false end
+    if ns.InCombat() then ns.AfterCombat("raid-recap", function() Raid.ShowRecap(day, test) end); return true end
+    local w = recapWindow()
+    w.day = day
+    local y, m, d = tostring(day):match("^(%d%d%d%d)(%d%d)(%d%d)$")
+    local when = y and date(L.RECAP_DATE, time({ year = tonumber(y), month = tonumber(m), day = tonumber(d), hour = 12 })) or ""
+    w.title:SetText((test and (L.TEST_TAG .. " ") or "") .. L.RECAP_TITLE)
+    w.sub:SetText((lr and lr.day == day and lr.ins and (lr.ins .. "  ·  ") or "") .. when)
+    local bis = 0
+    for _, x in ipairs(loot) do if x.tier == "p1" then bis = bis + 1 end end
+    local vals = { { kills, L.RECAP_KILLS, "good" }, { wipes, L.RECAP_WIPES, wipes > 0 and "bad" or "textDim" },
+        { #loot, L.RECAP_ITEMS, "text" }, { bis > 0 and ("+" .. bis) or "0", L.RECAP_BIS, bis > 0 and "warn" or "textDim" } }
+    for k, t in ipairs(w.tiles) do
+        t.value:SetText(Theme.HexColor(vals[k][3], tostring(vals[k][1])))
+        t.cap:SetText(ns.Upper(vals[k][2]))
+    end
+    local top = -62 - 46 - 14
+    w.lootCap:ClearAllPoints(); w.lootCap:SetPoint("TOPLEFT", 16, top)
+    top = top - 16
+    local nl = 0
+    for k, r in ipairs(w.loot) do
+        local x = loot[k]
+        r:SetShown(x ~= nil)
+        if x then
+            nl = nl + 1
+            r.item = "item:" .. (ns.Items.ID(x.i) or x.i)
+            r.icon:SetItem(r.item)
+            r.name:SetText(ns.Items.LinkText(r.item) or ns.Items.NameText(r.item))
+            r.tier:SetText(x.tier ~= "none" and ns.Bis and ns.Bis.TierText(x.tier) or "")
+            r:ClearAllPoints(); r:SetPoint("TOPLEFT", 16, top - (k - 1) * ROW); r:SetPoint("RIGHT", w, "RIGHT", -16, 0)
+        end
+    end
+    if nl == 0 then
+        w.loot[1]:Show(); w.loot[1].item = nil; w.loot[1].icon:SetItem(nil)
+        w.loot[1].name:SetText(Theme.HexColor("muted", L.RECAP_NO_LOOT)); w.loot[1].tier:SetText("")
+        w.loot[1]:ClearAllPoints(); w.loot[1]:SetPoint("TOPLEFT", 16, top); w.loot[1]:SetPoint("RIGHT", w, "RIGHT", -16, 0)
+        nl = 1
+    end
+    top = top - nl * ROW - 12
+    w.awardCap:SetShown(#awards > 0)
+    w.awardCap:ClearAllPoints(); w.awardCap:SetPoint("TOPLEFT", 16, top)
+    if #awards > 0 then top = top - 18 end
+    for k, l in ipairs(w.awards) do
+        local a = awards[k]
+        l:SetShown(a ~= nil)
+        if a then
+            local g = ns.Guild.Find(a.key)
+            l:SetText(Theme.HexColor("muted", L[a.def.title] .. ": ") .. ns.ColorName(g and g.name or Names.Display(a.key), g and g.class)
+                .. Theme.HexColor("muted", "  " .. a.text))
+            l:ClearAllPoints(); l:SetPoint("TOPLEFT", 16, top)
+            top = top - 18
+        end
+    end
+    top = top - 12
+    w.post:SetShown(#awards > 0); w.post:Enable()
+    w.post:ClearAllPoints(); w.post:SetPoint("TOPLEFT", 16, top)
+    w.open:ClearAllPoints(); w.open:SetPoint("TOPRIGHT", w, "TOPRIGHT", -16, top)
+    w:SetHeight(-top + 26 + 16)
+    w:Show()
+    return true
+end
+
+-- leaving the raid instance after a night with kills: the recap once per night
 local wasInRaid = false
 local function zoneChanged()
     local inside = Raid.InRaid()
     if wasInRaid and not inside then
         local lr = ns.Database.Char().lastRaid
         local st = ns.Database.Settings().community
-        if lr and lr.day == Raid.Day() and (lr.kills or 0) > 0 and st.awards ~= false and st.awardsSeen ~= lr.day then
-            ns.After(20, function()
-                if Raid.ShowAwardsToast(lr.day) then st.awardsSeen = lr.day end
+        -- (a ghost running back after a wipe has not left the raid: only alive and
+        -- still outside a minute later counts as the end of the night)
+        local ghost = ns.Call(UnitIsDeadOrGhost, "player") == true
+        if not ghost and lr and lr.day == Raid.Day() and (lr.kills or 0) > 0 and st.awards ~= false and st.awardsSeen ~= lr.day then
+            ns.After(60, function()
+                if Raid.InRaid() or ns.Call(UnitIsDeadOrGhost, "player") == true or st.awardsSeen == lr.day then return end
+                if Raid.ShowRecap(lr.day) then st.awardsSeen = lr.day end
                 Raid.Share()
                 Raid.ShareChug()
             end)
         end
     end
-    wasInRaid = inside
+    -- (as a ghost the night goes on: the next change of zone alive decides)
+    wasInRaid = inside or (wasInRaid and ns.Call(UnitIsDeadOrGhost, "player") == true)
 end
 ns.On("ZONE_CHANGED_NEW_AREA", function() ns.After(3, zoneChanged) end)
 ns.On("PLAYER_ENTERING_WORLD", function() ns.After(3, zoneChanged) end)
+ns.On("PLAYER_UNGHOST", function() ns.After(3, zoneChanged) end)
 ns.On("PLAYER_LOGOUT", function() Raid.Share() end)
 
 -- /lg test raidnight: what this client knows right now (nothing sent)

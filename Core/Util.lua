@@ -693,6 +693,8 @@ local function tipLeftLines(link)
     scanTip:Hide()
     return lines
 end
+-- every left line of an item's tooltip (hidden scan tooltip)
+Items.TipLines = tipLeftLines
 -- the enchant line(s) of an item: text (nil when none found), and whether the
 -- tooltips could be read at all
 function Items.EnchantByDiff(itemString)

@@ -77,6 +77,7 @@ local function rows()
         seen[key] = true
         local info, order = Council.ResponseInfo(c.r, s)
         local row = { key = key, c = c, info = info, order = order, votes = voteCount(s, i, key) }
+        if ns.Bis and ns.Bis.HasData() then row.ev = ns.Bis.Candidate(s, i, key, c) end
         if c.r == "pass" or c.r == "autopass" then
             if c.r == "pass" then nPass = nPass + 1 else nAuto = nAuto + 1 end
             passed[#passed + 1] = row
@@ -101,8 +102,11 @@ local function rows()
             end
         end
     end
+    local TO = ns.Bis and ns.Bis.TIER_ORDER or {}
     table.sort(answered, function(a, b)
         if a.order ~= b.order then return a.order < b.order end
+        local ta, tb = a.ev and TO[a.ev.tier] or 3, b.ev and TO[b.ev.tier] or 3
+        if ta ~= tb then return ta < tb end
         if a.votes ~= b.votes then return a.votes > b.votes end
         return (a.c.il or 0) > (b.c.il or 0)
     end)
@@ -229,6 +233,7 @@ local function itemMenu(i)
     local entries = { { title = Items.Link(item.s) or Items.NameText and Items.NameText(item.s) or "" } }
     if ml and open then
         entries[#entries + 1] = { text = L.LC_REASK_EVERYONE, func = function() Council.Reask(i, nil) end }
+        if not s.test then entries[#entries + 1] = { text = L.LCX_REOPEN_ALL, tip = L.LCX_REANNOUNCE_TIP, func = function() Council.Reannounce() end } end
         entries[#entries + 1] = { text = L.LC_ADD_ROLLS, tip = L.LC_ADD_ROLLS_TIP, func = function() Council.AddRolls(i) end }
         entries[#entries + 1] = { text = L.LC_RESET_VOTES, func = function() Council.ResetVotes(i) end }
         entries[#entries + 1] = { divider = true }
@@ -297,7 +302,7 @@ end
 local function navRow(i)
     local b = frame.navRows[i]
     if b then return b end
-    b = CreateFrame("Button", nil, frame.nav)
+    b = CreateFrame("Button", nil, frame.navBody)
     b:SetHeight(46)
     b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     b.sel = UI.Fill(b, "accent", "BACKGROUND")
@@ -324,7 +329,7 @@ end
 
 local function refreshNav(s)
     local order = Council.ItemOrder(s)
-    local y = -32
+    local y = 0
     for k, i in ipairs(order) do
         local item = s.items[i]
         local b = navRow(k)
@@ -351,6 +356,10 @@ local function refreshNav(s)
             else
                 parts[#parts + 1] = L.LCX_WANT:format(want)
             end
+            if ns.Bis and ns.Bis.HasData() and item.ty ~= "token" then
+                local n = ns.Bis.P1InGroup(item.s)
+                parts[#parts + 1] = n > 0 and ("|c" .. ns.Bis.TIER_HEX.p1 .. L.BIS_NAV_P1:format(n) .. "|r") or Theme.HexColor("muted", L.BIS_NAV_NO_P1)
+            end
         end
         b.sub:SetText(table.concat(parts, Theme.HexColor("muted", " · ")))
         local on = i == state.item
@@ -366,6 +375,23 @@ local function refreshNav(s)
         y = y - 46
     end
     for k = #order + 1, #frame.navRows do frame.navRows[k]:Hide() end
+    -- the list scrolls when the items do not fit; the chosen one stays in view
+    frame.navBody:SetHeight(math.max(1, -y))
+    local sc = frame.navScroll
+    local selK
+    for k, i in ipairs(order) do if i == state.item then selK = k end end
+    local h = sc:GetHeight() or 0
+    if h > 46 then
+        local max = math.max(0, -y - h)
+        local cur = math.min(max, sc:GetVerticalScroll() or 0)
+        if selK and state.navShown ~= state.item then
+            local top = (selK - 1) * 46
+            if top < cur then cur = top elseif top + 46 > cur + h then cur = math.min(max, top + 46 - h) end
+            state.navShown = state.item
+        end
+        sc:SetVerticalScroll(cur)
+    end
+    sc.UpdateBar()
 end
 
 -- the group the answers are counted against (the simulated raid in a test)
@@ -392,6 +418,8 @@ local function refresh()
     ns.OnUpdate(frame, "CouncilWindow.lua:tick", ticking and CouncilWindow.Tick or nil)
     updatePrepButtons()
     if prep then
+        frame.strip:Hide()
+        if ns.BisPanel and not previewing then ns.BisPanel.Update(frame, s, nil, true) end
         frame.titleText:SetText(L.LC_PREP_TITLE)
         frame.sub:SetText("")
         for _, c in ipairs({ frame.chipHidden, frame.chipAnswered, frame.timer }) do c:Hide() end
@@ -441,6 +469,8 @@ local function refresh()
     list:SetShown(not outsider)
     frame.band:SetShown(not outsider)
     frame.outsider:SetShown(outsider)
+    CouncilWindow.UpdateStrip(s, i, outsider)
+    if ns.BisPanel and not previewing then ns.BisPanel.Update(frame, s, i, outsider or prep) end
     if outsider then
         local mine = s.mine and s.mine[i]
         local r = mine and Council.ResponseInfo(mine, s)
@@ -449,6 +479,7 @@ local function refresh()
         list:SetRows({})
         return
     end
+    list:Relayout()
     list:SetRows(rows())
     -- the band: where the window goes after the award, and the award
     local target = awardTarget()
@@ -463,6 +494,7 @@ local function refresh()
     else
         frame.band.text:SetText(UI.Glyph("chevron-right", "textDim", 10) .. "  " .. L.LCX_COUNCIL_BAND:format(Theme.HexColor("text", mlName)))
     end
+    if not item.awarded then CouncilWindow.BandPrio(s, i, target) end
     frame.award:SetShown(ml and not item.awarded and target ~= nil)
     if target then
         local c = s.cand[i][target]
@@ -470,6 +502,71 @@ local function refresh()
     end
 end
 CouncilWindow.Refresh = refresh
+
+---------------------------------------------------------------------------
+-- BiS & Prio: the prio cell, the strip under the item, the band
+---------------------------------------------------------------------------
+-- "P1  Fury  has BiS" – the raider's loot spec on the guild's list
+function CouncilWindow.PrioCell(r)
+    local Bis = ns.Bis
+    local ev = r.ev
+    if not Bis or not ev then return Theme.HexColor("muted", "–") end
+    local spec = ev.spec and Bis.SpecName(ev.spec) or "?"
+    if not ev.hasList then return Theme.HexColor("muted", "–  " .. spec .. " " .. L.BIS_NO_LIST) end
+    local tag = ""
+    if ev.status == "has" then tag = "  " .. Theme.HexColor("good", ev.tier == "p1" and L.BIS_STATUS_HAS or L.BIS_STATUS_HAS_IT)
+    elseif ev.status == "better" then tag = "  " .. Theme.HexColor("muted", L.BIS_STATUS_BETTER) end
+    return Bis.TierText(ev.tier) .. "  " .. Theme.HexColor("textDim", spec) .. tag
+end
+
+-- the strip: "PRIO · PHASE 3   P1 Fury · Arms   P2 …   P3 …        from the website, 20 Dec 18:40 · 1 override"
+function CouncilWindow.UpdateStrip(s, i, outsider)
+    local Bis = ns.Bis
+    local item = s and s.items[i]
+    local show = Bis and Bis.HasData() and item and not outsider and not prepVisible() or false
+    frame.strip:SetShown(show)
+    list:ClearAllPoints()
+    list:SetPoint("TOPLEFT", NAV_W + 14, -HEAD_H - (show and 94 or 66))
+    list:SetPoint("BOTTOMRIGHT", -14, BAND_H + 24)
+    frame.nav.hint:SetText((Bis and Bis.HasData()) and L.BIS_NAV_HINT or L.LCX_NAV_HINT)
+    if not show then return end
+    local d = Bis.Data()
+    local tiers = Bis.ItemTiers(item.s)
+    local parts = { Theme.HexColor("textDim", ns.Upper(L.BIS_STRIP:format(d.phaseName or d.phase or "?"))) }
+    local any = false
+    for _, t in ipairs(Bis.TIERS) do
+        local list = tiers and tiers[t] or {}
+        if #list > 0 then
+            any = true
+            parts[#parts + 1] = Bis.TierText(t) .. " " .. Theme.HexColor("text", Bis.SpecNames(list, 3))
+        end
+    end
+    if not any then parts[#parts + 1] = Theme.HexColor("muted", L.BIS_NOT_ON_LIST) end
+    frame.strip.text:SetText(table.concat(parts, "     "))
+    local right = L.BIS_STRIP_FROM:format(Bis.When(d.ex))
+    if tiers and tiers.ov then right = right .. " · " .. Theme.HexColor("warn", L.BIS_STRIP_ITEM_OV) end
+    frame.strip.right:SetText(right)
+end
+
+-- the band before the award: "Most votes: Yu Yu · P1 Fury · not worn yet · 0 won in 30 days · <where it jumps>"
+function CouncilWindow.BandPrio(s, i, target)
+    local Bis = ns.Bis
+    if not Bis or not Bis.HasData() or not target then return end
+    local c = s.cand[i] and s.cand[i][target]
+    if not c then return end
+    local ev = Bis.Candidate(s, i, target, c)
+    local parts = { L.BIS_BAND_MOST:format(Theme.HexColor("accent", Names.Display(c.name or target))) }
+    if ev.hasList then
+        parts[#parts + 1] = Bis.TierText(ev.tier) .. " " .. Bis.SpecName(ev.spec)
+        if ev.status == "has" then parts[#parts + 1] = Theme.HexColor("good", L.BIS_STATUS_HAS_IT)
+        elseif ev.status == "better" then parts[#parts + 1] = Theme.HexColor("muted", L.BIS_STATUS_BETTER)
+        elseif ev.status == "need" then parts[#parts + 1] = L.BIS_BAND_NOT_WORN end
+    end
+    parts[#parts + 1] = L.BIS_BAND_WON:format(ev.won30 or 0)
+    local rest = frame.band.text:GetText() or ""
+    rest = rest:gsub("^.-  ", "", 1)
+    frame.band.text:SetText(Theme.HexColor("textDim", table.concat(parts, " · ")) .. (rest ~= "" and (Theme.HexColor("muted", " · ") .. rest) or ""))
+end
 
 -- head: answers of this item, the time left
 function CouncilWindow.UpdateStats()
@@ -654,6 +751,15 @@ local function create()
     frame.nav.hint:SetWordWrap(true); frame.nav.hint:SetJustifyH("LEFT")
     frame.nav.hint:SetWidth(NAV_W - 26); frame.nav.hint:SetHeight(30); frame.nav.hint:SetJustifyV("TOP")
     frame.nav.hint:SetText(L.LCX_NAV_HINT)
+    -- the items scroll (wheel or the slim bar) above the hint
+    frame.navScroll, frame.navBody = UI.ScrollArea(frame.nav)
+    frame.navScroll:SetPoint("TOPLEFT", 0, -32)
+    frame.navScroll:SetPoint("BOTTOMRIGHT", frame.nav, "BOTTOMRIGHT", -1, 51)
+    if frame.navScroll.SetClipsChildren then frame.navScroll:SetClipsChildren(true) end
+    local track = frame.navScroll.bar.track
+    track:ClearAllPoints()
+    track:SetPoint("TOPRIGHT", frame.navScroll, "TOPRIGHT", -2, 0)
+    track:SetPoint("BOTTOMRIGHT", frame.navScroll, "BOTTOMRIGHT", -2, 0)
     frame.navRows = {}
 
     -- the item: icon, name, kind · item level · trade time; award later, re-announce, more
@@ -675,6 +781,22 @@ local function create()
     frame.itemInfo:SetPoint("TOPLEFT", frame.itemIcon, "TOPRIGHT", 12, -24)
     frame.itemInfo:SetPoint("RIGHT", frame.later, "LEFT", -12, 0)
     frame.itemInfo:SetHeight(14); frame.itemInfo:SetWordWrap(false)
+
+    -- the prio of the item from the guild's lists (only with lists)
+    frame.strip = CreateFrame("Frame", nil, frame, "BackdropTemplate")
+    UI.Round(frame.strip, 3, true)
+    UI.Skin(frame.strip, "row", "row")
+    frame.strip:SetHeight(26)
+    frame.strip:SetPoint("TOPLEFT", NAV_W + 14, -HEAD_H - 60)
+    frame.strip:SetPoint("TOPRIGHT", -14, -HEAD_H - 60)
+    frame.strip.right = UI.Text(frame.strip, 10, "textDim", "RIGHT")
+    frame.strip.right:SetPoint("RIGHT", -10, 0)
+    frame.strip.right:SetWordWrap(false)
+    frame.strip.text = UI.Text(frame.strip, 11, "text", "LEFT")
+    frame.strip.text:SetPoint("LEFT", 10, 0)
+    frame.strip.text:SetPoint("RIGHT", frame.strip.right, "LEFT", -12, 0)
+    frame.strip.text:SetWordWrap(false)
+    frame.strip:Hide()
 
     -- bottom band: where the window jumps after the award, and the award
     frame.band = CreateFrame("Frame", nil, frame, "BackdropTemplate")
@@ -819,6 +941,9 @@ local function create()
                   if r.waiting then return Theme.Color("warn") end
                   return r.info.c[1], r.info.c[2], r.info.c[3]
               end },
+            { key = "prio", title = L.BIS_COL_PRIO, width = 150, optional = 1,
+              shown = function() return ns.Bis and ns.Bis.HasData() or false end,
+              text = cell(function(r) return CouncilWindow.PrioCell(r) end) },
             { key = "il", title = L.COL_ILVL, width = 42, align = "CENTER", optional = 3,
               text = cell(function(r) return r.c.il and ("%.1f"):format(r.c.il) or Theme.HexColor("muted", "–") end) },
             { key = "diff", title = L.LCX_COL_DIFF, width = 42, align = "CENTER", optional = 4,
@@ -840,7 +965,7 @@ local function create()
               iconRow = function(r)
                   if r.head or r.fold or #(r.c.g or {}) == 0 then return nil end
                   local out = {}
-                  for k, g in ipairs(r.c.g) do if k <= 2 then out[k] = { texture = Items.Icon(g) } end end
+                  for k, g in ipairs(r.c.g) do if k <= 2 then out[k] = { texture = Items.Icon(g), item = g } end end
                   return out
               end, iconRowSize = 20, iconRowGap = 3 },
             { key = "roll", title = L.LC_ROLL, width = 40, align = "CENTER", optional = 5,

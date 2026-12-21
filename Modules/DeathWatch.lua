@@ -3,7 +3,7 @@
 -- changes (throttled). Only "alive → dead" counts: players who were already
 -- dead or a ghost before, and feigning hunters, never do.
 --   LG_DEATH (key, unit, GetTime())   LG_ALIVE (key)
--- Used by the raid night boards and the speedrun death counter.
+-- Used by the raid night boards.
 local _, ns = ...
 local DW = {}
 ns.DeathWatch = DW
@@ -57,14 +57,12 @@ local function fighting()
     return InCombatLockdown() or ns.Call(UnitAffectingCombat, "player") == true or ns.EncounterInProgress()
 end
 
--- only needed in a raid night (raid instance, guild raid) or during a speedrun
+-- only needed in a raid night (raid instance, guild raid)
 function DW.Needed()
     if not IsInGroup() then return false end
     if ns.CommunityRaid and ns.CommunityRaid.Active() then return true end
     if ns.Texts and ns.Texts.WantsDeaths() then return true end
-    if ns.Debug and ns.Debug.Recording and ns.Debug.Recording() then return true end
-    local run = ns.Runs and ns.Runs.Active()
-    return run ~= nil and run.start ~= nil and not run.fin
+    return ns.Debug ~= nil and ns.Debug.Recording ~= nil and ns.Debug.Recording() == true
 end
 
 -- the 1 s reader runs only while a fight is going on

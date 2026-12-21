@@ -10,5 +10,5 @@ if core then
 end
 -- its data lives in its own saved file (not loaded while the module is switched off)
 if core and core.Database and core.Database.OwnData then
-    core.Database.OwnData("LiebeGruesse_Council", "LiebeGruesse_CouncilDB", { "guilds.*.lootHistory", "guilds.*.lootRemoved" })
+    core.Database.OwnData("LiebeGruesse_Council", "LiebeGruesse_CouncilDB", { "guilds.*.lootHistory", "guilds.*.lootRemoved", "guilds.*.bis", "guilds.*.bisSpecs", "guilds.*.bisSugg", "guilds.*.lcLog", "guilds.*.bisSeen" })
 end

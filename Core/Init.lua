@@ -385,8 +385,6 @@ function ns.RaidInstance()
         return true
     end
     if kind ~= "raid" then return false end
-    local wings = ns.RunsData and id and ns.RunsData.BY_INST[id]
-    if wings and wings[1] then return wings[1].kind == "raid" end
     if ns.Num(maxPlayers) and maxPlayers > 0 and maxPlayers <= 10 then return false end
     return true
 end
@@ -598,7 +596,7 @@ end
 
 function ns.GetModule(key) return byKey[key] end
 
--- The modules live in their own addon folders (LiebeGruesse_Runs …), which the game
+-- The modules live in their own addon folders (LiebeGruesse_Stats …), which the game
 -- loads after this one: a module made then gets its start when its folder has
 -- loaded (and, loaded after the login, its login part at once).
 local started, loggedIn = 0, false

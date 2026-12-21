@@ -585,14 +585,20 @@ function A.ShowToast(p)
         if n == 0 then return end
         local weak = A.WeakPoints(p)
         local lines = {}
-        for i, w in ipairs(weak) do
-            if i > 3 then break end
-            lines[#lines + 1] = Theme.HexColor(w.role, "● ") .. w.text .. Theme.HexColor("muted", "  " .. w.who)
+        for _, w in ipairs(weak) do
+            if #lines >= 2 then break end
+            if w.text ~= L.AN_WEAK_DEATHS:format(w.n) then
+                lines[#lines + 1] = Theme.HexColor(w.role, "● ") .. w.text .. Theme.HexColor("muted", "  " .. w.who)
+            end
         end
+        -- nothing to fix (deaths alone: every wipe has them): no message, it is in the window
+        if #lines == 0 and not A.testing then return end
         if #lines == 0 then lines[1] = Theme.HexColor("good", L.AN_TOAST_CLEAN) end
+        if not A.testing and A.lastToast and GetTime() - A.lastToast < 300 then return end
+        A.lastToast = GetTime()
         local title = L.AN_TOAST_TITLE:format(A.Number(p), p.n or "?")
         local sub = L.AN_TOAST_SUB:format(A.Killed(p) and L.AN_KILL or L.AN_WIPE, A.Clock(A.Length(p)), n, math.max(n, total))
-        ns.UI.Toast(L.AN_TOAST_KICKER, title, nil, { kicker = L.AN_TOAST_KICKER, style = "highlight", duration = 20,
+        ns.UI.Toast(L.AN_TOAST_KICKER, title, nil, { kicker = L.AN_TOAST_KICKER, style = "card", duration = 10,
             lines = { Theme.HexColor("muted", sub), unpack(lines) },
             action = function() A.Open(p.id) end, actionText = L.AN_TOAST_OPEN })
 end

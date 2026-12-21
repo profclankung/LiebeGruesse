@@ -22,7 +22,6 @@ Manually: copy the folder `LiebeGruesse` into `World of Warcraft\_forever_\Inter
 - **Appearance** – 7 colour themes (default "Ember"), every colour can be changed, font, font and window size. Fonts and textures of other addons are offered when they provide them.
 - **Enchant check** – including the neck; roster column with tick/cross, filter "Missing enchants", marker per item in the armory and a tooltip line. Which slots count is configurable.
 - **Versions** – who has which addon version (guild or current group); officers can remind members with an older version.
-- **Speedruns** (`/lg runs`) – dungeon and raid runs from the first pull to the end boss: on-screen timer with splits against your best or the guild record, deaths with an optional penalty, guild records shared after a plausibility check, boss pulls, wipes and first-try kills. Every record can be posted in guild/party chat or copied for Discord.
 - **Achievements** (`/lg achievements`) – dungeon, open world and raid achievements in eight tiers (bronze, silver, gold, platinum, emerald, diamond, master, challenger) with progress, counters and unlock dates; guild overview with a member ranking by tier points and the best holders of every achievement. Raid achievements count only in real raid instances.
 - **Community** – pin board, quote of the week and leaderboards: "Raid night" boards count only inside raid instances (first to die, last one standing, chatterbox, roll king …) and end with "Tonight's awards"; "Around Azeroth" boards count everyday life.
 - **Notification history** – every notification is kept; a movable bell shows the unread ones (`/lg log`).
@@ -38,7 +37,7 @@ All changes are in [`CHANGELOG.md`](CHANGELOG.md) in the addon folder (newest fi
 
 Main loot council commands: `/lg lc`, `/lg lc add all`, `/lg lc queue`, `/lg lc add [items]`, `/lg lc list`, `/lg lc clear`, `/lg lc start`, `/lg lc end`, `/lg lc test`, `/lg lc config`, `/lg lc history`. Raiders without the addon whisper `!lc` or `!lc 1 bis` to the loot master.
 
-More: `/lg find <text>` (search everything), `/lg bless`, `/lg attune`, `/lg tooltips`, `/lg craft <recipe>` (search guild crafting), `/lg who <recipe>` (answer only for you), `/lg move`, `/lg minimap`, `/lg export`, `/lg import`, `/lg stats`, `/lg community`.
+More: `/lg find <text>` (search everything), `/lg bless`, `/lg tooltips`, `/lg craft <recipe>` (search guild crafting), `/lg who <recipe>` (answer only for you), `/lg move`, `/lg minimap`, `/lg export`, `/lg import`, `/lg stats`, `/lg community`.
 
 `!lg <recipe or item link>` in guild chat or a whisper: one addon user answers who can craft it. Answers are English only, so only English game clients answer. Answers end with the material cost; `!lg price <recipe or item link>` (also `cost`/`mats`) lists the materials and the auction value too.
 

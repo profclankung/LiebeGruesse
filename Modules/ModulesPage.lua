@@ -13,12 +13,10 @@ local MODULES = {
     { key = "blessings", settings = true, icon = "sparkles", page = "blessings", group = "raid" },
     { key = "readycheck", settings = true, icon = "check", page = "readycheck", group = "raid" },
     { key = "macros", settings = true, icon = "scroll-text", page = "macros", group = "raid" },
-    { key = "attune", icon = "shield", page = "attune", group = "raid" },
     { key = "community", icon = "crown", page = "community", group = "guild" },
     { key = "professions", settings = true, icon = "scroll-text", page = "professions", group = "guild" },
     { key = "feed", settings = true, icon = "newspaper", page = "feed", group = "guild" },
     { key = "stats", icon = "badge-check", page = "stats", group = "guild" },
-    { key = "runs", settings = true, icon = "flag", page = "runs", group = "guild" },
     { key = "achievements", settings = true, icon = "trophy", page = "achievements", group = "guild" },
     { key = "quickbar", settings = true, icon = "zap", page = "quick", group = "extras" },
     { key = "qol", settings = true, icon = "sparkles", page = "qol", group = "extras" },
@@ -149,8 +147,8 @@ end, { section = "settings", icon = "badge-check", group = "general" })
 ---------------------------------------------------------------------------
 local STAND_INS = {
     { "feed", 20, "guild", "newspaper" }, { "community", 25, "guild", "crown" },
-    { "blessings", 33, "raid", "sparkles" }, { "attune", 45, "raid", "shield" }, { "readycheck", 47, "raid", "check" },
-    { "cooldowns", 50, "raid", "timer" }, { "runs", 52, "raid", "flag" }, { "qol", 55, "raid", "zap" },
+    { "blessings", 33, "raid", "sparkles" }, { "readycheck", 47, "raid", "check" },
+    { "cooldowns", 50, "raid", "timer" }, { "qol", 55, "raid", "zap" },
     { "macros", 57, "raid", "scroll-text" }, { "stats", 70, "me", "badge-check" }, { "achievements", 72, "me", "trophy" },
 }
 ns.On("PLAYER_LOGIN", function()

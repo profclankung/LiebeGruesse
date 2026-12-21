@@ -328,10 +328,10 @@ function Inbox.Test()
     local now = ns.Now()
     local samples = {
         { id = "fr:test:1", ti = "Raid sign-up with roles", kd = "new", ar = "new", p = 3, c = "PRIEST", lv = 60, v = ns.version, t = now - 3600,
-          x = "Officers create a raid evening (date, time, raid). Members sign up as tank, healer or damage – or say they cannot come.\nThe list shows who is attuned.",
+          x = "Officers create a raid evening (date, time, raid). Members sign up as tank, healer or damage – or say they cannot come.\nThe list shows who signed up last time.",
           w = "We collect sign-ups in Discord right now and always forget someone.", test = true },
-        { id = "fr:test:2", ti = "Sort the roster by attunement", kd = "improve", ar = "roster", p = 1, c = "WARRIOR", lv = 58, v = ns.version, t = now - 86400,
-          x = "A column with the attunements (MC, Ony, BWL) so I can sort by it before a raid.", test = true },
+        { id = "fr:test:2", ti = "Sort the roster by item level", kd = "improve", ar = "roster", p = 1, c = "WARRIOR", lv = 58, v = ns.version, t = now - 86400,
+          x = "A column with the equipped item level so I can sort by it before a raid.", test = true },
         { id = "fr:test:3", ti = "World buff alarm", kd = "new", ar = "notifications", p = 2, c = "MAGE", lv = 60, v = ns.version, t = now - 300,
           x = "A toast when someone turns in the Onyxia head or Rend is dropped – with the city and a countdown.",
           w = "Saves logging in early and waiting in Orgrimmar.", test = true },

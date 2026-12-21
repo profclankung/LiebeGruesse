@@ -408,6 +408,56 @@ local function links()
 end
 Account.Links = links
 
+-- the characters of one entry as a set of keys (the sender is one of them)
+local function charSet(key, e)
+    local set = { [Names.Key(key) or key] = true }
+    for _, c in ipairs(Account.Unpack and Account.Unpack(e and e.c) or {}) do
+        local k = Names.Key(c.name)
+        if k then set[k] = true end
+    end
+    return set
+end
+-- the entry of the same account under another key: requests from several
+-- characters of one account are one account (shares a character)
+local function sameAccount(key, e)
+    local mine = charSet(key, e)
+    for other, x in pairs(links()) do
+        if other ~= key then
+            for k in pairs(charSet(other, x)) do
+                if mine[k] then return other, x end
+            end
+        end
+    end
+end
+Account.SameAccount = sameAccount
+-- one entry per account: the confirmed one wins, else the newest
+function Account.MergeLinks()
+    local all, gone = links(), false
+    local keys = {}
+    for k in pairs(all) do keys[#keys + 1] = k end
+    table.sort(keys)
+    for _, k in ipairs(keys) do
+        local e = all[k]
+        if e then
+            local other, x = sameAccount(k, e)
+            if other then
+                local keepE
+                if (e.s == "ok") ~= (x.s == "ok") then keepE = e.s == "ok"
+                else keepE = (e.t or 0) >= (x.t or 0) end
+                if keepE then
+                    if x.s == "ok" then e.s = "ok" end
+                    all[other] = nil
+                else
+                    if e.s == "ok" then x.s = "ok" end
+                    all[k] = nil
+                end
+                gone = true
+            end
+        end
+    end
+    return gone
+end
+
 -- every character of this account (for the request): "name|guild|class|level;…"
 local function packAll()
     local parts = {}
@@ -464,6 +514,7 @@ end
 
 -- main side: the request list { { key, name, chars = { … }, state } }, waiting ones first
 function Account.LinkList()
+    Account.MergeLinks()
     local out = {}
     for key, e in pairs(links()) do
         out[#out + 1] = { key = key, name = e.n or Names.Display(key), chars = Account.Unpack(e.c), state = e.s, t = e.t or 0 }
@@ -605,11 +656,17 @@ onRequest = function(data, sender, senderName, letter)
     if type(sender) ~= "string" or Names.Same(sender, Names.Me()) then return end
     local all = links()
     if data.off then
-        if all[sender] then all[sender] = nil; ns.Profile.Update(true); ns.Fire("LG_ALT_LINKS") end
+        local key = all[sender] and sender or (sameAccount(sender, {}))
+        if key then all[key] = nil; ns.Profile.Update(true); ns.Fire("LG_ALT_LINKS") end
         return
     end
     local chars = type(data.c) == "string" and data.c:sub(1, 900) or ""
     local e = all[sender]
+    -- another character of an account that asked already: the same entry
+    if not e then
+        local other, x = sameAccount(sender, { c = chars })
+        if other then all[sender], all[other], e = x, nil, x end
+    end
     if e and e.s == "ok" then
         -- already confirmed: the list may have grown (a new twink)
         if e.c ~= chars then e.c = chars; ns.Profile.Update(true) end
@@ -733,10 +790,9 @@ function Profile.Capture()
         g = gear, m = main, v = ns.sharedVersion or ns.version,
         -- the main lists the account's alts (also those in other guilds)
         a = (not main and Account.Settings().autoAlts) and packAlts() or nil,
-        at = ns.Attune and ns.Attune.ReadOwn() or nil,
         rf = raceFile, ri = type(raceId) == "number" and raceId or nil, sx = ns.Call(UnitSex, "player"), tn = readTrees(), st = readStats(),
         tk = layout, tp2 = Profile.ReadSecondSpec(),
-        -- own achievements (speedruns, quests …) as tiers, e.g. "dv2,sp1"
+        -- own achievements (quests, zones …) as tiers, e.g. "ad2,ex1"
         ac = ns.Achievements and ns.Achievements.Pack() or nil,
     }
 end
@@ -744,7 +800,7 @@ end
 -- Stable signature for change detection (ignores timestamps)
 local function signature(p)
     local parts = {}
-    for _, v in ipairs({ p.name, p.c, p.l, p.il, p.sp, p.tp, p.m, p.v, p.a, p.at, p.rf, p.ri, p.sx, p.tn, p.tk, p.tp2, p.ac }) do parts[#parts + 1] = tostring(v) end
+    for _, v in ipairs({ p.name, p.c, p.l, p.il, p.sp, p.tp, p.m, p.v, p.a, p.rf, p.ri, p.sx, p.tn, p.tk, p.tp2, p.ac }) do parts[#parts + 1] = tostring(v) end
     for _, slot in ipairs(Items.SLOTS) do parts[#parts + 1] = p.g[slot.id] or "" end
     -- shirt and tabard change the look in the armory model
     for _, slot in ipairs(Items.COSMETIC) do parts[#parts + 1] = p.g[slot.id] or "" end
@@ -804,7 +860,7 @@ function Profile.RecipeTimes(m)
     return table.concat(parts, ";")
 end
 
-local EXPORT = { "name", "c", "l", "r", "il", "sp", "tp", "pr", "g", "m", "v", "t", "a", "at", "rf", "ri", "sx", "tn", "st", "stt", "tk", "tp2", "ac" }
+local EXPORT = { "name", "c", "l", "r", "il", "sp", "tp", "pr", "g", "m", "v", "t", "a", "rf", "ri", "sx", "tn", "st", "stt", "tk", "tp2", "ac" }
 function Profile.Export(m)
     local out = {}
     for _, field in ipairs(EXPORT) do out[field] = m[field] end

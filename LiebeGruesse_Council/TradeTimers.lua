@@ -47,6 +47,10 @@ TT.test = nil
 -- Reads the bags: every item of at least minQuality that can still be traded,
 -- with the time left from the rendered bag tooltip. Costly (one tooltip per
 -- slot): only after bag changes or on demand, never periodically.
+-- what one bag slot said last time: { link, left (s, nil: no trade time), at }.
+-- Reading tooltips is slow; only new or moved items are read again (a trade
+-- time only counts down, an item without one never gets one in the same slot)
+local slotCache = {}
 function TT.ReadBags(minQuality)
     local Queue = ns.CouncilQueue
     if not Queue or not Queue.ContainerAPI then return {} end
@@ -54,30 +58,41 @@ function TT.ReadBags(minQuality)
     local pattern = Queue.TradePattern()
     if not numSlots or not itemLink or not pattern then return {} end
     local list, now = {}, GetTime()
+    local seenKeys = {}
     for bag = 0, (NUM_BAG_SLOTS or 4) do
         for slot = 1, (ns.Call(numSlots, bag) or 0) do
             local link = ns.Call(itemLink, bag, slot)
             local s = Items.String(link)
             local info = s and Items.Info(s)
             if info and (info.quality or 0) >= (minQuality or 0) then
-                for _, text in ipairs(Queue.TooltipLines(bag, slot)) do
-                    local rest = text:match(pattern)
-                    if rest then
-                        local left = TT.ParseTime(rest)
-                        if left then
-                            if left > TOTAL then TOTAL = math.min(left, 6 * 3600) end
-                            list[#list + 1] = { s = s, id = Items.ID(s), link = info.link or link, icon = Items.Icon(s), quality = info.quality or 1,
-                                name = info.name, expires = now + left, bag = bag, slot = slot, raw = rest, readAt = now }
+                local key = bag * 100 + slot
+                seenKeys[key] = true
+                local c = slotCache[key]
+                if not c or c.link ~= link or (c.left and now - c.at > 600) then
+                    c = { link = link, at = now }
+                    for _, text in ipairs(Queue.TooltipLines(bag, slot)) do
+                        local rest = text:match(pattern)
+                        if rest then
+                            c.left, c.raw = TT.ParseTime(rest), rest
+                            break
                         end
-                        break
                     end
+                    slotCache[key] = c
+                end
+                local left = c.left and (c.left - (now - c.at)) or nil
+                if left and left > 0 then
+                    if c.left > TOTAL then TOTAL = math.min(c.left, 6 * 3600) end
+                    list[#list + 1] = { s = s, id = Items.ID(s), link = info.link or link, icon = Items.Icon(s), quality = info.quality or 1,
+                        name = info.name, expires = now + left, bag = bag, slot = slot, raw = c.raw, readAt = c.at }
                 end
             end
         end
     end
+    for key in pairs(slotCache) do if not seenKeys[key] then slotCache[key] = nil end end
     table.sort(list, function(a, b) return a.expires < b.expires end)
     return list
 end
+TT.ForgetBags = function() wipe(slotCache) end
 
 -- the loot council hand-over needs the bags also while the display is off
 local function handoverWants()

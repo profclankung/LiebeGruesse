@@ -1925,7 +1925,7 @@ Window.MAPS = {
 }
 Window.PAGE_MAPS = {
     roster = "drowned", versions = "drowned", guide = "dalaran", feed = "wetlands", community = "wetlands",
-    blessings = "kroldok", cooldowns = "kroldok", council = "thanes", attune = "thanes",
+    blessings = "kroldok", cooldowns = "kroldok", council = "thanes",
     professions = "shaper", stats = "blackmaw",
 }
 Window.SECTION_MAPS = { guild = "drowned", raid = "thanes", forever = "shaper", me = "blackmaw", settings = "dalaran" }
@@ -2356,7 +2356,7 @@ function Window.SearchEntries(q)
     -- commands
     list = {}
     for _, g in ipairs(ns.Commands or {}) do
-        for _, c in ipairs(g.key == "test" and {} or g.commands) do
+        for _, c in ipairs((g.key == "test" or (ns.CommandGroupHidden and ns.CommandGroupHidden(g))) and {} or g.commands) do
             local text = ns.CommandText(c, g)
             local sc = score(c.cmd, q) or score(text, q)
             if not sc and #q >= 3 and (c.desc or ""):lower():find(q, 1, true) then sc = 3 end

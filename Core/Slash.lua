@@ -163,6 +163,8 @@ local GROUPS = {
     { key = "lc", title = "Loot Council", module = "council", commands = {
         { cmd = "lc", needs = { "council" }, desc = "Open / close the council window",
           run = function() ns.CouncilWindow.Toggle() end },
+        { cmd = "bis", needs = { "council" }, desc = "BiS Manager: your best in slot plan in its own window",
+          run = function() if ns.MyBis and ns.MyBis.Show then ns.MyBis.Show() end end, aliases = { "mybis" } },
         { cmd = "lc add all", needs = { "council" }, desc = "Queue every tradeable loot item from your bags",
           run = function() ns.CouncilQueue.AddAll(); ns.CouncilWindow.ShowQueue() end, aliases = { "bags" } },
         { cmd = "lc queue", needs = { "council" }, desc = "Open the queue (drag items in, Alt-click items)",
@@ -210,10 +212,6 @@ local GROUPS = {
           run = function() ns.BlessingsBar.ToggleShown() end },
         { cmd = "assign", needs = { "blessings" }, desc = "Blessings: quick assign window (every paladin and class)",
           run = function() ns.BlessAssign.Toggle() end },
-        { cmd = "attune", desc = "Attunements and dungeon keys of the guild",
-          run = function() ns.Window.Show("attune") end, aliases = { "keys" } },
-        { cmd = "runs", desc = "Speedruns: guild records, your runs, boss pulls and wipes",
-          run = function() ns.Window.Show("runs") end, aliases = { "speedrun", "speedruns" } },
         { cmd = "ready", needs = { "readycheck" }, desc = "Ready check window with the last check (food, flask, buffs, enchants, durability)",
           run = function() ns.ReadyCheck.Open() end, aliases = { "rc", "readycheck" } },
         { cmd = "analysis", needs = { "analysis" }, desc = "Raid analysis window (officers and the raid lead): every pull at a glance",
@@ -225,14 +223,14 @@ local GROUPS = {
         { cmd = "cd preview", desc = "Preview bars on / off (to style them)",
           run = function() ns.Cooldowns.SetPreview(not ns.Cooldowns.IsPreview()) end },
         { cmd = "cd test", desc = "Test bars for 2 minutes", run = function() ns.Cooldowns.Test() end },
-        { cmd = "cd lock", needs = { "achievements", "attune", "blessings", "community", "cooldowns", "council", "features", "notifylog", "professions", "qol", "quickbar", "readycheck", "runs", "stats", "tooltips" }, desc = "Lock / unlock the bars",
+        { cmd = "cd lock", needs = { "achievements", "blessings", "community", "cooldowns", "council", "features", "notifylog", "professions", "qol", "quickbar", "readycheck", "stats", "tooltips" }, desc = "Lock / unlock the bars",
           run = function()
               local s = cdSettings()
               s.locked = not s.locked
               ns.CooldownBars.Layout()
               ns.Print(s.locked and L.CD_NOW_LOCKED or L.CD_NOW_UNLOCKED)
           end },
-        { cmd = "cd toggle", needs = { "achievements", "attune", "blessings", "community", "cooldowns", "council", "features", "notifylog", "professions", "qol", "quickbar", "readycheck", "runs", "stats", "tooltips" }, desc = "Cooldown bars on / off",
+        { cmd = "cd toggle", needs = { "achievements", "blessings", "community", "cooldowns", "council", "features", "notifylog", "professions", "qol", "quickbar", "readycheck", "stats", "tooltips" }, desc = "Cooldown bars on / off",
           run = function()
               local s = cdSettings()
               s.enabled = not s.enabled
@@ -270,7 +268,7 @@ local GROUPS = {
         { cmd = "awards", needs = { "community" }, desc = "Tonight's awards of the last raid night (post them to the guild with the button on the community page)",
           run = function()
               local R = ns.CommunityRaid
-              if not R.ShowAwardsToast(R.LastNight(7)) then ns.Print(ns.L.AWARDS_NONE) end
+              if not R.ShowRecap(R.LastNight(7)) then ns.Print(ns.L.AWARDS_NONE) end
           end },
     } },
     { key = "test", title = "Test everything (alone, nothing is sent)", runnable = true, commands = {
@@ -355,8 +353,6 @@ local GROUPS = {
           end },
         { cmd = "test blessprio", needs = { "blessings" }, desc = "Blessings: an offer of smart assign priorities from a made-up paladin (accept or decline – nothing is sent)",
           run = function() ns.BlessPrios.Test() end },
-        { cmd = "test runsinvalid", needs = { "runs" }, desc = "Speedruns: adds a made-up invalid run (bosses missing) to your runs and opens the leaderboard with Show invalid",
-          run = function() ns.Runs.TestInvalid() end },
         { cmd = "test blesscompact", needs = { "blessings" }, desc = "Blessing bar: switches between the full and the compact view (with made-up raiders, 3 min)",
           run = function()
               local B = ns.Blessings
@@ -425,8 +421,6 @@ local GROUPS = {
           end },
         { cmd = "test compare", desc = "Opens the armory compare: first guild member with gear vs. you",
           run = function() ns.Test.Compare() end },
-        { cmd = "test attune", needs = { "attune" }, desc = "Prints which attunements and keys your addon reads for you and opens the page",
-          run = function() ns.Attune.Test() end },
         { cmd = "test search", args = "[text]", desc = "Opens the search with a sample text (default: \"blessing\")",
           run = function(rest) ns.Window.OpenSearch((rest or "") ~= "" and rest or "blessing") end },
         { cmd = "test chat", args = "[reset]", desc = "Why automatic chat lines (craft answers, greetings) may be blocked – combat, restrictions, last block (nothing is sent); reset: answer \"!lg\" again",
@@ -489,6 +483,16 @@ local GROUPS = {
         { cmd = "test handover", needs = { "council" }, args = "[off]", desc = "Trade hand-over list with sample awards (2 min) – \"Add to trade\" only names the bag slot, nothing is traded",
           run = function(rest) ns.CouncilTrade.Test((rest or ""):lower():find("off") ~= nil) end, area = "council",
           toggle = true, active = function() return ns.CouncilTrade.TestActive() end, stop = function() ns.CouncilTrade.Test(true) end, duration = 120 },
+        { cmd = "test loadscreen", needs = { "council" }, args = "[raid]", desc = "Loot tab raid strip: which loading screen picture the game has for a raid (default: the raid you are in, else Onyxia's Lair)",
+          run = function(rest)
+              local zone = (rest and rest ~= "" and rest) or (IsInInstance() and GetInstanceInfo()) or "Onyxia's Lair"
+              local tex = UIParent:CreateTexture()
+              for _, n in ipairs(ns.Council.LoadScreenCandidates(zone)) do
+                  local ok, set = pcall(tex.SetTexture, tex, "Interface\\Glues\\LoadingScreens\\" .. n)
+                  ns.Print(("%s: set=%s id=%s"):format(n, tostring(ok and set), tostring(tex.GetTextureFileID and tex:GetTextureFileID())))
+              end
+              tex:Hide()
+          end },
         { cmd = "test lcsession", needs = { "council" }, important = true, brief = "Session view and loot master list with sample loot", desc = "Test session with sample raiders, shown in the Session view of the Loot Council page and the loot master list",
           run = function() ns.Council.Test(); ns.Window.Show("council"); if ns.CouncilPage then ns.CouncilPage.ShowView("session") end end,
           area = "council" },
@@ -504,12 +508,6 @@ local GROUPS = {
         { cmd = "test awards", needs = { "community" }, desc = "Tonight's awards with sample winners (only for you, nothing stored or sent)",
           run = function() ns.Test.Awards() end, area = "community",
           toggle = true, active = function() return ns.Test.BoardsActive() end, stop = function() ns.Test.StopBoards() end, duration = 120 },
-        { cmd = "test runs", needs = { "runs" }, args = "[ids]", desc = "Speedruns: instance, run in progress, splits; ids: encounter IDs seen and learned end bosses (nothing sent)",
-          run = function(rest) ns.Runs.Report(rest) end, area = "runs" },
-        { cmd = "test runtimer", needs = { "runs" }, desc = "The speedrun timer with sample splits (30 s)", run = function() ns.RunsTimer.Test() end, area = "runs",
-          toggle = true, active = function() return ns.RunsTimer.test ~= nil end, stop = function() ns.RunsTimer.Test(true) end, duration = 30 },
-        { cmd = "test runshare", needs = { "runs" }, desc = "The Discord copy box and chat line for a sample record (nothing sent)",
-          run = function() ns.Test.RunShare() end, area = "runs" },
         { cmd = "test bug", desc = "A sample error of this addon: the report button and dialog (nothing sent or stored)",
           run = function() ns.Bugs.Test() end, area = "bugs" },
         { cmd = "test bugs", important = true, brief = "Bug reporter: known errors, queue, officers online", desc = "Bug reports: errors known, queue, officers online, error hook (nothing sent)",
@@ -541,9 +539,6 @@ local GROUPS = {
           toggle = true, active = function() return ns.Test.BarActive() end, stop = function() ns.Test.StopBar() end, duration = 120 },
         { cmd = "test move", needs = { "community", "council" }, important = true, brief = "Unlock mode: every element can be moved", desc = "Unlock mode for all elements (like \"Move elements\" at the top)", run = function() ns.Test.Unlock() end,
           toggle = true, active = function() return ns.Movers.active end, stop = function() ns.Test.Lock() end },
-        { cmd = "test controls", needs = { "runs" }, desc = "Control strip (minimise, options, lock, close) on the sample run timer – hover any element for its own (30 s)",
-          run = function() ns.Movers.TestControls() end,
-          toggle = true, active = function() return ns.RunsTimer.test ~= nil end, stop = function() ns.RunsTimer.Test(true) end, duration = 30 },
     } },
     { key = "chat", title = "Chat commands (also without addon)", chat = true, commands = {
         { cmd = "!lg", args = "<recipe or item link>",
@@ -555,6 +550,48 @@ local GROUPS = {
           desc = "Answer for raiders without addon, e.g. \"!lc 1 need\" or \"!lc 2 2\"" },
     } },
 }
+-- "/lg help" shows only the few commands a player needs; in the help and the
+-- search they read like this ("/lg blessings", "/lg rc"). Every other command
+-- keeps working and is listed in "/lg help <area>" and on the help page.
+local MAIN = { "", "help", "find", "lc", "bis", "bless", "ready", "cd", "roster", "professions", "community", "config", "guide", "bug", "idea" }
+local SAY = { bless = "blessings", ready = "rc" }
+-- diagnostics and test tools: their own group, shown to officers and in the
+-- development build only (they still run for everyone who types them)
+local DEV = { ["perf"] = true, ["perf bar"] = true, ["perf fight"] = true, ["perf mem"] = true, ["perf last"] = true,
+    ["dvd test"] = true, ["itembuff"] = true, ["tests"] = true, ["ver"] = true, ["cd preview"] = true, ["cd test"] = true, ["lc test"] = true }
+do
+    local devG = { key = "dev", title = "Diagnostics & tools", dev = true, commands = {} }
+    local byKey = {}
+    for _, g in ipairs(GROUPS) do
+        byKey[g.key] = g
+        if not g.chat and g.key ~= "test" then
+            for i = #g.commands, 1, -1 do
+                local c = g.commands[i]
+                if DEV[c.cmd] or c.cmd:find("^debug") then
+                    table.remove(g.commands, i)
+                    table.insert(devG.commands, 1, c)
+                    c.dev = nil
+                end
+            end
+        end
+    end
+    for i, g in ipairs(GROUPS) do
+        if g.key == "test" then table.insert(GROUPS, i, devG); break end
+    end
+    ns.MainCommands = {}
+    for _, g in ipairs(GROUPS) do
+        for _, c in ipairs(g.commands) do
+            if SAY[c.cmd] then c.say = SAY[c.cmd] end
+            for k, name in ipairs(MAIN) do
+                if c.cmd == name and not g.chat then c.main = k; ns.MainCommands[#ns.MainCommands + 1] = c end
+            end
+        end
+    end
+    table.sort(ns.MainCommands, function(a, b) return a.main < b.main end)
+end
+-- the diagnostics group is for officers and the development build
+function ns.DevGroupShown() return ns.devBuild == true or (ns.CanTest and ns.CanTest()) or false end
+
 ns.Commands = GROUPS
 
 -- a command needs the module folders in its `needs`: those of folders that are not
@@ -610,8 +647,6 @@ local MODULE_TESTS = {
       desc = "Righteous Fury warning, debuffs on the target, lava bar, healer mana and time to kill with sample content (20 s)" },
     { key = "notifications", title = "Notifications", page = "notifications", runs = { "test notify", "test quick" },
       desc = "Every kind of notification and the quick actions bar with sample lines" },
-    { key = "runs", title = "Speedruns", page = "runs", runs = { "test runtimer" },
-      desc = "Speedrun timer with sample splits (30 s)" },
     { key = "trade", title = "Trade timers", runs = { "test trade" },
       desc = "Trade timers with sample items (1 min)" },
     { key = "community", title = "Community", page = "community", runs = { "test boards", "test awards" },
@@ -675,6 +710,71 @@ do
     end
 end
 
+-- "/lg test <area> <part>": every detailed test belongs to one area, e.g.
+-- "/lg test blessings window" (= the old "/lg test blesswindow", which still
+-- works). "/lg test <area> ?" lists the parts; the area alone runs its main test.
+-- strip: the old prefix that is left out of the part name
+local TEST_AREAS = {
+    { key = "blessings", strip = "bless", tests = { "blessoverview", "blesslive", "blessspells", "blessoath", "blessflyout", "blesssmart",
+        "blessprio", "blesscompact", "blessspec", "blesswindow", "blesspick", "blessjoin" } },
+    { key = "cooldowns", strip = "cd", tests = { "cd", "cdkicks", "cdfade", "cdinfo", "cdtemplates", "talents", "spellids", "auras", "aurareport" } },
+    { key = "council", strip = "lc", tests = { "lc", "lchistory", "assign", "bar", "handover", "loadscreen", "security" } },
+    { key = "analysis", tests = { "board" } },
+    { key = "qol", tests = { "debuffs", "items", "rf", "weapon" } },
+    { key = "notifications", strip = "quick", tests = { "toast", "stack", "messages", "notifylog", "quick", "quicklayout", "quickkinds",
+        "quickcombat", "greet", "chat", "offline", "announce" } },
+    { key = "community", tests = { "mispull", "consum", "raidnight", "death", "awards", "boards", "badge", "stats" } },
+    { key = "gear", title = "Gear & armory", desc = "Armory, character models, comparison, tooltips and the auto role",
+      tests = { "armory", "model", "modelkeep", "modeldisplay", "compare", "tooltip", "role" } },
+    { key = "crafts", title = "Professions", desc = "Craft search, shopping list, prices and the profession sync",
+      tests = { "craft", "shopping", "price", "profsync" } },
+    { key = "guild", title = "Guild", desc = "Guild admin, feed, version nudge, bug reports and feature requests",
+      tests = { "admin", "feed", "feeddel", "nudge", "bug", "bugs", "buginbox", "idea", "ideas", "ideatoast", "ideainbox" } },
+    { key = "look", title = "Window & look", desc = "Fonts, motion, UI addon theme, search, guide, changelog, setup, screenshots and memory",
+      tests = { "font", "motion", "eui", "search", "guide", "changelog", "setup", "shots", "perf" } },
+}
+do
+    local testG
+    for _, g in ipairs(GROUPS) do if g.key == "test" then testG = g end end
+    if testG then
+        local byCmd = {}
+        for _, c in ipairs(testG.commands) do byCmd[c.cmd] = c end
+        for _, a in ipairs(TEST_AREAS) do
+            local area = byCmd["test " .. a.key]
+            if not area then
+                area = { cmd = "test " .. a.key, title = a.title, desc = a.desc, brief = a.desc, area = true, suite = false }
+                table.insert(testG.commands, area)
+            end
+            area.sub = area.sub or {}
+            for _, name in ipairs(a.tests) do
+                local t = byCmd["test " .. name]
+                if t and t ~= area then
+                    local part = (a.strip and name:sub(1, #a.strip) == a.strip and #name > #a.strip) and name:sub(#a.strip + 1) or name
+                    if part == a.strip then part = name end
+                    area.sub[#area.sub + 1] = { name = part, c = t }
+                    area.sub[part] = t
+                    t.dev = true
+                    t.inArea = area.cmd .. " " .. part
+                end
+            end
+            local own = area.run
+            area.run = function(rest)
+                local w, r2 = arg1(rest)
+                local t = area.sub[(w or ""):lower()]
+                if t then return t.run(r2) end
+                if w == "?" or w == "list" or not own then
+                    ns.Print(ns.Theme.HexColor("accent", "/lg " .. area.cmd) .. "  " .. ns.Theme.HexColor("textDim", "<part>"))
+                    for _, s in ipairs(area.sub) do
+                        if ns.CommandAvailable(s.c) then print(("  %s – %s"):format(ns.Theme.HexColor("text", s.name), s.c.desc or "")) end
+                    end
+                    return
+                end
+                return own(rest)
+            end
+        end
+    end
+end
+
 -- every test: afterwards the small "test running" popup checks whether one keeps running
 for _, g in ipairs(GROUPS) do
     if g.key == "test" then
@@ -707,7 +807,8 @@ byCommand["irs target"] = byCommand["life target"]
 
 function ns.CommandText(c, group)
     if group and group.chat then return c.cmd .. (c.args and (" " .. c.args) or "") end
-    return "/lg" .. (c.cmd ~= "" and (" " .. c.cmd) or "") .. (c.args and (" " .. c.args) or "")
+    local word = c.say or c.cmd
+    return "/lg" .. (word ~= "" and (" " .. word) or "") .. (c.args and (" " .. c.args) or "")
 end
 
 local function moduleOff(g)
@@ -732,7 +833,7 @@ function printGroup(g)
     print(accent)
     for _, c in ipairs(g.commands) do
         if not c.dev or g.showDev then
-            print(("  %s – %s"):format(ns.Theme.HexColor("text", ns.CommandText(c, g)), c.desc))
+            print(("  %s – %s"):format(ns.Theme.HexColor("text", ns.CommandText(c, g)), c.desc .. ((c.sub and #c.sub > 0) and ns.Theme.HexColor("muted", "  (" .. #c.sub .. " parts: /lg " .. c.cmd .. " ?)") or "")))
         end
     end
 end
@@ -740,30 +841,45 @@ end
 local function findGroup(name)
     name = (name or ""):lower()
     local alias = { loot = "lc", council = "lc", cooldown = "cd", cooldowns = "cd", prof = "crafts", professions = "crafts",
-        craft = "crafts", guild = "roster", bless = "raid", blessings = "raid", attune = "raid" }
+        craft = "crafts", guild = "roster", bless = "raid", blessings = "raid", tools = "dev", debug = "dev", perf = "dev" }
     name = alias[name] or name
     for _, g in ipairs(GROUPS) do if g.key == name then return g end end
 end
 
+local function groupHidden(g)
+    return (g.key == "test" and not ns.CanTest()) or (g.dev and not ns.DevGroupShown())
+end
+ns.CommandGroupHidden = groupHidden
+
 local function help(rest)
-    local g = findGroup(arg1(rest))
-    if g and g.key == "test" and not ns.CanTest() then g = nil end
+    local which = arg1(rest):lower()
+    if which == "all" then
+        for _, g in ipairs(GROUPS) do
+            if not groupHidden(g) and g.key ~= "test" then printGroup(g) end
+        end
+        return
+    end
+    local g = findGroup(which)
+    if g and groupHidden(g) then g = nil end
     if g then
         ns.Print("Commands – " .. g.title)
         printGroup(g)
         return
     end
     ns.Print(L.HELP_HEADER)
-    for _, c in ipairs(GROUPS[1].commands) do
-        print(("  %s – %s"):format(ns.Theme.HexColor("text", ns.CommandText(c)), c.desc))
-    end
-    local keys = {}
-    for i = 2, #GROUPS do
-        if GROUPS[i].key ~= "test" or ns.CanTest() then
-            keys[#keys + 1] = ns.Theme.HexColor("text", "/lg help " .. GROUPS[i].key) .. " (" .. GROUPS[i].title .. ")"
+    for _, c in ipairs(ns.MainCommands) do
+        if ns.CommandAvailable(c) then
+            print(("  %s – %s"):format(ns.Theme.HexColor("text", ns.CommandText(c)), c.desc))
         end
     end
-    print("  " .. "More: " .. table.concat(keys, ", "))
+    local keys = {}
+    for i = 1, #GROUPS do
+        local x = GROUPS[i]
+        if not groupHidden(x) and not x.chat and x.key ~= "test" and x.key ~= "dev" then keys[#keys + 1] = x.key end
+    end
+    print("  " .. ns.Theme.HexColor("textDim", "More: ") .. ns.Theme.HexColor("text", "/lg help <" .. table.concat(keys, "|") .. ">")
+        .. ns.Theme.HexColor("textDim", "  ·  every command: ") .. ns.Theme.HexColor("text", "/lg help all")
+        .. (ns.DevGroupShown() and (ns.Theme.HexColor("textDim", "  ·  tools: ") .. ns.Theme.HexColor("text", "/lg help dev") .. ", " .. ns.Theme.HexColor("text", "/lg test list")) or ""))
 end
 for _, c in ipairs(GROUPS[1].commands) do if c.cmd == "help" then c.run = help; register(c) end end
 ns.ShowHelp = help

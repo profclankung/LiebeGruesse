@@ -1,5 +1,5 @@
 -- Extra tooltip lines for guild members: item level, enchants, spec, talents, professions, main/alts,
--- attunements, note, version. Every part can be switched on/off on the
+-- note, version. Every part can be switched on/off on the
 -- settings page "Tooltips", which also shows a live preview.
 local _, ns = ...
 local UI, L, Names, Theme = ns.UI, ns.L, ns.Names, ns.Theme
@@ -8,8 +8,8 @@ ns.Tooltips = Tips
 
 local DEFAULTS = {
     unit = true, ilvl = true, enchants = true, spec = true, talents = false, profs = true, secondary = false,
-    skill = true, alt = true, alts = false, attune = false, note = false, version = false,
-    layout = "compact", shift = false, cursor = true, crafters = true,
+    skill = true, alt = true, alts = false, note = false, version = false,
+    layout = "compact", shift = false, cursor = true, crafters = true, bossBis = false,
 }
 
 function Tips.Settings()
@@ -94,21 +94,6 @@ function Tips.Lines(m, key, g, o)
         end
     end
 
-    -- attunements
-    if o.attune and ns.Attune then
-        local at = ns.Attune.Parse(m.at)
-        if at then
-            local parts = {}
-            for _, a in ipairs(ns.Attune.LIST) do
-                if a.kind == "attune" then
-                    parts[#parts + 1] = at[a.key] and (UI.Glyph("badge-check", "good", 10) .. " " .. Theme.HexColor("good", a.short))
-                        or Theme.HexColor("muted", a.short)
-                end
-            end
-            if #parts > 0 then add((compact and "" or Theme.HexColor("muted", L.ATT_ATTUNES .. ": ")) .. table.concat(parts, "  ")) end
-        end
-    end
-
     if o.note and g and g.note and g.note ~= "" then add(Theme.HexColor("muted", L.NOTE .. ": ") .. g.note) end
     if o.version then add(Theme.HexColor("muted", m.v and ("Liebe Grüße v" .. m.v) or L.ARM_NO_ADDON)) end
     return out
@@ -117,8 +102,28 @@ end
 ---------------------------------------------------------------------------
 -- Unit tooltip hook
 ---------------------------------------------------------------------------
+-- a boss: which of your BiS items it drops (Council loaded, setting on)
+local function bossLines(tooltip, unit)
+    local o = Tips.Settings()
+    if not o.bossBis or not ns.Bis or not ns.Bis.ForBoss or UnitIsPlayer(unit) then return end
+    local name = ns.Call(UnitName, unit)
+    if ns.IsSecret(name) or type(name) ~= "string" then return end
+    local list = ns.Bis.ForBoss(name)
+    if #list == 0 then return end
+    tooltip:AddLine(" ")
+    tooltip:AddLine(L.TIPS_BOSS_BIS:format(#list), 0.6, 0.8, 1)
+    for i, x in ipairs(list) do
+        if i > 5 then tooltip:AddLine(L.TIPS_BOSS_MORE:format(#list - 5), 0.6, 0.6, 0.6); break end
+        local icon = ns.Items.Icon(x.id)
+        tooltip:AddDoubleLine((icon and ("|T" .. icon .. ":14:14:0:0:64:64:5:59:5:59|t ") or "") .. (ns.Items.LinkText and ns.Items.LinkText("item:" .. x.id) or ns.Items.NameText(x.id) or "?"),
+            ns.Bis.TierText(x.tier), 1, 1, 1, 1, 1, 1)
+    end
+    tooltip:Show()
+end
+
 local function addLines(tooltip, unit)
     local o = Tips.Settings()
+    if unit then bossLines(tooltip, unit) end
     if not o.unit or not ns.Database.ModuleOn("tooltips") then return end
     if o.shift and not IsShiftKeyDown() then return end
     if not unit or not UnitIsPlayer(unit) then return end
@@ -273,7 +278,7 @@ UI.AddPage("tooltips", L.PAGE_TOOLTIPS, 92, function(content, page)
         get("layout"), set("layout"), { width = 200, show = on })
     s:Toggle(L.TIPS_SHIFT, get("shift"), set("shift"), { tip = L.TIPS_SHIFT_TIP, show = on })
 
-    local WHAT = { "ilvl", "enchants", "spec", "talents", "profs", "skill", "secondary", "alt", "alts", "attune", "note", "version" }
+    local WHAT = { "ilvl", "enchants", "spec", "talents", "profs", "skill", "secondary", "alt", "alts", "note", "version" }
     local w = form:Section(L.TIPS_WHAT, { grid = true, show = on, wide = true, summary = function()
         local n = 0
         for _, k in ipairs(WHAT) do if o()[k] then n = n + 1 end end
@@ -282,7 +287,7 @@ UI.AddPage("tooltips", L.PAGE_TOOLTIPS, 92, function(content, page)
     for _, def in ipairs({
         { "ilvl", L.COL_ILVL }, { "enchants", L.COL_ENCHANTS_LONG }, { "spec", L.COL_SPEC }, { "talents", L.TIPS_TALENTS },
         { "profs", L.COL_PROFESSIONS }, { "skill", L.TIPS_SKILL, "profs" }, { "secondary", L.TIPS_SECONDARY, "profs" },
-        { "alt", L.TIPS_ALT }, { "alts", L.TIPS_ALTS }, { "attune", L.ATT_ATTUNES }, { "note", L.NOTE }, { "version", L.TIPS_VERSION },
+        { "alt", L.TIPS_ALT }, { "alts", L.TIPS_ALTS }, { "note", L.NOTE }, { "version", L.TIPS_VERSION },
     }) do
         local dep = def[3]
         w:Toggle(def[2], get(def[1]), set(def[1]), { show = function() return on() and (not dep or o()[dep]) end })
@@ -292,10 +297,12 @@ UI.AddPage("tooltips", L.PAGE_TOOLTIPS, 92, function(content, page)
         local t = {}
         if o().cursor then t[#t + 1] = UI.SummaryWord(L.SET_TIP_CURSOR) end
         if o().crafters then t[#t + 1] = UI.SummaryWord(L.SET_TIP_CRAFTERS) end
+        if o().bossBis then t[#t + 1] = UI.SummaryWord(L.TIPS_BOSS) end
         return table.concat(t, " · ")
     end })
     other:Toggle(L.SET_TIP_CURSOR, get("cursor"), set("cursor"), { tip = L.SET_TIP_CURSOR_TIP })
     other:Toggle(L.SET_TIP_CRAFTERS, get("crafters"), set("crafters"), { tip = L.SET_TIP_CRAFTERS_TIP })
+    other:Toggle(L.TIPS_BOSS, get("bossBis"), set("bossBis"), { tip = L.TIPS_BOSS_TIP })
     form:Layout()
 
     function page.Preview()

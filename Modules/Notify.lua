@@ -41,9 +41,6 @@ local KINDS = {
     { key = "ach", label = "NTF_K_ACH", icon = "star", style = "card", color = "gold", sound = "default", group = true,
       get = function() return ns.Badges and ns.Badges.Settings().toast end,
       set = function(v) if ns.Badges then ns.Badges.Settings().toast = v end end },
-    { key = "runs", label = "NTF_K_RUNS", icon = "timer", style = "auto", base = "card", color = "gold", sound = "default", celebrate = true,
-      get = function() return ns.Runs and ns.Runs.Settings().announce end,
-      set = function(v) if ns.Runs then ns.Runs.Settings().announce = v end end },
     { key = "awards", label = "NOTIFY_AWARDS", icon = "crown", style = "highlight", color = "gold", sound = "default", celebrate = true,
       get = function() return ns.Database.Settings().community.awards ~= false end,
       set = function(v) ns.Database.Settings().community.awards = v end },
@@ -64,7 +61,7 @@ function Notify.Settings()
         prof = true, first = true, join = true, leave = false, lc = false, sound = true, chat = false, gratz = true,
         announce = true, annSound = true, update = false,
         -- 1.0.97: layout and behaviour of the toasts
-        max = 3, grow = "down", spacing = 6, width = 360, pause = true, combat = "hold", instance = "show",
+        max = 3, grow = "down", spacing = 6, width = 360, pause = true, combat = "hold", instance = "show", raidQuiet = true,
         group = true, fx = true, chatFmt = "tag", editKind = "lvl", previewOpen = true,
         -- 1.0.98: portraits square unless switched to round
         roundIcons = false }
@@ -138,7 +135,7 @@ function Notify.KindOf(title, opts)
     if opts and opts.kind and DEF[opts.kind] then return opts.kind end
     if not kickerMap then
         kickerMap = {}
-        local map = { ACH_NEW = "ach", BADGE_NEW = "ach", RUN_NEW_GUILD = "runs", RUN_NEW_PB = "runs", AWARDS_KICKER = "awards",
+        local map = { ACH_NEW = "ach", BADGE_NEW = "ach", AWARDS_KICKER = "awards",
             UPDATE_KICKER = "update", ANNOUNCE_KICKER = "announce", NOTIFY_MAX_LEVEL = "lvl",
             NOTIFY_MILESTONE = "lvl", NTF_LEVEL_UP = "lvl", NTF_ARTISAN = "prof", NOTIFY_EPIC = "loot", NOTIFY_BOSS = "boss",
             NOTIFY_FIRST = "first", NOTIFY_JOIN = "join" }
@@ -199,10 +196,48 @@ function Notify.ChatText(kind, kicker, text)
 end
 
 -- called by UI.Toast once per toast: type, chat line, look; false = no toast
+-- Quiet in the raid: what has nothing to do with the raid waits (it is in the
+-- history); after the raid one message says what came in meanwhile
+local QUIET = { lvl = true, prof = true, first = true, join = true, leave = true, ach = true, loot = true, boss = true }
+Notify.held = {}
+local function inRaidInstance() return ns.RaidInstance and ns.RaidInstance() and true or false end
+function Notify.HoldInRaid(kind, opts)
+    if opts and (opts.sample or opts.force) then return false end
+    if not QUIET[kind] or Notify.Settings().raidQuiet == false or not inRaidInstance() then return false end
+    Notify.held[kind] = (Notify.held[kind] or 0) + 1
+    return true
+end
+-- left the raid: one message with what waited
+function Notify.ShowHeld()
+    local lines, n = {}, 0
+    for _, d in ipairs(KINDS) do
+        local c = Notify.held[d.key]
+        if c and c > 0 then
+            n = n + c
+            lines[#lines + 1] = Theme.HexColor("muted", "● ") .. L[d.label] .. Theme.HexColor("textDim", "  ×" .. c)
+        end
+    end
+    wipe(Notify.held)
+    if n == 0 then return false end
+    UI.Toast(L.NTF_QUIET_KICKER, L.NTF_QUIET_TEXT:format(n), nil, { kind = "other", kicker = L.NTF_QUIET_KICKER, lines = lines,
+        force = true, action = function() if ns.NotifyLog and ns.NotifyLog.Show then ns.NotifyLog.Show() end end,
+        actionText = L.NTF_QUIET_CLICK })
+    return true
+end
+local wasRaid = false
+local function raidZone()
+    local now = inRaidInstance()
+    if wasRaid and not now then ns.After(5, Notify.ShowHeld) end
+    wasRaid = now
+end
+ns.On("ZONE_CHANGED_NEW_AREA", function() ns.After(2, raidZone) end)
+ns.On("PLAYER_ENTERING_WORLD", function() ns.After(2, raidZone) end)
+
 function Notify.Prepare(title, text, icon, opts)
     local kind = Notify.KindOf(title, opts)
     local bypass = opts.sample or opts.force
     if not bypass and not Notify.KindOn(kind) then return false end
+    if Notify.HoldInRaid(kind, opts) then return false end
     local k = Notify.Kind(kind)
     if k.chat and not opts.noChat and not opts.sample then
         print(Notify.ChatText(kind, opts.chatKicker or opts.kicker or title, opts.chatText or text))
@@ -272,6 +307,13 @@ function Notify.Feed(e, test)
         -- dungeon bosses only when wanted: raid instance, or a group larger than ten
         local raid = d.r == 2 or (tonumber(d.s) or 0) > 10
         if not raid and not s.dungeonBoss then return end
+        -- you were there: you know already
+        if not test then
+            for _, who in ipairs(type(d.g) == "table" and d.g or {}) do if Names.Same(who, Names.Me()) then return end end
+            if ns.Call(IsInRaid) == true and ns.GroupUnits then
+                for _, key in ns.GroupUnits() do if Names.Same(key, e.a) then return end end
+            end
+        end
         title = L.NOTIFY_BOSS
         text = L.NOTIFY_BOSS_TEXT:format(Theme.HexColor("gold", d.b or "?"))
     elseif kind == "prof" then
@@ -399,10 +441,6 @@ function Notify.SampleToast(spec)
     elseif kind == "ach" then
         title, text = L.ACH_NEW, L.NTF_SAMPLE_ACH
         o.lines = { L.NTF_SAMPLE_ACH_DESC }
-    elseif kind == "runs" then
-        title, text = L.RUN_NEW_GUILD, L.RUN_TOAST_TEXT:format(L.NTF_SAMPLE_INSTANCE, "31:47")
-        o.big = true
-        o.lines = { L.RUN_TOAST_BY:format(SAMPLE[3].name) }
     elseif kind == "awards" then
         title, text = L.AWARDS_KICKER, L.AWARDS_TITLE
         o.big = true
@@ -1014,6 +1052,7 @@ UI.AddPage("notifications", L.PAGE_NOTIFY, 91, function(content, page)
         get("combat"), set("combat"), { width = 220, tip = L.NTF_COMBAT_TIP })
     general:Segment(L.NTF_INSTANCE, { { value = "show", text = L.NTF_INSTANCE_SHOW }, { value = "important", text = L.NTF_INSTANCE_IMPORTANT },
         { value = "hide", text = L.NTF_INSTANCE_HIDE } }, get("instance"), set("instance"), { width = 300, tip = L.NTF_INSTANCE_TIP })
+    general:Toggle(L.NTF_QUIET, get("raidQuiet"), set("raidQuiet"), { tip = L.NTF_QUIET_TIP })
 
     -- 2. every type as a line (design 3): switch · name · sample · what it does;
     -- a click opens its settings in three columns (pop-up · chat · sound) and the

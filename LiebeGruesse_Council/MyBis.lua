@@ -1,0 +1,269 @@
+-- My BiS: your gear against the guild's list, like the character sheet of the player
+-- profile – slots left and right of the 3D model, weapons below, a coloured ring per
+-- slot (BiS worn, alternative worn, missing, not on the list). A click on a slot
+-- shows its BiS and the alternatives with how far they are behind BiS and where they
+-- drop; from there a raider suggests changes. Tabs: My gear · Raiders · My suggestions.
+local _, ns = ...
+local UI, Theme, L, Items, Names, Council = ns.UI, ns.Theme, ns.L, ns.Items, ns.Names, ns.Council
+local MyBis = {}
+ns.MyBis = MyBis
+
+local LEFT = { 1, 2, 3, 15, 5, 9 }
+local RIGHT = { 10, 6, 7, 8, 11, 12, 13, 14 }
+local BOTTOM = { 16, 17, 18 }
+local SLOT_KEY = {}
+for _, s in ipairs(Items.SLOTS) do SLOT_KEY[s.id] = s.key end
+SLOT_KEY[4], SLOT_KEY[19] = SLOT_KEY[4] or "SHIRT", SLOT_KEY[19] or "TABARD"
+local RING = { bis = { 0.50, 0.83, 0.43 }, alt = { 0.35, 0.66, 0.94 }, drop = { 0.95, 0.64, 0.23 }, none = { 0.49, 0.47, 0.45 } }
+
+local state = { tab = "gear", who = nil, slot = 15, spec = nil }
+MyBis.state = state
+
+local function slotName(id)
+    return L["SLOT_" .. (SLOT_KEY[id] or "")] or tostring(id)
+end
+MyBis.SlotName = slotName
+
+---------------------------------------------------------------------------
+-- What a slot shows: the entries of its lists (best per item), what is worn
+---------------------------------------------------------------------------
+-- the raid we are in (the "drops tonight" check)
+local function zoneNow()
+    local zone, kind = ns.Call(GetInstanceInfo)
+    if kind ~= "raid" or type(zone) ~= "string" or zone == "" then return nil end
+    return zone
+end
+function MyBis.DropsTonight(item)
+    local zone = zoneNow()
+    if not zone then return false end
+    local _, raid = ns.Bis.Source(item)
+    return raid ~= nil and raid == zone
+end
+
+-- the list for an inventory slot: every list slot that fills it, best entry per item,
+-- BiS first, then by value
+function MyBis.SlotEntries(spec, invSlot)
+    local Bis = ns.Bis
+    local best = {}
+    for _, name in ipairs(Bis.SLOT_LISTS[invSlot] or {}) do
+        for _, e in ipairs(Bis.SlotList(spec, name)) do
+            local cur = best[e.i]
+            if not cur or Bis.TierOrder(e) < Bis.TierOrder(cur) or (Bis.TierOrder(e) == Bis.TierOrder(cur) and Bis.ScoreOf(e) > Bis.ScoreOf(cur)) then
+                best[e.i] = e
+            end
+        end
+    end
+    local out = {}
+    for _, e in pairs(best) do out[#out + 1] = e end
+    table.sort(out, function(a, b)
+        local ta, tb = Bis.TierOrder(a), Bis.TierOrder(b)
+        if ta ~= tb then return ta < tb end
+        local sa, sb = Bis.ScoreOf(a), Bis.ScoreOf(b)
+        if sa ~= sb then return sa > sb end
+        return a.i < b.i
+    end)
+    return out
+end
+
+-- one slot: the BiS of the slot (not what is worn) and whether it is worn already
+--   { id, worn, entry (of the worn item), tier (of the worn item), bis (itemString), owned,
+--     kind = bis (worn) | alt (missing, an alternative worn) | none (missing), text }
+-- Rings and trinkets: the first slot shows the first BiS, the second slot the second one.
+function MyBis.SlotState(spec, gear, id)
+    local Bis = ns.Bis
+    local worn = gear and (gear[id] or gear[tostring(id)])
+    local e = worn and Bis.Best(spec, Bis.ItemId(worn))
+    local tier = worn and Bis.TierFor(worn, spec) or "none"
+    local entries = MyBis.SlotEntries(spec, id)
+    local other = (id == 11 and 12) or (id == 12 and 11) or (id == 13 and 14) or (id == 14 and 13) or nil
+    local otherWorn = other and gear and (gear[other] or gear[tostring(other)])
+    local bisList = {}
+    for _, x in ipairs(entries) do if not x.a then bisList[#bisList + 1] = x end end
+    local target = bisList[(id == 12 or id == 14) and 2 or 1] or bisList[1]
+    local owned = target and (Bis.ItemId(worn) == target.i or Bis.ItemId(otherWorn) == target.i) or false
+    local name = slotName(id)
+    local st = { id = id, worn = worn, entry = e, tier = tier, entries = entries, owned = owned,
+        bis = target and ("item:" .. target.i) or nil, bisEntry = target }
+    if not target then
+        st.kind, st.text = "none", L.BIS_MY_SLOT_EMPTY:format(name)
+    elseif owned then
+        st.kind, st.text = "bis", L.BIS_MY_SLOT_BIS:format(name)
+    elseif tier ~= "none" then
+        st.kind, st.text = "alt", L.BIS_MY_SLOT_ALT:format(name, tier:upper())
+    else
+        st.kind, st.text = "none", L.BIS_MY_SLOT_NONE:format(name)
+    end
+    return st
+end
+
+-- whose pane: me, or a raider from the Raiders tab
+local function who() return state.who or Names.Me() end
+local function isMe() return Names.Same(who(), Names.Me()) end
+local function gearOf() return ns.Bis.GearOf(who()) end
+local function specOf()
+    if isMe() and state.spec then return state.spec end
+    return (ns.Bis.SpecOf(who()))
+end
+
+---------------------------------------------------------------------------
+-- Building blocks
+---------------------------------------------------------------------------
+-- a 2 px coloured frame round an icon
+local function ring(parent, inset)
+    local r = {}
+    for k, side in ipairs({ "TOP", "BOTTOM", "LEFT", "RIGHT" }) do
+        local t = parent:CreateTexture(nil, "OVERLAY", nil, 7)
+        t:SetColorTexture(1, 1, 1, 1)
+        if side == "TOP" or side == "BOTTOM" then
+            t:SetHeight(2)
+            t:SetPoint(side .. "LEFT", -inset, side == "TOP" and inset or -inset)
+            t:SetPoint(side .. "RIGHT", inset, side == "TOP" and inset or -inset)
+        else
+            t:SetWidth(2)
+            t:SetPoint("TOP" .. side, side == "LEFT" and -inset or inset, inset)
+            t:SetPoint("BOTTOM" .. side, side == "LEFT" and -inset or inset, -inset)
+        end
+        r[k] = t
+    end
+    function r.Color(c) for _, t in ipairs(r) do t:SetVertexColor(c[1], c[2], c[3], 1) end end
+    return r
+end
+
+-- one slot like the roster's character sheet: a big icon, name above, state below;
+-- only "BiS worn" is marked (green frame, green text), missing items are grey
+local function makeSlot(parent, mirrored, opts)
+    local b = CreateFrame("Button", nil, parent)
+    b:SetHeight(46)
+    b.sel = UI.Fill(b, "accent", "BACKGROUND")
+    b.sel:SetAllPoints(); b.sel:SetAlpha(0.10); b.sel:Hide()
+    b.hl = UI.Fill(b, "text", "BACKGROUND")
+    b.hl:SetAllPoints(); b.hl:SetAlpha(0.04); b.hl:Hide()
+    b.icon = UI.ItemIcon(b, 40)
+    b.icon:EnableMouse(false)
+    b.ring = ring(b.icon, 2)
+    local side = mirrored and "RIGHT" or "LEFT"
+    local other = mirrored and "LEFT" or "RIGHT"
+    b.name = UI.Text(b, 12, "text", side)
+    b.name:SetWordWrap(false)
+    b.state = UI.Text(b, 11, "muted", side)
+    b.state:SetWordWrap(false)
+    function b:Size(h)
+        local sz = math.floor(math.max(34, math.min(54, h - 6)))
+        self:SetHeight(sz + 6)
+        self.icon:SetSize(sz, sz)
+        local d = mirrored and -(sz + 14) or (sz + 14)
+        self.icon:ClearAllPoints(); self.name:ClearAllPoints(); self.state:ClearAllPoints()
+        self.icon:SetPoint(side, mirrored and -3 or 3, 0)
+        self.name:SetPoint("BOTTOM" .. side, self, side, d, 1)
+        self.name:SetPoint("BOTTOM" .. other, self, other, mirrored and 4 or -4, 1)
+        self.state:SetPoint("TOP" .. side, self, side, d, -3)
+        self.state:SetPoint("TOP" .. other, self, other, mirrored and 4 or -4, -3)
+    end
+    b:Size(46)
+    -- the tooltip beside the slot, towards the model (never over the other slots),
+    -- without the game's "Equipped" comparison
+    b:SetScript("OnEnter", function(self)
+        self.hl:Show()
+        if not self.worn then return end
+        ns.TipOwner(self, "ANCHOR_NONE", true)
+        GameTooltip:ClearAllPoints()
+        if self.below then GameTooltip:SetPoint("BOTTOM", self, "TOP", 0, 6)
+        elseif mirrored then GameTooltip:SetPoint("TOPRIGHT", self, "TOPLEFT", -6, 0)
+        else GameTooltip:SetPoint("TOPLEFT", self, "TOPRIGHT", 6, 0) end
+        local link = Items.Link(self.worn) or self.worn
+        pcall(GameTooltip.SetHyperlink, GameTooltip, link:match("|H(item:[^|]+)|h") or link)
+        GameTooltip:Show()
+        for _, t in ipairs({ _G.ShoppingTooltip1, _G.ShoppingTooltip2 }) do t:Hide() end
+    end)
+    b:SetScript("OnLeave", function(self) self.hl:Hide(); GameTooltip:Hide() end)
+    b:SetScript("OnClick", function(self)
+        if opts and opts.onClick and not (IsModifiedClick and IsModifiedClick("CHATLINK")) then opts.onClick(self); return end
+        if IsModifiedClick and IsModifiedClick("CHATLINK") and self.worn then
+            local link = Items.Link(self.worn)
+            if link and ChatEdit_InsertLink then ChatEdit_InsertLink(link) end
+            return
+        end
+        state.slot = self.id
+        MyBis.Refresh()
+    end)
+    function b:Set(st)
+        -- the BiS of the slot; in colour with a green frame when it is worn
+        self.id, self.worn = st.id, st.bis
+        self.icon:SetItem(st.bis)
+        if not st.bis and self.icon.SetEmpty then self.icon:SetEmpty() end
+        local missing = st.bis and not st.owned and not st.plain
+        if self.icon.tex then
+            self.icon.tex:SetDesaturated(missing and true or false)
+            self.icon.tex:SetAlpha(missing and 0.45 or 1)
+        end
+        for _, t in ipairs(self.ring) do t:SetShown((st.owned and not st.plain) or false) end
+        self.ring.Color(RING.bis)
+        local info = st.bis and Items.Info(st.bis)
+        local q = info and info.quality
+        local c = q and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[q]
+        local name = st.bis and ((info and info.name) or Items.NameText(st.bis)) or slotName(st.id)
+        if not st.bis then self.name:SetText(Theme.HexColor("muted", name))
+        elseif missing then self.name:SetText(Theme.HexColor("textDim", name))
+        else self.name:SetText(c and (ns.QHex(c) .. name .. "|r") or name) end
+        local text
+        if not st.bis then text = Theme.HexColor("muted", L.BIS_MY_ST_NOLIST)
+        elseif st.plain then text = Theme.HexColor("textDim", st.alts > 0 and L.BIS_SLOT_ALTS:format(st.alts) or "BiS")
+        elseif st.owned then text = Theme.HexColor("good", L.BIS_MY_ST_WORN)
+        elseif st.kind == "drop" then text = Theme.HexColor("warn", L.BIS_MY_ST_DROP)
+        elseif st.kind == "alt" then text = Theme.HexColor("muted", L.BIS_MY_ST_ALT:format(st.tier:upper()))
+        else text = Theme.HexColor("muted", L.BIS_MY_ST_MISSING) end
+        self.state:SetText(slotName(st.id) .. " · " .. text)
+        if opts and opts.selected then self.sel:SetShown(opts.selected(st.id)) else self.sel:SetShown(state.slot == st.id) end
+    end
+    return b
+end
+
+-- the slots of a pane like the roster: columns spread over the height, the
+-- model between, the weapons below (main hand left, off hand in the middle,
+-- ranged right). pane.left / .right / .bottom / .model; top = room for the head
+function MyBis.LayoutPane(pane, top)
+    local w, h = pane:GetWidth() or 0, pane:GetHeight() or 0
+    if w < 100 or h < 100 then return end
+    local bottom = 14
+    local modelW = math.floor(math.max(120, math.min(300, w * 0.3)))
+    local colW = math.floor((w - modelW - 24 - 24) / 2)
+    local rows = #RIGHT + 1
+    local pitch = math.floor(math.max(44, math.min(72, (h - top - bottom) / rows)))
+    local colH = pitch * #RIGHT
+    local lp = colH / #LEFT
+    for k, b in ipairs(pane.left) do
+        b:ClearAllPoints(); b:SetWidth(colW); b:Size(pitch - 6)
+        b:SetPoint("LEFT", pane, "TOPLEFT", 12, -(top + (k - 0.5) * lp))
+    end
+    for k, b in ipairs(pane.right) do
+        b:ClearAllPoints(); b:SetWidth(colW); b:Size(pitch - 6)
+        b:SetPoint("RIGHT", pane, "TOPRIGHT", -12, -(top + (k - 0.5) * pitch))
+    end
+    pane.model:ClearAllPoints()
+    pane.model:SetPoint("TOPLEFT", 24 + colW, -top)
+    pane.model:SetSize(modelW, colH - 6)
+    local wy = -(top + colH + pitch / 2)
+    for k, b in ipairs(pane.bottom) do
+        b:ClearAllPoints(); b:SetWidth(colW); b:Size(pitch - 6)
+        b.below = true
+        if k == 1 then b:SetPoint("LEFT", pane, "TOPLEFT", 12, wy)
+        elseif k == 2 then b:SetPoint("LEFT", pane, "TOPLEFT", 24 + colW, wy); b:SetWidth(modelW + colW / 2)
+        else b:SetPoint("RIGHT", pane, "TOPRIGHT", -12, wy) end
+    end
+end
+
+-- slots + model for another page (BiS & Prio › BiS per spec):
+-- opts = { onClick(slotButton), selected(invSlot) }
+function MyBis.NewPane(parent, opts)
+    local pane = UI.Panel(parent, "panel", "borderDim")
+    pane.left, pane.right, pane.bottom = {}, {}, {}
+    for k, id in ipairs(LEFT) do local b = makeSlot(pane, false, opts); b.id = id; pane.left[k] = b end
+    for k, id in ipairs(RIGHT) do local b = makeSlot(pane, true, opts); b.id = id; pane.right[k] = b end
+    for k, id in ipairs(BOTTOM) do local b = makeSlot(pane, k == 3, opts); b.id = id; pane.bottom[k] = b end
+    pane.model = ns.Armory and ns.Armory.MakeModel and ns.Armory.MakeModel(pane) or UI.Panel(pane, "input", "borderDim")
+    function pane.Each(fn)
+        for _, list in ipairs({ pane.left, pane.right, pane.bottom }) do for _, b in ipairs(list) do fn(b) end end
+    end
+    return pane
+end
+

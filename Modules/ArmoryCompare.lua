@@ -1,5 +1,5 @@
 -- Armory compare: two characters side by side – gear slot by slot with the
--- item level difference, stats, talents, professions and attunements.
+-- item level difference, stats, talents, professions.
 -- Opened from the armory ("Compare" → searchable member list); Back returns.
 local _, ns = ...
 local UI, Theme, L, Names, Items = ns.UI, ns.Theme, ns.L, ns.Names, ns.Items
@@ -356,15 +356,13 @@ function Compare.Build(parent)
 
     view.stats = card(body, L.CMP_STATS)
     view.talents = card(body, L.ARM_TALENTS)
-    view.misc = card(body, L.CMP_PROFS_ATT)
+    view.misc = card(body, L.COL_PROFESSIONS)
     for _, c in ipairs({ view.stats, view.talents }) do
         c.mrows = {}
         for i = 1, 5 do c.mrows[i] = mirrorRow(c) end
     end
     view.misc.lineA = UI.Text(view.misc, 12, "textDim")
     view.misc.lineB = UI.Text(view.misc, 12, "textDim")
-    view.misc.lineA2 = UI.Text(view.misc, 12, "textDim")
-    view.misc.lineB2 = UI.Text(view.misc, 12, "textDim")
     view.misc.sep = UI.Fill(view.misc, "borderDim", "ARTWORK")
     ns.UI.Hair(view.misc.sep)
 
@@ -510,7 +508,7 @@ function Compare.Fill()
     end
     view.talents.right:SetText(ca ~= cb and Theme.HexColor("muted", L.CMP_OTHER_CLASS) or "")
 
-    -- professions and attunements: one line per character
+    -- professions: one line per character
     local function profLine(m)
         local parts = {}
         for _, p in ipairs(m.pr or {}) do
@@ -522,34 +520,15 @@ function Compare.Fill()
         end
         return #parts > 0 and table.concat(parts, "   ") or Theme.HexColor("muted", "–")
     end
-    local function attLine(m)
-        local at, prog = nil, nil
-        if ns.Attune then at, prog = ns.Attune.Parse(m.at) end
-        if not at then return Theme.HexColor("muted", L.ATT_NO_ADDON) end
-        local out = {}
-        for _, e in ipairs(ns.Attune.LIST) do
-            if e.kind == "attune" then
-                local p = prog[e.key]
-                out[#out + 1] = (at[e.key] and UI.Glyph("badge-check", "good", 11) .. " " .. Theme.HexColor("good", e.short))
-                    or (p and p.n > 0 and Theme.HexColor("textDim", ("%s %d%%"):format(e.short, math.floor(100 * p.h / p.n))))
-                    or Theme.HexColor("muted", "× " .. e.short)
-            end
-        end
-        return table.concat(out, "   ")
-    end
     local who = function(g, m, key, class) return ns.ColorName(g.name or m.name or key, class) end
     local misc = view.misc
     local x, y = 12, -38
     misc.lineA:ClearAllPoints(); misc.lineA:SetPoint("TOPLEFT", x, y); misc.lineA:SetWidth(inner)
     misc.lineA:SetText(who(ga, ma, state.a, ca) .. "   " .. profLine(ma))
-    misc.lineA2:ClearAllPoints(); misc.lineA2:SetPoint("TOPLEFT", x, y - 18); misc.lineA2:SetWidth(inner)
-    misc.lineA2:SetText(attLine(ma))
-    misc.sep:ClearAllPoints(); misc.sep:SetPoint("TOPLEFT", x, y - 40); misc.sep:SetWidth(inner)
-    misc.lineB:ClearAllPoints(); misc.lineB:SetPoint("TOPLEFT", x, y - 48); misc.lineB:SetWidth(inner)
+    misc.sep:ClearAllPoints(); misc.sep:SetPoint("TOPLEFT", x, y - 22); misc.sep:SetWidth(inner)
+    misc.lineB:ClearAllPoints(); misc.lineB:SetPoint("TOPLEFT", x, y - 30); misc.lineB:SetWidth(inner)
     misc.lineB:SetText(who(gb, mb, state.b, cb) .. "   " .. profLine(mb))
-    misc.lineB2:ClearAllPoints(); misc.lineB2:SetPoint("TOPLEFT", x, y - 66); misc.lineB2:SetWidth(inner)
-    misc.lineB2:SetText(attLine(mb))
-    misc:SetHeight(38 + 66 + 26)
+    misc:SetHeight(38 + 30 + 26)
 
     -- place the cards
     local cx = stacked and 0 or (tableW + 16)

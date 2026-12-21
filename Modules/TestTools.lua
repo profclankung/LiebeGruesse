@@ -160,28 +160,13 @@ function Test.Security()
 end
 
 ---------------------------------------------------------------------------
--- 1.0.90: speedruns, raid night awards, version reminder
+-- 1.0.90: raid night awards, version reminder
 ---------------------------------------------------------------------------
 -- a version number one step ahead of ours (for the update reminder test)
 function Test.NextVersion()
     local p = {}
     for n in tostring(ns.version or "1.0.0"):gmatch("%d+") do p[#p + 1] = tonumber(n) end
     return ("%d.%d.%d"):format(p[1] or 1, p[2] or 0, (p[3] or 0) + 1)
-end
-
--- the share texts of a sample record (copy box + chat line printed, nothing sent)
-function Test.SampleRun()
-    local me = ns.Names.Me()
-    local _, class = ns.Call(UnitClass, "player")
-    return { id = "test:run", w = "stratlive", i = 329, k = "party", t = ns.Now(), raw = 1902, d = 1, by = me, v = ns.version,
-        s = { { e = 1, b = "Magistrate Barthilas", s = 252 }, { e = 2, b = "Ramstein the Gorger", s = 890 },
-              { e = 3, b = "Fras Siabi", s = 1083 }, { e = 4, b = "Balnazzar", s = 1902 } },
-        g = { { k = me, c = class, r = "T" }, { k = "mar cha", c = "PRIEST", r = "H" }, { k = "salty brown", c = "MAGE", r = "D" } } }
-end
-function Test.RunShare()
-    local rec = Test.SampleRun()
-    ns.Print(ns.L.TEST_TAG .. " " .. ns.Runs.ChatLine(rec))
-    ns.Runs.ShowDiscord(rec)
 end
 
 -- tonight's awards with made-up winners (only on this client, 2 minutes)
@@ -202,7 +187,7 @@ function Test.Awards()
         { id = "test:a6", t = now, k = "rnight", who = pick(5), d = { day = day, chat = 12, nr = 4 } },
         { id = "test:a7", t = now, k = "chug", who = pick(6), d = { n = 11, day = day } },
     }
-    R.ShowAwardsToast(day, true)
+    if not R.ShowRecap(day, true) then R.ShowAwardsToast(day, true) end
     ns.Window.Show("community")
     ns.Window.Refresh("community")
     C_Timer.After(120, function() C.testEvents = nil; ns.Window.Refresh("community") end)

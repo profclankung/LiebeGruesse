@@ -369,6 +369,7 @@ local function place(l, c, prev, after, s, look)
 end
 
 -- lays the lists out after "after" (the last own icon, or nil = the corner)
+Native.SWITCHES = 8
 function Native.Layout(after, count)
     if not Native.On() or not Buffs.frame then Native.Hide(); return false end
     local s = Buffs.Settings()
@@ -379,6 +380,9 @@ function Native.Layout(after, count)
     local prev = after
     local look = lookKey(s)
     local shown, n = 0, 0
+    -- switching a list to another member is the expensive part: a few per call,
+    -- the rest in the next one (a whole raid at once runs too long for the game)
+    local switches, more = 0, false
     for _, sl in ipairs(slots(map)) do
         for _, unit in ipairs(us) do
             -- (the buffs the addon knows on a member keep their own icons while
@@ -402,7 +406,11 @@ function Native.Layout(after, count)
                     place(l, c, prev, after, s, look)
                     if l.shown ~= true then pcall(c.Show, c); l.shown = true end
                     local member = l.unit
-                    if l.unit ~= unit or not l.on then
+                    local heavy = (l.unit ~= unit or not l.on or l.roster ~= roster)
+                    local later = heavy and switches >= Native.SWITCHES
+                    if later then more = true
+                    elseif l.unit ~= unit or not l.on then
+                        switches = switches + 1
                         l.unit = unit
                         pcall(c.SetEnabled, c, false)
                         pcall(c.SetUnit, c, unit)
@@ -411,12 +419,13 @@ function Native.Layout(after, count)
                         pcall(c.UpdateAllAuras, c)
                         l.roster = roster
                     elseif l.roster ~= roster then
+                        switches = switches + 1
                         -- same token, maybe another member since the group changed
                         l.roster = roster
                         pcall(c.UpdateAllAuras, c)
                         restyle = true   -- name and class colour of the member
                     end
-                    if restyle or member ~= unit then
+                    if not later and (restyle or member ~= unit) then
                         for _, e in ipairs(l.buttons) do pcall(style, l, e) end
                         l.look = look
                     end
@@ -427,6 +436,7 @@ function Native.Layout(after, count)
         end
     end
     for i = n + 1, #lists do off(lists[i]) end
+    if more then Buffs.Refresh() end
     return shown > 0
 end
 

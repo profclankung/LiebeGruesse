@@ -3194,11 +3194,30 @@ function UI.SubTabs(parent, tabs, onSelect)
                 else
                     local x = 0
                     for _, o in ipairs(self.buttons) do
-                        o:SetWidth(o.def.iconOnly and o:GetWidth() or o.natural)
-                        o:ClearAllPoints(); o:SetPoint("LEFT", x, 0)
-                        x = x + o:GetWidth() + self.gap
+                        if not o.off then
+                            o:SetWidth(o.def.iconOnly and o:GetWidth() or o.natural)
+                            o:ClearAllPoints(); o:SetPoint("LEFT", x, 0)
+                            x = x + o:GetWidth() + self.gap
+                        end
                     end
                 end
+            end
+        end
+    end
+    -- hides a tab (e.g. one only officers may open); the others close up
+    function bar:SetTabShown(key, on)
+        local changed = false
+        for _, b in ipairs(self.buttons) do
+            if b.key == key and (not b.off) ~= (on and true or false) then b.off = not on or nil; changed = true end
+        end
+        if not changed then return end
+        if self.lastMax then self:Fit(self.lastMax); return end
+        local x = 0
+        for _, o in ipairs(self.buttons) do
+            o:SetShown(not o.off)
+            if not o.off then
+                o:ClearAllPoints(); o:SetPoint("LEFT", x, 0)
+                x = x + (o:GetWidth() or 0) + self.gap
             end
         end
     end
@@ -3228,6 +3247,8 @@ function UI.SubTabs(parent, tabs, onSelect)
             local fromEnd = 0
             local n = #self.buttons
             for i, b in ipairs(self.buttons) do
+              b:SetShown(not b.off)
+              if not b.off then
                 local def = b.def
                 local partly = false
                 if iconsFrom and def.icon and b.key ~= self.current then
@@ -3258,6 +3279,7 @@ function UI.SubTabs(parent, tabs, onSelect)
                 b:ClearAllPoints()
                 b:SetPoint("LEFT", x, 0)
                 x = x + w + self.gap
+              end
             end
             return x - self.gap
         end

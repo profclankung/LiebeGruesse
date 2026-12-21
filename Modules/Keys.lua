@@ -30,6 +30,7 @@ Keys.LIST = {
     { key = "READYWINDOW", group = "raid", needs = "readycheck", run = function() ns.ReadyCheck.Open() end },
     { key = "ANALYSIS", group = "raid", needs = "analysis", run = function() if ns.Analysis then ns.Analysis.Toggle() end end },
     { key = "COUNCIL", group = "loot", needs = "council", run = function() ns.CouncilWindow.Toggle() end },
+    { key = "BISMANAGER", group = "loot", needs = "council", run = function() if ns.MyBis and ns.MyBis.Key then ns.MyBis.Key() end end },
     { key = "ASSIGN", group = "loot", needs = "blessings", run = function() ns.BlessAssign.Toggle() end },
     { key = "SMART", group = "loot", needs = "blessings", run = function()
         ns.Blessings.SmartAssign()

@@ -14,7 +14,6 @@ local DEFAULT_RESPONSES = {
     { k = "bis",   t = "BiS",      c = { 0.95, 0.55, 0.15 } },
     { k = "up",    t = "Upgrade",  c = { 0.35, 0.80, 0.35 } },
     { k = "os",    t = "Offspec",  c = { 0.35, 0.65, 0.95 } },
-    { k = "greed", t = "Greed",    c = { 0.80, 0.80, 0.80 } },
     { k = "pass",  t = "Pass",     c = { 0.50, 0.50, 0.50 } },
 }
 
@@ -22,7 +21,7 @@ function Council.Config()
     local gdb = ns.Database.Guild()
     if not gdb.lc then
         gdb.lc = {
-            minRank = 1, names = {}, lootMaster = "", quality = 4, timeout = 120,
+            minRank = 1, names = {}, lootMaster = "", quality = 4, timeout = 300,
             announce = true, multiVote = false, selfVote = true, t = 0,
             responses = CopyTable and CopyTable(DEFAULT_RESPONSES) or ns.Serialize.Unpack(ns.Serialize.Pack(DEFAULT_RESPONSES)),
         }
@@ -49,7 +48,25 @@ function Council.Upgrade(cfg)
     if cfg.whispers == nil then cfg.whispers = true end
     -- 2.0: votes hidden until you voted, answer sets per item type, reminders,
     -- the loot-mode question, council notes and the version check
-    if cfg.hideVotes == nil then cfg.hideVotes = true end
+    if cfg.hideVotes == nil then cfg.hideVotes = false end
+    -- 1.5.8: everyone who sees the council window sees the votes (hiding them
+    -- until your own vote left council members without them) – off once
+    if not cfg.votesOpen then cfg.votesOpen = true; cfg.hideVotes = false end
+    -- 1.5.8: 5 minutes to answer, buttons BiS · Upgrade · Offspec · Pass (an untouched
+    -- old setup moves over once; one changed by hand stays)
+    if not cfg.defaults158 then
+        cfg.defaults158 = true
+        if cfg.timeout == 120 then cfg.timeout = 300 end
+        local keys = {}
+        for _, r in ipairs(type(cfg.responses) == "table" and cfg.responses or {}) do keys[#keys + 1] = r.k end
+        if table.concat(keys, ",") == "bis,up,os,greed,pass" then table.remove(cfg.responses, 4) end
+    end
+    -- 1.5.8: the loot is announced as raid warning (plain raid chat without
+    -- lead or assist) – an untouched setup moves over once
+    if not cfg.warn158 then
+        cfg.warn158 = true
+        if cfg.announceChannel == nil or cfg.announceChannel == "RAID" then cfg.announceChannel = "RAID_WARNING" end
+    end
     if type(cfg.sets) ~= "table" then cfg.sets = {} end
     if cfg.sets.token == nil then cfg.sets.token = Council.CopySet(Council.TOKEN_RESPONSES) end
     if cfg.remind == nil then cfg.remind = 20 end
@@ -261,7 +278,7 @@ end
 local function newSession(data, test)
     local s = {
         id = data.id, ml = data.ml, items = {}, council = data.council or {}, responses = data.responses or Council.Config().responses,
-        timeout = data.timeout or 120, started = data.started or ns.Now(), test = test, multiVote = data.multiVote,
+        timeout = data.timeout or 300, started = data.started or ns.Now(), test = test, multiVote = data.multiVote,
         selfVote = data.selfVote, rolls = data.rolls, cand = {}, votes = {}, mine = {}, receivedAt = GetTime(),
         hideVotes = data.hideVotes, sets = type(data.sets) == "table" and data.sets or nil, view = test and data.view or nil,
         zone = type(data.z) == "string" and data.z or nil, boss = type(data.b) == "string" and data.b or nil,
@@ -472,15 +489,44 @@ function Council.End()
     end
 end
 
+-- the equipment slots an item is compared with: from the item itself (read at
+-- once, also when the item is not cached yet), tier tokens by their name
+local TOKEN_WORDS = {
+    { 1, { "helm", "crown", "circlet", "headpiece", "kopf", "krone", "reif" } },
+    { 3, { "pauldron", "mantle", "shoulder", "spaulder", "schulter" } },
+    { 5, { "chest", "breastplate", "tunic", "robe", "brust", "robe" } },
+    { 10, { "glove", "gauntlet", "handguard", "hand" } },
+    { 7, { "legging", "legguard", "leg", "bein", "gamasche", "hose" } },
+    { 9, { "bracer", "wrist", "bindings", "armschiene", "handgelenk" } },
+    { 6, { "belt", "girdle", "waist", "gürtel", "taille" } },
+    { 8, { "boot", "feet", "sabaton", "stiefel", "füße" } },
+}
+function Council.CompareSlots(itemString)
+    local instant = (C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant
+    local _, _, _, equipLoc = ns.Call(instant, itemString)
+    if type(equipLoc) ~= "string" or equipLoc == "" then
+        local info = Items.Info(itemString)
+        equipLoc = info and info.equipLoc
+    end
+    if equipLoc and Items.EQUIP_SLOTS[equipLoc] then return Items.EQUIP_SLOTS[equipLoc] end
+    if Council.ItemType(itemString) ~= "token" then return nil end
+    local info = Items.Info(itemString)
+    local name = info and info.name and info.name:lower()
+    if not name then return nil end
+    for _, entry in ipairs(TOKEN_WORDS) do
+        for _, w in ipairs(entry[2]) do
+            if name:find(w, 1, true) then return { entry[1] } end
+        end
+    end
+end
+
 -- Our answer for item i
 function Council.Respond(i, response, note)
     local s = Council.session
     if not s or not s.items[i] or s.ended then return end
     local item = s.items[i]
     local equipped = {}
-    local info = Items.Info(item.s)
-    local slots = info and Items.EQUIP_SLOTS[info.equipLoc]
-    for _, slot in ipairs(slots or {}) do
+    for _, slot in ipairs(Council.CompareSlots(item.s) or {}) do
         local link = ns.Call(GetInventoryItemLink, "player", slot)
         local str = Items.String(link)
         if str then equipped[#equipped + 1] = str end
@@ -488,6 +534,8 @@ function Council.Respond(i, response, note)
     local me = ns.Database.Member(Names.Me())
     local _, class = ns.Call(UnitClass, "player")
     s.mine[i] = response
+    s.myNotes = s.myNotes or {}
+    s.myNotes[i] = note ~= "" and note or nil
     s.myRolls = s.myRolls or {}
     s.myRolls[i] = s.myRolls[i] or math.random(1, 100)
     send("LR", { id = s.id, i = i, r = response, n = note ~= "" and note or nil, g = equipped,
@@ -525,7 +573,15 @@ end
 function Council.Reannounce()
     local s = Council.session
     if not s or s.ended or not Council.AmML(s) or s.test then return end
-    Comm.Send("LS", { s = sessionData(s) }, "GROUP", { priority = "alert" })
+    -- with the votes and who answered: everybody's answer window opens again
+    -- where an answer is missing, lost answers are sent again, the council
+    -- gets the votes (and asks for the full answers when some are missing)
+    local answered = {}
+    for i, list in pairs(s.cand) do
+        answered[i] = {}
+        for key in pairs(list) do answered[i][#answered[i] + 1] = key end
+    end
+    Comm.Send("LS", { s = sessionData(s), pop = true, a = answered, votes = s.votes }, "GROUP", { priority = "alert" })
     ns.Print(L.LC_REANNOUNCED)
 end
 
@@ -766,8 +822,11 @@ end
 Comm.Register("LS", function(data, sender, ch)
     local d = data.s
     if type(d) ~= "table" or type(d.items) ~= "table" or not d.id then return end
+    if Council.session and Council.session.id == d.id then
+        if data.pop then Council.CatchUp(Council.session, data, sender) end
+        return
+    end
     if not senderMayLead(sender, ch) then return end
-    if Council.session and Council.session.id == d.id then return end
     Council.session = newSession(d, ch == "LOCAL")
     Council.session.ml = sender
     Council.session.mlRaw = sender
@@ -778,6 +837,52 @@ end)
 local function current(id)
     local s = Council.session
     if s and s.id == id then return s end
+end
+
+-- the loot master re-announced a session we already have: new items, awards and
+-- votes taken over; our answers he never got are sent again; the answer window
+-- opens when something is still to answer; council members missing answers ask
+-- him for the full state (LQ)
+function Council.CatchUp(s, data, sender)
+    if not s or s.ended or s.test or not Names.Same(s.ml, sender) then return end
+    local d = data.s
+    for i, item in ipairs(d.items or {}) do
+        if type(item) == "table" and type(item.s) == "string" then
+            if not s.items[i] and i <= 80 then
+                local left = tonumber(item.x)
+                s.items[i] = { s = item.s, ty = item.ty, tradeUntil = left and (GetTime() + left) or nil }
+                s.cand[i], s.votes[i] = {}, {}
+            end
+            if s.items[i] and item.awarded then s.items[i].awarded, s.items[i].ar = item.awarded, item.ar end
+        end
+    end
+    if type(data.votes) == "table" then
+        for i, v in pairs(data.votes) do
+            i = tonumber(i)
+            if i and s.votes[i] and type(v) == "table" then s.votes[i] = v end
+        end
+    end
+    local me, missing, open = Names.Me(), false, 0
+    for i, item in ipairs(s.items) do
+        local got = {}
+        for _, key in ipairs(type(data.a) == "table" and type(data.a[i]) == "table" and data.a[i] or {}) do
+            if type(key) == "string" then got[key] = true end
+        end
+        local mineThere = false
+        for key in pairs(got) do
+            if Names.Same(key, me) then mineThere = true end
+            if not (s.cand[i] and s.cand[i][key]) then missing = true end
+        end
+        if not item.awarded then
+            if s.mine[i] and not mineThere then Council.Respond(i, s.mine[i], s.myNotes and s.myNotes[i])
+            elseif not s.mine[i] then open = open + 1 end
+        end
+    end
+    if missing and Council.AmCouncil(s) then
+        Comm.Send("LQ", {}, "GROUP", { priority = "normal" })
+    end
+    changed()
+    if open > 0 and ns.Database.Settings().modules.council ~= false and ns.CouncilPopup then ns.CouncilPopup.Show() end
 end
 
 -- items added to the running session (Council.AddItems)
@@ -1304,14 +1409,21 @@ end)
 
 Comm.Register("LF", function(data, sender)
     local d = data.s
-    if type(d) ~= "table" or not d.id or not senderMayLead(sender, "GROUP") then return end
+    if type(d) ~= "table" or not d.id then return end
+    -- the same session (a re-announce asked for it): our own answers stay
+    local old = Council.session
+    local same = old and old.id == d.id and not old.test and Names.Same(old.ml, sender)
+    if not same and not senderMayLead(sender, "GROUP") then return end
     local s = newSession(d, false)
     s.ml = sender
+    if same then
+        s.mine, s.myRolls, s.myNotes, s.rollAsked = old.mine, old.myRolls, old.myNotes, old.rollAsked
+    end
     if type(data.cand) == "table" then for i, c in pairs(data.cand) do if s.cand[i] then s.cand[i] = c end end end
     if type(data.votes) == "table" then for i, v in pairs(data.votes) do if s.votes[i] then s.votes[i] = v end end end
     Council.session = s
     changed()
-    ns.Fire("LG_COUNCIL_START", s)
+    if not same then ns.Fire("LG_COUNCIL_START", s) end
 end)
 
 -- Config sharing with the guild: sent by the guild master, officers or the
@@ -1350,12 +1462,12 @@ local function flag(v, default) if v == nil then return default end return v == 
 function Council.CleanConfig(cfg)
     if type(cfg) ~= "table" or type(cfg.responses) ~= "table" then return nil end
     local out = {
-        minRank = num(cfg.minRank, -1, 9, 1), quality = num(cfg.quality, 0, 5, 4), timeout = num(cfg.timeout, 30, 600, 120),
+        minRank = num(cfg.minRank, -1, 9, 1), quality = num(cfg.quality, 0, 5, 4), timeout = num(cfg.timeout, 30, 600, 300), defaults158 = cfg.defaults158 == true or nil, warn158 = cfg.warn158 == true or nil,
         lootMaster = str(cfg.lootMaster, 60) or "", announce = flag(cfg.announce, true), multiVote = flag(cfg.multiVote, false),
         selfVote = flag(cfg.selfVote, true), rolls = flag(cfg.rolls, true), whispers = flag(cfg.whispers, true),
         announceChannel = CHANNELS[cfg.announceChannel] and cfg.announceChannel or nil,
         t = tonumber(cfg.t) or 0, by = str(cfg.by, 60), names = {}, reasons = {}, responses = {},
-        hideVotes = flag(cfg.hideVotes, true), remind = num(cfg.remind, 0, 120, 20), askMode = flag(cfg.askMode, true),
+        hideVotes = cfg.votesOpen == true and flag(cfg.hideVotes, false) or false, votesOpen = true, remind = num(cfg.remind, 0, 120, 20), askMode = flag(cfg.askMode, true),
         notes = flag(cfg.notes, true), versionCheck = flag(cfg.versionCheck, true), jumpNext = flag(cfg.jumpNext, true), autoSession = flag(cfg.autoSession, true), sets = {},
     }
     if type(cfg.names) == "table" then
@@ -1438,7 +1550,7 @@ end
 local lootButton
 -- Where awards are announced: raid warning needs lead or assist, else raid chat
 function Council.AnnounceChannel()
-    local want = Council.Config().announceChannel or "RAID"
+    local want = Council.Config().announceChannel or "RAID_WARNING"
     if want == "NONE" then return nil end
     if not IsInGroup() then return nil end
     if not IsInRaid() then return "PARTY" end
@@ -1766,7 +1878,7 @@ function Council.TestSession(opts)
     if opts.unusable and n == 1 then items[1] = firstKnown(TEST_SETS) end
     local council = {}
     for _, name in ipairs(Council.TEST_COUNCIL) do council[#council + 1] = Names.Key(name) end
-    local data = Council.Start(items, true, { view = opts.view, council = council, left = left, timeout = 120 })
+    local data = Council.Start(items, true, { view = opts.view, council = council, left = left, timeout = Council.Config().timeout })
     if not data then return end
     Council.TestLog(L.LCT2_LOG_START, #items, (tonumber(opts.size) or 20) - 1)
     -- the loot master bar is shown during the test (5 min)
@@ -2223,6 +2335,7 @@ local function webName(key, raw)
     if name == "?" then return nil end
     return fullName(name)
 end
+Council.WebName = function(key, raw) return webName(key, raw) end
 local function classOf(key)
     key = Names.Key(key)
     if not key then return nil end
@@ -2370,12 +2483,13 @@ function Council.RaidExport()
         session = Council.JsonObject("id", tostring(s.id), "started", timeOrNil(s.started), "items", Council.JsonArray(items))
     end
     local mode = ns.CouncilMode and ns.CouncilMode.Get()
-    return Council.JsonEncode(Council.JsonObject(
+    local obj = Council.JsonObject(
         "format", "lglc-raid", "v", 1, "addon", ns.version, "exported", timeOrNil(ns.Now()), "test", test and true or false,
         "zone", textOrNil(zone) or textOrNil(s and s.zone), "mapID", numOrNil(mapID),
         "lootMode", textOrNil(mode) or (test and "ml" or nil),
         "ml", webName(test and test.ml or Council.LootMasterKey()), "lastBoss", Council.LastBoss() or textOrNil(s and s.boss),
-        "raiders", Council.JsonArray(raiders), "queue", Council.JsonArray(queue), "session", session))
+        "raiders", Council.JsonArray(raiders), "queue", Council.JsonArray(queue), "session", session)
+    return Council.JsonEncode(obj), obj
 end
 
 -- may I export? the loot master, the raid lead and assistants, council members; a test always
@@ -2520,7 +2634,7 @@ function Council.SampleSession(view, answered)
     local me = Names.Me()
     local s = newSession({
         id = "preview", ml = me, council = { me, Names.Key(Council.TEST_COUNCIL[1]), Names.Key(Council.TEST_COUNCIL[2]) },
-        responses = cfg.responses, timeout = cfg.timeout or 120, multiVote = cfg.multiVote, selfVote = cfg.selfVote,
+        responses = cfg.responses, timeout = cfg.timeout or 300, multiVote = cfg.multiVote, selfVote = cfg.selfVote,
         hideVotes = cfg.hideVotes, sets = Council.SessionSets(cfg), view = view,
         items = {
             { s = Council.TestItems()[1], ty = Council.ItemType(Council.TestItems()[1]), x = 6720 },
@@ -2544,4 +2658,50 @@ function Council.SampleSession(view, answered)
     end
     if answered then s.mine[2] = (Council.ItemResponses(s, 2)[2] or {}).k end
     return s
+end
+
+---------------------------------------------------------------------------
+-- The raid's loading screen (Loot tab banner): the game's own picture, found
+-- by name; a raid without one falls back to the raid map strip of the window.
+---------------------------------------------------------------------------
+local LS_DIR = "Interface\\Glues\\LoadingScreens\\"
+local LS_KNOWN = {
+    ["onyxia's lair"] = { "LoadScreenOnyxiasLair", "LoadScreenOnyxiaLair", "LoadScreenOnyxia" },
+    ["molten core"] = { "LoadScreenMoltenCore" },
+    ["blackwing lair"] = { "LoadScreenBlackwingLair", "LoadScreenBlackWingLair" },
+    ["zul'gurub"] = { "LoadScreenZulGurub" },
+    ["naxxramas"] = { "LoadScreenNaxxramas" },
+    ["hyjal summit"] = { "LoadScreenHyjal", "LoadScreenHyjalSummit", "LoadScreenCavernsOfTime" },
+    ["mount hyjal"] = { "LoadScreenHyjal", "LoadScreenMountHyjal", "LoadScreenCavernsOfTime" },
+    ["the barrow deeps"] = { "LoadScreenBarrowDeeps", "LoadScreenTheBarrowDeeps", "LoadScreenBarrowDens" },
+}
+local lsCache = {}
+function Council.LoadScreenCandidates(zone)
+    local key = type(zone) == "string" and zone:lower() or ""
+    local out = {}
+    for _, n in ipairs(LS_KNOWN[key] or LS_KNOWN["the " .. key] or {}) do out[#out + 1] = n end
+    -- from the name: "Onyxia's Lair" -> OnyxiasLair (with and without "The")
+    local camel = (zone or ""):gsub("[^%w%s]", ""):gsub("(%w)(%w*)", function(a, b) return a:upper() .. b end):gsub("%s+", "")
+    if camel ~= "" then
+        out[#out + 1] = "LoadScreen" .. camel
+        if camel:find("^The") then out[#out + 1] = "LoadScreen" .. camel:sub(4) end
+        out[#out + 1] = "LoadScreen" .. camel .. "Wide"
+    end
+    return out
+end
+-- the path that the game knows (tested on `tex`), or nil; remembered per zone
+function Council.LoadScreen(zone, tex)
+    if not zone or not tex then return nil end
+    if lsCache[zone] ~= nil then return lsCache[zone] or nil end
+    for _, name in ipairs(Council.LoadScreenCandidates(zone)) do
+        local path = LS_DIR .. name
+        local ok, set = pcall(tex.SetTexture, tex, path)
+        local id = ok and tex.GetTextureFileID and tex:GetTextureFileID() or nil
+        if ok and set ~= false and (id == nil and not tex.GetTextureFileID or (id and id ~= 0)) then
+            lsCache[zone] = path
+            return path
+        end
+    end
+    lsCache[zone] = false
+    return nil
 end

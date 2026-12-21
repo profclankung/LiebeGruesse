@@ -356,8 +356,7 @@ end)
 -- /lg test notifylog: three sample entries (marked as test) and the log
 function Log.Test()
     Log.keepTests = true
-    UI.Toast(L.TEST_TAG .. " " .. L.RUN_NEW_GUILD, L.RUN_TOAST_TEXT:format("Stratholme – Live", "31:47"), nil, { kicker = L.TEST_TAG .. " " .. L.RUN_NEW_GUILD, page = "runs" })
-    UI.Toast(L.TEST_TAG .. " " .. L.ACH_NEW, "Speed Demon  Silver", nil, { kicker = L.TEST_TAG .. " " .. L.ACH_NEW, page = "achievements" })
+    UI.Toast(L.TEST_TAG .. " " .. L.ACH_NEW, "Adventurer  Silver", nil, { kicker = L.TEST_TAG .. " " .. L.ACH_NEW, page = "achievements" })
     UI.Toast(L.TEST_TAG .. " " .. L.ANNOUNCE_KICKER, L.ANNOUNCE_TEST_TEXT, nil, { kicker = L.TEST_TAG .. " " .. L.ANNOUNCE_KICKER })
     -- with a reaction: answer it from the log (nothing is sent in the test)
     local msg = ns.Messages and ns.Messages.Format("gratzLevel", { player = ns.Names.Display(ns.Names.Me()), level = 60 }) or "Gz!"

@@ -7,16 +7,16 @@ local UI, Theme, L = ns.UI, ns.Theme, ns.L
 
 local Help = {}
 ns.Help = Help
-local state = { area = "all", query = "" }
+local state = { area = "main", query = "" }
 
 -- area tabs → command groups
 local AREAS = {
-    { key = "all" }, { key = "general", groups = { general = true } },
+    { key = "main", main = true }, { key = "all" }, { key = "general", groups = { general = true } },
     { key = "guild", groups = { roster = true, community = true } }, { key = "raid", groups = { lc = true, raid = true } },
     { key = "cd", groups = { cd = true } }, { key = "crafts", groups = { crafts = true } },
     { key = "chat", groups = { chat = true } },
 }
-local AREA_TITLE = { all = "HELP_AREA_ALL", general = "HELP_AREA_GENERAL", guild = "HELP_AREA_GUILD", raid = "HELP_AREA_RAID",
+local AREA_TITLE = { main = "HELP_AREA_MAIN", all = "HELP_AREA_ALL", general = "HELP_AREA_GENERAL", guild = "HELP_AREA_GUILD", raid = "HELP_AREA_RAID",
     cd = "HELP_AREA_CD", crafts = "HELP_AREA_CRAFTS", chat = "HELP_AREA_CHAT" }
 
 -- the three cards on top: the guide, a bug, an idea
@@ -291,10 +291,14 @@ UI.AddPage("help", L.PAGE_HELP, 97, function(content, page)
         local ty, nh, nr = 4, 0, 0
         for _, g in ipairs(ns.Commands) do
             -- the tests are on their own page (test suite)
-            local showGroup = g.key ~= "test" and (not area or not area.groups or area.groups[g.key])
+            local showGroup = g.key ~= "test" and not (ns.CommandGroupHidden and ns.CommandGroupHidden(g))
+                and (not area or not area.groups or area.groups[g.key])
             if showGroup then
                 local list = {}
-                for _, c in ipairs(g.commands) do list[#list + 1] = c end
+                -- (the first tab: only what /lg help shows; a search looks through all)
+                for _, c in ipairs(g.commands) do
+                    if not (area and area.main and (q or "") == "") or c.main then list[#list + 1] = c end
+                end
                 if #list > 0 then
                     nh = nh + 1
                     local h = headLine(nh)

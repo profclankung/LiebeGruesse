@@ -14,14 +14,13 @@ local T = {
     AN_EMPTY = "No pulls yet", AN_EMPTY_HINT_SHARE = "After each boss fight every raider sends what the addon noted. Missed the raid? Get the pulls from an officer – or try the test.", AN_EMPTY_HINT = "After each boss fight in a raid, every raider's addon sends what it noted. Try it with the test in Settings.",
     AN_PULL_EMPTY = "Nobody sent anything for this pull",
     -- list of pulls and table
-    AN_COL_PULL = "Pull", AN_COL_PLAYER = "Player", AN_COL_FLASK = "Flask / Elixirs", AN_COL_FOOD = "Food",
+    AN_COL_PLAYER = "Player", AN_COL_FLASK = "Flask / Elixirs", AN_COL_FOOD = "Food",
     AN_COL_WEAPON = "Weapon", AN_COL_POTS = "Potions & items", AN_COL_TRINKETS = "Trinkets", AN_COL_CDS = "Cooldowns",
     AN_COL_DEATH = "Death", AN_COL_SCORE = "Score", AN_COL_AVG = "Avg", AN_COL_WHY = "Why",
     AN_NO_DATA = "no data", AN_TIP_NO_DATA = "Was in the raid but sent nothing (no addon, or an old version).",
     AN_TIP_NONE = "Nothing", AN_TIP_WEAPON_OWN = "Rogues and shamans use their own weapon buffs: not scored.",
     AN_TIP_WEAPON_OTHER = "A weapon buff the addon does not know by name",
     AN_TIP_SHORT = "The fight was too short to count potions.", AN_NOT_SCORED = "not scored (situational)",
-    AN_FOOT = "Worst first · flask and elixirs stack · grey cooldowns: tank / healer, shown but not scored · hover a cell for names",
     -- tiles
     AN_T_FLASK = "Flask / Elixirs", AN_T_FLASK_SUB = "%d missing",
     AN_T_WEAPON = "Weapon buff", AN_T_WEAPON_SUB = "%d missing",
@@ -30,7 +29,7 @@ local T = {
     AN_T_CDS = "DPS cooldowns", AN_T_CDS_SUB = "of possible uses",
     AN_T_DEATHS = "Deaths", AN_T_DEATHS_SUB = "%d in the 1st min",
     AN_TT_NOTHING = "no flask, no elixir", AN_TT_ONE_ELIXIR = "one elixir only", AN_TT_NO_STONE = "no oil or stone",
-    AN_TT_NO_POT = "None:", AN_TT_DIED = "died at %s", AN_TIP_LONG_WIPE = "long cooldown: kept for a kill, not counted in a wipe", AN_TIP_LONG_KILL = "long cooldown: counts half",
+    AN_TT_NO_POT = "None:", AN_TT_DIED = "died at %s", 
     AN_TT_ALL_GOOD = "Everyone fine",
     AN_SHARE = "Share", AN_SHARE_LAST = "Share last night", AN_FETCH = "Get from officers",
     AN_SHARE_TIP = "Sends this raid night to the officers who are online – for whoever missed the raid.",
@@ -50,7 +49,6 @@ local T = {
     AN_N_OF_PP = "of player-pulls", AN_N_NEVER = "%d players never", AN_COL_TREND = "Trend",
     AN_TREND_UP = "better", AN_TREND_DOWN = "worse", AN_TREND_FLAT = "steady", AN_TT_CDS_NOTE = "Only damage dealers count – tank and healer cooldowns are situational.", AN_T_NONE = "none",
     -- raid night
-    AN_NIGHT_SUB = "%d pulls · %d kills · %d wipes · %d min in fights · %d players",
     AN_RECURRING = "Keeps coming back",
     AN_ALWAYS_FLASK = "%d without flask or elixirs in every pull", AN_ALWAYS_FOOD = "%d without food in every pull",
     AN_ALWAYS_WEAPON = "%d never had a weapon buff", AN_ALWAYS_POTS = "%d never used a potion",
@@ -72,7 +70,7 @@ local T = {
     AN_BOARD_NONE = "Every tracked raid cooldown is ready – nothing to show.",
     -- settings
     AN_SEC = "Raid analysis", AN_SEC_DATA = "Saved pulls",
-    AN_OPT_TOAST = "Message after each pull", AN_OPT_TOAST_TIP = "A few seconds after a boss fight: what went wrong, with a button to the analysis.",
+    AN_OPT_TOAST = "Message after a pull", AN_OPT_TOAST_TIP = "A few seconds after a boss fight, when something was missing (flask, weapon oil, food, cooldowns) – at most every 5 minutes, with a button to the analysis.",
     AN_OPT_BOARD = "Not-ready board at the ready check", AN_OPT_BOARD_TIP = "Only the cooldowns of your Raid Cooldowns list that are not ready, with the time left. Closes itself when all are ready, at the pull, or with the x.",
     AN_OPEN_WINDOW = "Open as window", AN_TEST = "Test", AN_TEST_END = "End test", AN_TEST_TIP = "A sample raid night with seven pulls and the message after a pull – only on your screen, nothing saved. Click again to end it.", AN_TEST_BOARD = "Test the board",
     AN_TEST_NOTE = "Sample raid night in the raid analysis (only on your screen, nothing saved).",

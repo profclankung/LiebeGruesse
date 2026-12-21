@@ -16,7 +16,8 @@ end)
                  pill=fn(row) -> r, g, b (text on a rounded tag), pillMin = min width,
                  meter=fn(row) -> 0..1 (short bar before the text), meterWidth,
                  tip=fn(row) -> title, lines   (tooltip for clickable cells)
-  rowHeight, onClick(row, button, frame), onEnter(frame, row), isSelected(row), noHeader
+  rowHeight, onClick(row, button, frame), onEnter(frame, row), isSelected(row), noHeader,
+  onDragRow(fromRow, toRow) (rows can be dragged onto each other)
   rowMark(row) -> role [, alpha, noBar]
   column.tint(row) -> role [, alpha]: a light colour behind one cell
   card (rounded panel-coloured frame), plainRows (no stripes, a faint line per row), decorate(line, row)
@@ -89,9 +90,13 @@ function UI.List(parent, opts)
     end)
 
     -- flex = true (weight 1) or a number (weight); minWidth keeps a flexible column readable.
-    -- optional = n: when the list is too narrow, optional columns disappear (highest n first)
+    -- optional = n: when the list is too narrow, optional columns disappear (highest n first);
+    -- shown = function: the column is left out while it returns false
     local function visibleColumns(total)
         local hidden = {}
+        for i, col in ipairs(opts.columns) do
+            if col.shown and not col.shown() then hidden[i] = true end
+        end
         local function need()
             local sum = pad + 2
             for i, col in ipairs(opts.columns) do
@@ -196,6 +201,12 @@ function UI.List(parent, opts)
     end
     function list:HeaderHeight() return headerHeight end
 
+    -- the shown line under the mouse (drag and drop)
+    function list:LineUnderMouse()
+        for _, l in ipairs(self.lines) do
+            if l:IsShown() and l.row and l:IsMouseOver() then return l end
+        end
+    end
     function list:Line(i)
         local line = self.lines[i]
         if line then return line end
@@ -323,8 +334,46 @@ function UI.List(parent, opts)
         layoutCells(line.cells, line)
         line:SetScript("OnSizeChanged", function(f) layoutCells(f.cells, f) end)
         line:SetScript("OnClick", function(f, button)
-            if f.row and opts.onClick then ns.Safe(opts.onClick, f.row, button, f) end
+            if f.row and opts.onClick and not (self.dragEnd and GetTime() - self.dragEnd < 0.2) then ns.Safe(opts.onClick, f.row, button, f) end
         end)
+        -- opts.onDragRow(fromRow, toRow): drag a row onto another one (a thin
+        -- accent line shows where it lands; OnUpdate only while dragging)
+        if opts.onDragRow then
+            line:RegisterForDrag("LeftButton")
+            line:SetScript("OnDragStart", function(f)
+                if not f.row then return end
+                self.dragRow = f.row
+                f:SetAlpha(0.45)
+                if not self.dropMark then
+                    self.dropMark = self.body:CreateTexture(nil, "OVERLAY")
+                    self.dropMark:SetTexture(Theme.WHITE)
+                    self.dropMark:SetVertexColor(Theme.Color("accent"))
+                    self.dropMark:SetHeight(2)
+                end
+                f:SetScript("OnUpdate", function()
+                    local over = self:LineUnderMouse()
+                    self.dropMark:ClearAllPoints()
+                    if over and over.row and over ~= f then
+                        local below = (over.row.k or 0) > (f.row.k or 0)
+                        self.dropMark:SetPoint(below and "BOTTOMLEFT" or "TOPLEFT", over, below and "BOTTOMLEFT" or "TOPLEFT", 0, 0)
+                        self.dropMark:SetPoint(below and "BOTTOMRIGHT" or "TOPRIGHT", over, below and "BOTTOMRIGHT" or "TOPRIGHT", 0, 0)
+                        self.dropMark:Show()
+                    else
+                        self.dropMark:Hide()
+                    end
+                end)
+            end)
+            line:SetScript("OnDragStop", function(f)
+                f:SetScript("OnUpdate", nil)
+                f:SetAlpha(1)
+                if self.dropMark then self.dropMark:Hide() end
+                self.dragEnd = GetTime()
+                local from = self.dragRow
+                self.dragRow = nil
+                local over = self:LineUnderMouse()
+                if from and over and over.row and over.row ~= from then ns.Safe(opts.onDragRow, from, over.row) end
+            end)
+        end
         line:SetScript("OnEnter", function(f) if f.row and opts.onEnter then ns.Safe(opts.onEnter, f, f.row) end end)
         line:SetScript("OnLeave", function() GameTooltip:Hide() end)
         self.lines[i] = line
@@ -595,10 +644,29 @@ function UI.List(parent, opts)
                                 tx:SetVertexColor(v, v, v)
                             end
                             tx:Show()
+                            -- e.item: hovering the icon shows that item (Shift-click links it)
+                            cell.hits = cell.hits or {}
+                            local hit = cell.hits[k]
+                            if e.item and not hit then
+                                hit = CreateFrame("Button", nil, cell)
+                                hit:SetFrameLevel(cell:GetFrameLevel() + 3)
+                                hit:SetScript("OnEnter", function(b) if b.item then ns.Items.ShowTooltip(b, b.item) end end)
+                                hit:SetScript("OnLeave", function() GameTooltip:Hide() end)
+                                hit:SetScript("OnClick", function(b)
+                                    if IsShiftKeyDown() and ChatEdit_InsertLink and b.item then ChatEdit_InsertLink(ns.Items.Link(b.item) or "") end
+                                end)
+                                cell.hits[k] = hit
+                            end
+                            if hit then
+                                hit.item = e.item
+                                hit:ClearAllPoints(); hit:SetAllPoints(tx)
+                                hit:SetShown(e.item ~= nil)
+                            end
                         end
                         for k = #(icons or {}) + 1, #cell.row do
                             cell.row[k]:Hide()
                             if cell.counts[k] then cell.counts[k]:Hide() end
+                            if cell.hits and cell.hits[k] then cell.hits[k]:Hide() end
                         end
                     end
                     if cell.toggle then cell.toggle:Refresh() end
@@ -694,6 +762,17 @@ function UI.List(parent, opts)
         self.emptyText, self.emptyHint, self.emptyIcon = text, hint, icon
         self:EmptyFrame()
         self:UpdateEmpty()
+    end
+
+    -- columns with "shown": lay out again when it changes
+    function list:Relayout()
+        local sig = {}
+        for i, col in ipairs(opts.columns) do sig[i] = (not col.shown or col.shown()) and "1" or "0" end
+        sig = table.concat(sig)
+        if sig == self.shownSig then return end
+        self.shownSig, self.headerW = sig, nil
+        for _, line in ipairs(self.lines or {}) do line.layoutW = nil end
+        layoutCells(self.header.cells, self.header)
     end
 
     list:SetScript("OnSizeChanged", function(self)

@@ -455,30 +455,82 @@ UI.AddPage("council", L.PAGE_COUNCIL, 40, function(content, page)
     export:SetPoint("RIGHT", share, "LEFT", -8, 0)
 
     -- row 2: the numbers of the raid shown
+    local BANNER_H = 92
     local KPIS = { { "items", "accent", "package", "LCS_KPI_ITEMS" }, { "main", "warn", "star", "LCS_KPI_MAIN" },
         { "off", "lapis", "shield", "LCL_KPI_OFF" }, { "trade", "bad", "clock", "LCL_KPI_TRADE" } }
     local kpis = {}
     for i, k in ipairs(KPIS) do
         local c = UI.Card(history, 3)
-        c:SetHeight(74)
+        -- compact: caption on top, the number with its note beside it below
+        c:SetHeight(50)
         c.cap = UI.Text(c, 10, k[2], "LEFT", nil, true)
-        c.cap:SetPoint("TOPLEFT", c, "TOPLEFT", 16, -12); c.cap:SetPoint("TOPRIGHT", c, "TOPRIGHT", -10, -12)
+        c.cap:SetPoint("TOPLEFT", c, "TOPLEFT", 14, -8); c.cap:SetPoint("TOPRIGHT", c, "TOPRIGHT", -34, -8)
         c.cap:SetText(ns.Upper(L[k[4]]))
-        c.value = UI.Text(c, 22, k[1] == "trade" and "bad" or "text", "LEFT", nil, true)
-        c.value:SetPoint("TOPLEFT", 16, -26)
+        c.value = UI.Text(c, 18, k[1] == "trade" and "bad" or "text", "LEFT", nil, true)
+        c.value:SetPoint("BOTTOMLEFT", 14, 7)
         c.sub = UI.Text(c, 10.5, "textDim", "LEFT")
-        c.sub:SetPoint("TOPLEFT", 16, -52); c.sub:SetPoint("TOPRIGHT", -10, -52)
+        c.sub:SetPoint("BOTTOMLEFT", c.value, "BOTTOMRIGHT", 8, 2); c.sub:SetPoint("RIGHT", c, "RIGHT", -10, 0)
         c.sub:SetHeight(13); c.sub:SetWordWrap(false)
         c.bar = UI.Fill(c, k[2], "ARTWORK")
         c.bar:SetWidth(2); c.bar:SetPoint("TOPLEFT", 1, -1); c.bar:SetPoint("BOTTOMLEFT", 1, 1)
         -- the kind as an icon on the right
-        c.icon = UI.Icon(c, k[3], 18, k[2])
-        c.icon:SetPoint("TOPRIGHT", -14, -12)
+        c.icon = UI.Icon(c, k[3], 16, k[2])
+        c.icon:SetPoint("TOPRIGHT", -12, -8)
         c.icon:SetAlpha(0.5)
         kpis[i] = c
         kpis[k[1]] = c
     end
     page.councilKpis = kpis
+
+    -- the four numbers sit on a strip with the raid's loading screen, its
+    -- name and the evening above them: which raid and which night at a glance
+    local banner = CreateFrame("Frame", nil, history)
+    banner:SetHeight(BANNER_H)
+    banner:SetFrameLevel(history:GetFrameLevel() + 1)
+    banner.art = banner:CreateTexture(nil, "BACKGROUND")
+    banner.art:SetAllPoints()
+    banner.shade = banner:CreateTexture(nil, "BORDER")
+    banner.shade:SetAllPoints()
+    banner.shade:SetTexture(Theme.WHITE)
+    banner.shade:SetVertexColor(0, 0, 0)
+    banner.shade:SetAlpha(0.45)
+    banner.fade = banner:CreateTexture(nil, "BORDER", nil, 1)
+    banner.fade:SetPoint("TOPLEFT"); banner.fade:SetPoint("BOTTOMLEFT")
+    banner.fade:SetWidth(420)
+    banner.fade:SetTexture(Theme.WHITE)
+    if banner.fade.SetGradient and CreateColor then
+        pcall(banner.fade.SetGradient, banner.fade, "HORIZONTAL", CreateColor(0, 0, 0, 0.55), CreateColor(0, 0, 0, 0))
+    else
+        banner.fade:SetVertexColor(0, 0, 0); banner.fade:SetAlpha(0.3)
+    end
+    banner.line = UI.Fill(banner, "borderDim", "ARTWORK")
+    UI.Hair(banner.line)
+    banner.line:SetPoint("BOTTOMLEFT"); banner.line:SetPoint("BOTTOMRIGHT")
+    banner.title = UI.Text(banner, 18, "text", "LEFT", nil, true)
+    banner.title:SetPoint("TOPLEFT", 14, -9)
+    banner.info = UI.Text(banner, 12, "textDim", "LEFT")
+    banner.info:SetPoint("LEFT", banner.title, "RIGHT", 12, -1)
+    for _, c in ipairs(kpis) do c:SetFrameLevel(banner:GetFrameLevel() + 2) end
+    history.banner = banner
+    page.councilBanner = banner
+    banner:SetScript("OnSizeChanged", function() if banner.drawn then banner.Draw(banner.zone) end end)
+    history:HookScript("OnHide", function() banner:Hide() end)
+    -- the picture: a slice from the middle, as wide as the strip
+    function banner.Draw(zone)
+        local path = zone and Council.LoadScreen(zone, banner.art)
+        if path then
+            banner.art:SetTexture(path)
+            local w, h = banner:GetWidth() or 900, banner:GetHeight() or BANNER_H
+            local frac = math.min(1, (4 / 3) / math.max(1, w / h))   -- loading screens are 4:3
+            banner.art:SetTexCoord(0, 1, 0.42 - frac / 2, 0.42 + frac / 2)
+            banner.shade:SetAlpha(0.45)
+        else
+            banner.art:SetTexture(ns.media .. "Maps\\thanes")
+            banner.art:SetTexCoord(0, 1, 0, 1)
+            banner.shade:SetAlpha(0.35)
+        end
+        banner.zone, banner.path, banner.drawn = zone, path, true
+    end
 
     -- row 3: the evening shown as a heading – zone, date, items – and a link to pick another
     local eveningHead = CreateFrame("Frame", nil, history)
@@ -1024,6 +1076,7 @@ UI.AddPage("council", L.PAGE_COUNCIL, 40, function(content, page)
         share:Hide(); export:Hide(); searchBox:Hide()
         scope:SetShown(hist); raidChip:SetShown(hist)
         for _, c in ipairs(kpis) do c:SetShown(hist) end
+        history.banner:SetShown(hist)
         side:SetShown(hist); side.card2:SetShown(hist and #side.chips > 0 and side.chips[1]:IsShown()); side.card3:SetShown(hist)
         history.lootHint:SetShown(hist); history.lootUndo:Update()
         if not hist then history.lootUndo:Hide() end
@@ -1044,15 +1097,17 @@ UI.AddPage("council", L.PAGE_COUNCIL, 40, function(content, page)
             mlHint:SetShown(Council.IsMasterLooter and Council.IsMasterLooter() and w - used > 160 or false)
             mlHint:SetPoint("TOPRIGHT", 0, -6)
             mlHint:SetWidth(math.max(10, w - used))
-            -- the numbers: four tiles over the whole width
+            -- the numbers: four tiles on the raid strip
             local gap = 10
-            local tw = (w - 3 * gap) / 4
+            local tw = (w - 28 - 3 * gap) / 4
+            history.banner:ClearAllPoints()
+            history.banner:SetPoint("TOPLEFT", 0, -38); history.banner:SetPoint("TOPRIGHT", 0, -38)
             for k, c in ipairs(kpis) do
                 c:ClearAllPoints()
-                c:SetPoint("TOPLEFT", (k - 1) * (tw + gap), -38)
+                c:SetPoint("TOPLEFT", history.banner, "TOPLEFT", 14 + (k - 1) * (tw + gap), -32)
                 c:SetWidth(tw)
             end
-            listTop = -38 - 74 - 12
+            listTop = -38 - BANNER_H - 10
             side:ClearAllPoints(); side:SetPoint("TOPRIGHT", 0, listTop)
             side.card2:ClearAllPoints(); side.card2:SetPoint("TOPRIGHT", side, "BOTTOMRIGHT", 0, -10)
             side.card3:ClearAllPoints()
@@ -1148,11 +1203,17 @@ UI.AddPage("council", L.PAGE_COUNCIL, 40, function(content, page)
         if e then
             eveningHead.title:SetText(e.zone or date("%A", e.t))
             eveningHead.info:SetText(date("%a %d.%m.", e.t) .. "  ·  " .. L.LC_N_ITEMS:format(e.n))
+            history.banner.title:SetText(e.zone or date("%A", e.t))
+            history.banner.info:SetText(date("%A, %d.%m.%Y", e.t) .. "  ·  " .. L.LC_N_ITEMS:format(e.n))
+            history.banner.Draw(e.zone)
         else
             local total = 0
             for _, x in ipairs(evenings()) do total = total + x.n end
             eveningHead.title:SetText(L.LC_ALL_EVENINGS)
             eveningHead.info:SetText(L.LC_N_ITEMS:format(total))
+            history.banner.title:SetText(filter.evening == "week" and L.LCS_LAST_7 or L.LC_ALL_EVENINGS)
+            history.banner.info:SetText(L.LC_N_ITEMS:format(total))
+            history.banner.Draw(nil)
         end
         -- the views with their counts
         local nAll = 0
@@ -1231,6 +1292,10 @@ UI.AddPage("council", L.PAGE_COUNCIL, 40, function(content, page)
     local syncTab = ns.CouncilTabs.Sync(holder)
     syncTab:Hide()
     tabs.sync = syncTab
+    -- BiS & Prio: the lists from the website, prio per item, suggestions
+    local bisTab = ns.CouncilTabs.Bis(holder)
+    bisTab:Hide()
+    tabs.bis = bisTab
 
     -- setup
     local setup = CreateFrame("Frame", nil, holder)
@@ -1433,6 +1498,10 @@ UI.AddPage("council", L.PAGE_COUNCIL, 40, function(content, page)
     end })
     mine:Toggle(L.LCS2_HIDE_UNUSABLE, function() return S().lcHideUnusable ~= false end, function(v) S().lcHideUnusable = v end, { tip = L.LCS2_HIDE_UNUSABLE_TIP })
     mine:Toggle(L.LC_AUTOPASS, function() return S().lcAutoPass end, function(v) S().lcAutoPass = v end, { tip = L.LC_AUTOPASS_TIP })
+    mine:Toggle(L.BIS_SUGG_OPT, function() return S().lcSuggest ~= false end, function(v)
+        S().lcSuggest = v
+        if ns.CouncilWindow then ns.CouncilWindow.Refresh() end
+    end, { tip = L.BIS_SUGG_OPT_TIP })
     mine:Toggle(L.LCS2_SOUND, function() return S().lcSound ~= false end, function(v) S().lcSound = v end)
     mine:Toggle(L.LCI_OPT, function() return S().lcItemTip ~= false end, function(v) S().lcItemTip = v end, { tip = L.LCI_OPT_TIP })
     local q = ns.CouncilQueue.Options
@@ -1479,7 +1548,7 @@ UI.AddPage("council", L.PAGE_COUNCIL, 40, function(content, page)
     -- announcing awards
     local ann = form:Section(L.LC_ANNOUNCE_SECTION, { collapsed = true })
     ann:Segment(L.LC_ANNOUNCE_CHANNEL, { { value = "RAID", text = L.LC_CH_RAID }, { value = "RAID_WARNING", text = L.LC_CH_RW },
-        { value = "NONE", text = L.LC_CH_NONE } }, function() return cfg().announce == false and "NONE" or (cfg().announceChannel or "RAID") end,
+        { value = "NONE", text = L.LC_CH_NONE } }, function() return cfg().announce == false and "NONE" or (cfg().announceChannel or "RAID_WARNING") end,
         function(v) cfg().announce = v ~= "NONE"; cfg().announceChannel = v; changed() end, { col = 0, width = 330, tip = L.LC_ANNOUNCE_CHANNEL_TIP,
             locked = readOnly, lockTip = L.ADM_LC_ONLY })
     ns.Messages.Rows(ann, { "lcAward", "lcRoll" })
@@ -1606,7 +1675,7 @@ UI.AddPage("council", L.PAGE_COUNCIL, 40, function(content, page)
     tabs.setup = setup
 
     local bar = UI.SubTabs(content, { { key = "history", title = L.LCS_TAB_LOOT }, { key = "queue", title = L.LCS_TAB_QUEUE },
-        { key = "archive", title = L.LCH_TAB }, { key = "test", title = L.LCH_TEST_TAB },
+        { key = "bis", title = L.BIS_TITLE }, { key = "archive", title = L.LCH_TAB }, { key = "test", title = L.LCH_TEST_TAB },
         { key = "sync", title = L.LCY_TAB }, { key = "setup", title = L.SETTINGS_TAB } }, function(key)
         -- Loot and Item Queue are the same frame with a different view
         if key == "history" then filter.view = "history"
@@ -1616,7 +1685,7 @@ UI.AddPage("council", L.PAGE_COUNCIL, 40, function(content, page)
         tabs[frameKey].Refresh()
     end)
     bar:SetPoint("TOPLEFT", 0, 0)
-    bar:SetPoint("TOPRIGHT", content, "TOPLEFT", 470, 0)
+    bar:SetPoint("TOPRIGHT", content, "TOPLEFT", 560, 0)
     bar:Select("history")
     -- the buttons start right after the last tab (more room for their names)
     local lastTab = bar.buttons[#bar.buttons]
@@ -1628,6 +1697,7 @@ UI.AddPage("council", L.PAGE_COUNCIL, 40, function(content, page)
     ns.CouncilPage = { ShowSetup = function() bar:Select("setup") end, ShowHistory = function() bar:Select("history") end, bar = bar,
         ShowArchive = function() bar:Select("archive") end, ShowTest = function() bar:Select("test") end,
         ShowSync = function() bar:Select("sync") end,
+        ShowBis = function() bar:Select("bis") end,
         -- one of the loot views: "session", "looted", "history"
         ShowView = function(view)
             filter.view = view

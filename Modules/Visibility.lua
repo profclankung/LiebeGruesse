@@ -27,7 +27,7 @@ local GROUP_OF = {
     qolMana = "qol", qolTexts = "qol", qolDebuffs = "qol", qolTTK = "qol", qolRF = "qol", qolItems = "qol",
     qolItemsCD = "qol", qolLava = "qol",
     blessingsBar = "raid", blessOverview = "raid", raidMenu = "raid", lcBar = "raid", tradeTimers = "raid",
-    runTimer = "raid", quickBar = "other", notifyBell = "other",
+    quickBar = "other", notifyBell = "other",
 }
 V.GROUPS = { "cooldowns", "qol", "raid", "other" }
 

@@ -1,12 +1,12 @@
 ## Interface: 16001
 ## Title: Liebe Grüße |cffe8c27aGuild Tools|r
-## Notes: Guild tools for Liebe Grüße: roster, inspect, feed, loot council, cooldowns, speedruns, achievements and version check.
-## Notes-enUS: Guild tools for Liebe Grüße: roster, inspect, feed, loot council, cooldowns, speedruns, achievements and version check.
+## Notes: Guild tools for Liebe Grüße: roster, inspect, feed, loot council, cooldowns, achievements and version check.
+## Notes-enUS: Guild tools for Liebe Grüße: roster, inspect, feed, loot council, cooldowns, achievements and version check.
 ## Author: Liebe Grüße
 ## X-Curse-Project-ID: 1828767
-## Version: 1.5.7
+## Version: 1.5.8
 ## SavedVariables: LiebeGruesseDB
-## X-LG-Modules: LiebeGruesse_Cooldowns, LiebeGruesse_Council, LiebeGruesse_Blessings, LiebeGruesse_ReadyCheck, LiebeGruesse_Macros, LiebeGruesse_Attune, LiebeGruesse_Community, LiebeGruesse_Professions, LiebeGruesse_Feed, LiebeGruesse_Stats, LiebeGruesse_Runs, LiebeGruesse_Achievements, LiebeGruesse_QuickBar, LiebeGruesse_Tooltips, LiebeGruesse_NotifyLog, LiebeGruesse_Features, LiebeGruesse_QoL, LiebeGruesse_Analysis, LiebeGruesse_Debug
+## X-LG-Modules: LiebeGruesse_Cooldowns, LiebeGruesse_Council, LiebeGruesse_Blessings, LiebeGruesse_ReadyCheck, LiebeGruesse_Macros, LiebeGruesse_Community, LiebeGruesse_Professions, LiebeGruesse_Feed, LiebeGruesse_Stats, LiebeGruesse_Achievements, LiebeGruesse_QuickBar, LiebeGruesse_Tooltips, LiebeGruesse_NotifyLog, LiebeGruesse_Features, LiebeGruesse_QoL, LiebeGruesse_Analysis, LiebeGruesse_Debug
 ## X-LG-Parts: LiebeGruesse_Guide
 ## OptionalDeps: PriceGraphForever, Auctionator, TradeSkillMaster, LibSharedMedia-3.0, EllesmereUI
 ## IconTexture: Interface\AddOns\LiebeGruesse\Media\icon

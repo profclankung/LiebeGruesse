@@ -19,7 +19,8 @@ local function opts()
     -- on/off "altClick" switch only survives as "off"; Alt is left to other tools.
     if o.clickMod == nil then o.clickMod = (o.altClick == false) and "off" or "ctrl" end
     o.altClick = nil
-    if o.autoAdd == nil then o.autoAdd = false end
+    -- 1.5.8: your own loot goes into the queue by itself (on once for everybody)
+    if not o.autoAdd158 then o.autoAdd158 = true; o.autoAdd = true end
     if o.boe == nil then o.boe = false end
     return o
 end

@@ -27,7 +27,7 @@ Guide.LIST = {
       who = { "Everyone" }, test = "test list",
       sum = "What the addon does, how it talks to other members and how to find your way around.",
       steps = {
-          { "Log in", "Your addon reads your own character – gear, talents, professions, attunements – and shares it with guild members who use the addon." },
+          { "Log in", "Your addon reads your own character – gear, talents, professions – and shares it with guild members who use the addon." },
           { "Open /lg", "Pages are grouped in the sidebar. Search above the pages finds any page, setting, command, member or recipe." },
           { "Hover, then click", "Almost everything explains itself on mouseover. A left click does the action right where you are." },
           { "Try it alone", "Every feature has a test – Settings › Test suite (/lg tests) runs them and switches running ones off. Test data is never sent or saved. /lg setup shows what is still open." },
@@ -54,7 +54,7 @@ Guide.LIST = {
       tips = { "The three dots under DATA show whether gear, talents and professions are known.",
           "The real 3D model only works while the member is in sight (group, target, mouseover) – otherwise race, gender and gear.",
           "Missing enchants are marked in red.", "Your own characters are tinted blue; “Filter” narrows by class, rank, profession or your characters." },
-      shared = "Your profile (gear, talents, stats, professions, attunements) – to guild members with the addon, only when it changed.",
+      shared = "Your profile (gear, talents, stats, professions) – to guild members with the addon, only when it changed.",
       cmds = { "/lg roster", "/lg test compare", "/lg test model" } },
 
     { key = "feed", section = "guild", icon = "newspaper", name = "Guild Feed", page = "feed", module = "feed",
@@ -160,18 +160,19 @@ Guide.LIST = {
       shared = "Session, answers and votes – in the raid. History to the guild (checked on arrival).",
       cmds = { "/lg lc", "/lg lc add all", "/lg lc start", "/lg lc history", "/lg lc export [rclc|gargul|nota|csv]", "/lg lc test", "/lg test lchistory" } },
 
-    { key = "attune", section = "raid", icon = "shield", name = "Attunements", page = "attune",
-      who = { "Everyone", "Raid lead" }, test = "test attune",
-      sum = "Who is attuned for Molten Core, Onyxia, Blackwing Lair and Naxxramas, how far everyone got in the quest chain – and who carries which dungeon keys.",
+    { key = "bis", section = "raid", icon = "star", name = "BiS & Prio", page = "mybis", module = "council",
+      who = { "Raiders", "Officers" },
+      sum = "The guild's BiS lists in the game: your BiS on your own model, suggestions to the officers and the priority during the loot council.",
       steps = {
-          { "Read automatically", "From your quest log, level, reputation and bags, including the bank." },
-          { "Shared with your profile", "No extra step – it travels with the roster data." },
-          { "Pick a raid", "On the left: who is attuned, who is how far and what their next step is. Overview shows everything as a table." },
+          { "Get the lists", "An officer pastes the code from the website (Loot Council › BiS & Prio › Exchange with the website) – everyone in the guild gets the lists." },
+          { "See your BiS", "The BiS Manager shows your character wearing your plan, what each item gains you and where it drops; click a slot for every alternative." },
+          { "Suggest a change", "Click an item for \"as BiS\" or \"up / down\", or drag it to another place – the officers get it, even when they are offline right now." },
+          { "Loot by priority", "During a session a window beside the council window ranks who wants the item: tier, status, loot tonight, items of the last 30 days." },
       },
-      where = { { "page", "Page", "Raid tools › Attunements" }, { "users", "Armory", "Attunements card" } },
-      tips = { "Open your bank once so keys stored there count.", "Members without the addon show no attunements – unless they use another attunement addon you have too." },
-      shared = "Your attunements and keys, as part of your profile.",
-      cmds = { "/lg attune", "/lg test attune" } },
+      where = { { "page", "Page", "Raid › BiS Manager (/lg bis, a key; Own window opens it apart) – everyone" }, { "page", "Tab", "Loot Council › BiS & Prio – BiS per spec, items, suggestions (officers)" } },
+      tips = { "A tick in the BiS Manager marks what you wear already; set the stat weights under Weights.", "Officers: Suggestions (N) lights up when raiders sent something new." },
+      shared = "The lists from the website to the guild; your suggestions to the officers (whispered until each has them).",
+      cmds = { "/lg bis", "/lg lc" } },
 
     { key = "cooldowns", section = "raid", icon = "timer", name = "Cooldowns", page = "cooldowns", module = "cooldowns",
       who = { "Everyone", "Raid lead" }, test = "test cd",
@@ -217,24 +218,6 @@ Guide.LIST = {
       tips = { "\"Preview\" on the page shows an element with sample content for 20 seconds." },
       shared = "Nothing – it all stays on your computer.",
       cmds = { "/lg test qol" } },
-
-    { key = "runs", section = "raid", icon = "flag", name = "Speedruns", page = "runs", module = "runs",
-      who = { "Everyone" }, test = "test runtimer",
-      sum = "Dungeon (and raid) runs from the first pull to the end boss – splits, deaths, guild records and boss pulls & wipes.",
-      steps = {
-          { "Enter a dungeon", "The run starts with the first fight (or when you enter, setting) and ends with the end boss." },
-          { "Watch the splits", "The timer shows every boss against your best or the guild record – green ahead, red behind." },
-          { "Records", "A new guild record is checked (end boss, time, group) and shared – everyone sees the leaderboard." },
-          { "Share", "Every record: post it in guild or party chat, or copy it for Discord." },
-      },
-      where = { { "page", "Page", "Raid tools › Speedruns" }, { "hud", "HUD", "Run timer – movable, with lock" },
-          { "toast", "Toast", "New personal best / guild record" } },
-      tips = { "Deaths can add a penalty to the time (Settings, e.g. +5 s each) – the same for every record you see.",
-          "Wings (Scarlet Monastery, Dire Maul, Maraudon, Stratholme, Blackrock Spire) count on their own.",
-          "Boss stats: pulls, wipes, kill rate, fastest kill and first-try kills per boss.",
-          "No combat log on Forever: DPS/HPS stay empty unless the client offers its own damage meter." },
-      shared = "Guild records and personal bests that make the top 10 – to the guild.",
-      cmds = { "/lg runs", "/lg test runtimer", "/lg test runs", "/lg test runs ids", "/lg test runshare" } },
 
     { key = "trade", section = "raid", icon = "timer", name = "Trade timers", page = "council",
       who = { "Loot master" }, test = "test trade",
@@ -287,7 +270,7 @@ Guide.LIST = {
       who = { "Everyone" }, test = "test badge",
       sum = "Dungeon, open world and raid achievements in eight tiers from bronze to challenger – with progress, counters and unlock dates.",
       steps = {
-          { "Play", "Speedruns, first-try kills, quests, zones, rares, raid nights … everything counts by itself." },
+          { "Play", "First-try kills, quests, zones, rares, raid nights … everything counts by itself." },
           { "See your progress", "Each card shows the counter, a bar to the next tier and when you unlocked it." },
           { "New tier", "A toast (with sound, if you like) – and the badge in your Armory." },
           { "Guild overview", "Members ranked by tier points (click one to see the badges) – or every achievement with its best holders." },
@@ -515,16 +498,6 @@ LIVE.feed = function()
     if last and ns.Feed then local ok, t = pcall(ns.Feed.Text, last); if ok then line = "Latest: " .. t end end
     return { big = num(kinds.boss or 0), unit = ("boss kills · %d level-ups"):format(kinds.lvl or 0), line = line, rows = rows }
 end
-LIVE.attune = function()
-    local at = ns.Attune and ns.Attune.Parse(me().at) or {}
-    local names, n, rows = {}, 0, {}
-    for _, e in ipairs(ns.Attune and ns.Attune.LIST or {}) do
-        local has = at[e.key]
-        if has then n = n + 1; names[#names + 1] = e.short end
-        rows[#rows + 1] = { tag = has and "YES" or "–", hex = has and "1fb68c" or "8a857e", text = e.name, right = e.kind == "attune" and "raid" or "key" }
-    end
-    return { big = tostring(n), unit = "attunements & keys on you", line = #names > 0 and table.concat(names, " · ") or "None yet – the page shows how to get them.", rows = rows }
-end
 LIVE.professions = function()
     local parts, rows = {}, {}
     for _, p in pairs(me().pr or {}) do
@@ -642,7 +615,6 @@ local function stack(kinds, o) return function() return { kind = "stack", kinds 
 PREVIEW.feed = stack({ "boss", "loot" }, { max = 2 })
 PREVIEW.council = stack({ "lc" })
 PREVIEW.achievements = stack({ "ach" })
-PREVIEW.runs = stack({ "runs" })
 PREVIEW.versions = stack({ "update" })
 PREVIEW.notify = stack({ "announce", "lvl" }, { max = 2 })
 PREVIEW.start = stack({ "first", "lvl" }, { max = 2 })
@@ -691,12 +663,6 @@ PREVIEW.stats = function()
     local st = char().stats or {}
     return { kind = "count", items = { { n = tonumber(st.quests) or 0, label = "quests" }, { n = tonumber(st.deaths) or 0, label = "deaths" },
         { n = math.floor((tonumber(st.goldIn) or 0) / 10000), label = "gold earned" } } }
-end
-PREVIEW.attune = function()
-    local at = ns.Attune and ns.Attune.Parse(me().at) or {}
-    local a, k = 0, 0
-    for _, e in ipairs(ns.Attune and ns.Attune.LIST or {}) do if at[e.key] then if e.kind == "attune" then a = a + 1 else k = k + 1 end end end
-    return { kind = "count", items = { { n = a, label = "raids attuned" }, { n = k, label = "keys" } } }
 end
 
 function Guide.Preview(e)
@@ -1479,7 +1445,12 @@ local function fillChapter(W, e)
         ry = ry + h + 10
     end
 
-    local cmds = e.cmds or {}
+    -- players see the commands they use; test and diagnostic ones only officers
+    local cmds = {}
+    local tools = ns.DevGroupShown and ns.DevGroupShown()
+    for _, x in ipairs(e.cmds or {}) do
+        if tools or not (x:find("^/lg tests?%f[%W]") or x:find("^/lg %a+ test$") or x:find("^/lg perf") or x == "/lg ver" or x == "/lg cd preview") then cmds[#cmds + 1] = x end
+    end
     c.cmds:SetShown(#cmds > 0)
     for _, chip in ipairs(c.chips) do chip:Hide() end
     if #cmds > 0 then

@@ -275,8 +275,10 @@ local function idFilter(ids)
 end
 Native.IdFilter = idFilter
 
+-- (on the own anchor: the text sits in the game's aura frame, which is locked in
+-- combat; the frame's own icon parts are hidden, so the anchor shows only the text)
 local function textAlpha(t)
-    if t.text then t.text:SetAlpha((not t.combatOnly or fighting) and 1 or 0) end
+    if t.anchor then pcall(t.anchor.SetAlpha, t.anchor, (not t.combatOnly or fighting) and 1 or 0) end
 end
 
 local function newTimer(source, owner)

@@ -289,6 +289,7 @@ function H.AddAll(auto)
             if ns.Call(GetCursorInfo) and not t.test then ClearCursor() end
             if added > 0 then ns.Print(L.LCT_ADDED:format(added, Names.Display(t.partner))) end
             ns.Print(L.LCT_STOPPED:format(Items.Link(r.i) or r.i, why or "?"))
+            if auto and H.Options().popup and not t.test then H.Show() end
             H.Refresh()
         end
     end
@@ -315,8 +316,11 @@ ns.On("TRADE_SHOW", function()
     end
     H.trade = { partner = partner, slots = tradeSlots(), before = before }
     if #due == 0 then return end
-    if H.Options().popup then H.Show() end
-    if H.Options().autoAdd and not inCombat() then
+    -- items go in by themselves: the list only comes up when that is not possible
+    -- (in combat) or when it stopped (H.AddAll) – no window on every trade
+    local auto = H.Options().autoAdd and not inCombat()
+    if H.Options().popup and not auto then H.Show() end
+    if auto then
         ns.After(0.4, function() if H.trade and H.trade.partner == partner then H.AddAll(true) end end)
     end
 end)
