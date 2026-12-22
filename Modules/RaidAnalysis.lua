@@ -277,10 +277,17 @@ function RA.ReadSnapshot()
 end
 function RA.Snapshot() return snap end
 
+-- a raid group counts everywhere but in a dungeon or battleground: a raid group
+-- in Blackrock Spire is no raid (raids and world bosses are)
+function RA.Active()
+    if not IsInRaid() then return false end
+    return ns.Call(IsInInstance) ~= true or ns.RaidInstance()
+end
+
 -- out of combat in a raid: read again on changes, at most every 2 s (throttle)
 local readPending = false
 local function readSoon()
-    if readPending or not IsInRaid() or ns.InCombat() then return end
+    if readPending or not RA.Active() or ns.InCombat() then return end
     readPending = true
     ns.After(2, function() readPending = false; RA.ReadSnapshot() end)
 end
@@ -290,7 +297,7 @@ local watch = CreateFrame("Frame")
 RA.watchFrame = watch
 local watching = false
 local function updateWatch()
-    local want = IsInRaid() and true or false
+    local want = RA.Active()
     if want == watching then return end
     watching = want
     if want then
@@ -311,8 +318,8 @@ watch:SetScript("OnEvent", function(_, event, unit)
 end)
 ns.On("GROUP_ROSTER_UPDATE", function() ns.Debounce("ra-watch", 1, updateWatch) end)
 ns.On("PLAYER_ENTERING_WORLD", function() ns.After(3, function() updateWatch(); readSoon() end) end)
-ns.On("READY_CHECK", function() if IsInRaid() then ns.After(0.5, RA.ReadSnapshot) end end)
-ns.On("PLAYER_REGEN_ENABLED", function() if IsInRaid() then readSoon() end end)
+ns.On("READY_CHECK", function() if RA.Active() then ns.After(0.5, RA.ReadSnapshot) end end)
+ns.On("PLAYER_REGEN_ENABLED", function() if RA.Active() then readSoon() end end)
 
 ---------------------------------------------------------------------------
 -- The own role: what the group says, else the talents, else damage
@@ -352,7 +359,7 @@ function RA.Possible(len, cd, readyIn)
 end
 
 ns.On("ENCOUNTER_START", function(_, encounterID, name)
-    if not IsInRaid() or ns.IsSecret(encounterID) then return end
+    if not RA.Active() or ns.IsSecret(encounterID) then return end
     -- (nothing read before the pull, e.g. a /reload in the fight: flask, food and weapon unknown)
     local base = snap or { fx = {}, bags = {}, trinkets = {}, unknown = true }
     fight = { e = encounterID, n = (type(name) == "string" and not ns.IsSecret(name)) and name or nil,

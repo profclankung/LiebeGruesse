@@ -4,7 +4,7 @@
 ## Group: LiebeGruesse
 ## Notes: Quality of life helpers: warnings, texts, debuffs, mana, items, time to kill.
 ## Author: Liebe Grüße
-## Version: 1.5.9
+## Version: 1.5.10
 ## Dependencies: LiebeGruesse
 ## IconTexture: Interface\AddOns\LiebeGruesse\Media\icon
 ## X-LG-Module: qol

@@ -4,7 +4,7 @@
 ## Group: LiebeGruesse
 ## Notes: Loot council: votes, item queue, trade timers, handover.
 ## Author: Liebe Grüße
-## Version: 1.5.9
+## Version: 1.5.10
 ## Dependencies: LiebeGruesse
 ## LoadOnDemand: 1
 ## SavedVariables: LiebeGruesse_CouncilDB

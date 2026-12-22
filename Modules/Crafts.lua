@@ -92,10 +92,14 @@ local function catalog()
     return ns.db.catalog
 end
 
-local dirty = true
+-- dirty: something was learned, the index is built anew; roster: only the guild
+-- list was updated (every few minutes, mostly nothing changed): compared first
+local dirty, rosterDirty = true, false
+local namesCache = {}
+local function announce() ns.Debounce("crafts-changed", 1, function() ns.Fire("LG_CRAFTS") end) end
 local function changed()
     dirty = true
-    ns.Debounce("crafts-changed", 1, function() ns.Fire("LG_CRAFTS") end)
+    announce()
 end
 
 function Crafts.Learn(id, prof, name, output, yield, reagents)
@@ -109,20 +113,25 @@ function Crafts.Learn(id, prof, name, output, yield, reagents)
     if type(reagents) == "table" and next(reagents) then e.r = reagents end
     if type(name) == "string" then e.n = name end
     c[id] = e
+    namesCache[id] = nil
     changed()
 end
 
 function Crafts.Meta(id) return catalog()[id] end
 
 local nameCache = {}
-function Crafts.Name(id)
+-- quiet: for walks over every recipe – no item is loaded from the server for it
+function Crafts.Name(id, quiet)
     local n = nameCache[id]
     if n then return n end
     n = ns.Profile.RecipeName(id)
     if not n then
         -- the client's own item name first; the stored name is the scanner's language
         local e = catalog()[id]
-        if e and e.o then local info = Items.Info(e.o); n = info and info.name end
+        if e and e.o then
+            if quiet then n = Items.KnownName(e.o)
+            else local info = Items.Info(e.o); n = info and info.name end
+        end
         -- not cached until the client knows the item (the stored name is only a fallback)
         if not n then return e and e.n or ("#" .. id) end
     end
@@ -223,6 +232,7 @@ local function unpackInto(text, prof)
             e.y = tonumber(yield)
             if next(reagents) then e.r = reagents end
             catalog()[id] = e
+            namesCache[id] = nil
             n = n + 1
         end
     end
@@ -244,7 +254,46 @@ end
 --   profs[key] = { key, members = { [memberKey] = { s, m, x, t } }, recipes = { [id] = { memberKey, ... } } }
 ---------------------------------------------------------------------------
 local index
-local byOutput, byName
+local byOutput, byName, byNorm
+
+-- what the index was built from: to see whether a roster update changed anything
+local snapshot
+local function memberSnap(m)
+    local s = { n = 0 }
+    for i, pr in ipairs(m.pr or {}) do
+        s.n = s.n + 4
+        s["n" .. i], s["s" .. i], s["m" .. i], s["x" .. i] = pr.n, pr.s, pr.m, pr.x
+    end
+    for name, ids in pairs(m.rc or {}) do s.n = s.n + 1; s["r" .. tostring(name)] = ids end
+    for name, t in pairs(m.rct or {}) do s.n = s.n + 1; s["t" .. tostring(name)] = t end
+    return s
+end
+local function sameAsBuilt(members)
+    if not snapshot then return false end
+    local n = 0
+    for key, m in pairs(members) do
+        n = n + 1
+        local old, new = snapshot[key], memberSnap(m)
+        if not old or old.n ~= new.n then return false end
+        for k, v in pairs(new) do if old[k] ~= v then return false end end
+        for k in pairs(old) do if new[k] == nil then return false end end
+    end
+    return n == snapshot[1]
+end
+
+-- "12,34,56" → { 12, 34, 56 }: read once per text (a member's list rarely changes)
+local idLists, idListCount = {}, 0
+local function idList(text)
+    local list = idLists[text]
+    if not list then
+        list = {}
+        for raw in text:gmatch("%d+") do list[#list + 1] = tonumber(raw) end
+        if idListCount >= 1000 then wipe(idLists); idListCount = 0 end
+        idLists[text] = list
+        idListCount = idListCount + 1
+    end
+    return list
+end
 
 local function guildMembers()
     local result = {}
@@ -256,11 +305,17 @@ local function guildMembers()
 end
 
 function Crafts.Index()
-    if index and not dirty then return index end
+    if index and not dirty and not rosterDirty then return index end
     learnLocalNames()
+    local members = guildMembers()
+    if index and not dirty and sameAsBuilt(members) then rosterDirty = false; return index end
     index = { profs = {}, recipes = {} }
-    byOutput, byName = nil, nil
-    for key, m in pairs(guildMembers()) do
+    byOutput, byName, byNorm = nil, nil, nil
+    local cat, nMembers = catalog(), 0
+    snapshot = {}
+    for key, m in pairs(members) do
+        nMembers = nMembers + 1
+        snapshot[key] = memberSnap(m)
         for _, pr in ipairs(m.pr or {}) do
             local pk = Crafts.ProfKey(pr.n)
             if pk then
@@ -275,14 +330,14 @@ function Crafts.Index()
         for profName, ids in pairs(m.rc or {}) do
             local opk = Crafts.ProfKey(profName) or Crafts.NamelessKey(m, profName)
             if type(ids) == "string" and opk and opk ~= "enchanting" then
-                for raw in ids:gmatch("%d+") do other[raw] = true end
+                for _, id in ipairs(idList(ids)) do other[id] = true end
             end
         end
         for profName, ids in pairs(m.rc or {}) do
             local pk = Crafts.ProfKey(profName) or Crafts.NamelessKey(m, profName)
             if pk == "enchanting" and type(ids) == "string" then
                 local keep = {}
-                for raw in ids:gmatch("%d+") do if not other[raw] then keep[#keep + 1] = raw end end
+                for _, id in ipairs(idList(ids)) do if not other[id] then keep[#keep + 1] = id end end
                 ids = table.concat(keep, ",")
             end
             if pk and type(ids) == "string" then
@@ -294,15 +349,13 @@ function Crafts.Index()
             local t = m.rct and m.rct[profName]
             if t and (not mem.t or t > mem.t) then mem.t = t end
             mem.ids = mem.ids and (mem.ids .. "," .. ids) or ids
-            for raw in ids:gmatch("%d+") do
-                local id = tonumber(raw)
+            for _, id in ipairs(idList(ids)) do
                 local list = p.recipes[id]
                 if not list then list = {}; p.recipes[id] = list; p.recipeCount = p.recipeCount + 1 end
-                local already = false
-                for _, k in ipairs(list) do if k == key then already = true; break end end
-                if not already then list[#list + 1] = key end
+                -- (members come one after the other: already in the list = the last one)
+                if list[#list] ~= key then list[#list + 1] = key end
                 index.recipes[id] = index.recipes[id] or { prof = pk, crafters = list }
-                local e = catalog()[id]
+                local e = cat[id]
                 -- repair: a recipe filed as enchanting by mistake gets its real profession back
                 if e and (not e.p or (e.p == "enchanting" and pk ~= "enchanting")) then e.p = pk end
             end
@@ -312,7 +365,9 @@ function Crafts.Index()
     for _, p in pairs(index.profs) do
         for _ in pairs(p.members) do p.count = p.count + 1 end
     end
-    dirty = false
+    snapshot[1] = nMembers
+    dirty, rosterDirty = false, false
+    if Crafts.WarmSoon then Crafts.WarmSoon() end
     return index
 end
 
@@ -385,7 +440,7 @@ function Crafts.ForRecipeName(name)
         local recipes = Crafts.Index().recipes
         local map = {}
         for id in pairs(recipes) do
-            local n = Crafts.Name(id)
+            local n = Crafts.Name(id, true)
             if n then map[n:lower()] = id end
         end
         byName = map
@@ -589,9 +644,10 @@ ns.On("LG_READY", function()
     end
 end)
 
-ns.On("LG_PROFILE", changed)
-ns.On("GUILD_ROSTER_UPDATE", function() dirty = true end)
-ns.On("LG_ITEMS", function() byName = nil end)
+-- (a profile came in: its recipes are compared, mostly only gear or level changed)
+ns.On("LG_PROFILE", function() rosterDirty = true; announce() end)
+ns.On("GUILD_ROSTER_UPDATE", function() rosterDirty = true end)
+ns.On("LG_ITEMS", function() byName, byNorm = nil, nil end)
 
 ---------------------------------------------------------------------------
 -- Fuzzy recipe search (used by "!lg" in guild chat and the crafting page)
@@ -612,6 +668,29 @@ function Crafts.Normalize(text)
     text = text:lower():gsub("['`´’]", "")
     text = text:gsub("[^%w\128-\255]+", " ")
     return (text:gsub("^%s+", ""):gsub("%s+$", ""))
+end
+
+-- the recipe with exactly this name (Normalize) – a map, not a walk over every
+-- recipe with each question; names still loading: built again after a minute
+local normCache = {}
+local function normOf(name)
+    local n = normCache[name]
+    if not n then n = Crafts.Normalize(name); normCache[name] = n end
+    return n
+end
+function Crafts.ByExactName(name)
+    local recipes = Crafts.Index().recipes
+    if not byNorm or (byNorm.open and GetTime() - byNorm.at > 60) then
+        local map, open = {}, false
+        for id in pairs(recipes) do
+            local n = Crafts.Name(id, true)
+            if not nameCache[id] then open = true end
+            local key = normOf(n)
+            if not map[key] or id < map[key] then map[key] = id end
+        end
+        byNorm = { map = map, open = open, at = GetTime() }
+    end
+    return byNorm.map[Crafts.Normalize(name)]
 end
 
 local function words(text)
@@ -707,11 +786,18 @@ end
 
 -- best points for a query word in a name ("runecloth" also matches "Rune Cloth")
 -- (a short form counts like the word it stands for: "agi" = "agility")
-local function bestIn(q, nWords)
+-- (memo: points of this query's words, the same name words come again and again)
+local function bestIn(q, nWords, memo)
     local best, alias = 0, ALIASES[q]
+    local known = memo[q]
+    if not known then known = {}; memo[q] = known end
     for i, w in ipairs(nWords) do
-        local s = wordScore(q, w)
-        if alias and s < 4 then s = math.max(s, wordScore(alias, w)) end
+        local s = known[w]
+        if not s then
+            s = wordScore(q, w)
+            if alias and s < 4 then s = math.max(s, wordScore(alias, w)) end
+            known[w] = s
+        end
         if s < 4 and nWords[i + 1] and #q >= 6 and q == w .. nWords[i + 1] then s = 4 end
         if s > best then best = s end
     end
@@ -720,11 +806,11 @@ end
 
 -- Every query word has to match, except: numbers ("+3 agility") and, with
 -- three words or more, one word (a typo or a word the name does not use).
-local function nameScore(qWords, nWords)
+local function nameScore(qWords, nWords, memo)
     if #nWords == 0 then return 0 end
     local total, missed = 0, 0
     for _, q in ipairs(qWords) do
-        local best = bestIn(q, nWords)
+        local best = bestIn(q, nWords, memo)
         if best == 0 then
             if not q:find("^%d+$") then
                 missed = missed + 1
@@ -751,26 +837,54 @@ local function nameWords(name)
     return list
 end
 
--- cached once every name is known: item lookups for every recipe on each
--- search ran into the client's script time limit with a large guild catalog
-local namesCache = {}
+-- cached: item lookups for every recipe on each search ran into the client's
+-- script time limit with a large guild catalog. Only names already known, nothing
+-- is loaded for a search; an item still unknown is looked at again after a minute.
 local function namesOf(id)
     local list = namesCache[id]
-    if list then return list end
-    list = { Crafts.Name(id) }
+    if list and (not list.again or GetTime() < list.again) then return list end
+    list = { Crafts.Name(id, true) }
     local known = nameCache[id] ~= nil
     local e = catalog()[id]
     if e and e.o then
-        local info = Items.Info(e.o)
-        if info and info.name then
-            if info.name ~= list[1] then list[#list + 1] = info.name end
-        else
-            known = false
-        end
+        local item = Items.KnownName(e.o)
+        if not item then known = false
+        elseif item ~= list[1] then list[#list + 1] = item end
     end
-    if known then namesCache[id] = list end
+    if not known then list.again = GetTime() + 60 end
+    namesCache[id] = list
     return list
 end
+
+-- the words of every name are prepared in small steps out of combat (2 ms each),
+-- so the first question after a login or a new recipe list finds them ready
+local warming = false
+local function warm()
+    if ns.InCombat() then warming = false; ns.AfterCombat("crafts-warm", Crafts.WarmSoon); return end
+    local ids, at = {}, 0
+    for id in pairs(Crafts.Index().recipes) do ids[#ids + 1] = id end
+    local function step()
+        if ns.InCombat() then warming = false; ns.AfterCombat("crafts-warm", Crafts.WarmSoon); return end
+        local t0 = debugprofilestop and debugprofilestop() or 0
+        for n = 1, 60 do
+            at = at + 1
+            local id = ids[at]
+            if not id then warming = false; return end
+            for _, name in ipairs(namesOf(id)) do nameWords(name) end
+            normOf(Crafts.Name(id, true))
+            if debugprofilestop and debugprofilestop() - t0 > 2 then break end
+        end
+        ns.After(0.05, step)
+    end
+    step()
+end
+function Crafts.WarmSoon()
+    if warming then return end
+    warming = true
+    ns.After(3, warm)
+end
+-- a while after the login: the index and the names once
+ns.On("PLAYER_LOGIN", function() ns.After(25, Crafts.WarmSoon) end)
 
 -- The same query twice in a row (page rows + hit counts on every redraw) is
 -- answered from the last result while the index is unchanged.
@@ -779,7 +893,7 @@ function Crafts.Search(query, partial)
     local idx, now = Crafts.Index(), GetTime()
     local key = tostring(query) .. "\1" .. tostring(partial and true or false)
     local last = lastSearch
-    if last and last.key == key and last.index == idx and now - last.at < 2 then return last.hits, last.near end
+    if last and last.key == key and last.index == idx and now - last.at < 8 then return last.hits, last.near end
     local hits, near = Crafts.SearchUncached(query, partial)
     lastSearch = { key = key, index = idx, at = now, hits = hits, near = near }
     return hits, near
@@ -791,16 +905,17 @@ function Crafts.SearchUncached(query, partial)
     local qWords = searchWords(query, true)
     local hits, near = {}, {}
     if #qWords == 0 then return hits, near end
+    local memo = {}
     for id in pairs(Crafts.Index().recipes) do
         local best = 0
-        for _, name in ipairs(namesOf(id)) do best = math.max(best, nameScore(qWords, nameWords(name))) end
+        for _, name in ipairs(namesOf(id)) do best = math.max(best, nameScore(qWords, nameWords(name), memo)) end
         if best > 0 then
             hits[#hits + 1] = { id = id, score = best, name = Crafts.Name(id) }
         elseif partial and #qWords >= 2 then
-            local name = Crafts.Name(id)
+            local name = Crafts.Name(id, true)
             local nWords, got = nameWords(name), 0
             for _, q in ipairs(qWords) do
-                if bestIn(q, nWords) > 0 then got = got + 1 end
+                if bestIn(q, nWords, memo) > 0 then got = got + 1 end
             end
             if got >= math.ceil(#qWords / 2) then near[#near + 1] = { id = id, score = got, name = name } end
         end
@@ -810,7 +925,8 @@ function Crafts.SearchUncached(query, partial)
         local v = onlineCache[id]
         if v == nil then
             v = false
-            for _, key in ipairs(Crafts.Crafters(id)) do if online(key) then v = true; break end end
+            local r = Crafts.Index().recipes[id]
+            for _, key in ipairs(r and r.crafters or {}) do if online(key) then v = true; break end end
             onlineCache[id] = v
         end
         return v

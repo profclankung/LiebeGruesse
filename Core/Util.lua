@@ -503,7 +503,7 @@ function Items.Remember(id, name, quality)
     local known = type(ns.db.itemNames) == "table" and ns.db.itemNames or {}
     ns.db.itemNames = known
     if not known[id] then
-        Items.nameVersion = (Items.nameVersion or 0) + 1   -- (price check name index: rebuild)
+        if Items.OnNewName then Items.OnNewName(id, name) end   -- (price check: straight into its name index)
         Items.knownCount = (Items.knownCount or 0) + 1
         if Items.knownCount > 8000 then wipe(known); Items.knownCount = 1 end
     end
@@ -518,6 +518,17 @@ function Items.Name(item)
     local c = id and (Items.names[id] or (ns.db and type(ns.db.itemNames) == "table" and ns.db.itemNames[id]))
     if c then return c[1], c[2] end
     return nil
+end
+-- the item's name without loading it: for searches over many items (asking for
+-- all of them would load them from the server at once and make the game stutter)
+function Items.KnownName(id)
+    if type(id) ~= "number" then return nil end
+    local c = Items.names[id] or (ns.db and type(ns.db.itemNames) == "table" and ns.db.itemNames[id])
+    if c then return c[1] end
+    local cached = C_Item and C_Item.IsItemDataCachedByID
+    if cached and ns.Call(cached, id) ~= true then return nil end
+    local info = Items.Info(id)
+    return info and info.name
 end
 -- for texts: the name, or "…" while it loads (never the item number)
 -- items shown before the client had them: asked for, and the open windows mended when they come

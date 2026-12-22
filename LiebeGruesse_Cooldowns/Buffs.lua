@@ -1570,8 +1570,35 @@ function Buffs.Icons() return icons end   -- (tests)
 
 -- n: how many are shown; fromRight: placed from the right edge of the parent
 -- (on screen; the preview mirrors the row instead)
+-- the look (fonts, sizes, places) is only set when it changed: in a raid the
+-- buffs change all the time, and all of it for every icon each time was slow
+local lookGen = 0
+Theme.OnApply(function() lookGen = lookGen + 1 end)
+local function iconLook(s)
+    local keys, out = {}, {}
+    for k, v in pairs(s) do
+        local t = type(v)
+        if t == "number" or t == "string" or t == "boolean" then keys[#keys + 1] = k
+        elseif t == "table" and type(k) == "string" and k:find("Color$") then keys[#keys + 1] = k end
+    end
+    table.sort(keys)
+    for _, k in ipairs(keys) do
+        local v = s[k]
+        if type(v) == "table" then v = ("%s,%s,%s,%s"):format(tostring(v[1]), tostring(v[2]), tostring(v[3]), tostring(v[4])) end
+        out[#out + 1] = k .. "=" .. tostring(v)
+    end
+    out[#out + 1] = lookGen .. "|" .. tostring(Theme.Font())
+    return table.concat(out, ";")
+end
+local look, lookAt   -- built once per moment, not for every icon
+
 function Buffs.FillIcon(b, e, s, i, cw, ch, timeSize, n, fromRight)
         b.entry = e
+        if i == 1 or not look or lookAt ~= GetTime() then look, lookAt = iconLook(s), GetTime() end
+        if b.look == look and b.lookI == i and b.lookN == n and b.lookW == cw and b.lookH == ch
+            and b.lookTime == timeSize and b.lookRight == fromRight then
+            return Buffs.FillContent(b, e, s, b.lookX, b.lookY)
+        end
         b:SetSize(cw, ch)
         local x, y = spot(i - 1, s, cw, ch)
         b:ClearAllPoints()
@@ -1594,10 +1621,16 @@ function Buffs.FillIcon(b, e, s, i, cw, ch, timeSize, n, fromRight)
         b.tex:ClearAllPoints()
         b.tex:SetPoint("TOPLEFT", b.bg, "TOPLEFT", inset, -inset)
         b.tex:SetPoint("BOTTOMRIGHT", b.bg, "BOTTOMRIGHT", -inset, inset)
-        b.tex:SetTexture(Buffs.Icon(e.id))
         -- outline and colour from the time's "⋮" (white and outlined by default)
         if not ns.QoLKit.Font(b.time, s, "time", timeSize) then b.time:SetTextColor(1, 1, 1) end
         Buffs.PlaceTime(b.time, b.tex)
+        b.look, b.lookI, b.lookN, b.lookW, b.lookH, b.lookTime, b.lookRight = look, i, n, cw, ch, timeSize, fromRight
+        b.lookX, b.lookY = x, y
+        return Buffs.FillContent(b, e, s, x, y)
+end
+-- the buff itself: icon, time and names
+function Buffs.FillContent(b, e, s, x, y)
+        b.tex:SetTexture(Buffs.Icon(e.id))
         if s.swipe and e.expires and e.duration and b.cd.SetCooldown then
             b.cd:SetCooldown(e.expires - e.duration, e.duration)
             b.cd:Show()

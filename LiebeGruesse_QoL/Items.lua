@@ -1960,6 +1960,18 @@ end)
 ---------------------------------------------------------------------------
 local cdFrame, cdHolder
 local cdIcons = {}
+-- the trinkets in the bags: the bar paints several times a second, the bags are
+-- only gone through again when something in them or on you changed
+local bagTrinkets, bagTrinketsAt
+local function cdBags()
+    local now = GetTime()
+    if not bagTrinkets or now - bagTrinketsAt > 10 then bagTrinkets, bagTrinketsAt = IM.BagItems(13), now end
+    return bagTrinkets
+end
+function IM.BagsChanged() bagTrinkets = nil end
+for _, e in ipairs({ "BAG_UPDATE", "BAG_UPDATE_DELAYED", "PLAYER_EQUIPMENT_CHANGED", "PLAYER_ENTERING_WORLD" }) do
+    ns.On(e, function() bagTrinkets = nil end)
+end
 function IM.CooldownIcons() return cdIcons end
 -- { id, link, icon, left } of the trinkets in your bags (worn ones never) that
 -- cool down – the ones of the auto-queue list first, in its order
@@ -1967,7 +1979,7 @@ function IM.CooldownList()
     local s = IM.Settings()
     local out, seen = {}, {}
     local w13, w14 = IM.EquippedID(13), IM.EquippedID(14)
-    local bag = IM.BagItems(13)
+    local bag = cdBags()
     table.sort(bag, function(a, b)
         local ra, rb = rank(a.id) or 9999, rank(b.id) or 9999
         if ra ~= rb then return ra < rb end

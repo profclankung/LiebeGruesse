@@ -78,10 +78,7 @@ local function byExactName(name)
     name = stripPrefix(name)
     local id = Crafts.ForRecipeName("x: " .. name)
     if id then return id end
-    local key = Crafts.Normalize(name)
-    for rid in pairs(Crafts.Index().recipes) do
-        if Crafts.Normalize(Crafts.Name(rid)) == key then return rid end
-    end
+    return Crafts.ByExactName(name)
 end
 
 -- recipe ids for a link in the query: crafted item, recipe item, or the
@@ -602,45 +599,84 @@ Craft.ScanAge = scanAge
 -- sessions – recipe materials, prices and links end up there once seen).
 -- Every guild member's client runs this on each "!pc": it must never ask the
 -- game for items it has not loaded (that loaded thousands from the server at
--- once and made everybody lag). Built again when names were added (at most
--- once a minute) or after 10 minutes.
-local nameIndex, nameIndexAt, nameIndexVersion = nil, -999, nil
-local function itemIndex()
-    local version = ns.Items.nameVersion or 0
-    local age = GetTime() - nameIndexAt
-    if nameIndex and (age < 60 or (nameIndexVersion == version and age < 600)) then return nameIndex end
-    local idx = {}
+-- once and made everybody lag). New names go straight in; what the game has
+-- loaded since is read again after 10 minutes – in small steps in the
+-- background, so a question in the chat never waits for it.
+local nameIndex, nameIndexAt = nil, -999
+local indexing = false
+-- pause: called now and then, may yield (nil: everything at once)
+local function buildIndex(pause)
+    local idx, n = {}, 0
+    local function tick()
+        n = n + 1
+        if pause and n % 25 == 0 then pause() end
+    end
     local function add(id, entry)
         local name = type(entry) == "table" and entry[1]
         if type(id) == "number" and type(name) == "string" and name ~= "" then idx[name:lower()] = id end
     end
-    for id, e in pairs(type(ns.db and ns.db.itemNames) == "table" and ns.db.itemNames or {}) do add(id, e) end
+    -- the ids first: the tables may grow between two steps
+    local ids = {}
+    local remembered = type(ns.db and ns.db.itemNames) == "table" and ns.db.itemNames or {}
+    for id in pairs(remembered) do ids[#ids + 1] = id end
+    for _, id in ipairs(ids) do add(id, remembered[id]); tick() end
     for id, e in pairs(ns.Items.names) do add(id, e) end
     -- recipe materials, results and priced items: only those the game has loaded
     -- already (asking for the others would load them from the server)
     local cached = C_Item and C_Item.IsItemDataCachedByID
     local getInfo = (C_Item and C_Item.GetItemInfo) or GetItemInfo
-    local seen = {}
     if cached and getInfo then
-        local function try(id)
-            if type(id) ~= "number" or seen[id] then return end
-            seen[id] = true
+        local seen, items = {}, {}
+        local function want(id)
+            if type(id) == "number" and not seen[id] then seen[id] = true; items[#items + 1] = id end
+        end
+        for _, e in pairs(ns.db and ns.db.catalog or {}) do
+            if type(e) == "table" then
+                want(e.o)
+                for item in pairs(e.r or {}) do want(item) end
+            end
+        end
+        for id in pairs(ns.db and ns.db.prices or {}) do want(id) end
+        for _, id in ipairs(items) do
             if ns.Call(cached, id) == true then
                 local name = ns.Call(getInfo, id)
                 if type(name) == "string" and name ~= "" and not ns.IsSecret(name) then idx[name:lower()] = id end
             end
+            tick()
         end
-        for _, e in pairs(ns.db and ns.db.catalog or {}) do
-            if type(e) == "table" then
-                try(e.o)
-                for item in pairs(e.r or {}) do try(item) end
-            end
-        end
-        for id in pairs(ns.db and ns.db.prices or {}) do try(id) end
     end
-    nameIndex, nameIndexAt, nameIndexVersion = idx, GetTime(), version
     return idx
 end
+local function indexSoon()
+    if indexing then return end
+    indexing = true
+    local clock = debugprofilestop or function() return 0 end
+    local t0
+    local co = coroutine.create(function()
+        return buildIndex(function() if clock() - t0 > 2 or not debugprofilestop then coroutine.yield() end end)
+    end)
+    local function step()
+        if ns.InCombat() then ns.After(5, step); return end
+        t0 = clock()
+        local ok, idx = coroutine.resume(co)
+        if not ok then indexing = false; nameIndexAt = GetTime(); return end
+        if coroutine.status(co) ~= "dead" then ns.After(0.05, step); return end
+        -- names learned while it was built
+        for id, e in pairs(ns.Items.names) do if type(e[1]) == "string" then idx[e[1]:lower()] = id end end
+        nameIndex, nameIndexAt, indexing = idx, GetTime(), false
+    end
+    ns.After(0.05, step)
+end
+function ns.Items.OnNewName(id, name)
+    if nameIndex and type(id) == "number" and type(name) == "string" and name ~= "" then nameIndex[name:lower()] = id end
+end
+local function itemIndex()
+    if not nameIndex then nameIndex, nameIndexAt = buildIndex(), GetTime()
+    elseif GetTime() - nameIndexAt >= 600 then indexSoon() end
+    return nameIndex
+end
+-- ready before the first question of a session
+ns.On("PLAYER_LOGIN", function() ns.After(35, function() if not nameIndex then indexSoon() end end) end)
 Craft.ItemIndex = itemIndex
 
 -- the item a price check means: a link, a name the game knows, or a known name

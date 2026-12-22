@@ -234,7 +234,7 @@ end
 
 local current
 ns.On("ENCOUNTER_START", function(_, e, name)
-    if not IsInRaid() or ns.IsSecret(e) then return end
+    if not RA.Active() or ns.IsSecret(e) then return end
     current = { e = e, n = (type(name) == "string" and not ns.IsSecret(name)) and name or nil, at = ns.Now(), t0 = GetTime() }
 end)
 ns.On("ENCOUNTER_END", function(_, e, _, _, _, success)
@@ -407,6 +407,8 @@ end)
 
 ns.Comm.Register("RAP", function(data, sender, channel)
     if not GROUP[channel] or not A.CanSee() then return end
+    -- (older versions send in dungeons too)
+    if channel ~= "LOCAL" and IsInRaid() and not RA.Active() then return end
     -- only from the own group (and oneself)
     if channel ~= "LOCAL" and not ns.UnitForKey(sender) then return end
     local d = A.Clean(data)

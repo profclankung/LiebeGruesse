@@ -182,7 +182,7 @@ function A.ShowBoard(test)
 end
 
 ns.On("READY_CHECK", function()
-    if not IsInRaid() then return end
+    if not ns.RaidAnalysis.Active() then return end
     -- the casts sent last come in first
     ns.After(0.5, function() ns.Safe(A.ShowBoard) end)
 end)

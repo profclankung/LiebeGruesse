@@ -2,6 +2,13 @@
 
 All notable changes to Liebe Grüße – Guild Tools. Newest first.
 
+## [1.5.10] – 2026-12-22
+
+- change(bis & prio): The lists that come with the addon are up to date – new Elemental order for shoulders, hands, trinkets and weapon
+- fix(professions): No more short stutter when somebody asks "!lg" in guild chat – the search no longer loads every recipe's item from the server, and the recipe list is only read again when recipes changed
+- perf(core): Fewer small hitches – "!pc" questions, the trinket cooldown bar and the raid buff icons only do again what really changed
+- fix(raid analysis): Only in raids and at world bosses – a raid group in a dungeon like Blackrock Spire no longer brings its messages, the ready check board or saved pulls
+
 ## [1.5.9] – 2026-12-21
 
 - change(loot council): Voting – click a suggestion to vote for it; the answer window sits beside the suggestions and stays movable; "Re-announce" in the head reaches only those who did not answer; tier tokens use the normal BiS · Upgrade · Offspec · Pass buttons; the "council tonight" card is gone
