@@ -1362,7 +1362,13 @@ function UI.IconButton(parent, icon, size, onClick, danger)
     b.icon:SetPoint("CENTER")
     b:SetScript("OnEnter", function(self)
         paintButton(self, true)
-        if self.tip then UI.Tooltip(self, self.tip, self.tipLines) end
+        local tip, lines = self.tip, self.tipLines
+        -- (a list like UI.Button's .tip: its first line is the title)
+        if type(tip) == "table" then
+            lines = lines or { unpack(tip, 2) }
+            tip = tip[1]
+        end
+        if tip then UI.Tooltip(self, tip, lines) end
     end)
     b:SetScript("OnLeave", function(self) paintButton(self, false); GameTooltip:Hide() end)
     b:SetScript("OnClick", function(self, ...) if onClick then ns.Safe(onClick, self, ...) end end)

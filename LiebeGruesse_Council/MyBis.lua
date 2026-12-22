@@ -41,9 +41,14 @@ function MyBis.DropsTonight(item)
 end
 
 -- the list for an inventory slot: every list slot that fills it, best entry per item,
--- BiS first, then by value
+-- BiS first, then by value (kept until the lists change; callers only read it)
+local entryCache, entryIndex = {}, nil
 function MyBis.SlotEntries(spec, invSlot)
     local Bis = ns.Bis
+    Bis.SlotList(spec, "")   -- (the lists' index is there from here on)
+    if entryIndex ~= Bis.index then entryCache, entryIndex = {}, Bis.index end
+    local ck = tostring(spec) .. ":" .. tostring(invSlot)
+    if entryCache[ck] then return entryCache[ck] end
     local best = {}
     for _, name in ipairs(Bis.SLOT_LISTS[invSlot] or {}) do
         for _, e in ipairs(Bis.SlotList(spec, name)) do
@@ -62,6 +67,7 @@ function MyBis.SlotEntries(spec, invSlot)
         if sa ~= sb then return sa > sb end
         return a.i < b.i
     end)
+    if spec then entryCache[ck] = out end
     return out
 end
 
@@ -282,7 +288,7 @@ local function makeSlot(parent, mirrored, opts)
         else self.name:SetText(c and (ns.QHex(c) .. name .. "|r") or name) end
         local text
         if not st.bis then text = Theme.HexColor("muted", L.BIS_MY_ST_NOLIST)
-        elseif st.plain then text = Theme.HexColor("textDim", st.alts > 0 and L.BIS_SLOT_ALTS:format(st.alts) or "BiS")
+        elseif st.plain then text = Theme.HexColor("textDim", st.alts > 0 and (st.short and L.BIS_SLOT_ALTS_SHORT or L.BIS_SLOT_ALTS):format(st.alts) or "BiS")
         elseif st.owned then text = Theme.HexColor("good", L.BIS_MY_ST_WORN)
         elseif st.kind == "drop" then text = Theme.HexColor("warn", L.BIS_MY_ST_DROP)
         elseif st.kind == "alt" then text = Theme.HexColor("muted", L.BIS_MY_ST_ALT:format(st.tier:upper()))

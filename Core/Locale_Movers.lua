@@ -43,7 +43,7 @@ for k, v in pairs({
     LCB_MIN_TIP = "Collapses the bar to its title (items given / total).",
     BLESS_OV_CLOSE_TIP = "Hides the overview – it is back when you join a group or change zone (Blessings › Settings switches it off for good).",
     BLESS_OV_CLOSED = "Blessing overview hidden – it is back with the next group or zone.",
-    BLESS_BAR_MIN_TIP = "Collapses the bar to its header and the Auto button (not during combat).",
+    BLESS_BAR_MIN_TIP = "Shrinks the bar to the button; the keys for “Cast next” keep working (not during combat). Right-click the button › Blessing bar brings it back.",
 }) do L[k] = v end
 
 for k, v in pairs({

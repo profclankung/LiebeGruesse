@@ -2,6 +2,18 @@
 
 All notable changes to Liebe Grüße – Guild Tools. Newest first.
 
+## [1.5.12] – 2026-12-22
+
+- change(blessings): One Blessings window – paladins and classes at a glance; the players of a class unfold under its name, single blessings stand under the paladin who gives them
+- change(blessings): Smart assign – two paladins: one gives Kings to everyone, the other Might or Wisdom and the single blessings; three: Kings, Might and Wisdom
+- change(blessings): One bar for everyone – raid leads without a paladin see it read-only; minimised it becomes the button, and the “Cast next” key keeps working
+- change(blessings): Settings page – six cards that say what is set, the priorities in their own tab
+- change(bis & prio): The lists that come with the addon are up to date – Feral DPS: Bands of the Abyss and Moonsplitter Cord are BiS
+- fix(bis & prio): BiS & Prio opens and switches much faster – it no longer loads every item of the lists on each click
+- fix(bis & prio): BiS per spec – the picture in the middle shows the chosen spec, and the sheet scrolls in small windows
+- fix(bis & prio): Items – the Suggestions button no longer covers the item, and an item shows every spec that wants it
+- fix(loot council): Delete session – no more error when the mouse is over the button
+
 ## [1.5.11] – 2026-12-22
 
 - feat(bis & prio): BiS Manager – choose the weapons of your plan beside the class: 2H, 1H+OH or 1H+1H (only what your spec's list has); a two-hander no longer comes with an off hand, and its gain counts the off hand it replaces

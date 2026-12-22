@@ -65,7 +65,7 @@ local strings = {
     BIS_EXCHANGE = "Exchange with the website", BIS_GEAR_OLD = "Raider gear: %d not up to date", BIS_GEAR_OK = "Raider gear up to date",
     BIS_MODE_ITEMS = "Items", BIS_MODE_SPECS = "BiS per spec", 
     BIS_SPEC_SUB = "%s · list v%d · weight %s",
-    BIS_MODE_SUGG = "Suggestions", BIS_MODE_SUGG_N = "Suggestions (%d)", BIS_CLASS_TIP = "Shows the BiS lists of this class.", BIS_SLOT_ALTS = "BiS · %d alternatives", BIS_SPEC_HINT = "Click a slot for its list; click an item for who else wants it.", BIS_COL_ITEM = "Item", BIS_PICK_SPEC = "Pick a spec on the left.",
+    BIS_MODE_SUGG = "Suggestions", BIS_MODE_SUGG_N = "Suggestions (%d)", BIS_CLASS_TIP = "Shows the BiS lists of this class.", BIS_SLOT_ALTS = "BiS · %d alternatives", BIS_SLOT_ALTS_SHORT = "%d alt.", BIS_SPEC_HINT = "Click a slot for its list; click an item for who else wants it.", BIS_COL_ITEM = "Item", BIS_PICK_SPEC = "Pick a spec on the left.",
     BIS_SEARCH = "Search item or boss", BIS_ALL_ITEMS = "All items", BIS_NOT_RAID = "Not from a raid",
     BIS_ITEMS_CAP = "Items · who in the raid has it as P1", BIS_ITEM_P1 = "%d P1",
     BIS_READ_ONLY = "Read-only here: the lists are edited on the website. \"Has BiS\" comes from the gear the addon already knows (own, synced profiles, inspect).",

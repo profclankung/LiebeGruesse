@@ -1163,11 +1163,10 @@ end
 local function rankOf(p, b) return (p and p.rank and p.rank[b]) or 0 end
 B.RankOf = rankOf
 
--- Raid with two or more paladins and no Kings from a paladin you may not
+-- Two or more paladins and no Kings from a paladin you may not
 -- change: the editable paladin who knows Kings and has the weakest Might and
 -- Wisdom ranks (ties: who gives Kings now) gives it to every class.
 function B.KingsPaladin(edit, fixed, classes, W)
-    if not (ns.InRaid() or B.test) then return nil end
     local n = #edit
     for _, p in ipairs(fixed) do
         if next(p.set or {}) then n = n + 1 end
@@ -1186,6 +1185,54 @@ function B.KingsPaladin(edit, fixed, classes, W)
         end
     end
     return best
+end
+
+-- Three or more paladins: one gives Kings, one Might, one Wisdom – each to
+-- every class that wants it, so nobody needs a single blessing; a fourth one
+-- only gets an aura. kingsP: the Kings paladin (B.KingsPaladin) or nil.
+-- Returns { [paladin key] = blessing }, or nil when this does not fit: fewer
+-- than three paladins, or one you may not change gives a mix.
+function B.Roles(edit, fixed, kingsP)
+    local n, covered = #edit, {}
+    for _, p in ipairs(fixed) do
+        local only
+        for _, b in pairs(p.set or {}) do
+            if only and only ~= b then return nil end
+            only = b
+        end
+        if only then n = n + 1; covered[only] = true end
+    end
+    if n < 3 then return nil end
+    local roles, free = {}, {}
+    if kingsP then roles[kingsP.key] = "kings" end
+    for _, p in ipairs(edit) do if p ~= kingsP then free[#free + 1] = p end end
+    -- how well p suits blessing b: his rank, then who gives it now
+    local function fit(p, b)
+        if not canCast(p, b) then return nil end
+        local v = rankOf(p, b) * 2
+        for _, have in pairs(p.set or {}) do if have == b then v = v + 1; break end end
+        return v
+    end
+    -- the best pair for Might and Wisdom (one of them alone when only that is open)
+    local best, bestV
+    local none = {}
+    local function options(b)
+        local out = {}
+        if not covered[b] then for _, p in ipairs(free) do if fit(p, b) then out[#out + 1] = p end end end
+        out[#out + 1] = none
+        return out
+    end
+    for _, m in ipairs(options("might")) do
+        for _, w in ipairs(options("wisdom")) do
+            if m == none or m ~= w then
+                local v = (m ~= none and 1000 + fit(m, "might") or 0) + (w ~= none and 1000 + fit(w, "wisdom") or 0)
+                if not bestV or v > bestV then best, bestV = { m, w }, v end
+            end
+        end
+    end
+    if best[1] ~= none then roles[best[1].key] = "might" end
+    if best[2] ~= none then roles[best[2].key] = "wisdom" end
+    return roles
 end
 
 ---------------------------------------------------------------------------
@@ -1354,7 +1401,11 @@ local function permutations(list)
 end
 
 -- onlyMe: change only your own assignments (first start of the bar).
--- Class blessings: the paladins take turns per class, each giving the best
+-- Two paladins: one gives Kings to everyone (and nothing else), the other one
+-- Might or Wisdom per class and every single blessing. Three or more: one
+-- Kings, one Might, one Wisdom (B.Roles), no singles.
+-- Otherwise (one paladin, nobody knows Kings, someone you may not change gives
+-- a mix) – class blessings: the paladins take turns per class, each giving the best
 -- wish nobody gives yet – so the first one gives every class its own blessing
 -- (Might or Wisdom), the second Kings. The order of the paladins is the one
 -- that covers the most wishes (Kings goes to whoever knows it); ties keep what
@@ -1399,7 +1450,7 @@ function B.Suggest(onlyMe)
         W[class] = weights(members[class])
         order[class] = ordered(W[class])
     end
-    -- raid with two or more paladins: one of them gives Kings to every class
+    -- two or more paladins: one of them gives Kings to every class
     -- (like PallyPower) – the one who knows it with the weakest Might and
     -- Wisdom, so the strong ranks stay free for the class blessings
     local perms, given = edit, fixed
@@ -1411,6 +1462,18 @@ function B.Suggest(onlyMe)
         for _, p in ipairs(fixed) do given[#given + 1] = p end
         for _, class in ipairs(classes) do
             if (W[class].kings or 0) > 0 then new[kingsP.key][class] = "kings" end
+        end
+    end
+    -- three or more: one blessing per paladin
+    local roles = not onlyMe and B.Roles(edit, fixed, kingsP) or nil
+    if roles then
+        perms = {}
+        for _, p in ipairs(edit) do
+            local b = roles[p.key]
+            new[p.key] = {}
+            for _, class in ipairs(classes) do
+                if b and (W[class][b] or 0) > 0 then new[p.key][class] = b end
+            end
         end
     end
     -- class blessings for one order of the editable paladins (out = nil: only
@@ -1455,7 +1518,7 @@ function B.Suggest(onlyMe)
         end
         singles[p.key] = s
     end
-    for _, class in ipairs(classes) do
+    for _, class in ipairs(roles and {} or classes) do
         for _, m in ipairs(members[class]) do
             if m.key then
                 local function locked(p) return not editable(p) end
@@ -1477,7 +1540,8 @@ function B.Suggest(onlyMe)
                 for _, p in ipairs(edit) do
                     if not locked(p) then
                         local b = new[p.key][class]
-                        if not b then idle[#idle + 1] = p
+                        if p == kingsP then covered[b or 0] = true   -- (only Kings, never a single)
+                        elseif not b then idle[#idle + 1] = p
                         elseif rank[b] and rank[b] <= givers and not covered[b] then covered[b] = true
                         else redo[#redo + 1] = p end
                     end

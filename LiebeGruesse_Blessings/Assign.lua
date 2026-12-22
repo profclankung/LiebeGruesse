@@ -1,12 +1,12 @@
--- Assignment window (/lg assign, the blessing button, grid button on the bar):
--- every paladin × every class at a glance. Click a cell for the blessing menu,
--- mouse wheel cycles, right click removes. Over every class column its players:
--- mouse wheel = your single blessing for him, click = every paladin's
--- blessings as icons (one click), right click = no single blessing. Each cell
--- lists the single blessings of that paladin there ("icon Name").
--- Header: smart assign, clear (raid lead: whisper), announce, refresh,
--- settings. Footer: free assignment, hint, sync state. Movable, remembers its
--- place. Nothing runs while it is closed.
+-- Blessings window (/lg assign, the blessing button, the bar): every paladin ×
+-- every class at a glance, nothing else around it. A cell: click = blessing
+-- menu, mouse wheel cycles, right click removes; beside it how many have it,
+-- below it the single blessings of that paladin ("icon Name"). Hovering a cell
+-- unfolds the class for that paladin's singles, hovering or clicking a class
+-- head its players (wheel = your single, click = pick a paladin's blessing).
+-- Header: smart assign, announce, clear (raid lead: whisper), presets, refresh,
+-- settings. Footer: free assignment, hint. Movable, remembers its place.
+-- Nothing runs while it is closed.
 local _, ns = ...
 local UI, Theme, L = ns.UI, ns.Theme, ns.L
 local B = ns.Blessings
@@ -14,16 +14,12 @@ local P = ns.BlessPlayers
 local A = {}
 ns.BlessAssign = A
 
--- layout like the V2 mockup: header strip, one table card (class heads,
--- paladin rows with a blessing badge per class), above it the players
--- of every class as chips for single blessings
-local PAD, NAME_W, COL_W, HEAD_H, CLASS_H = 20, 200, 96, 52, 44
-local ROW_H, BADGE, CELL_TOP, FOOT_H = 58, 34, 48, 40
-local CARD_PAD, CHIP_H, CHIP_GAP = 12, 26, 4
+local PAD, NAME_W, COL_W, HEAD_H, CLASS_H = 14, 186, 90, 52, 46
+local ROW_H, BADGE, CELL_TOP, FOOT_H = 58, 30, 46, 40
+local BADGE_X = -14            -- icon and count together sit in the middle of the column
 local frame
 local rowsUI, heads = {}, {}
-local playerUI = {}            -- [class index] = { player buttons }
-A.rows = rowsUI                -- (tests)
+A.rows, A.heads = rowsUI, heads   -- (tests)
 
 local function isLead()
     if not ns.InGroup() then return false end
@@ -32,9 +28,8 @@ end
 local function blessIcon(b, size)
     return ("|T%s:%d:%d:0:0:64:64:5:59:5:59|t"):format(B.Icon(b) or 135995, size or 16, size or 16)
 end
--- x of a class column inside the table card / inside the window
-local function colX(i) return CARD_PAD + NAME_W + (i - 1) * COL_W end
-local function winX(i) return PAD + colX(i) end
+-- x of a class column
+local function colX(i) return PAD + NAME_W + (i - 1) * COL_W end
 
 -- blessing menu of one cell: the blessings this paladin knows, none, a single for a player
 local function cellMenu(anchor, p, class)
@@ -90,8 +85,8 @@ local function cell(r, i)
     c.dash:SetPoint("CENTER")
     c.dash:SetText("–")
     -- how many have it (3/5) right of the badge
-    c.count = UI.Text(c, 10, "text", "LEFT", nil, true)
-    c.count:SetPoint("LEFT", c.badge, "RIGHT", 3, 0)
+    c.count = UI.Text(c, 11, "text", "LEFT", nil, true)
+    c.count:SetPoint("LEFT", c.badge, "RIGHT", 4, 0)
     c:SetScript("OnClick", function(self, button)
         if not self.p then return end
         if not B.CanEdit(self.p) then ns.Print(L.BLESS_CANT_EDIT); return end
@@ -168,25 +163,31 @@ local function auraCell(r)
     return c
 end
 
-local function paladinRow(i)
-    local r = rowsUI[i]
-    if r then return r end
-    r = CreateFrame("Frame", nil, frame.card)
-    r:SetHeight(ROW_H)
-    r.rule = UI.Fill(r, "borderDim", "ARTWORK")
-    r.rule:SetPoint("TOPLEFT"); r.rule:SetPoint("TOPRIGHT")
-    UI.Hair(r.rule)
-    r.name = UI.Text(r, 14, "text", nil, nil, true)
-    r.name:SetPoint("TOPLEFT", CARD_PAD, -11)
-    r.name:SetWidth(NAME_W - 12)
-    r.name:SetWordWrap(false)
-    r.sub = UI.Text(r, 11, "muted")
-    r.sub:SetPoint("TOPLEFT", r.name, "BOTTOMLEFT", 0, -4)
-    r.sub:SetWidth(NAME_W - 12); r.sub:SetWordWrap(false)
-    r.cells = {}
-    rowsUI[i] = r
-    return r
+-- what a paladin does in a few words: "Kings · every class", "Might + Wisdom · 3 singles"
+local function role(p)
+    local uses, n, present, given = {}, 0, 0, 0
+    for _, class in ipairs(B.CLASSES) do
+        local b = p.set and p.set[class]
+        local there = B.classUnits[class] and #B.classUnits[class] > 0
+        if there then present = present + 1 end
+        if b and (there or not ns.InGroup()) then
+            if not uses[b] then uses[b] = true; n = n + 1 end
+            if there then given = given + 1 end
+        end
+    end
+    local parts = {}
+    for _, b in ipairs(B.LIST) do if uses[b.key] then parts[#parts + 1] = B.Name(b.key) end end
+    local singles = #B.Singles(p)
+    local text = table.concat(parts, " + ")
+    if n == 1 and present > 1 and given == present then text = L.BLESS_ROLE_EVERY:format(text) end
+    if singles > 0 then
+        local s = singles == 1 and L.BLESS_ROLE_SINGLE or L.BLESS_ROLE_SINGLES:format(singles)
+        text = text ~= "" and (text .. " · " .. s) or s
+    end
+    if text == "" then text = Theme.HexColor("muted", p.aura and L.BLESS_ROLE_AURA or L.BLESS_ROLE_NOTHING) end
+    return text
 end
+A.Role = role
 
 -- known blessings as small icons ("skills unknown" for paladins without data)
 local function skills(p)
@@ -194,14 +195,51 @@ local function skills(p)
     local out = {}
     for _, b in ipairs(B.LIST) do
         local can = p.can and p.can[b.key]
-        if can == nil or can > 0 then out[#out + 1] = blessIcon(b.key, 13) end
+        if can == nil or can > 0 then out[#out + 1] = blessIcon(b.key, 14) .. " " .. B.Name(b.key) end
     end
-    return #out > 0 and table.concat(out, "") or Theme.HexColor("muted", "–")
+    return #out > 0 and table.concat(out, "  ") or Theme.HexColor("muted", "–")
+end
+local function stateText(p)
+    return p.me and Theme.HexColor("accent", L.BLESS_YOU) or (p.addon == "lg" and L.BLESS_ADDON)
+        or (p.addon == "pp" and L.BLESS_PP_GUEST) or Theme.HexColor("muted", L.BLESS_NO_ADDON)
+end
+
+local function paladinRow(i)
+    local r = rowsUI[i]
+    if r then return r end
+    r = CreateFrame("Frame", nil, frame.card)
+    r:SetHeight(ROW_H)
+    -- your own row a little lighter
+    r.own = UI.Fill(r, "rowAlt", "BACKGROUND"); r.own:SetAllPoints()
+    r.rule = UI.Fill(r, "borderDim", "ARTWORK")
+    r.rule:SetPoint("TOPLEFT"); r.rule:SetPoint("TOPRIGHT")
+    UI.Hair(r.rule)
+    r.name = UI.Text(r, 14, "text", nil, nil, true)
+    r.name:SetPoint("TOPLEFT", PAD, -8)
+    r.name:SetWidth(NAME_W - 10); r.name:SetWordWrap(false)
+    r.role = UI.Text(r, 11, "text", nil, nil, true)
+    r.role:SetPoint("TOPLEFT", r.name, "BOTTOMLEFT", 0, -2)
+    r.role:SetWidth(NAME_W - 10); r.role:SetWordWrap(false)
+    r.sub = UI.Text(r, 10, "muted")
+    r.sub:SetPoint("TOPLEFT", r.role, "BOTTOMLEFT", 0, -2)
+    r.sub:SetWidth(NAME_W - 10); r.sub:SetWordWrap(false)
+    -- the name part: what he can give, his whole role line when it is cut
+    r.who = CreateFrame("Frame", nil, r)
+    r.who:SetPoint("TOPLEFT"); r.who:SetPoint("BOTTOMLEFT"); r.who:SetWidth(PAD + NAME_W - 4)
+    r.who:EnableMouse(true)
+    r.who:SetScript("OnEnter", function(self)
+        local p = r.p
+        if p then UI.Tooltip(self, ns.ColorName(p.name or p.key, "PALADIN"), { role(p), skills(p), stateText(p) }) end
+    end)
+    r.who:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    r.cells = {}
+    rowsUI[i] = r
+    return r
 end
 
 local function create()
     frame = UI.Panel(UIParent, "bg", "border")
-    frame:SetSize(PAD * 2 + CARD_PAD * 2 + NAME_W + (#B.CLASSES + 1) * COL_W, 300)   -- (+1: auras)
+    frame:SetSize(PAD * 2 + NAME_W + (#B.CLASSES + 1) * COL_W, 300)   -- (+1: auras)
     frame.lgTitleH = HEAD_H   -- the steel line under the header, not through the title
     UI.Float(frame)
     frame:EnableMouse(true)
@@ -215,14 +253,19 @@ local function create()
     tinsert(UISpecialFrames, "LiebeGruesseBlessAssign")
 
     -- header strip: icon, title, state; actions on the right
-        frame.icon = UI.Icon(frame, "sparkles", 18, "accent")
+    frame.icon = UI.Icon(frame, "sparkles", 18, "accent")
     frame.icon:SetPoint("LEFT", frame, "TOPLEFT", PAD, -HEAD_H / 2)
     frame.title = UI.Text(frame, 20, "text", nil, nil, true)
     frame.title:SetPoint("LEFT", frame.icon, "RIGHT", 10, 0)
-    frame.title:SetText(L.BLESS_ASSIGNMENTS)
+    frame.title:SetText(L.PAGE_BLESSINGS)
     frame.info = UI.Text(frame, 12, "muted")
     frame.info:SetPoint("LEFT", frame.title, "RIGHT", 12, -1)
     frame.info:SetWordWrap(false)
+    frame.infoHit = CreateFrame("Frame", nil, frame)
+    frame.infoHit:SetPoint("TOPLEFT", frame.info, "TOPLEFT", 0, 6); frame.infoHit:SetPoint("BOTTOMRIGHT", frame.info, "BOTTOMRIGHT", 0, -6)
+    frame.infoHit:EnableMouse(true)
+    frame.infoHit:SetScript("OnEnter", function(self) UI.Tooltip(self, L.BLESS_SYNC, { self.text or "" }) end)
+    frame.infoHit:SetScript("OnLeave", function() GameTooltip:Hide() end)
     frame.lead = UI.Panel(frame, "accentDim", "accentDim")
     frame.lead:SetSize(76, 18)
     frame.lead:SetPoint("LEFT", frame.info, "RIGHT", 10, 1)
@@ -235,41 +278,43 @@ local function create()
     frame.gear = UI.IconButton(frame, "settings", 22, function() ns.Window.ShowSettings("blessings") end)
     frame.gear:SetPoint("RIGHT", frame.close, "LEFT", -4, 0)
     frame.gear.tip = L.SETTINGS_TAB
+    frame.refresh = UI.IconButton(frame, "rotate-ccw", 22, function() B.Rebuild(); B.Request(); B.Scan(); A.Draw() end)
+    frame.refresh:SetPoint("RIGHT", frame.gear, "LEFT", -4, 0)
+    frame.refresh.tip, frame.refresh.tipLines = L.BLESS_REFRESH, { L.BLESS_REFRESH_TIP }
     -- presets: load a saved plan, save this one, delete
     frame.presets = UI.IconButton(frame, "layers", 22, function(self) B.PresetMenu(self) end)
-    frame.presets:SetPoint("RIGHT", frame.gear, "LEFT", -4, 0)
+    frame.presets:SetPoint("RIGHT", frame.refresh, "LEFT", -4, 0)
     frame.presets.tip, frame.presets.tipLines = L.BLESS_PRESETS, { L.BLESS_PRESETS_TIP }
-    frame.refresh = UI.IconButton(frame, "rotate-ccw", 22, function() B.Rebuild(); B.Request(); B.Scan(); A.Draw() end)
-    frame.refresh:SetPoint("RIGHT", frame.presets, "LEFT", -4, 0)
-    frame.refresh.tip, frame.refresh.tipLines = L.BLESS_REFRESH, { L.BLESS_REFRESH_TIP }
-    frame.smart = UI.Button(frame, L.BLESS_SMART, 126, 28, function()
-        B.SmartAssign()
-    end, "sparkles")
-    frame.smart:SetPoint("RIGHT", frame.refresh, "LEFT", -12, 0)
-    frame.smart.tip = { L.BLESS_SMART_TIP }
-    UI.AccentButton(frame.smart)
-    frame.announce = UI.Button(frame, L.BLESS_ANNOUNCE, 100, 28, function() B.Announce() end, "megaphone")
-    frame.announce:SetPoint("RIGHT", frame.smart, "LEFT", -6, 0)
+    frame.sep = UI.Fill(frame, "border", "ARTWORK")
+    frame.sep:SetSize(1, 20)
+    frame.sep:SetPoint("RIGHT", frame.presets, "LEFT", -9, 0)
     -- clear every assignment you may edit; a raid lead who is no paladin whispers them instead
-    frame.second = UI.Button(frame, L.BLESS_CLEAR, 96, 28, function()
+    frame.second = UI.Button(frame, L.BLESS_CLEAR, 90, 28, function()
         if frame.second.whisper then B.WhisperAll(); return end
         local n = 0
         for _, p in ipairs(B.PaladinList()) do if B.CanEdit(p) and B.Clear(p) then n = n + 1 end end
         if n == 0 then ns.Print(L.BLESS_CANT_EDIT) end
     end, "x")
-    frame.second:SetPoint("RIGHT", frame.announce, "LEFT", -6, 0)
+    frame.second:SetPoint("RIGHT", frame.sep, "LEFT", -9, 0)
+    frame.announce = UI.Button(frame, L.BLESS_ANNOUNCE, 100, 28, function() B.Announce() end, "megaphone")
+    frame.announce:SetPoint("RIGHT", frame.second, "LEFT", -6, 0)
+    frame.smart = UI.Button(frame, L.BLESS_SMART, 122, 28, function() B.SmartAssign() end, "sparkles")
+    frame.smart:SetPoint("RIGHT", frame.announce, "LEFT", -6, 0)
+    frame.smart.tip = { L.BLESS_SMART_TIP }
+    UI.AccentButton(frame.smart)
 
-    -- the table card: head line (paladin, class names), then one row per paladin
-    frame.card = UI.Panel(frame, "panel", "borderDim")
-    frame.card:SetPoint("TOPLEFT", PAD, -(HEAD_H + 16))
-    frame.card:SetPoint("TOPRIGHT", -PAD, -(HEAD_H + 16))
+    -- the table: head line (counts, class names), then one row per paladin
+    frame.card = CreateFrame("Frame", nil, frame)
+    frame.card:SetPoint("TOPLEFT", 1, -HEAD_H); frame.card:SetPoint("TOPRIGHT", -1, -HEAD_H)
     frame.card.head = UI.Fill(frame.card, "rowAlt", "BORDER")
-    frame.card.head:SetPoint("TOPLEFT", 1, -1); frame.card.head:SetPoint("TOPRIGHT", -1, -1); frame.card.head:SetHeight(CLASS_H - 1)
-    frame.palHead = UI.Text(frame.card, 10, "muted", nil, nil, true)
-    frame.palHead:SetPoint("LEFT", frame.card, "TOPLEFT", CARD_PAD, -CLASS_H / 2)
-    frame.palHead:SetText(ns.Upper(L.BLESS_PALADIN))
+    frame.card.head:SetPoint("TOPLEFT"); frame.card.head:SetPoint("TOPRIGHT"); frame.card.head:SetHeight(CLASS_H)
+    frame.card.head:SetAlpha(0.6)
+    frame.palHead = UI.Text(frame.card, 11, "textDim")
+    frame.palHead:SetPoint("LEFT", frame.card, "TOPLEFT", PAD, -CLASS_H / 2)
     for i, class in ipairs(B.CLASSES) do
-        local h = CreateFrame("Frame", nil, frame.card)
+        local h = CreateFrame("Button", nil, frame.card)
+        h.class = class
+        h.hl = UI.Fill(h, "hover", "HIGHLIGHT"); h.hl:SetAllPoints()
         h:SetSize(COL_W - 4, CLASS_H)
         h:SetPoint("TOPLEFT", colX(i), 0)
         local cr, cg, cb = ns.ClassColor(class)
@@ -278,20 +323,12 @@ local function create()
         h.name:SetWidth(COL_W - 6); h.name:SetWordWrap(false)
         h.name:SetText(ns.Hex(cr, cg, cb, ns.ClassName(class)))
         h.count = UI.Text(h, 10, "muted", "CENTER")
-        h.count:SetPoint("TOP", h.name, "BOTTOM", 0, -2)
-        h:EnableMouse(true)
-        h:SetScript("OnEnter", function(self)
-            local names = {}
-            for _, unit in ipairs(B.classUnits[class] or {}) do
-                local m = B.members[B.unitKey[unit] or ""]
-                if m then
-                    local kind = B.UnitType(unit, m.key, class)
-                    names[#names + 1] = m.name .. Theme.HexColor("muted", "  " .. (L["BLESS_TYPE_" .. kind:upper()] or kind))
-                end
-            end
-            UI.Tooltip(self, ns.ClassName(class), #names > 0 and names or { L.BLESS_ROW_ABSENT })
-        end)
-        h:SetScript("OnLeave", function() GameTooltip:Hide() end)
+        h.count:SetPoint("TOP", h.name, "BOTTOM", -5, -2)
+        h.chevron = UI.Icon(h, "chevron-down", 9, "muted")
+        h.chevron:SetPoint("LEFT", h.count, "RIGHT", 2, 0)
+        -- hovering or a click: the players of the class (singles)
+        h:SetScript("OnEnter", function(self) P.ShowClass(self) end)
+        h:SetScript("OnClick", function(self) P.ShowClass(self) end)
         heads[i] = h
     end
     -- last column: the aura of each paladin
@@ -302,14 +339,7 @@ local function create()
     frame.auraSub:SetPoint("TOP", frame.auraHead, "BOTTOM", 0, -2)
     frame.auraSub:SetText(L.BLESS_AURA_HEAD_SUB)
 
-    -- above the card: the players of every class (single blessings)
-    frame.plHead = UI.Text(frame, 10, "accent", nil, nil, true)
-    frame.plHead:SetText(ns.Upper(L.BLESS_PLAYERS_HEAD))
-    frame.plHint = UI.Text(frame, 11, "muted", "RIGHT")
-    frame.plHint:SetWordWrap(false)
-    frame.plHint:SetText((L.BLESS_PLAYERS_HINT:gsub("\n", " ")))
-
-    -- footer: free assignment, the hint, the sync state
+    -- footer: free assignment, the hint
     frame.footBg = UI.Fill(frame, "panel", "BACKGROUND")
     frame.footBg:SetPoint("BOTTOMLEFT", 1, 1); frame.footBg:SetPoint("BOTTOMRIGHT", -1, 1); frame.footBg:SetHeight(FOOT_H - 1)
     frame.footRule = UI.Fill(frame, "borderDim", "ARTWORK")
@@ -319,22 +349,12 @@ local function create()
         function(v) B.Settings().freeAssign = v; B.Share(B.Me()) end, L.BLESS_FREE_TIP)
     free:SetPoint("BOTTOMLEFT", PAD, 9)
     frame.free = free
-    frame.sync = UI.Text(frame, 11, "muted", "RIGHT")
-    frame.sync:SetPoint("BOTTOMRIGHT", -PAD, 14)
-    frame.hint = UI.Text(frame, 11, "muted", "CENTER")
-    frame.hint:SetPoint("BOTTOM", 0, 14)
+    frame.hint = UI.Text(frame, 11, "muted", "RIGHT")
+    frame.hint:SetPoint("BOTTOMRIGHT", -PAD, 14)
     frame.hint:SetText(L.BLESS_ASSIGN_HINT)
     frame.empty = UI.Empty(frame.card)
     frame:HookScript("OnShow", function() A.Draw() end)
     frame:Hide()
-end
-
--- a player chip below the card: a dark box behind the player button
-local function chip(b)
-    if b.chipBg then return end
-    b.chipBg = UI.Fill(b, "rowAlt", "BACKGROUND")
-    b.chipBg:SetAllPoints()
-    b:SetHeight(CHIP_H)
 end
 
 function A.Draw()
@@ -344,8 +364,9 @@ function A.Draw()
     local where = B.test and (L.TEST_TAG .. " " .. L.BLESS_RAID)
         or (ns.InGroup() and zone and zone ~= "") and zone or (ns.InRaid() and L.BLESS_RAID or ns.InGroup() and L.BLESS_GROUP or L.BLESS_SOLO_TITLE)
     local sum = B.Summary()
-    frame.info:SetText(where .. "  ·  " .. L.BLESS_INFO_SHORT:format(sum.synced, sum.paladins, sum.missing))
-    frame.sync:SetText(L.BLESS_STRIP_SYNC:format(sum.synced, sum.paladins, sum.pallyPower or 0))
+    frame.info:SetText(where .. "  ·  " .. L.BLESS_INFO_SYNCED:format(sum.synced, sum.paladins)
+        .. "  ·  " .. (sum.missing > 0 and Theme.HexColor("bad", L.BLESS_OV_MISSING_SHORT:format(sum.missing)) or Theme.HexColor("good", L.BLESS_OV_ALL_UP_SHORT)))
+    frame.infoHit.text = (L.BLESS_STRIP_SYNC:format(sum.synced, sum.paladins, sum.pallyPower or 0))
     -- a raid lead / assist without paladin powers: whisper instead of clear
     local lead = (isLead() or B.test) and not B.IsPaladin()
     frame.lead:SetShown(lead)
@@ -354,57 +375,32 @@ function A.Draw()
     frame.second.tip = { lead and L.BLESS_WHISPER_TIP or L.BLESS_CLEAR_TIP }
     frame.free.toggle:Refresh()
     local solo = not ns.InGroup() and not B.test
+    local players, singles = 0, 0
     for i, class in ipairs(B.CLASSES) do
         local n = #(B.classUnits[class] or {})
         heads[i].count:SetText(n > 0 and (n == 1 and L.BLESS_ONE_PLAYER or L.BLESS_N_PLAYERS:format(n)) or "–")
+        heads[i].chevron:SetShown(n > 0)
+        players = players + n
         heads[i]:SetAlpha((n > 0 or solo) and 1 or 0.35)
     end
 
-    -- on top: the players of every class as chips (single blessings), each
-    -- column over its class – then the card with the greater blessings
-    local most = 0
-    local cardTop = HEAD_H + 16
-    local chipTop = cardTop + 22
-    for i, class in ipairs(B.CLASSES) do
-        local list = P.ClassPlayers(class)
-        playerUI[i] = playerUI[i] or {}
-        for j, key in ipairs(list) do
-            local b = playerUI[i][j]
-            if not b then b = P.Button(frame); playerUI[i][j] = b end
-            chip(b)
-            b:ClearAllPoints()
-            b:SetPoint("TOPLEFT", frame, "TOPLEFT", winX(i), -(chipTop + (j - 1) * (CHIP_H + CHIP_GAP)))
-            b:SetWidth(COL_W - 6)
-            b:Set(key)
-        end
-        for j = #list + 1, #playerUI[i] do playerUI[i][j]:Hide(); playerUI[i][j].key = nil end
-        most = math.max(most, #list)
-    end
-    local hasPlayers = most > 0
-    frame.plHead:SetShown(hasPlayers); frame.plHint:SetShown(hasPlayers)
-    if hasPlayers then
-        frame.plHead:ClearAllPoints(); frame.plHead:SetPoint("TOPLEFT", PAD, -(cardTop + 2))
-        frame.plHint:ClearAllPoints(); frame.plHint:SetPoint("TOPRIGHT", -PAD, -(cardTop + 1))
-        cardTop = chipTop + most * (CHIP_H + CHIP_GAP) - CHIP_GAP + 16
-    end
-    frame.card:ClearAllPoints()
-    frame.card:SetPoint("TOPLEFT", PAD, -cardTop)
-    frame.card:SetPoint("TOPRIGHT", -PAD, -cardTop)
-
     -- paladin rows inside the card
     local pals = B.PaladinList()
+    for _, p in ipairs(pals) do singles = singles + #B.Singles(p) end
+    frame.palHead:SetText((players == 1 and L.BLESS_ONE_PLAYER or L.BLESS_N_PLAYERS:format(players))
+        .. (singles > 0 and (" · " .. (singles == 1 and L.BLESS_ROLE_SINGLE or L.BLESS_ROLE_SINGLES:format(singles))) or ""))
     local y = CLASS_H
     for i, p in ipairs(pals) do
         local r = paladinRow(i)
         r:ClearAllPoints()
-        r:SetPoint("TOPLEFT", frame.card, "TOPLEFT", 1, -y)
-        r:SetPoint("TOPRIGHT", frame.card, "TOPRIGHT", -1, -y)
+        r:SetPoint("TOPLEFT", frame.card, "TOPLEFT", 0, -y)
+        r:SetPoint("TOPRIGHT", frame.card, "TOPRIGHT", 0, -y)
+        r.p = p
+        r.own:SetShown(p.me and true or false)
         r.name:SetText(ns.ColorName(p.name or p.key, "PALADIN"))
-        local state = p.me and Theme.HexColor("accent", L.BLESS_YOU) or (p.addon == "lg" and L.BLESS_ADDON)
-            or (p.addon == "pp" and L.BLESS_PP_GUEST) or Theme.HexColor("muted", L.BLESS_NO_ADDON)
+        r.role:SetText(role(p))
         -- in a raid: his group (auras reach only that one)
-        local grp = (ns.InRaid() or B.test) and Theme.HexColor("muted", "  " .. L.BLESS_GROUP_SHORT:format(B.Subgroup(p))) or ""
-        r.sub:SetText(state .. grp .. "  " .. skills(p))
+        r.sub:SetText(stateText(p) .. ((ns.InRaid() or B.test) and (" · " .. L.BLESS_GROUP_SHORT:format(B.Subgroup(p))) or ""))
         -- the row grows with the most single blessings in one of its cells
         local lines = 0
         for _, class in ipairs(B.CLASSES) do lines = math.max(lines, #P.SinglesIn(p, class)) end
@@ -413,10 +409,10 @@ function A.Draw()
         for c, class in ipairs(B.CLASSES) do
             local cl = cell(r, c)
             cl:ClearAllPoints()
-            cl:SetPoint("TOPLEFT", r, "TOPLEFT", colX(c) - 1, -1)
+            cl:SetPoint("TOPLEFT", r, "TOPLEFT", colX(c), -1)
             cl:SetHeight(h - 2)
             cl.badge:ClearAllPoints()
-            cl.badge:SetPoint("TOP", 0, -((ROW_H - BADGE) / 2) + 1)
+            cl.badge:SetPoint("TOP", BADGE_X, -10)
             cl.p, cl.class = p, class
             local b = p.set and p.set[class]
             cl.blessing = b
@@ -436,10 +432,10 @@ function A.Draw()
         end
         local ac = auraCell(r)
         ac:ClearAllPoints()
-        ac:SetPoint("TOPLEFT", r, "TOPLEFT", colX(#B.CLASSES + 1) - 1, -1)
+        ac:SetPoint("TOPLEFT", r, "TOPLEFT", colX(#B.CLASSES + 1), -1)
         ac:SetHeight(h - 2)
         ac.badge:ClearAllPoints()
-        ac.badge:SetPoint("TOP", 0, -((ROW_H - BADGE) / 2) + 1)
+        ac.badge:SetPoint("TOP", 0, -10)
         ac.p, ac.blessing = p, p.aura
         if p.aura then ac.icon:SetTexture(B.AuraIcon(p.aura)); ac.icon:Show(); ac.dash:Hide()
         else ac.icon:Hide(); ac.dash:Show() end
@@ -456,9 +452,8 @@ function A.Draw()
         frame.empty:Set("users", ns.InGroup() and L.BLESS_NO_PALADINS or L.BLESS_NO_GROUP)
         y = y + 96
     end
-    frame.card:SetHeight(y + 1)
-    y = cardTop + y + 1
-    frame:SetHeight(y + 16 + FOOT_H)
+    frame.card:SetHeight(y)
+    frame:SetHeight(HEAD_H + y + FOOT_H + 1)
     P.UpdateFly()
     P.Retip()
 end

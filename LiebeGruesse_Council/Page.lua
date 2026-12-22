@@ -790,7 +790,7 @@ UI.AddPage("council", L.PAGE_COUNCIL, 40, function(content, page)
                 history.Refresh()
             end })
     end, true)
-    pickDel.tip = { L.LCS_DELETE_TIP }
+    pickDel.tip, pickDel.tipLines = L.LCS_DELETE_TITLE, { L.LCS_DELETE_TIP }
     page.councilPickDel = pickDel   -- (tests)
     pickDel:SetPoint("LEFT", pickDD, "RIGHT", 6, 0)
     local sessionInfo = UI.Text(history, 11, "muted")
@@ -1266,9 +1266,12 @@ UI.AddPage("council", L.PAGE_COUNCIL, 40, function(content, page)
     syncTab:Hide()
     tabs.sync = syncTab
     -- BiS & Prio: the lists from the website, prio per item, suggestions
-    local bisTab = ns.CouncilTabs.Bis(holder)
-    bisTab:Hide()
-    tabs.bis = bisTab
+    -- (built when it is opened for the first time: the page opens faster)
+    local function buildBis()
+        if tabs.bis then return end
+        tabs.bis = ns.CouncilTabs.Bis(holder)
+        tabs.bis:Hide()
+    end
 
     -- setup
     local setup = CreateFrame("Frame", nil, holder)
@@ -1654,6 +1657,7 @@ UI.AddPage("council", L.PAGE_COUNCIL, 40, function(content, page)
         if key == "history" then filter.view = "history"
         elseif key == "queue" and filter.view == "history" then filter.view = "session" end
         local frameKey = key == "queue" and "history" or key
+        if key == "bis" then buildBis() end
         for k, t in pairs(tabs) do t:SetShown(k == frameKey) end
         tabs[frameKey].Refresh()
     end)
@@ -1715,7 +1719,7 @@ ns.On("LG_COUNCIL", recheck)
 ns.On("LG_ADMIN", recheck)
 ns.On("LG_READY", recheck)
 
-ns.On("LG_ITEMS", function() ns.Window.Refresh("council") end)
+ns.On("LG_ITEMS", function() ns.Debounce("lc-page-items", 0.3, function() ns.Window.Refresh("council") end) end)
 -- a new session: the page shows it (when it is open)
 ns.On("LG_COUNCIL_START", function()
     filter.view, filter.pick = "session", "live"

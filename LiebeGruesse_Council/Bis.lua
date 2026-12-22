@@ -249,7 +249,7 @@ end
 -- an icon per website spec, as a texture string ("|T…|t"); unknown: the class icon
 local SPEC_ICON = {
     bal = "Spell_Nature_StarFall", ftank = "Ability_Racial_BearForm", fdps = "Ability_Druid_CatForm", rdru = "Spell_Nature_HealingTouch",
-    bm = "Ability_Hunter_BeastTaming", mm = "Ability_Marksmanship", sv = "Ability_Hunter_SwiftStrike", svm = "Ability_Hunter_SwiftStrike",
+    bm = "Ability_Hunter_BeastTaming", mm = "Ability_Marksmanship", sv = "Ability_Hunter_SwiftStrike", svm = "Ability_MeleeDamage",
     arc = "Spell_Holy_MagicalSentry", fire = "Spell_Fire_FireBolt02", frost = "Spell_Frost_FrostBolt02",
     hpal = "Spell_Holy_HolyBolt", ppal = "Spell_Holy_DevotionAura", ret = "Spell_Holy_AuraOfLight", shock = "Spell_Holy_SearingLight",
     disc = "Spell_Holy_WordFortitude", hpri = "Spell_Holy_GuardianSpirit", spri = "Spell_Shadow_ShadowWordPain",
@@ -258,6 +258,7 @@ local SPEC_ICON = {
     affl = "Spell_Shadow_DeathCoil", demo = "Spell_Shadow_Metamorphosis", destro = "Spell_Shadow_RainOfFire",
     arms = "Ability_Warrior_SavageBlow", fury = "Ability_Warrior_InnerRage", pwar = "Ability_Warrior_DefensiveStance",
 }
+function Bis.SpecIconFile(spec) return SPEC_ICON[spec] and ("Interface\\Icons\\" .. SPEC_ICON[spec]) or nil end
 function Bis.SpecIcon(spec, size)
     size = size or 16
     local icon = SPEC_ICON[spec]
@@ -628,6 +629,38 @@ function Bis.P1InGroup(item)
         end
     end
     return n
+end
+
+-- item id -> how many of the raiders ({ spec, gear }) have it as P1 and do not wear it yet;
+-- goes over the P1 entries of the specs that are there, not over every item per raider
+function Bis.P1Counts(raiders)
+    local out, bySpec = {}, {}
+    local d = Bis.Data()
+    if not d then return out end
+    for _, r in ipairs(raiders) do
+        if r.spec then
+            bySpec[r.spec] = bySpec[r.spec] or { seen = {} }
+            table.insert(bySpec[r.spec], r)
+        end
+    end
+    local function note(id, spec)
+        local list = bySpec[spec]
+        if not list or list.seen[id] then return end
+        list.seen[id] = true
+        if Bis.TierFor(id, spec) ~= "p1" then return end
+        for _, r in ipairs(list) do
+            local ev = Bis.Evaluate(id, spec, Bis.WornFor(id, spec, r.gear))
+            if ev and ev.status ~= "has" then out[id] = (out[id] or 0) + 1 end
+        end
+    end
+    for spec in pairs(bySpec) do
+        for _, e in ipairs(d.lists[spec] or {}) do if not e.a then note(e.i, spec) end end
+    end
+    -- (overrides count as they are, also outside the lists)
+    for id, it in pairs(d.items or {}) do
+        if it.ov then for _, spec in ipairs(it.p1 or {}) do note(id, spec) end end
+    end
+    return out
 end
 
 ---------------------------------------------------------------------------

@@ -374,6 +374,7 @@ local function tint(tex, have, total, present)
     tex:SetVertexColor(r, g, b)
     tex:SetAlpha(0.2)
 end
+Bar.Tint = tint   -- (the read-only bar of the raid lead looks the same)
 local function countText(have, total, estimated)
     local role = (have >= total) and "good" or (have == 0 and "bad" or "warn")
     return Theme.HexColor(role, ((estimated and "~" or "") .. "%d/%d"):format(have, total))
@@ -876,16 +877,16 @@ local function create()
     head:SetPoint("TOPLEFT", 4, -4)
     head:SetPoint("TOPRIGHT", -4, -4)
     head:SetHeight(HEAD_H - 2)
-    local open = UI.IconButton(head, "users", 22, function() ns.Window.Show("blessings") end)
-    open:SetPoint("LEFT")
-    open.tip = L.PAGE_BLESSINGS
     local quick = UI.IconButton(head, "layout-grid", 22, function() if ns.BlessAssign then ns.BlessAssign.Toggle(frame) end end)
-    quick:SetPoint("LEFT", open, "RIGHT", 3, 0)
-    quick.tip = L.BLESS_QUICK
+    quick:SetPoint("LEFT")
+    quick.tip = L.BLESS_OPEN_STRIP
     local smart = UI.IconButton(head, "sparkles", 22, smartAssign)
     smart:SetPoint("LEFT", quick, "RIGHT", 3, 0)
     smart.tip, smart.tipLines = L.BLESS_SMART, { L.BLESS_SMART_TIP_SHORT }
     frame.smart = smart
+    -- how many of your blessings are missing
+    frame.missing = UI.Text(head, 12, "bad", "CENTER", nil, true)
+    frame.missing:SetPoint("LEFT", smart, "RIGHT", 6, 0)
     -- control strip just above the bar while the mouse is over it: minimise, lock, close.
     -- Secure bar: no strip and no changes during combat.
     frame.ctl = ns.Movers.Controls("blessingsBar", frame, { size = 18, secure = true,
@@ -904,7 +905,8 @@ local function create()
     end)
     narrow:SetPoint("RIGHT")
     narrow.tip, narrow.tipLines = L.BLESS_COMPACT, { L.BLESS_COMPACT_TIP }
-    frame.head, frame.open, frame.quick, frame.narrow = head, open, quick, narrow
+    frame.missing:SetPoint("RIGHT", narrow, "LEFT", -6, 0)
+    frame.head, frame.quick, frame.narrow = head, quick, narrow
     frame.ctl:Hover(narrow)
 
     for _, kind in ipairs({ "aura", "seal", "fury", "oath" }) do makeSelfButton(kind) end
@@ -967,6 +969,10 @@ local function create()
     for _, r in ipairs(rows) do frame.ctl:Hover(r) end
     for _, b in pairs(selfButtons) do frame.ctl:Hover(b) end
     ns.Movers.Attach("blessingsBar", frame)
+    -- the button (Overview.lua) stands in while the bar is away
+    local function button() if ns.BlessOverview then ns.Debounce("bless-overview", 0.2, ns.BlessOverview.Update) end end
+    frame:HookScript("OnShow", button)
+    frame:HookScript("OnHide", button)
     -- the live strip lives outside the bar frame: hide it with the bar
     frame:HookScript("OnHide", function()
         if ns.BlessNative and not inCombat() then ns.Safe(ns.BlessNative.Layout, {}) end
@@ -1272,6 +1278,18 @@ function Bar.CombatSelfSpell(kind, v)
     Bar.Update()
 end
 
+-- red number in the header: your blessings that are missing right now
+local function paintMissing()
+    local n = 0
+    for _, r in ipairs(rows) do
+        if r:IsShown() and r.cls and not r.absent then
+            local rs = Bar.RowState(r.cls)
+            n = n + rs.total - rs.have
+        end
+    end
+    frame.missing:SetText(n > 0 and opt().counts ~= false and not compact() and tostring(n) or "")
+end
+
 local function combatRefresh()
     for _, r in ipairs(rows) do
         if r:IsShown() then
@@ -1280,6 +1298,13 @@ local function combatRefresh()
         end
     end
     for kind, b in pairs(selfButtons) do if b:IsShown() then paintSelf(kind, b, true) end end
+    paintMissing()
+end
+
+-- minimised (control strip): the bar goes away and the button stands in; its
+-- secure buttons keep their setup, so the keys still cast the next blessing
+function Bar.Minimized()
+    return ns.Movers.IsMinimized("blessingsBar") and not ns.Movers.active and not B.test
 end
 
 -- a class blessing picked with the wheel in combat: the row and the players of
@@ -1308,6 +1333,7 @@ function Bar.Update()
     end
     if not shouldShow() then
         if frame and frame:IsShown() and not inCombat() then frame:Hide() end
+        Bar.ApplyKeys()   -- (a minimised bar holds keys without being shown)
         return
     end
     if not create() then return end
@@ -1338,11 +1364,8 @@ function Bar.Update()
     local c = compact()
     local width = Bar.Width()
     frame:SetWidth(width)
-    -- compact: page and quick window stay reachable through the page and the mover menu
-    frame.open:SetShown(not c)
-    frame.quick:SetShown(not c)
-    frame.smart:ClearAllPoints()
-    if c then frame.smart:SetPoint("LEFT") else frame.smart:SetPoint("LEFT", frame.quick, "RIGHT", 3, 0) end
+    -- compact: window and view switch (smart assign: right click on "Cast next")
+    frame.smart:SetShown(not c)
     local y = HEAD_H + 4
     -- self buffs on top: one row of icons, hidden when none is switched on
     local size = c and ICON_S_COMPACT or ICON_S
@@ -1365,15 +1388,12 @@ function Bar.Update()
     auto:SetWidth(width - 8)
     auto.label:SetShown(not c)
     local ao = Bar.AutoOpts()
-    -- (minimised the bar is only its header and this button: then it always shows)
-    local miniBar = ns.Movers.IsMinimized("blessingsBar") and not ns.Movers.active and not B.test
-    local autoShown = ao.shown or miniBar
+    local autoShown = ao.shown
     auto:SetShown(autoShown)
-    if autoShown and not (ao.bottom and not miniBar) then
+    if autoShown and not ao.bottom then
         auto:ClearAllPoints(); auto:SetPoint("TOPLEFT", 4, -y)
         y = y + 26 + 4
     end
-    local yRows = y
     local n = 0
     local nextCast, nextNormal
     local shortest
@@ -1497,10 +1517,8 @@ function Bar.Update()
             y = y + ROW_H
         end
     end
-    -- minimised (control strip, out of combat only): header and the Auto button; the
-    -- rows keep their secure setup, so "Auto" still casts the next missing blessing
-    local mini = ns.Movers.IsMinimized("blessingsBar") and not ns.Movers.active and not B.test
-    if mini then n, y = 0, yRows end
+    local mini = Bar.Minimized()
+    if mini then n = 0 end
     for i = n + 1, #B.CLASSES do rows[i]:Hide(); if flies[i] then flies[i]:Hide() end end
     -- live status strip (drawn by the game, also in combat)
     if ns.BlessNative then
@@ -1550,7 +1568,7 @@ function Bar.Update()
     textLooks()
     -- glow on "Cast next" while a blessing is missing
     ns.Glows.Show(ns.Glows.Host(auto), nextCast and Bar.GlowGet() or nil)
-    if autoShown and ao.bottom and not miniBar then
+    if autoShown and ao.bottom then
         auto:ClearAllPoints(); auto:SetPoint("TOPLEFT", 4, -(y + 2))
         y = y + 26 + 4
     end
@@ -1565,7 +1583,8 @@ function Bar.Update()
     frame:SetHeight(y + 2)
     -- "Move elements" shows the bar's real size
     if Bar.holder then Bar.holder:SetSize(width, y + 2) end
-    frame:Show()
+    paintMissing()
+    if mini then frame:Hide() else frame:Show() end
     Bar.ApplyKeys()
 end
 
@@ -1580,13 +1599,13 @@ function Bar.BlessIds(key)
 end
 
 -- The keys "Cast next" and "Next normal blessing" (Key bindings, LG_BLESSNEXT /
--- LG_BLESSNORMAL) click the secure buttons of the bar while it is shown; only
+-- LG_BLESSNORMAL) click the secure buttons of the bar while it is shown or minimised; only
 -- set again when the keys changed (setting them fires UPDATE_BINDINGS too).
 local KEY_BUTTONS = { { "LG_BLESSNEXT", "LiebeGruesseBlessAuto" }, { "LG_BLESSNORMAL", "LiebeGruesseBlessNormal" } }
 function Bar.ApplyKeys()
     if inCombat() or not frame or not (SetOverrideBindingClick and ClearOverrideBindings and GetBindingKey) then return end
     local keys, sig = {}, {}
-    if frame:IsShown() and not B.test then
+    if (frame:IsShown() or (shouldShow() and Bar.Minimized())) and not B.test then
         for _, kb in ipairs(KEY_BUTTONS) do
             for _, k in ipairs({ GetBindingKey(kb[1]) }) do
                 keys[#keys + 1] = { k, kb[2] }
@@ -1611,7 +1630,9 @@ function Bar.ToggleShown()
     if not B.Enabled() then ns.Database.SetModule("blessings", true) end
     local o = opt()
     if B.IsPaladin() then
-        o.bar = not o.bar
+        -- (minimised or closed: the bar comes back instead of going off)
+        if not (o.bar and (Bar.Minimized() or Bar.closed)) then o.bar = not o.bar end
+        ns.Movers.SetMinimized("blessingsBar", false)
         Bar.closed = nil
         Bar.Update()
         ns.Print(o.bar and L.BLESS_PP_BAR_ON or L.BLESS_PP_BAR_OFF)
@@ -1663,7 +1684,7 @@ function Bar.PaintPreview(stage, now)
         p.box:SetPoint("TOPLEFT")
         p.panel = UI.Panel(p.box, "bg", "border")
         p.head = {}
-        for i, icon in ipairs({ "users", "layout-grid", "sparkles", "arrow-left-right" }) do
+        for i, icon in ipairs({ "layout-grid", "sparkles", "arrow-left-right" }) do
             local h = CreateFrame("Frame", nil, p.panel, "BackdropTemplate")
             h:SetSize(22, 22)
             UI.Round(h)
@@ -1721,13 +1742,13 @@ function Bar.PaintPreview(stage, now)
         fs:SetText(showTimes() and left and fmtLeft(left) or "")
         fs:SetTextColor(Theme.Color(left and left < 300 and "warn" or "good"))
     end
-    -- header: page, quick window, smart assign … compact (only smart assign and compact when narrow)
+    -- header: window, smart assign … compact view (no smart assign when narrow)
     local hx = 4
     for i, h in ipairs(p.head) do
-        local show = not c or i >= 3
+        local show = not c or i ~= 2
         h:SetShown(show)
         h:ClearAllPoints()
-        if i == 4 then h:SetPoint("TOPRIGHT", p.panel, "TOPRIGHT", -4, -4)
+        if i == 3 then h:SetPoint("TOPRIGHT", p.panel, "TOPRIGHT", -4, -4)
         elseif show then h:SetPoint("TOPLEFT", p.panel, "TOPLEFT", hx, -4); hx = hx + 25 end
     end
     local y = HEAD_H + 4
@@ -1823,7 +1844,7 @@ ns.On("PLAYER_REGEN_ENABLED", function() ns.After(0.5, Bar.Update) end)
 ns.On("LG_READY", function()
     Bar.holder = ns.Movers.Anchor("blessingsBar", L.BLESS_BAR, { "RIGHT", "RIGHT", -40, 120 }, WIDTH, 120, nil, { icon = "sparkles", scalable = true,
         preview = function(kit)
-            for i = 1, 4 do kit:Rect(4 + (i - 1) * 25, 4, 22, 22, i == 3 and "accentDim" or "button", 1) end
+            for i = 1, 2 do kit:Rect(4 + (i - 1) * 25, 4, 22, 22, i == 2 and "accentDim" or "button", 1) end
             kit:Rect(4, 30, nil, 26, "button", 1, 4)
             kit:Icon("zap", 12, 36, 14, "accent")
             kit:Rows(6, 60, ROW_H - 2, { icon = true, bar = true, right = 26, gap = 2 })

@@ -229,6 +229,16 @@ local function makeModel(parent)
     box.hint:SetPoint("BOTTOMLEFT", 6, 8)
     box.hint:SetPoint("BOTTOMRIGHT", -6, 8)
     box.hint:SetWordWrap(true)
+    -- just a picture, no character (BiS per spec): icon file, title below; without a file
+    -- the class icon
+    function box.ShowPicture(icon, title, class)
+        box.mode, box.realKey, box.gear, box.dressing = "picture", nil, nil, false
+        if icon then art.icon:SetTexture(icon); ns.Theme.Crop(art.icon) else ns.SetClassIcon(art.icon, class) end
+        art.title:SetText(title or "")
+        box.hint:SetText("")
+        if box.model then box.model:SetAlpha(0) end
+        art:Show()
+    end
     local ok, model = pcall(CreateFrame, "DressUpModel", nil, box)
     if not ok or not model then return box end
     model:SetPoint("TOPLEFT", 1, -1)

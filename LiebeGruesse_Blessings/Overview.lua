@@ -1,11 +1,11 @@
--- Blessing overview for players who are no paladin (raid leader, assists):
--- one line per class in the group with the blessings the paladins planned
--- for it and how many players have them. Read-only, no secure buttons.
--- Minimised it is an icon like the notification bell: sparkles (green when
--- everything is up) with a red badge counting the missing blessings. A click
--- on the icon opens the quick assignment window, right click the full list
--- (paladins: the blessing bar on / off). Paladins always get the icon (off in
--- the bar settings); while their bar is on it stays an icon.
+-- The button and the read-only bar.
+-- Button (like the notification bell): sparkles, green when everything is up,
+-- with a red badge counting the missing blessings. A click opens the Blessings
+-- window, right click the menu. Paladins see it while their bar is minimised,
+-- closed or off; raid leads / assists (or everyone, Settings) in its place.
+-- Read-only bar for players who are no paladin: the look of the blessing bar,
+-- one line per class with every planned blessing and how many have it. No
+-- secure buttons.
 local _, ns = ...
 local UI, Theme, L, Names = ns.UI, ns.Theme, ns.L, ns.Names
 local B = ns.Blessings
@@ -13,14 +13,14 @@ local Ov = {}
 ns.BlessOverview = Ov
 
 -- STEP: one blessing with its count / time ("55m", "1/2") – the next icon never covers it
-local WIDTH, HEAD_H, ROW_H, ICON, BADGE, STEP = 214, 26, 24, 18, 32, 52
+local WIDTH, HEAD_H, ROW_H, ICON, BADGE, STEP = 214, 26, 26, 18, 32, 52
 
 local frame, badge
 local rows = {}
 
 -- compact: smaller lines and icons, the class icon without its name
 local function sizes()
-    if B.Settings().ovCompact then return { row = 18, icon = 14, step = 42, left = 24, width = 150 } end
+    if B.Settings().ovCompact then return { row = 20, icon = 14, step = 42, left = 26, width = 150 } end
     return { row = ROW_H, icon = ICON, step = STEP, left = 96, width = WIDTH }
 end
 
@@ -39,8 +39,12 @@ end
 function Ov.Mode() return opt().overview or "off" end
 -- paladins have their own bar; with the bar switched off they may use the full list
 local function palBar() return B.IsPaladin() and opt().bar ~= false end
--- paladins: the icon in every case (quick assignment with one click)
-local function palIcon() return B.IsPaladin() and opt().palIcon ~= false end
+-- paladins: the button while their bar is not on screen (a minimised bar always leaves it)
+local function palWants() return B.IsPaladin() and (opt().palIcon ~= false or (palBar() and ns.Movers.IsMinimized("blessingsBar"))) end
+local function palIcon()
+    local Bar = ns.BlessingsBar
+    return palWants() and not (Bar and Bar.Shown())
+end
 
 -- the icon is the default look (overviewMin false = the full list); a paladin
 -- with the bar on only gets the icon
@@ -181,7 +185,7 @@ function Ov.Menu()
         { title = L.BLESS_OV_TITLE },
         { text = L.BLESS_ASSIGNMENTS, checked = ns.BlessAssign and ns.BlessAssign.Shown() or false,
           func = function() if ns.BlessAssign then ns.BlessAssign.Toggle(badge) end end },
-        { text = L.BLESS_OV_MENU_LIST, func = function() setMin(false) end, disabled = palBar(), tip = palBar() and L.BLESS_OV_MENU_LIST_PAL or nil },
+        { text = L.BLESS_OV_MENU_LIST, checked = not Ov.Minimized(), func = function() setMin(false) end, disabled = palBar(), tip = palBar() and L.BLESS_OV_MENU_LIST_PAL or nil },
         { text = L.BLESS_OV_COMPACT, checked = o.ovCompact == true, func = function() o.ovCompact = not o.ovCompact; Ov.Update() end },
         { text = L.BLESS_BAR, checked = Bar and Bar.Shown and Bar.Shown() or false, disabled = not B.IsPaladin(),
           func = function() if Bar then Bar.ToggleShown() end end },
@@ -193,15 +197,16 @@ end
 
 local function makeRow(i)
     local r = CreateFrame("Frame", nil, frame)
-    r:SetSize(WIDTH - 12, ROW_H)
+    r:SetSize(WIDTH - 8, ROW_H)
     r:EnableMouse(true)
-    r.stripe = UI.Fill(r, "row")
-    r.stripe:SetAllPoints()
-    -- every other line lightly marked (no hard bars on the see-through card)
-    r.stripe:SetAlpha(i % 2 == 0 and 0.35 or 0)
+    -- the look of the bar's rows: tinted by how many have it, a red edge while some miss it
+    r.bg = r:CreateTexture(nil, "BACKGROUND"); r.bg:SetTexture(Theme.WHITE); r.bg:SetAllPoints()
+    r.base = UI.Fill(r, "rowAlt", "BACKGROUND"); r.base:SetAllPoints(); r.base:SetDrawLayer("BACKGROUND", -1)
+    r.mark = UI.Fill(r, "bad", "ARTWORK")
+    r.mark:SetPoint("TOPLEFT"); r.mark:SetPoint("BOTTOMLEFT"); r.mark:SetWidth(2)
     r.class = r:CreateTexture(nil, "ARTWORK")
     r.class:SetSize(16, 16)
-    r.class:SetPoint("LEFT", 4, 0)
+    r.class:SetPoint("LEFT", 6, 0)
     r.name = UI.Text(r, 12, "text")
     r.name:SetPoint("LEFT", r.class, "RIGHT", 6, 0)
     r.name:SetWidth(70)
@@ -229,38 +234,40 @@ end
 local function create()
     frame = UI.Panel(UIParent, "bg", "border")
     frame:SetSize(WIDTH, HEAD_H + ROW_H)
+    _G.LiebeGruesseBlessReadBar = frame
     frame:SetFrameStrata("MEDIUM")
     frame:SetClampedToScreen(true)
     frame:EnableMouse(true)
     frame:Hide()
+    -- header like the bar's: window, missing blessings, compact view
     local head = CreateFrame("Frame", nil, frame)
-    head:SetPoint("TOPLEFT", 1, -1)
-    head:SetPoint("TOPRIGHT", -1, -1)
-    head:SetHeight(HEAD_H)
+    head:SetPoint("TOPLEFT", 4, -4)
+    head:SetPoint("TOPRIGHT", -4, -4)
+    head:SetHeight(HEAD_H - 4)
     head:EnableMouse(true)
     head:SetScript("OnEnter", summaryTip)
     head:SetScript("OnLeave", function() GameTooltip:Hide() end)
-    frame.icon = UI.Icon(head, "sparkles", 13, "accent")
-    frame.icon:SetPoint("LEFT", 8, 0)
-    frame.title = UI.Text(head, 11, "muted", "LEFT", nil, true)
-    frame.title:SetPoint("LEFT", frame.icon, "RIGHT", 6, 0)
-    frame.title:SetText(ns.Upper(L.BLESS_OV_TITLE))
-    -- control strip in the header while the mouse is over it: minimise (to the badge), lock, close
-    frame.ctl = ns.Movers.Controls("blessOverview", frame, { inside = true, size = 16, point = { "RIGHT", head, "RIGHT", -5, 0 },
+    frame.window = UI.IconButton(head, "layout-grid", 22, function() if ns.BlessAssign then ns.BlessAssign.Toggle(frame) end end)
+    frame.window:SetPoint("LEFT")
+    frame.window.tip = L.BLESS_OPEN_STRIP
+    frame.narrow = UI.IconButton(head, "arrow-left-right", 22, function()
+        opt().ovCompact = not opt().ovCompact
+        Ov.Update()
+    end)
+    frame.narrow:SetPoint("RIGHT")
+    frame.narrow.tip, frame.narrow.tipLines = L.BLESS_OV_COMPACT, { L.BLESS_OV_COMPACT_TIP }
+    frame.state = UI.Text(head, 12, "muted", "CENTER", nil, true)
+    frame.state:SetPoint("LEFT", frame.window, "RIGHT", 4, 0)
+    frame.state:SetPoint("RIGHT", frame.narrow, "LEFT", -4, 0)
+    frame.state:SetWordWrap(false)
+    -- control strip above it while the mouse is over it: minimise (to the button), lock, close
+    frame.ctl = ns.Movers.Controls("blessOverview", frame, { size = 18,
         close = function() Ov.Close() end, closeTip = { L.BLESS_OV_CLOSE_TIP },
-        minimize = function() setMin(true) end, minimized = function() return false end, minTip = { L.BLESS_OV_MINIMIZE },
-        -- the state text sits where the strip comes out
-        onToggle = function(shown) if frame.state then frame.state:SetShown(not shown) end end })
+        minimize = function() setMin(true) end, minimized = function() return false end, minTip = { L.BLESS_OV_MINIMIZE } })
     frame.ctl:Hover(head)
     frame.min = frame.ctl.min
-    frame.state = UI.Text(head, 11, "muted", "RIGHT", nil, true)
-    frame.state:SetPoint("RIGHT", head, "RIGHT", -8, 0)
-    frame.line = UI.Fill(frame, "border", "ARTWORK")
-    ns.UI.Hair(frame.line)
-    frame.line:SetPoint("TOPLEFT", 1, -HEAD_H)
-    frame.line:SetPoint("TOPRIGHT", -1, -HEAD_H)
     frame.empty = UI.Text(frame, 11, "muted")
-    frame.empty:SetPoint("TOPLEFT", 10, -HEAD_H - 6)
+    frame.empty:SetPoint("TOPLEFT", 8, -HEAD_H - 8)
     frame.empty:SetText(L.BLESS_OV_NOTHING)
     ns.Movers.Attach("blessOverview", frame)
 
@@ -327,7 +334,7 @@ end
 
 function Ov.Update()
     -- unlock mode: a placeholder only where the overview can show at all
-    ns.Movers.SetDisabled("blessOverview", not Ov.preview and not palIcon() and (Ov.Mode() == "off" or palBar()) and not Ov.testing)
+    ns.Movers.SetDisabled("blessOverview", not Ov.preview and not palWants() and (Ov.Mode() == "off" or palBar()) and not Ov.testing)
     if not Ov.ShouldShow() then
         if frame then frame:Hide(); badge:Hide() end
         return
@@ -348,18 +355,22 @@ function Ov.Update()
     local most = 2
     for _, line in ipairs(data) do most = math.max(most, #line.list) end
     local z = sizes()
-    local width = math.max(z.width, z.left + most * z.step + 12)
+    local width = math.max(z.width, z.left + most * z.step + 8)
     frame:SetWidth(width)
     local y = HEAD_H + 4
     for i, line in ipairs(data) do
         local r = rows[i] or makeRow(i)
         rows[i] = r
         r.line = line
-        r:SetWidth(width - 12)
+        r:SetWidth(width - 8)
         r:SetHeight(z.row)
         r:ClearAllPoints()
-        r:SetPoint("TOPLEFT", 6, -y)
-        r.class:SetSize(z.row - 4, z.row - 4)
+        r:SetPoint("TOPLEFT", 4, -y)
+        r.class:SetSize(z.row - 6, z.row - 6)
+        local want, have = 0, 0
+        for _, e in ipairs(line.list) do want, have = want + e.want, have + e.have end
+        if ns.BlessingsBar then ns.BlessingsBar.Tint(r.bg, have, want, want > 0) end
+        r.mark:SetShown(have < want)
         r.name:SetShown(not B.Settings().ovCompact)
         r.none:ClearAllPoints(); r.none:SetPoint("LEFT", z.left, 0)
         ns.SetClassIcon(r.class, line.class)
@@ -396,12 +407,12 @@ function Ov.Update()
         end
         r.none:SetText(#line.list == 0 and L.BLESS_OV_NONE_SHORT or "")
         r:Show()
-        y = y + z.row
+        y = y + z.row + 2
     end
     for i = #data + 1, #rows do rows[i]:Hide(); rows[i].line = nil end
     frame.empty:SetShown(#data == 0)
     if #data == 0 then y = y + 22 end
-    frame:SetHeight(y + 6)
+    frame:SetHeight(y + 2)
     frame:Show()
 end
 
@@ -451,7 +462,8 @@ ns.On("LG_READY", function()
     ns.Movers.Anchor("blessOverview", L.BLESS_OV_MOVER, { "RIGHT", "RIGHT", -260, 120 }, WIDTH, 120, nil,
         { icon = "sparkles", scalable = true, settings = function() ns.Window.ShowSettings("blessings", L.BLESS_OV_SECTION) end,
           preview = function(kit)
-              local y = kit:Head("sparkles", HEAD_H, 1)
+              local y = HEAD_H
+              kit:Rect(4, 4, 22, 22, "button", 1)
               for i = 1, 6 do
                   local top = y + 4 + (i - 1) * ROW_H
                   if top + ROW_H > kit.h then break end

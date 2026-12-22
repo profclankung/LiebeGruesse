@@ -5,25 +5,25 @@ local L = ns.L
 local strings = {
     -- blessing overview (no paladin needed)
     BLESS_LIVE_NOTE = "Your blessing bar with sample classes – changes show here right away.",
-    BLESS_OV_TITLE = "Blessings", BLESS_OV_MOVER = "Blessing overview (raid lead)",
+    BLESS_OV_TITLE = "Blessings", BLESS_OV_MOVER = "Blessing button and read-only bar",
     BLESS_OV_SECTION = "Overview for raid leaders",
     BLESS_OV_NOTE = "For raid leaders and players who are no paladin: one line per class with the blessings the paladins planned and how many have them. Paladins always get the icon (click: quick assign) and the full list while their bar is switched off. Off by default.",
     BLESS_OV_MODE = "Show the overview", BLESS_OV_MODE_OFF = "Off", BLESS_OV_MODE_LEAD = "As lead/assist", BLESS_OV_MODE_ALWAYS = "In a group",
     BLESS_OV_MODE_TIP = "As lead/assist: only while you lead the group or are an assistant. In a group: in every group. Only shown when a paladin is in the group.",
-    BLESS_OV_MENU_LIST = "Full overview", BLESS_OV_MENU_LIST_PAL = "Paladins with the blessing bar on keep the icon.", BLESS_OV_MENU_SETTINGS = "Blessing settings",
-    BLESS_OV_RCLICK_MENU = "Right-click: menu (assignments, overview, bar, settings)",
-    BLESS_OV_COMPACT = "Compact overview", BLESS_OV_COMPACT_TIP = "Smaller lines and icons, the class icon without its name – the full list takes far less room.",
-    BLESS_OV_MIN = "Show as an icon (like the bell)", BLESS_OV_MIN_TIP = "A small icon like the notification bell: green sparkles when every planned blessing is up, otherwise a red badge with the number of missing blessings. Click: quick assign, right-click: the full overview; it moves in unlock mode.",
-    BLESS_OV_TRY = "Try it", BLESS_OV_MINIMIZE = "Minimise to the icon",
+    BLESS_OV_MENU_LIST = "Read-only bar", BLESS_OV_MENU_LIST_PAL = "For players without a blessing bar of their own.", BLESS_OV_MENU_SETTINGS = "Blessing settings",
+    BLESS_OV_RCLICK_MENU = "Right-click: menu (window, bar, settings)",
+    BLESS_OV_COMPACT = "Compact read-only bar", BLESS_OV_COMPACT_TIP = "Smaller lines and icons, the class icon without its name.",
+    BLESS_OV_MIN = "Show as a button (like the bell)", BLESS_OV_MIN_TIP = "On: a small button – green when every planned blessing is up, otherwise a red badge with the number missing. Click: the Blessings window, right-click: the menu. Off: the read-only bar with every class and blessing.",
+    BLESS_OV_TRY = "Try it", BLESS_OV_MINIMIZE = "Minimise to the button",
     BLESS_OV_ALL_UP = "Every planned blessing is up", BLESS_OV_ALL_UP_SHORT = "All up",
     BLESS_OV_MISSING_N = "%d blessings missing", BLESS_OV_MISSING_SHORT = "%d missing", BLESS_OV_MISSING_HEAD = "Missing",
     BLESS_OV_NOTHING = "No blessings planned yet", BLESS_OV_NONE_CLASS = "No paladin gives this class a blessing.",
     BLESS_OV_NONE_SHORT = "nothing planned", BLESS_OV_SINGLES = "single blessings",
-    BLESS_OV_CLICK_MIN = "– (top right): minimise to the icon",
-    BLESS_OV_CLICK_QUICK = "Click: quick assign", BLESS_OV_RCLICK_OPEN = "Right-click: open the overview",
+    BLESS_OV_CLICK_MIN = "– (above the bar): minimise to the button",
+    BLESS_OV_CLICK_QUICK = "Click: Blessings window", BLESS_OV_RCLICK_OPEN = "Right-click: open the overview",
     BLESS_OV_RCLICK_BAR = "Right-click: blessing bar on / off",
-    BLESS_PAL_ICON = "Blessing icon (like the bell)",
-    BLESS_PAL_ICON_TIP = "A small icon like the notification bell: red badge with the missing blessings, green when all are up. Click: quick assign, right-click: blessing bar on / off. Moves in unlock mode.",
+    BLESS_PAL_ICON = "Button while the bar is off",
+    BLESS_PAL_ICON_TIP = "The button (like the bell) stands in while your blessing bar is off or closed: red badge with the missing blessings, green when all are up. A minimised bar always leaves the button. Click: the Blessings window, right-click: the menu.",
 }
 for k, v in pairs(strings) do L[k] = v end
 
@@ -79,10 +79,10 @@ for k, v in pairs({
     FONT_GAME = "Game font",
     SETUP_SEC_FONT = "Font",
     SETUP_FONT_TIP = "The font of the addon's own windows, bars and tooltips. The game's texts and other addons keep their fonts.",
-    SETUP_STEP_BLESS = "Blessings", SETUP_HEAD_BLESS = "The blessing bar for paladins and an overview icon for raid leaders – both start switched off.",
-    SETUP_BLESS_ICON_SAMPLE = "Green when every planned blessing is up, otherwise the number missing. Click: the full overview.",
-    SETUP_BLESS_NONE = "Nothing on screen – switch the overview on to get an icon like the bell.",
-    SETUP_BLESS_PAL_NOTE = "Your blessing bar is on: the overview stays an icon for you while the bar shows (click: quick assign).",
+    SETUP_STEP_BLESS = "Blessings", SETUP_HEAD_BLESS = "The blessing bar for paladins, a button or read-only bar for raid leaders – both start switched off.",
+    SETUP_BLESS_ICON_SAMPLE = "Green when every planned blessing is up, otherwise the number missing. Click: the Blessings window.",
+    SETUP_BLESS_NONE = "Nothing on screen – switch it on to get a button like the bell.",
+    SETUP_BLESS_PAL_NOTE = "Your blessing bar is on: minimise it and the button stands in (click: the Blessings window).",
 }) do L[k] = v end
 
 -- cooldowns (only ready, own cooldowns, column names), /lg pp
@@ -93,8 +93,8 @@ for k, v in pairs({
     CD_RENAME_COLUMN = "Rename column", CD_RENAME_COLUMN_TIP = "Click: give the column a name of its own – only here on the board, for the overview. Empty: back to the default.",
     CD_COLUMN_NAME_PH = "Column name",
     BLESS_PP_BAR_ON = "Blessing bar on (/lg pp again: off).", BLESS_PP_BAR_OFF = "Blessing bar off.",
-    BLESS_PP_OV_ON = "Blessing overview on (/lg pp again: off).", BLESS_PP_OV_SOLO = "Blessing overview on – it shows while you are in a group (/lg pp again: off).",
-    BLESS_PP_OV_OFF = "Blessing overview off.",
+    BLESS_PP_OV_ON = "Blessings on screen (/lg pp again: off).", BLESS_PP_OV_SOLO = "Blessings on screen – it shows while you are in a group (/lg pp again: off).",
+    BLESS_PP_OV_OFF = "Blessings off screen.",
 }) do L[k] = v end
 
 -- cooldowns: combined templates

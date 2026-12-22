@@ -34,6 +34,31 @@ end
 
 local function seen() return ns.Bis.Seen() end
 
+-- an item's name without asking the server for it (the search runs over every item of
+-- the lists): known, else from the list that comes with the addon
+local shipped
+local function plainName(id)
+    local name = Items.KnownName(id)
+    if name then return name end
+    if not shipped then
+        shipped = {}
+        local d = ns.Bis.Data()
+        for i, n in (ns.ItemNames or ""):gmatch("(%d+)\t([^\n]+)") do
+            i = tonumber(i)
+            if d and d.items and d.items[i] then shipped[i] = n end
+        end
+    end
+    return shipped[id]
+end
+-- coloured, for the rows on screen (these are loaded)
+local function itemText(id)
+    local info = Items.Info(id)
+    local q = info and info.quality
+    local c = q and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[q]
+    local name = (info and info.name) or plainName(id) or Items.NameText(id)
+    return c and (ns.QHex(c) .. name .. "|r") or name
+end
+
 -- the group: { key, class, spec, gear }
 local function group()
     local out = {}
@@ -61,6 +86,23 @@ local function kpiCard(parent)
     c.big = UI.Text(c, 17, "text", "LEFT", nil, true); c.big:SetPoint("TOPLEFT", 14, -28)
     c.sub = UI.Text(c, 10.5, "textDim", "LEFT"); c.sub:SetPoint("TOPLEFT", 14, -52)
     c.sub:SetPoint("RIGHT", -10, 0); c.sub:SetWordWrap(false)
+    -- a low window: one line less (it shows on mouse over)
+    function c:Compact(on)
+        self:SetHeight(on and 46 or 74)
+        self.cap:ClearAllPoints(); self.cap:SetPoint("TOPLEFT", 14, on and -7 or -12)
+        self.big:ClearAllPoints(); self.big:SetPoint("TOPLEFT", 14, on and -21 or -28)
+        self.sub:SetShown(not on)
+        self:EnableMouse(on)
+    end
+    c:SetScript("OnEnter", function(self)
+        local t = self.sub:GetText()
+        if self.sub:IsShown() or not t or t == "" then return end
+        ns.TipOwner(self, "ANCHOR_BOTTOM")
+        GameTooltip:SetText(self.cap:GetText() or "")
+        GameTooltip:AddLine(t, 1, 1, 1, true)
+        GameTooltip:Show()
+    end)
+    c:SetScript("OnLeave", function() GameTooltip:Hide() end)
     return c
 end
 
@@ -78,24 +120,15 @@ function ns.CouncilTabs.Bis(holder)
         local _, _, units = Council.RaidGearStatus()
         if #units > 0 and not ns.InCombat() then Council.UpdateRaidGear(units, function() tab.Refresh() end) end
     end, "rotate-ccw")
-    tab.exchange:SetPoint("TOPRIGHT", 0, -6)
-    tab.gear:SetPoint("TOPRIGHT", tab.exchange, "BOTTOMRIGHT", 0, -8)
     tab.k1:SetPoint("TOPLEFT", 0, 0)
-    tab:SetScript("OnSizeChanged", function(self, w)
-        if not w or w < 200 then return end
-        local cw = math.floor((w - 210 - 16 - 24) / 3)
-        tab.k1:SetWidth(cw); tab.k2:SetWidth(cw); tab.k3:SetWidth(cw)
-    end)
     tab.k2:SetPoint("LEFT", tab.k1, "RIGHT", 12, 0)
     tab.k3:SetPoint("LEFT", tab.k2, "RIGHT", 12, 0)
 
     -- left: search, raid, the items
     local left = UI.Panel(tab, "panel", "borderDim")
-    left:SetPoint("TOPLEFT", 0, -88)
-    left:SetPoint("BOTTOMLEFT", 0, 0)
     left:SetWidth(300)
     tab.search = UI.EditBox(left, 180, 24, L.BIS_SEARCH)
-    tab.search:SetPoint("TOPLEFT", 10, -44)
+    tab.search:SetPoint("TOPLEFT", 10, -10)
     tab.search:HookScript("OnTextChanged", function(self) state.search = (self:GetText() or ""):lower(); ns.Debounce("bis-tab", 0.2, tab.Refresh) end)
     tab.raidBtn = UI.Button(left, "", 96, 24, function()
         local raids, have = {}, {}
@@ -110,20 +143,15 @@ function ns.CouncilTabs.Bis(holder)
         entries[#entries + 1] = { text = L.BIS_NOT_RAID, func = function() state.raid = false; tab.Refresh() end }
         UI.ContextMenu(entries)
     end)
-    tab.raidBtn:SetPoint("LEFT", tab.search, "RIGHT", 6, 0)
-    tab.raidBtn:SetPoint("RIGHT", -10, 0)
+    tab.raidBtn:SetPoint("TOPRIGHT", left, "TOPRIGHT", -10, -10)
     tab.itemsCap = UI.Text(left, 10, "textDim", "LEFT", nil, true)
-    tab.itemsCap:SetPoint("TOPLEFT", 12, -78)
+    tab.itemsCap:SetPoint("TOPLEFT", 12, -44)
     tab.itemsCap:SetText(ns.Upper(L.BIS_ITEMS_CAP))
     tab.items = UI.List(left, {
         rowHeight = 40, noSort = true, noHeader = true,
         columns = {
             { key = "name", flex = true, icon = function(r) return Items.Icon(r.id) end, text = function(r)
-                  local info = Items.Info(r.id)
-                  local q = info and info.quality
-                  local c = q and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[q]
-                  local name = (info and info.name) or Items.NameText(r.id) or ("#" .. r.id)
-                  return (c and (ns.QHex(c) .. name .. "|r") or name) .. (r.boss and ("\n" .. Theme.HexColor("textDim", r.boss)) or "")
+                  return itemText(r.id) .. (r.boss and ("\n" .. Theme.HexColor("textDim", r.boss)) or "")
               end },
             { key = "p1", width = 46, align = "RIGHT", text = function(r)
                   return r.p1 > 0 and ("|c" .. Bis.TIER_HEX.p1 .. L.BIS_ITEM_P1:format(r.p1) .. "|r") or Theme.HexColor("muted", "–")
@@ -141,15 +169,12 @@ function ns.CouncilTabs.Bis(holder)
             tab.Refresh()
         end,
     })
-    tab.items:SetPoint("TOPLEFT", 4, -94)
+    tab.items:SetPoint("TOPLEFT", 4, -60)
     tab.items:SetPoint("BOTTOMRIGHT", -4, 4)
     tab.items:SetEmptyText(L.BIS_NO_ITEMS)
 
     -- right: suggestions
     local right = UI.Panel(tab, "panel", "borderDim")
-    right:SetPoint("TOPRIGHT", 0, -88)
-    right:SetPoint("BOTTOMRIGHT", 0, 0)
-    right:SetWidth(330)
     tab.suggHead = UI.Text(right, 13, "text", "LEFT", nil, true)
     tab.suggHead:SetPoint("TOPLEFT", 14, -12)
     tab.suggDone = UI.Button(right, L.BIS_SUG_SHOW_DONE, 110, 22, function() state.showDone = not state.showDone; tab.Refresh() end)
@@ -164,8 +189,6 @@ function ns.CouncilTabs.Bis(holder)
 
     -- middle: the item
     local mid = UI.Panel(tab, "panel", "borderDim")
-    mid:SetPoint("TOPLEFT", left, "TOPRIGHT", 12, 0)
-    mid:SetPoint("BOTTOMRIGHT", right, "BOTTOMLEFT", -12, 0)
     tab.icon = UI.ItemIcon(mid, 40)
     tab.icon:SetPoint("TOPLEFT", 14, -14)
     tab.name = UI.Text(mid, 15, "text", "LEFT", nil, true)
@@ -174,24 +197,33 @@ function ns.CouncilTabs.Bis(holder)
     tab.name:SetWordWrap(false)
     tab.info = UI.Text(mid, 11, "textDim", "LEFT")
     tab.info:SetPoint("TOPLEFT", tab.icon, "TOPRIGHT", 12, -24)
+    tab.info:SetPoint("RIGHT", -14, 0)
+    tab.info:SetWordWrap(false)
     tab.ov = UI.Text(mid, 10, "warn", "RIGHT", nil, true)
     tab.ov:SetPoint("TOPRIGHT", -14, -18)
     tab.ov:SetText(L.BIS_OVERRIDE)
+    -- the tiers scroll: an item can be on the list of many specs
+    tab.midScroll, tab.midBody = UI.ScrollArea(mid)
+    tab.midScroll:SetPoint("TOPLEFT", 14, -68)
+    tab.midScroll:SetPoint("BOTTOMRIGHT", -8, 44)
     tab.tiers = {}
     for k, t in ipairs(Bis.TIERS) do
-        local box = CreateFrame("Frame", nil, mid)
+        local box = CreateFrame("Frame", nil, tab.midBody)
         box.head = UI.Text(box, 12, "text", "LEFT", nil, true)
         box.head:SetPoint("TOPLEFT", 0, 0)
         box.rows = {}
-        for j = 1, 6 do
-            local r = CreateFrame("Frame", nil, box)
+        function box:Row(j)
+            local r = self.rows[j]
+            if r then return r end
+            r = CreateFrame("Frame", nil, self)
             r:SetHeight(22)
             r:SetPoint("TOPLEFT", 0, -22 - (j - 1) * 22); r:SetPoint("TOPRIGHT", 0, -22 - (j - 1) * 22)
             r.spec = UI.Text(r, 11.5, "text", "LEFT"); r.spec:SetPoint("LEFT", 10, 0); r.spec:SetWidth(120); r.spec:SetWordWrap(false)
             r.state = UI.Text(r, 11, "text", "RIGHT"); r.state:SetPoint("RIGHT", -6, 0); r.state:SetWidth(110); r.state:SetWordWrap(false)
             r.who = UI.Text(r, 11.5, "textDim", "LEFT"); r.who:SetPoint("LEFT", 136, 0); r.who:SetPoint("RIGHT", r.state, "LEFT", -8, 0)
             r.who:SetWordWrap(false)
-            box.rows[j] = r
+            self.rows[j] = r
+            return r
         end
         box.t = t
         tab.tiers[k] = box
@@ -206,33 +238,30 @@ function ns.CouncilTabs.Bis(holder)
 
     -- items or specs: "BiS per spec" is a character sheet of one spec's list,
     -- picked with class and spec icons on top
-    local function modeChip(text, mode, x)
-        local b = UI.Button(tab, text, 136, 26, function() state.mode = mode; tab.Refresh() end)
-        b:SetPoint("TOPLEFT", x, -98)
-        b:SetFrameLevel(left:GetFrameLevel() + 10)
+    local function modeChip(text, mode)
+        local b = UI.Button(tab, text, 130, 28, function() state.mode = mode; tab.Refresh() end)
+        b:SetFrameLevel(tab:GetFrameLevel() + 10)
         return b
     end
-    tab.modeItems = modeChip(L.BIS_MODE_ITEMS, "items", 152)
-    tab.modeSpecs = modeChip(L.BIS_MODE_SPECS, "specs", 10)
+    tab.modeSpecs = modeChip(L.BIS_MODE_SPECS, "specs")
+    tab.modeItems = modeChip(L.BIS_MODE_ITEMS, "items")
     -- officers: the suggestions inbox as a view of its own (whole width)
-    tab.modeSugg = modeChip(L.BIS_MODE_SUGG, "sugg", 294)
+    tab.modeSugg = modeChip(L.BIS_MODE_SUGG, "sugg")
 
     local sv = CreateFrame("Frame", nil, tab)
-    sv:SetPoint("TOPLEFT", 0, -88)
-    sv:SetPoint("BOTTOMRIGHT", 0, 0)
+    sv:SetAllPoints()
     sv:Hide()
     tab.specView = sv
     -- class icons, then the specs of the class
     sv.classes, sv.specBtns = {}, {}
     for k, class in ipairs(CLASSES) do
-        local b = UI.Button(sv, "", 34, 34, function()
+        local b = UI.Button(sv, "", 30, 30, function()
             state.specClass = class
             local first = classSpecs(class)[1]
             if first then state.spec = first end
             tab.Refresh()
         end)
-        b:SetPoint("TOPLEFT", (Bis.MayImport() and 446 or 304) + (k - 1) * 40, -6)
-        b:SetSize(34, 34)
+        b:SetSize(30, 30)
         b.ico = b:CreateTexture(nil, "ARTWORK")
         b.ico:SetPoint("TOPLEFT", 4, -4); b.ico:SetPoint("BOTTOMRIGHT", -4, 4)
         ns.SetClassIcon(b.ico, class)
@@ -245,24 +274,22 @@ function ns.CouncilTabs.Bis(holder)
         local b = UI.Button(sv, "", 130, 28, function(self) if self.spec then state.spec = self.spec; tab.Refresh() end end)
         sv.specBtns[k] = b
     end
-    -- the sheet and, on the right, the clicked slot's list
-    sv.pane = ns.MyBis.NewPane(sv, {
+    -- the sheet (it scrolls in a low window) and, on the right, the clicked slot's list
+    sv.scroll, sv.body = UI.ScrollArea(sv)
+    sv.pane = ns.MyBis.NewPane(sv.body, {
         onClick = function(b) state.specSlot = b.id; tab.Refresh() end,
         selected = function(id) return state.specSlot == id end,
     })
-    sv.pane:SetPoint("TOPLEFT", 0, -92)
-    sv.pane:SetPoint("BOTTOMLEFT", 0, 0)
+    sv.pane:SetPoint("TOPLEFT", 0, 0)
     sv.pane.head = UI.Text(sv.pane, 15, "text", "LEFT", nil, true)
     sv.pane.head:SetPoint("TOPLEFT", 16, -14)
     sv.pane.sub = UI.Text(sv.pane, 10.5, "textDim", "LEFT")
     sv.pane.sub:SetPoint("TOPLEFT", 16, -34)
     sv.pane.empty = UI.Text(sv.pane, 12, "muted", "CENTER")
     sv.pane.empty:SetPoint("CENTER")
-    sv.pane:SetScript("OnSizeChanged", function() ns.MyBis.LayoutPane(sv.pane, 56) end)
     sv.side = UI.Panel(sv, "panel", "borderDim")
-    sv.side:SetPoint("TOPLEFT", sv.pane, "TOPRIGHT", 12, 0)
+    sv.side:SetPoint("TOPLEFT", sv.scroll, "TOPRIGHT", 12, 0)
     sv.side:SetPoint("BOTTOMRIGHT", 0, 0)
-    sv:SetScript("OnSizeChanged", function(_, w) if w and w > 300 then sv.pane:SetWidth(math.floor(w * 0.6)) end end)
     sv.side.cap = UI.Text(sv.side, 10, "textDim", "LEFT", nil, true)
     sv.side.cap:SetPoint("TOPLEFT", 16, -16)
     tab.specTable = UI.List(sv.side, {
@@ -271,13 +298,9 @@ function ns.CouncilTabs.Bis(holder)
             { key = "p", title = L.BIS_MY_COL_PRIO, width = 40, text = function(r) return Bis.TierText(r.tier) end },
             { key = "item", title = L.BIS_COL_ITEM, flex = true, icon = function(r) return Items.Icon(r.e.i) end,
               text = function(r)
-                  local info = Items.Info(r.e.i)
-                  local q = info and info.quality
-                  local c = q and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[q]
-                  local name = (info and info.name) or Items.NameText(r.e.i) or ("#" .. r.e.i)
                   local boss, raid = Bis.Source(r.e.i)
                   local from = (raid and boss) and (boss .. " · " .. raid) or (boss or raid or "")
-                  return (c and (ns.QHex(c) .. name .. "|r") or name) .. (from ~= "" and ("\n" .. Theme.HexColor("textDim", from)) or "")
+                  return itemText(r.e.i) .. (from ~= "" and ("\n" .. Theme.HexColor("textDim", from)) or "")
               end },
             { key = "d", title = L.BIS_MY_COL_VS, width = 52, align = "CENTER",
               text = function(r) return Theme.HexColor(r.e.a and "textDim" or "good", Bis.DeltaText(r.e)) end },
@@ -302,6 +325,83 @@ function ns.CouncilTabs.Bis(holder)
     sv.side.hint:SetPoint("BOTTOMLEFT", 16, 10)
     sv.side.hint:SetPoint("BOTTOMRIGHT", -16, 10)
     sv.side.hint:SetText(L.BIS_SPEC_HINT)
+
+    -- where everything goes: numbers, then one row with the views (in "BiS per spec" also
+    -- the classes and specs, on rows of their own where the window is narrow), then the panels
+    local PANE_MIN = 470   -- the sheet needs this height; lower windows scroll it
+    function tab.Layout()
+        local w, h = tab:GetWidth() or 0, tab:GetHeight() or 0
+        if w < 200 or h < 100 then return end
+        local compact = h < 600
+        for _, c in ipairs({ tab.k1, tab.k2, tab.k3 }) do c:Compact(compact) end
+        tab.exchange:ClearAllPoints(); tab.gear:ClearAllPoints()
+        local side = 210
+        if compact then
+            tab.exchange:SetHeight(22); tab.gear:SetHeight(22)
+            tab.exchange:SetPoint("TOPRIGHT", 0, 0)
+            tab.gear:SetPoint("TOPRIGHT", tab.exchange, "BOTTOMRIGHT", 0, -2)
+        else
+            tab.exchange:SetHeight(30); tab.gear:SetHeight(30)
+            tab.exchange:SetPoint("TOPRIGHT", 0, -3)
+            tab.gear:SetPoint("TOPRIGHT", tab.exchange, "BOTTOMRIGHT", 0, -8)
+        end
+        local cw = math.floor((w - side - 16 - 24) / 3)
+        tab.k1:SetWidth(cw); tab.k2:SetWidth(cw); tab.k3:SetWidth(cw)
+
+        local x, y = 0, compact and 56 or 86
+        local function put(b, bx, dy) b:ClearAllPoints(); b:SetPoint("TOPLEFT", bx, -(y + (dy or 0))) end
+        for _, b in ipairs({ tab.modeSpecs, tab.modeItems, tab.modeSugg }) do
+            b:SetWidth(w < 780 and 110 or 130)
+            if b:IsShown() then put(b, x, 1); x = x + b:GetWidth() + 6 end
+        end
+        if state.mode == "specs" then
+            local need = #sv.classes * 34
+            if x + 10 + need > w then x, y = 0, y + 36 else x = x + 10 end
+            for _, b in ipairs(sv.classes) do put(b, x); x = x + 34 end
+            need = 0
+            for _, b in ipairs(sv.specBtns) do if b:IsShown() then need = need + b:GetWidth() + 6 end end
+            if x + 10 + need > w then x, y = 0, y + 36 else x = x + 10 end
+            for _, b in ipairs(sv.specBtns) do
+                if b:IsShown() then put(b, x, 1); x = x + b:GetWidth() + 6 end
+            end
+        end
+        y = y + 38
+
+        left:ClearAllPoints(); mid:ClearAllPoints(); right:ClearAllPoints()
+        left:SetPoint("TOPLEFT", 0, -y); left:SetPoint("BOTTOMLEFT", 0, 0)
+        mid:SetPoint("TOPLEFT", left, "TOPRIGHT", 12, 0)
+        -- beside an item the inbox only shows where there is plenty of room (it has its own view)
+        tab.wide = w >= 1250
+        if state.mode == "sugg" then
+            right:SetPoint("TOPLEFT", 0, -y); right:SetPoint("BOTTOMRIGHT", 0, 0)
+        else
+            right:SetPoint("TOPRIGHT", 0, -y); right:SetPoint("BOTTOMRIGHT", 0, 0); right:SetWidth(330)
+        end
+        if state.mode == "items" and tab.wide and Bis.MayImport() then
+            mid:SetPoint("BOTTOMRIGHT", right, "BOTTOMLEFT", -12, 0)
+        else
+            mid:SetPoint("BOTTOMRIGHT", 0, 0)
+        end
+
+        sv.scroll:ClearAllPoints()
+        sv.scroll:SetPoint("TOPLEFT", 0, -y); sv.scroll:SetPoint("BOTTOMLEFT", 0, 0)
+        local pw, ph = math.floor(w * 0.6), h - y
+        sv.scroll:SetWidth(pw)
+        local full = math.max(PANE_MIN, ph)
+        sv.pane:SetSize(full > ph and pw - 12 or pw, full)
+        sv.body:SetHeight(full)
+        ns.MyBis.LayoutPane(sv.pane, 56)
+        if sv.scroll.UpdateBar then sv.scroll.UpdateBar() end
+        if tab.midScroll.UpdateBar then tab.midScroll.UpdateBar() end
+    end
+    tab:SetScript("OnSizeChanged", function(_, w)
+        if not tab:IsShown() then return end
+        tab.Layout()
+        -- (shorter slot texts, the inbox beside an item: these change with the width)
+        local step = (w or 0) < 950 and 1 or ((w or 0) < 1250 and 2 or 3)
+        if tab.step and tab.step ~= step then ns.Debounce("bis-tab", 0.2, tab.Refresh) end
+        tab.step = step
+    end)
 
     -- one suggestion card
     local function card(k)
@@ -347,16 +447,13 @@ function ns.CouncilTabs.Bis(holder)
         local spec = state.spec
         local info = spec and Bis.SpecInfo(spec)
         state.specClass = info and info.class or state.specClass
-        local cx0 = Bis.MayImport() and 446 or 304
-        for k, b in ipairs(sv.classes) do
-            b:ClearAllPoints(); b:SetPoint("TOPLEFT", cx0 + (k - 1) * 40, -6)
+        for _, b in ipairs(sv.classes) do
             local any = classSpecs(b.class)[1] ~= nil
             b:SetEnabled(any)
             b:SetAlpha(any and 1 or 0.35)
             if b.SetBackdropBorderColor then b:SetBackdropBorderColor(Theme.Color(b.class == state.specClass and "accent" or "border")) end
         end
         local specs = state.specClass and classSpecs(state.specClass) or {}
-        local sx = 10
         for k, b in ipairs(sv.specBtns) do
             local s = specs[k]
             b.spec = s
@@ -364,8 +461,6 @@ function ns.CouncilTabs.Bis(holder)
             if s then
                 b:SetText(specIcon(s, 16) .. "  " .. Bis.SpecName(s))
                 b:SetWidth(math.max(110, (b.label and b.label:GetStringWidth() or 90) + 32))
-                b:ClearAllPoints(); b:SetPoint("TOPLEFT", sx, -52)
-                sx = sx + b:GetWidth() + 8
                 if b.SetBackdropBorderColor then b:SetBackdropBorderColor(Theme.Color(s == spec and "accent" or "border")) end
             end
         end
@@ -379,22 +474,17 @@ function ns.CouncilTabs.Bis(holder)
         if not has then pane.head:SetText(""); pane.sub:SetText(""); return end
         pane.head:SetText(specIcon(spec, 18) .. "  |c" .. Bis.SpecHex(spec) .. Bis.SpecName(spec, true) .. "|r")
         pane.sub:SetText(L.BIS_SPEC_SUB:format(d.phaseName or d.phase or "?", d.rev or 0, info and info.weight or 1))
-        -- the sheet: the spec's BiS in every slot, the model wearing it
-        local gear = {}
+        -- the sheet: the spec's BiS in every slot, the spec's icon in the middle
         pane.Each(function(b)
             local st = ns.MyBis.SlotState(spec, {}, b.id)
             st.plain = true
+            st.short = (tab:GetWidth() or 0) < 950
             st.alts = 0
             for _, e in ipairs(st.entries) do if e.a then st.alts = st.alts + 1 end end
             b:Set(st)
-            if st.bis then gear[b.id] = st.bis end
         end)
-        if pane.model.Load then
-            local me = ns.Database.Member(Names.Me()) or {}
-            local m = {}
-            for k, v in pairs(me) do m[k] = v end
-            m.c = info and info.class or m.c
-            pcall(pane.model.Load, pane.model, "bis:" .. spec, gear, nil, m)
+        if pane.model.ShowPicture then
+            pane.model.ShowPicture(Bis.SpecIconFile(spec), "|c" .. Bis.SpecHex(spec) .. Bis.SpecName(spec, true) .. "|r", info and info.class)
         end
         -- the slot: BiS and every alternative
         state.specSlot = state.specSlot or 15
@@ -461,18 +551,38 @@ function ns.CouncilTabs.Bis(holder)
         tab.exchange:SetShown(true)
         tab.raidBtn:SetText(((state.raid == false and L.BIS_NOT_RAID) or state.raid or L.BIS_ALL_ITEMS) .. " " .. UI.Glyph("chevron-down", "textDim", 9))
 
-        -- the items
+        -- the view: only what is on screen is worked out
+        if state.mode == "sugg" and not may then state.mode = "specs" end
+        local mode = state.mode
+        local open = may and #Bis.OpenSuggestions() or 0
+        tab.modeSugg:SetShown(may)
+        tab.modeSugg:SetText(open > 0 and L.BIS_MODE_SUGG_N:format(open) or L.BIS_MODE_SUGG)
+        if tab.modeItems.SetBackdropBorderColor then
+            tab.modeItems:SetBackdropBorderColor(Theme.Color(mode == "items" and "accent" or "border"))
+            tab.modeSpecs:SetBackdropBorderColor(Theme.Color(mode == "specs" and "accent" or "border"))
+            tab.modeSugg:SetBackdropBorderColor(Theme.Color(mode == "sugg" and "accent" or (open > 0 and "warn" or "border")))
+        end
+        tab.specView:SetShown(mode == "specs")
+        if mode == "specs" then tab.DrawSpec(d) end
+        tab.Layout()
+        left:SetShown(mode == "items"); mid:SetShown(mode == "items")
+        local inbox = may and (mode == "sugg" or (mode == "items" and tab.wide)) or false
+        right:SetShown(inbox)
+        if mode == "items" then tab.DrawItems(d, raiders) end
+        if inbox then tab.DrawSuggestions(open) end
+    end
+
+    -- the item list and the clicked item with the raiders per tier
+    function tab.DrawItems(d, raiders)
         local rows = {}
-        local inGroup = #raiders > 0
+        local counts = #raiders > 0 and Bis.P1Counts(raiders) or nil
+        local q = state.search
         for id, it in pairs(d and d.items or {}) do
             local boss, raid = Bis.Source(id)
-            local info = Items.Info(id)
-            local name = ((info and info.name) or Items.NameText(id) or ""):lower()
-            local q = state.search
-            local hit = q == "" or name:find(q, 1, true) or (boss and boss:lower():find(q, 1, true))
             local fits = state.raid == nil or (state.raid == false and not Bis.IsRaid(raid)) or (state.raid and raid == state.raid)
-            if hit and fits then
-                rows[#rows + 1] = { key = tostring(id), id = id, boss = boss, raid = raid, p1 = inGroup and Bis.P1InGroup(id) or #(it.p1 or {}) }
+            local hit = fits and (q == "" or (boss and boss:lower():find(q, 1, true)) or (plainName(id) or ""):lower():find(q, 1, true))
+            if hit then
+                rows[#rows + 1] = { key = tostring(id), id = id, boss = boss, raid = raid, p1 = counts and (counts[id] or 0) or (not counts and #(it.p1 or {})) or 0 }
             end
         end
         table.sort(rows, function(a, b)
@@ -491,7 +601,8 @@ function ns.CouncilTabs.Bis(holder)
         tab.pick:SetText(d and L.BIS_PICK_ITEM or L.BIS_NO_ITEMS)
         for _, r in ipairs({ tab.icon, tab.name, tab.info }) do r:SetShown(showItem) end
         tab.ov:SetShown(showItem and tiers.ov or false)
-        local y = -70
+        local bw = math.max(1, (tab.midScroll:GetWidth() or 300) - 10)
+        local y = 0
         for _, box in ipairs(tab.tiers) do
             local list = showItem and tiers[box.t] or {}
             box:SetShown(showItem and #list > 0)
@@ -499,76 +610,54 @@ function ns.CouncilTabs.Bis(holder)
                 local rule = box.t == "p1" and L.BIS_RULE_P1 or (box.t == "p2" and L.BIS_RULE_P2 or L.BIS_RULE_P3)
                 if tiers.ov then rule = L.BIS_RULE_OV end
                 box.head:SetText(Bis.TierText(box.t) .. "  " .. Theme.HexColor("textDim", rule))
-                for j, r in ipairs(box.rows) do
-                    local spec = list[j]
-                    r:SetShown(spec ~= nil)
-                    if spec then
-                        r.spec:SetText("|c" .. Bis.SpecHex(spec) .. Bis.SpecName(spec) .. "|r")
-                        local names, need, has = {}, 0, 0
-                        for _, x in ipairs(raiders) do
-                            if x.spec == spec then
-                                names[#names + 1] = Names.Display(x.key)
-                                local ev = Bis.Evaluate(id, spec, Bis.WornFor(id, spec, x.gear))
-                                if ev and (ev.status == "has" or ev.status == "better") then has = has + 1 else need = need + 1 end
-                            end
+                for j, spec in ipairs(list) do
+                    local r = box:Row(j)
+                    r:Show()
+                    r.spec:SetText("|c" .. Bis.SpecHex(spec) .. Bis.SpecName(spec) .. "|r")
+                    local names, need, has = {}, 0, 0
+                    for _, x in ipairs(raiders) do
+                        if x.spec == spec then
+                            names[#names + 1] = Names.Display(x.key)
+                            local ev = Bis.Evaluate(id, spec, Bis.WornFor(id, spec, x.gear))
+                            if ev and (ev.status == "has" or ev.status == "better") then has = has + 1 else need = need + 1 end
                         end
-                        r.who:SetText(#names > 0 and table.concat(names, ", ") or Theme.HexColor("muted", L.BIS_NOBODY))
-                        if #names == 0 then r.state:SetText("")
-                        elseif need == 0 then r.state:SetText(Theme.HexColor("good", L.BIS_STATUS_HAS))
-                        elseif need == 1 then r.state:SetText(L.BIS_STATUS_NEED)
-                        elseif need == 2 then r.state:SetText(L.BIS_STATUS_BOTH)
-                        else r.state:SetText(L.BIS_STATUS_ALL:format(need)) end
                     end
+                    r.who:SetText(#names > 0 and table.concat(names, ", ") or Theme.HexColor("muted", L.BIS_NOBODY))
+                    if #names == 0 then r.state:SetText("")
+                    elseif need == 0 then r.state:SetText(Theme.HexColor("good", L.BIS_STATUS_HAS))
+                    elseif need == 1 then r.state:SetText(L.BIS_STATUS_NEED)
+                    elseif need == 2 then r.state:SetText(L.BIS_STATUS_BOTH)
+                    else r.state:SetText(L.BIS_STATUS_ALL:format(need)) end
                 end
-                local n = math.min(#list, #box.rows)
+                for j = #list + 1, #box.rows do box.rows[j]:Hide() end
                 box:ClearAllPoints()
-                box:SetPoint("TOPLEFT", 14, y); box:SetPoint("TOPRIGHT", -14, y)
-                box:SetHeight(22 + n * 22)
-                y = y - 22 - n * 22 - 14
+                box:SetPoint("TOPLEFT", 0, -y); box:SetSize(bw, 22 + #list * 22)
+                y = y + 22 + #list * 22 + 14
             end
         end
+        tab.midBody:SetHeight(math.max(1, y))
+        -- another item starts at the top again
+        if tab.midItem ~= id then tab.midItem = id; tab.midScroll:SetVerticalScroll(0) end
+        if tab.midScroll.UpdateBar then tab.midScroll.UpdateBar() end
         if showItem then
             tab.icon:SetItem("item:" .. id)
+            tab.name:SetText(itemText(id))
             local info = Items.Info(id)
-            local q = info and info.quality
-            local c = q and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[q]
-            local name = (info and info.name) or Items.NameText(id) or ("#" .. id)
-            tab.name:SetText(c and (ns.QHex(c) .. name .. "|r") or name)
             local boss, raid = Bis.Source(id)
             local slot = info and info.equipLoc and _G[info.equipLoc]
             local parts = {}
             for _, v in ipairs({ slot or "", boss or "", raid or "" }) do if v ~= "" then parts[#parts + 1] = v end end
             tab.info:SetText(table.concat(parts, " · "))
         end
+    end
 
-        -- items or specs
-        if state.mode == "sugg" and not may then state.mode = "specs" end
-        local specMode, suggMode = state.mode == "specs", state.mode == "sugg"
-        local openN = may and #Bis.OpenSuggestions() or 0
-        tab.modeSugg:SetShown(may)
-        tab.modeSugg:SetText(openN > 0 and L.BIS_MODE_SUGG_N:format(openN) or L.BIS_MODE_SUGG)
-        if tab.modeItems.SetBackdropBorderColor then
-            tab.modeItems:SetBackdropBorderColor(Theme.Color(state.mode == "items" and "accent" or "border"))
-            tab.modeSpecs:SetBackdropBorderColor(Theme.Color(specMode and "accent" or "border"))
-            tab.modeSugg:SetBackdropBorderColor(Theme.Color(suggMode and "accent" or (openN > 0 and "warn" or "border")))
-        end
-        left:SetShown(state.mode == "items"); mid:SetShown(state.mode == "items"); right:SetShown(not specMode)
-        right:ClearAllPoints()
-        if suggMode then
-            right:SetPoint("TOPLEFT", 0, -134); right:SetPoint("BOTTOMRIGHT", 0, 0)
-        else
-            right:SetPoint("TOPRIGHT", 0, -88); right:SetPoint("BOTTOMRIGHT", 0, 0); right:SetWidth(330)
-        end
-        tab.specView:SetShown(specMode)
-        if specMode then tab.DrawSpec(d) end
-
-        -- suggestions (officers and council)
+    -- suggestions (officers and council)
+    function tab.DrawSuggestions(open)
         local list = Bis.OpenSuggestions(state.showDone)
-        local open = #Bis.OpenSuggestions()
         tab.suggHead:SetText(L.BIS_SUGGESTIONS .. (open > 0 and Theme.HexColor("warn", " " .. L.BIS_SUGGESTIONS_NEW:format(open)) or ""))
-        tab.suggEmpty:SetShown(#list == 0 or not may)
+        tab.suggEmpty:SetShown(#list == 0)
         local cy = 0
-        for k, x in ipairs(may and list or {}) do
+        for k, x in ipairs(list) do
             local c = card(k)
             c.x = x
             c:ClearAllPoints()
@@ -590,15 +679,13 @@ function ns.CouncilTabs.Bis(holder)
             c:Show()
             cy = cy - 120
         end
-        for k = (may and #list or 0) + 1, #tab.cards do tab.cards[k]:Hide() end
+        for k = #list + 1, #tab.cards do tab.cards[k]:Hide() end
         tab.suggBody:SetHeight(math.max(1, -cy))
         tab.suggBody:SetWidth(math.max(1, (tab.suggScroll:GetWidth() or 300) - 10))
         if tab.suggScroll.UpdateBar then tab.suggScroll.UpdateBar() end
-        tab.suggDone:SetShown(may)
     end
-    tab:SetScript("OnShow", tab.Refresh)
-    ns.On("LG_BIS", function() if tab:IsShown() then ns.Debounce("bis-tab", 0.3, tab.Refresh) end end)
-    ns.On("LG_ITEMS", function() if tab:IsShown() then ns.Debounce("bis-tab", 0.5, tab.Refresh) end end)
+    -- (the page refreshes the tab when it opens and when item data arrives)
+    ns.On("LG_BIS", function() shipped = nil; if tab:IsShown() then ns.Debounce("bis-tab", 0.3, tab.Refresh) end end)
     tab.SearchHits = function() return 0 end
     tab.SearchApply = function() end
     ns.CouncilTabs.bisTab = tab

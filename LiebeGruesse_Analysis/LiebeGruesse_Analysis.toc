@@ -4,7 +4,7 @@
 ## Group: LiebeGruesse
 ## Notes: Raid analysis for officers: every pull at a glance, and the cooldowns not ready at the ready check.
 ## Author: Liebe Grüße
-## Version: 1.5.11
+## Version: 1.5.12
 ## Dependencies: LiebeGruesse
 ## LoadOnDemand: 1
 ## SavedVariables: LiebeGruesse_AnalysisDB

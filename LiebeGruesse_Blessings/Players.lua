@@ -1,6 +1,5 @@
--- Players of a class and their single blessings, shared by the quick window and
--- the blessings page (the way paladins know it from the assignment grid):
---   player list under every class head: mouse wheel = your single blessing for
+-- Players of a class and their single blessings for the assignment window:
+--   hovering (or clicking) a class head unfolds its players: mouse wheel = your single blessing for
 --   him (back to the class blessing is part of the cycle), click = picker with
 --   every paladin and his blessings as icons (one click sets it), right click
 --   removes his single blessings.
@@ -29,6 +28,16 @@ P.First = first
 -- full names everywhere (two "Salty"s in one raid must stay apart)
 local function full(name) return Names.Display(name or "") or name or "?" end
 P.Full = full
+
+-- the first name where room is short (singles in a cell); two players with the
+-- same first name keep their initial ("Salty B."). The tooltip has the full name.
+function P.Short(name)
+    local mine = first(name)
+    local same = 0
+    for _, m in pairs(B.members) do if first(m.name) == mine then same = same + 1 end end
+    local initial = same > 1 and full(name):match("%s([%z\1-\127\194-\244][\128-\191]*)")
+    return initial and (mine .. " " .. initial .. ".") or mine
+end
 
 -- tooltips beside the owner, not at the cursor: the cursor tooltip covered
 -- the blessing icons it explains. P.hover = owner, redrawn after each change.
@@ -77,6 +86,10 @@ local function refresh()
     P.Retip()
 end
 P.Refresh = refresh
+local function hideFlies()
+    if P.fly then P.fly:Hide() end
+    if P.classFly then P.classFly:Hide() end
+end
 
 -- mouse wheel on a player: your own single blessing for him
 function P.Cycle(key, delta, p)
@@ -292,7 +305,7 @@ function P.Picker(anchor, key)
     f.key = key
     f:ClearAllPoints()
     f:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 0, -2)
-    if P.fly then P.fly:Hide() end
+    hideFlies()
     f.catcher:Show()
     f:Show()
     f.Draw()
@@ -371,9 +384,10 @@ local function lineButton(cell, i)
     l = CreateFrame("Button", nil, cell)
     l:SetHeight(P.LINE_H - 1)
     l:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    l.bg = UI.Fill(l, "accent", "BACKGROUND"); l.bg:SetAllPoints(); l.bg:SetAlpha(0.12)
     l.hl = UI.Fill(l, "hover", "HIGHLIGHT"); l.hl:SetAllPoints()
     l.text = UI.Text(l, P.FONT, "text")
-    l.text:SetPoint("LEFT", 2, 0)
+    l.text:SetPoint("LEFT", 3, 0)
     l.text:SetPoint("RIGHT", -1, 0)
     l.text:SetWordWrap(false)
     l:SetScript("OnClick", function(self, mouse)
@@ -411,7 +425,7 @@ function P.CellLines(cell, p, class, y, query)
         l:SetPoint("TOPRIGHT", cell, "TOPRIGHT", -1, -(y + (i - 1) * P.LINE_H))
         local cr, cg, cb = ns.ClassColor(s.member.class)
         local has = B.SingleState(s.key, s.blessing)
-        local name = ns.Hex(cr, cg, cb, full(s.member.name))
+        local name = ns.Hex(cr, cg, cb, P.Short(s.member.name))
         l.text:SetText(icon(s.blessing, P.ICON) .. " " .. (query and ns.Highlight(name, query) or name))
         l:SetAlpha(has and 1 or 0.8)
         l:Show()
@@ -550,6 +564,7 @@ end
 function P.ShowFly(cell)
     if not cell or not cell.p or not cell.class then return end
     if P.picker and P.picker:IsShown() then return end
+    if P.classFly then P.classFly:Hide() end
     if #P.ClassPlayers(cell.class) == 0 then if P.fly then P.fly:Hide() end; return end
     P.fly = P.fly or makeFly()
     local f = P.fly
@@ -564,8 +579,83 @@ function P.ShowFly(cell)
     f.Draw()
 end
 
+---------------------------------------------------------------------------
+-- Class list: hovering or clicking a class head unfolds the players of that
+-- class with the singles they get. Wheel = your own single, click = picker
+-- (every paladin's blessings), right click = none. Closes like the cell list.
+---------------------------------------------------------------------------
+local function makeClassFly()
+    local f = UI.Panel(UIParent, "panel", "border")
+    f:SetFrameStrata("FULLSCREEN")
+    f:SetToplevel(true)
+    f:SetClampedToScreen(true)
+    f:EnableMouse(true)
+    f:SetWidth(FLY_W)
+    _G.LiebeGruesseBlessClassFly = f
+    f.players = {}
+    f.rule = UI.Fill(f, "borderDim", "ARTWORK")
+    UI.Hair(f.rule)
+    f.hint = UI.Text(f, 10, "muted")
+    f.hint:SetText(L.BLESS_CLASS_LIST_HINT)
+    f.hint:SetWordWrap(false)
+    f.elapsed = 0
+    ns.OnUpdate(f, "Players.lua:classlist", function(self, el)
+        self.elapsed = self.elapsed + el
+        if self.elapsed < 0.1 then return end
+        self.elapsed = 0
+        local h = self.head
+        if not h or not h:IsVisible() then self:Hide(); return end
+        if not (self:IsMouseOver() or h:IsMouseOver()) then self:Hide() end
+    end)
+    f:SetScript("OnHide", function(self) self.head = nil end)
+    function f.Draw()
+        local list = f.head and P.ClassPlayers(f.head.class) or {}
+        if #list == 0 then f:Hide(); return end
+        local y = 5
+        for i, key in ipairs(list) do
+            local b = f.players[i]
+            if not b then b = P.Button(f); f.players[i] = b end
+            b:ClearAllPoints()
+            b:SetPoint("TOPLEFT", 3, -y)
+            b:SetPoint("TOPRIGHT", -3, -y)
+            b:SetHeight(P.LINE_H + 2)
+            b:Set(key)
+            y = y + P.LINE_H + 2
+        end
+        for i = #list + 1, #f.players do f.players[i]:Hide(); f.players[i].key = nil end
+        f.rule:ClearAllPoints()
+        f.rule:SetPoint("TOPLEFT", 6, -(y + 4)); f.rule:SetPoint("TOPRIGHT", -6, -(y + 4))
+        f.hint:ClearAllPoints()
+        f.hint:SetPoint("TOPLEFT", 8, -(y + 10)); f.hint:SetPoint("RIGHT", -8, 0)
+        f:SetHeight(y + 28)
+    end
+    f:Hide()
+    return f
+end
+
+-- head: needs .class
+function P.ShowClass(head)
+    if not head or not head.class or #P.ClassPlayers(head.class) == 0 then return end
+    if P.picker and P.picker:IsShown() then return end
+    if P.fly then P.fly:Hide() end
+    P.classFly = P.classFly or makeClassFly()
+    local f = P.classFly
+    if f.head ~= head or not f:IsShown() then
+        f.head = head
+        f:ClearAllPoints()
+        f:SetPoint("TOPLEFT", head, "BOTTOMLEFT", 0, 4)   -- (no gap for the mouse to cross)
+        f.elapsed = 0
+        f:Show()
+    end
+    f.Draw()
+end
+
 -- after a redraw of a window: the cell may now show another paladin
 function P.UpdateFly()
+    local cf = P.classFly
+    if cf and cf:IsShown() then
+        if cf.head and cf.head:IsVisible() then cf.Draw() else cf:Hide() end
+    end
     local f = P.fly
     if not f or not f:IsShown() then return end
     local c = f.cell
