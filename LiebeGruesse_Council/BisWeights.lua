@@ -319,7 +319,8 @@ function W.ItemStats(item)
         if out[k] == nil or v > out[k] then out[k] = v end
     end
     -- a ranged weapon's DPS counts as ranged weapon DPS
-    local loc = GetItemInfoInstant and select(4, GetItemInfoInstant(id))
+    local instant = (C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant
+    local loc = instant and select(4, ns.Call(instant, id))
     if out.wdps and (loc == "INVTYPE_RANGED" or loc == "INVTYPE_RANGEDRIGHT" or loc == "INVTYPE_THROWN") then
         out.rdps, out.wdps = out.wdps, nil
     end

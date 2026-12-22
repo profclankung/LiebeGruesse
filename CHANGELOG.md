@@ -2,6 +2,16 @@
 
 All notable changes to Liebe Grüße – Guild Tools. Newest first.
 
+## [1.5.11] – 2026-12-22
+
+- feat(bis & prio): BiS Manager – choose the weapons of your plan beside the class: 2H, 1H+OH or 1H+1H (only what your spec's list has); a two-hander no longer comes with an off hand, and its gain counts the off hand it replaces
+- change(bis & prio): BiS Manager – the biggest upgrades stand one below the other under the model, more of them in a high window, with where your BiS drops; the bar at the bottom is gone
+- fix(bis & prio): BiS Manager – the character model is no longer cut off in a wide, low window
+- fix(roster): Character models hold both weapons – with two one-handers (BiS Manager, armory) only one of them showed
+- fix(bis & prio): BiS Manager – bows, guns and thrown weapons count with the ranged weapon DPS weight, not as a melee weapon
+- fix(loot council): Export – item type and slot are filled in again
+- change(bis & prio): BiS Manager – with another class the list is called "Worth the most" and shows an item's worth without a plus; the tooltip says how the numbers come about
+
 ## [1.5.10] – 2026-12-22
 
 - change(bis & prio): The lists that come with the addon are up to date – new Elemental order for shoulders, hands, trinkets and weapon

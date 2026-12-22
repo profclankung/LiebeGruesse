@@ -247,6 +247,17 @@ local function makeModel(parent)
         end)
     end)
     model:SetScript("OnMouseUp", function(self) ns.OnUpdate(self, "Armory.lua:220", nil) end)
+    -- box.fit (BiS Manager): the camera moves back in a wide box. The game's view is as
+    -- wide as the box's diagonal, so a wide, low box cut off head and feet.
+    function box.Fit()
+        if not (box.fit and model.SetCamDistanceScale) then return end
+        local w, h = model:GetWidth() or 0, model:GetHeight() or 0
+        if w < 20 or h < 20 then return end
+        local wide = math.sqrt(w * w + h * h) / h
+        box.camScale = math.max(1, wide / 1.52 * 1.2)
+        pcall(model.SetCamDistanceScale, model, box.camScale)
+    end
+    model:HookScript("OnSizeChanged", function() box.Fit() end)
     -- the model is only rebuilt when member, gear, race or "real/preview"
     -- change; refills (item info arriving, profile syncs, resizing) leave it alone
     local loaded
@@ -310,6 +321,7 @@ local function makeModel(parent)
             end
             if model.SetFacing then model:SetFacing(0) end
         end)
+        box.Fit()
     end
     -- without a model from the game: race preview where the client can set
     -- a race, otherwise the picture
@@ -365,15 +377,102 @@ local function makeModel(parent)
     end
     -- the preview: undress and put the member's gear on; repeated when the
     -- model has loaded (right after SetUnit/SetCustomRace the items do not stick)
+    -- both hands at once: a character that cannot dual wield (a priest looking at a
+    -- warrior's plan) loses the main hand when the off hand is put on. The look is
+    -- then set per hand; the game is asked whether both are there, else the next way.
+    local function hands(main, off)
+        local log = {}
+        -- (dev build: what the game answered, for the Debug module's saved file)
+        local function keep()
+            box.handLog = log
+            if not (ns.devBuild and type(_G.LiebeGruesse_DebugDB) == "table") then return end
+            log.main, log.off, log.t = main, off, ns.Now()
+            log.class = select(2, UnitClass("player"))
+            log.api = tostring(model.GetItemTransmogInfo ~= nil) .. "/" .. tostring(model.SetItemTransmogInfo ~= nil) .. "/" .. tostring(model.UndressSlot ~= nil)
+            local all = _G.LiebeGruesse_DebugDB.modelHands2 or {}
+            _G.LiebeGruesse_DebugDB.modelHands2 = all
+            all[#all + 1] = log
+            while #all > 6 do table.remove(all, 1) end
+        end
+        if not (model.GetItemTransmogInfo and model.TryOn) then keep(); return end
+        local function look(slot)
+            local ok, info = pcall(model.GetItemTransmogInfo, model, slot)
+            local id = ok and type(info) == "table" and info.appearanceID
+            if type(id) == "number" and not ns.IsSecret(id) and id > 0 then return info, id end
+        end
+        local function both(what, ...)
+            local ia, a = look(16)
+            local _, b = look(17)
+            log[#log + 1] = ("%s: main %s/%s off %s (%s %s)"):format(what, tostring(a), tostring(ia and ia.secondaryAppearanceID), tostring(b), tostring((...)), tostring((select(2, ...))))
+            return a and b
+        end
+        local function put(link, hand)
+            local ok, reason = pcall(model.TryOn, model, link, hand)
+            return ok and reason or (ok and "-" or "error")
+        end
+        local function clear()
+            if model.UndressSlot then pcall(model.UndressSlot, model, 16); pcall(model.UndressSlot, model, 17) end
+        end
+        both("first")
+        -- the look of each weapon, taken alone
+        clear()
+        local r1 = put(main, "MAINHANDSLOT")
+        local a = look(16)
+        clear()
+        local r2 = put(off, "SECONDARYHANDSLOT")
+        local b = look(17)
+        both("alone", r1, r2)
+        local done = false
+        if a and b and model.SetItemTransmogInfo then
+            -- a weapon of its own, not one half of a pair (a pair brings its own off hand)
+            if not (a.ConfigureSecondaryForMainHand and pcall(a.ConfigureSecondaryForMainHand, a, false)) then
+                local T = Constants and Constants.Transmog
+                a.secondaryAppearanceID = T and T.MainHandTransmogIsIndividualWeapon or -1
+            end
+            clear()
+            local _, s1 = pcall(model.SetItemTransmogInfo, model, a, 16, true)
+            local _, s2 = pcall(model.SetItemTransmogInfo, model, b, 17, true)
+            done = both("look main, off", s1, s2)
+            if not done then
+                clear()
+                _, s2 = pcall(model.SetItemTransmogInfo, model, b, 17, true)
+                _, s1 = pcall(model.SetItemTransmogInfo, model, a, 16, true)
+                done = both("look off, main", s1, s2)
+            end
+        end
+        if not done then
+            clear()
+            r2 = put(off, "SECONDARYHANDSLOT"); r1 = put(main, "MAINHANDSLOT")
+            done = both("off, main", r1, r2)
+        end
+        if not done then
+            clear()
+            r1 = put(main, "MAINHANDSLOT"); r2 = put(off, "SECONDARYHANDSLOT")
+            done = both("main, off", r1, r2)
+        end
+        -- the game leaves only one of them: rather the main hand
+        if not done then clear(); put(main, "MAINHANDSLOT") end
+        keep()
+    end
+
     function box:TryGear()
         if not box.gear then return end
         if model.Undress then model:Undress() end
         -- (some clients keep the weapons through Undress)
         if box.dressing and model.UndressSlot then for slot = 16, 18 do pcall(model.UndressSlot, model, slot) end end
-        for _, item in pairs(box.gear) do
+        -- a fixed order, the weapons last and each into its hand: without the hand two
+        -- one-handers went into the same one and only one of them showed. The ranged
+        -- weapon before them (melee stays in the hands), for a hunter after them.
+        local order = {}
+        for slot = 1, 19 do if slot < 16 or slot == 19 then order[#order + 1] = slot end end
+        local hunter = box.member and box.member.c == "HUNTER"
+        for _, slot in ipairs(hunter and { 16, 17, 18 } or { 18, 16, 17 }) do order[#order + 1] = slot end
+        local held = {}
+        for _, slot in ipairs(order) do
+            local item = box.gear[slot]
             -- the plain item string works without cached item info
             local s = type(item) == "string" and item:match("item:[%-%d:]+")
-            local link = s or Items.Link(item)
+            local link = s or (item and Items.Link(item)) or nil
             -- an item the game has not loaded yet is not put on: load it,
             -- dress again when it is there (GET_ITEM_INFO_RECEIVED)
             local id = box.dressing and tonumber(tostring(link or ""):match("item:(%d+)"))
@@ -382,8 +481,14 @@ local function makeModel(parent)
                 box.waiting[id] = true
                 if C_Item and C_Item.RequestLoadItemDataByID then pcall(C_Item.RequestLoadItemDataByID, id) end
             end
-            if type(link) == "string" and model.TryOn then pcall(model.TryOn, model, link) end
+            if type(link) == "string" and model.TryOn then
+                local hand = (slot == 16 and "MAINHANDSLOT") or (slot == 17 and "SECONDARYHANDSLOT") or nil
+                -- (a client that does not take the hand: put on as before)
+                if not (hand and pcall(model.TryOn, model, link, hand)) then pcall(model.TryOn, model, link) end
+                held[slot] = link
+            end
         end
+        if held[16] and held[17] and not hunter then hands(held[16], held[17]) end
     end
     ns.On("GET_ITEM_INFO_RECEIVED", function(_, id)
         if not (box.dressing and box.waiting and box.waiting[tonumber(id) or 0]) then return end
@@ -391,6 +496,7 @@ local function makeModel(parent)
         ns.Debounce(box, 0.3, function() if box.dressing then pcall(box.TryGear, box) end end)
     end)
     model:SetScript("OnModelLoaded", function()
+        box.Fit()
         -- the remembered look has loaded (file id 0 = the game knew nothing)
         if box.mode == "cached" and box.cacheWait then
             local okId, id = pcall(function() return model.GetModelFileID and model:GetModelFileID() end)

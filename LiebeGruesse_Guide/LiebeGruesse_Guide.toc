@@ -4,7 +4,7 @@
 ## Group: LiebeGruesse
 ## Notes: The guide of Liebe Grüße – loaded when it is opened.
 ## Author: Liebe Grüße
-## Version: 1.5.10
+## Version: 1.5.11
 ## Dependencies: LiebeGruesse
 ## LoadOnDemand: 1
 ## IconTexture: Interface\AddOns\LiebeGruesse\Media\icon

@@ -65,24 +65,99 @@ function MyBis.SlotEntries(spec, invSlot)
     return out
 end
 
+---------------------------------------------------------------------------
+-- Weapons: the lists have two-handers and one-handers in one list and the off
+-- hand in another. A plan is one of: 2h (no off hand), off (one-hander + shield
+-- or held item), dual (a one-hander in each hand)
+---------------------------------------------------------------------------
+local KIND = { INVTYPE_2HWEAPON = "2h", INVTYPE_WEAPON = "1h", INVTYPE_WEAPONMAINHAND = "1h", INVTYPE_WEAPONOFFHAND = "1h",
+    INVTYPE_SHIELD = "off", INVTYPE_HOLDABLE = "off" }
+-- 2h | 1h | off; nil: the game does not say (the item then fits every plan)
+function MyBis.WeaponKind(item)
+    local id = item and ns.Bis.ItemId(item)
+    local instant = (C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant
+    if not id or not instant then return nil end
+    local _, _, _, loc = ns.Call(instant, id)
+    return KIND[loc or ""]
+end
+MyBis.WEAPON_MODES = { "2h", "off", "dual" }
+-- who can hold a weapon in each hand at all
+local DUAL = { WARRIOR = true, ROGUE = true, HUNTER = true, SHAMAN = true }
+local modeCache = {}
+-- the plans a spec's lists allow, in the order above, and the one with the list's best weapon
+function MyBis.WeaponModes(spec)
+    if not spec then return {}, nil end
+    local main = MyBis.SlotEntries(spec, 16)
+    local c = modeCache[spec]
+    if c and c.index == ns.Bis.index then return c.modes, c.best end
+    local off = MyBis.SlotEntries(spec, 17)
+    local has, known = {}, true
+    for _, e in ipairs(main) do
+        local k = MyBis.WeaponKind(e.i)
+        if k then has["m" .. k] = true else known = false end
+    end
+    for _, e in ipairs(off) do
+        local k = MyBis.WeaponKind(e.i)
+        if k then has["o" .. k] = true else known = false end
+    end
+    local info = ns.Bis.SpecInfo(spec)
+    local dual = not info or DUAL[info.class]
+    local modes, set = {}, { ["2h"] = has.m2h, off = has.m1h and has.ooff, dual = dual and has.m1h and has.o1h }
+    for _, m in ipairs(MyBis.WEAPON_MODES) do if set[m] then modes[#modes + 1] = m end end
+    local best
+    local top = main[1] and MyBis.WeaponKind(main[1].i)
+    if top == "2h" then best = "2h"
+    elseif top == "1h" then
+        for _, e in ipairs(off) do
+            local k = MyBis.WeaponKind(e.i)
+            if k then best = k == "1h" and "dual" or "off"; break end
+        end
+    end
+    if best and not set[best] then best = nil end
+    if known then modeCache[spec] = { index = ns.Bis.index, modes = modes, best = best } end
+    return modes, best
+end
+-- the entries of a weapon slot that fit the plan; blocked: a two-hander needs no off hand
+function MyBis.WeaponEntries(spec, id, mode)
+    local entries = MyBis.SlotEntries(spec, id)
+    if (id ~= 16 and id ~= 17) or not mode then return entries end
+    if id == 17 and mode == "2h" then return {}, true end
+    -- (only one way to go: the whole list, as the website has it)
+    if #(MyBis.WeaponModes(spec)) < 2 then return entries end
+    local want = (id == 16 and (mode == "2h" and "2h" or "1h")) or (mode == "dual" and "1h" or "off")
+    local out = {}
+    for _, e in ipairs(entries) do
+        local k = MyBis.WeaponKind(e.i)
+        if k == nil or k == want then out[#out + 1] = e end
+    end
+    return out
+end
+
 -- one slot: the BiS of the slot (not what is worn) and whether it is worn already
 --   { id, worn, entry (of the worn item), tier (of the worn item), bis (itemString), owned,
 --     kind = bis (worn) | alt (missing, an alternative worn) | none (missing), text }
 -- Rings and trinkets: the first slot shows the first BiS, the second slot the second one.
-function MyBis.SlotState(spec, gear, id)
+-- mode: the weapon plan (see above), nil = the one with the list's best weapon;
+-- .blocked: the off hand beside a two-hander
+function MyBis.SlotState(spec, gear, id, mode)
     local Bis = ns.Bis
     local worn = gear and (gear[id] or gear[tostring(id)])
     local e = worn and Bis.Best(spec, Bis.ItemId(worn))
     local tier = worn and Bis.TierFor(worn, spec) or "none"
-    local entries = MyBis.SlotEntries(spec, id)
+    local blocked
+    if id == 16 or id == 17 then mode = mode or select(2, MyBis.WeaponModes(spec)) end
+    local entries
+    entries, blocked = MyBis.WeaponEntries(spec, id, mode)
     local other = (id == 11 and 12) or (id == 12 and 11) or (id == 13 and 14) or (id == 14 and 13) or nil
     local otherWorn = other and gear and (gear[other] or gear[tostring(other)])
     local bisList = {}
     for _, x in ipairs(entries) do if not x.a then bisList[#bisList + 1] = x end end
     local target = bisList[(id == 12 or id == 14) and 2 or 1] or bisList[1]
+    -- a weapon plan without the list's BiS: the best that fits it
+    if not target and mode and (id == 16 or id == 17) then target = entries[1] end
     local owned = target and (Bis.ItemId(worn) == target.i or Bis.ItemId(otherWorn) == target.i) or false
     local name = slotName(id)
-    local st = { id = id, worn = worn, entry = e, tier = tier, entries = entries, owned = owned,
+    local st = { id = id, worn = worn, entry = e, tier = tier, entries = entries, owned = owned, blocked = blocked,
         bis = target and ("item:" .. target.i) or nil, bisEntry = target }
     if not target then
         st.kind, st.text = "none", L.BIS_MY_SLOT_EMPTY:format(name)

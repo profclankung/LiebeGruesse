@@ -2140,8 +2140,9 @@ function Council.HistoryExport(format, days)
         local info = Items.Info(r.i)
         local g = ns.Guild.Find(r.to)
         local _, _, _, equipLoc, _, _, subType = nil, nil, nil, nil, nil, nil, nil
-        if GetItemInfoInstant then
-            local ok, _, _, st, el = pcall(GetItemInfoInstant, Items.ID(r.i) or 0)
+        local instant = (C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant
+        if instant then
+            local ok, _, _, st, el = pcall(instant, Items.ID(r.i) or 0)
             if ok then subType, equipLoc = st, el end
         end
         return {

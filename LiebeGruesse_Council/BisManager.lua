@@ -1,9 +1,8 @@
 -- BiS Manager: the guild's BiS lists (from the website) as a plan for your
 -- character, in its own window (key: General › Keys, /lg bis, Raid › BiS Manager).
 -- Plan: slots left and right, the model in the middle wearing the plan (spec
--- tabs above, Worn · Stored · To get · Open slots below), weapons below, and three
--- cards: gear score now and with the plan, the biggest upgrades left, where the
--- plan drops. A click on a slot shows its list with each item's worth (stat
+-- tabs above, Worn · Stored · To get · Open slots below), weapons below,
+-- the biggest upgrades left and where the plan drops under the model. A click on a slot shows its list with each item's worth (stat
 -- weights) and a comparison with what you wear; from there you suggest changes to
 -- the officers (click menu, drag to another place).
 -- Raiders · My suggestions as before; Weights: the stat weights per spec;
@@ -53,6 +52,40 @@ local function gearOf()
     return ns.Bis.GearOf(who())
 end
 MyBis.SpecShown = specOf
+-- the weapon plan shown (2h | off | dual): your own choice is kept per spec, for
+-- others it only lasts while you look; without one the list's best weapon decides
+local function weaponPicks()
+    if isMe() and not foreign() then
+        local c = cfg()
+        c.weapon = c.weapon or {}
+        return c.weapon
+    end
+    state.weapon = state.weapon or {}
+    return state.weapon
+end
+local function weaponMode(spec)
+    local modes, best = MyBis.WeaponModes(spec)
+    local pick = spec and weaponPicks()[spec]
+    for _, m in ipairs(modes) do if m == pick then return pick, modes, best end end
+    return best or modes[1], modes, best
+end
+MyBis.WeaponMode = weaponMode
+function MyBis.SetWeaponMode(spec, mode)
+    local _, best = MyBis.WeaponModes(spec)
+    weaponPicks()[spec] = mode ~= best and mode or nil
+    state.pick = nil
+    MyBis.Refresh()
+end
+-- what an item in this slot replaces: a two-hander also takes the off hand's place
+local function wornScore(gear, id, item, spec, weights)
+    local worn = gear and (gear[id] or gear[tostring(id)])
+    local have = worn and W.Score(worn, spec, weights) or 0
+    if id == 16 and MyBis.WeaponKind(item) == "2h" then
+        local off = gear and (gear[17] or gear["17"])
+        have = have + (off and W.Score(off, spec, weights) or 0)
+    end
+    return have
+end
 
 local function idOf(item) return item and ns.Bis.ItemId(item) end
 local function inBags(id)
@@ -67,20 +100,21 @@ local function pairSlot(id) return (id == 11 and 12) or (id == 12 and 11) or (id
 ---------------------------------------------------------------------------
 -- every slot: the state of MyBis.SlotState plus .status (worn / stored / get / open)
 -- and .delta (worth of the BiS minus worth of what is worn, nil when unknown)
-function MyBis.Plan(spec, gear, me)
+-- (.blocked: the off hand beside a two-hander, counted nowhere); mode: the weapon plan
+function MyBis.Plan(spec, gear, me, mode)
     local plan = { slots = {}, worn = 0, stored = 0, get = 0, open = 0, total = 0 }
     local weights = spec and W.Get(spec) or {}
     for _, id in ipairs(ALL) do
-        local st = MyBis.SlotState(spec, gear or {}, id)
-        if not st.bis then st.status = "open"; plan.open = plan.open + 1
+        local st = MyBis.SlotState(spec, gear or {}, id, mode)
+        if st.blocked then st.status = "blocked"
+        elseif not st.bis then st.status = "open"; plan.open = plan.open + 1
         else
             plan.total = plan.total + 1
             if st.owned then st.status = "worn"; plan.worn = plan.worn + 1
             elseif me and inBags(st.bisEntry.i) > 0 then st.status = "stored"; plan.stored = plan.stored + 1
             else st.status = "get"; plan.get = plan.get + 1 end
-            local have = st.worn and W.Score(st.worn, spec, weights) or 0
             local want = W.Score(st.bis, spec, weights)
-            st.delta = want and (want - (have or 0)) or nil
+            st.delta = want and (want - wornScore(gear, id, st.bis, spec, weights)) or nil
         end
         plan.slots[id] = st
     end
@@ -186,9 +220,9 @@ local function makeRow(parent, mirrored)
             self.icon:SetItem(nil)
             if self.icon.SetEmpty then self.icon:SetEmpty() end
             self.name:SetText(Theme.HexColor(NOLIST[id] and "muted" or "textDim", slotName(id)))
-            self.sub:SetText(NOLIST[id] and "" or Theme.HexColor("muted", L.BIS_MY_ST_NOLIST))
+            self.sub:SetText(NOLIST[id] and "" or Theme.HexColor("muted", st and st.blocked and L.BISM_OFF_BLOCKED or L.BIS_MY_ST_NOLIST))
             self.right:SetText(""); self.mark:Hide()
-            self:SetAlpha(NOLIST[id] and 0.55 or 1)
+            self:SetAlpha((NOLIST[id] or st and st.blocked) and 0.55 or 1)
             return
         end
         self:SetAlpha(1)
@@ -385,14 +419,39 @@ function buildPlan(body)
     end
     plan.phase.Place(false)
     plan.hint = UI.Text(outer, 10.5, "muted", "RIGHT")
-    -- in the tab row, right: [hint] phase  class (or Back + raider)  [own window]
+    -- beside the class: 2H · 1H+OH · 1H+1H (only what the spec's lists have, only with a choice)
+    plan.weapons = {}
+    for k, m in ipairs(MyBis.WEAPON_MODES) do
+        local key = "BISM_WPN_" .. m:upper()
+        local s = UI.Button(outer, L[key .. "_SHORT"], m == "2h" and 38 or 62, 26, function(self) MyBis.SetWeaponMode(specOf(), self.mode) end)
+        s.mode = m
+        s:HookScript("OnEnter", function(self)
+            self:SetAlpha(1)
+            UI.Tooltip(self, L[key], { L[key .. "_TIP"], self.best and L.BISM_WPN_BEST or nil })
+        end)
+        s:HookScript("OnLeave", function(self) self:SetAlpha(self.picked and 1 or 0.55); GameTooltip:Hide() end)
+        s:Hide()
+        plan.weapons[k] = s
+    end
+    -- in the tab row, right: [hint] phase  class (or Back + raider)  [weapons]  [own window]
     function plan.placeTop()
         local host = body.host
         local docked = host.pop:IsShown()
         local y = -(ns.Window.CONTENT_Y or 52) + 2
         plan.classDD:ClearAllPoints(); plan.whoLine:ClearAllPoints(); plan.back:ClearAllPoints()
         plan.phase:ClearAllPoints(); plan.hint:ClearAllPoints()
-        if docked then plan.classDD:SetPoint("RIGHT", host.pop, "LEFT", -8, 0)
+        local after
+        for k = #plan.weapons, 1, -1 do
+            local b = plan.weapons[k]
+            b:ClearAllPoints()
+            if b:IsShown() then
+                if after then b:SetPoint("RIGHT", after, "LEFT", -4, 0)
+                elseif docked then b:SetPoint("RIGHT", host.pop, "LEFT", -8, 0)
+                else b:SetPoint("TOPRIGHT", outer, "TOPRIGHT", 0, -y) end
+                after = b
+            end
+        end
+        if after or docked then plan.classDD:SetPoint("RIGHT", after or host.pop, "LEFT", -8, 0)
         else plan.classDD:SetPoint("TOPRIGHT", outer, "TOPRIGHT", 0, -y) end
         plan.whoLine:SetPoint("RIGHT", plan.classDD, "RIGHT", 0, 0)
         plan.back:SetPoint("RIGHT", plan.whoLine, "LEFT", -10, 0)
@@ -404,6 +463,11 @@ function buildPlan(body)
         local bar = host.bar
         local bl = bar and bar.Fit and bar:GetLeft()
         plan.phase.Place(false); plan.hint:Show()
+        local function narrow(on)
+            plan.classDD:SetWidth(on and 110 or 150)
+            for _, b in ipairs(plan.weapons) do b:SetWidth(b.mode == "2h" and (on and 32 or 38) or (on and 52 or 62)) end
+        end
+        narrow(false)
         local pl = plan.phase:GetLeft()
         if bl and pl then
             local hl = plan.hint:GetText() ~= "" and plan.hint:GetLeft() or nil
@@ -411,6 +475,8 @@ function buildPlan(body)
             if bar.mode ~= "natural" and hl then plan.hint:Hide(); bar:Fit(pl - bl - 12) end
             if bar.mode ~= "natural" then
                 plan.phase.Place(true)
+                -- three weapon buttons in the smallest window: the class and they get narrower
+                if plan.weapons[1]:IsShown() and plan.weapons[2]:IsShown() and plan.weapons[3]:IsShown() then narrow(true) end
                 pl = plan.phase:GetLeft() or pl
                 bar:Fit(pl - bl - 12)
             end
@@ -439,8 +505,10 @@ function buildPlan(body)
         s:HookScript("OnLeave", function(self) self:SetAlpha(self.picked and 1 or 0.55) end)
         mid.specs[k] = s
     end
+    mid.weapons = plan.weapons
     mid.modelBox = UI.Panel(mid, "input", "borderDim")
     mid.model = ns.Armory and ns.Armory.MakeModel and ns.Armory.MakeModel(mid.modelBox) or UI.Panel(mid.modelBox, "input", "borderDim")
+    mid.model.fit = true
     mid.model:SetPoint("TOPLEFT", 1, -1); mid.model:SetPoint("BOTTOMRIGHT", -1, 1)
     mid.eye = UI.IconButton(mid.modelBox, "eye", 22, function()
         state.showWorn = not state.showWorn
@@ -461,54 +529,76 @@ function buildPlan(body)
     mid.empty:SetWidth(460); mid.empty:SetWordWrap(true)
     mid.empty:SetPoint("CENTER")
 
-    -- the strip below: gear score · BiS pieces · biggest upgrade · where most
-    -- of your BiS drops; the details in the tooltips
-    local strip = UI.Panel(plan, "panel", "borderDim")
+    -- under the numbers: the biggest upgrades one below the other (a click opens the
+    -- slot), the BiS pieces you have, where most of your BiS drops; more in the tooltips
+    local strip = UI.Panel(mid, "panel", "borderDim")
     plan.strip = strip
-    strip.cells = {}
-    for k = 1, 4 do
+    local function part()
         local c = CreateFrame("Button", nil, strip)
-        c.cap = UI.Text(c, 9.5, "accent", "LEFT", nil, true)
-        c.cap:SetPoint("TOPLEFT", 14, -9)
-        c.value = UI.Text(c, 14, "text", "LEFT", nil, true)
-        c.value:SetPoint("BOTTOMLEFT", 14, 9); c.value:SetPoint("BOTTOMRIGHT", -10, 9)
-        c.value:SetWordWrap(false)
-        if k > 1 then
-            c.line = UI.Fill(c, "borderDim", "ARTWORK")
-            c.line:SetWidth(1); c.line:SetPoint("TOPLEFT", 0, -10); c.line:SetPoint("BOTTOMLEFT", 0, 10)
-        end
         c:SetScript("OnEnter", function(self)
             if not self.tip then return end
             ns.TipOwner(self, "ANCHOR_TOP")
-            GameTooltip:AddLine(self.cap:GetText() or "", 1, 1, 1)
+            GameTooltip:AddLine(self.title or "", 1, 1, 1)
             self.tip()
             GameTooltip:Show()
         end)
         c:SetScript("OnLeave", function() GameTooltip:Hide() end)
-        c:SetScript("OnClick", function(self) if self.slot then state.slot, state.detail, state.pick = self.slot, true, nil; MyBis.Refresh() end end)
-        strip.cells[k] = c
+        return c
     end
-    -- (no gear score: the first part stays empty and takes no room)
-    strip.cells[1]:Hide()
-    if strip.cells[2].line then strip.cells[2].line:Hide() end
-    strip.cells[2].cap:SetText(ns.Upper(L.BISM_PIECES))
-    strip.cells[3].cap:SetText(ns.Upper(L.BISM_UPGRADE))
-    strip.cells[4].cap:SetText(ns.Upper(L.BISM_DROPS))
-    -- the three biggest upgrades: icon, name, gain; a click opens the slot
-    strip.ups = {}
-    for k = 1, 3 do
-        local u = CreateFrame("Button", nil, strip.cells[3])
-        u:SetHeight(20)
-        u.icon = UI.ItemIcon(u, 18); u.icon:EnableMouse(false); u.icon:SetPoint("LEFT", 0, 0)
+    local function caption(c, text)
+        c.title = text
+        c.cap = UI.Text(c, 9.5, "accent", "LEFT", nil, true)
+        c.cap:SetText(ns.Upper(text))
+        c.cap:SetWordWrap(false)
+    end
+    strip.pieces = part()
+    strip.pieces.title = L.BISM_PIECES
+    strip.pieces:SetPoint("TOPRIGHT", 0, 0); strip.pieces:SetSize(76, 28)
+    strip.pieces.value = UI.Text(strip.pieces, 12, "text", "RIGHT", nil, true)
+    strip.pieces.value:SetPoint("RIGHT", -12, -2)
+    strip.up = part()
+    strip.up:SetPoint("TOPLEFT", 0, 0); strip.up:SetPoint("TOPRIGHT", strip.pieces, "TOPLEFT", 0, 0); strip.up:SetHeight(28)
+    caption(strip.up, L.BISM_UPGRADE)
+    strip.up.cap:SetPoint("LEFT", 12, -2); strip.up.cap:SetPoint("RIGHT", 0, -2)
+    strip.up.value = UI.Text(strip, 11.5, "textDim", "LEFT")
+    strip.up.value:SetPoint("TOPLEFT", 12, -34); strip.up.value:SetPoint("TOPRIGHT", -12, -34)
+    strip.up.value:SetWordWrap(true)
+    strip.ups, strip.shown = {}, 3
+    for k = 1, 6 do
+        local u = CreateFrame("Button", nil, strip)
+        u:SetHeight(22)
+        u:SetPoint("TOPLEFT", 12, -(29 + (k - 1) * 24)); u:SetPoint("TOPRIGHT", -12, -(29 + (k - 1) * 24))
+        u.icon = UI.ItemIcon(u, 20); u.icon:EnableMouse(false); u.icon:SetPoint("LEFT", 0, 0)
         -- the gain always shows; a long name is cut before it
-        u.gain = UI.Text(u, 11.5, "good", "RIGHT", nil, true); u.gain:SetPoint("RIGHT", -2, 0)
-        u.text = UI.Text(u, 11.5, "text", "LEFT"); u.text:SetPoint("LEFT", 24, 0); u.text:SetPoint("RIGHT", u.gain, "LEFT", -6, 0)
+        u.gain = UI.Text(u, 12, "good", "RIGHT", nil, true); u.gain:SetPoint("RIGHT", 0, 0)
+        u.text = UI.Text(u, 11.5, "text", "LEFT"); u.text:SetPoint("LEFT", 28, 0); u.text:SetPoint("RIGHT", u.gain, "LEFT", -8, 0)
         u.text:SetWordWrap(false)
         u:SetScript("OnClick", function(self) if self.slot then state.slot, state.detail, state.pick = self.slot, true, nil; MyBis.Refresh() end end)
         u:SetScript("OnEnter", function(self) if self.item then ns.Items.ShowTooltip(self, self.item) end end)
         u:SetScript("OnLeave", function() GameTooltip:Hide() end)
         strip.ups[k] = u
     end
+    strip.drops = part()
+    strip.drops:SetPoint("BOTTOMLEFT", 0, 0); strip.drops:SetPoint("BOTTOMRIGHT", 0, 0); strip.drops:SetHeight(42)
+    strip.drops.line = UI.Fill(strip.drops, "borderDim", "ARTWORK")
+    strip.drops.line:SetHeight(1); strip.drops.line:SetPoint("TOPLEFT", 12, 0); strip.drops.line:SetPoint("TOPRIGHT", -12, 0)
+    caption(strip.drops, L.BISM_DROPS)
+    strip.drops.value = UI.Text(strip.drops, 12, "text", "LEFT", nil, true)
+    strip.drops.value:SetWordWrap(false)
+    function strip.drops.Place(oneLine)
+        local c = strip.drops
+        c:SetHeight(oneLine and 24 or 42)
+        c.cap:ClearAllPoints(); c.value:ClearAllPoints()
+        if oneLine then
+            c.cap:SetPoint("LEFT", 12, 0)
+            c.value:SetPoint("LEFT", c.cap, "RIGHT", 10, 0); c.value:SetPoint("RIGHT", -12, 0)
+        else
+            c.cap:SetPoint("TOPLEFT", 12, -7)
+            c.value:SetPoint("BOTTOMLEFT", 12, 6); c.value:SetPoint("BOTTOMRIGHT", -12, 6)
+        end
+        c.value:SetJustifyH(oneLine and "RIGHT" or "LEFT")
+    end
+    strip.drops.Place(false)
 
     -- a slot's list (replaces the middle and the right while open)
     local det = UI.Panel(plan, "panel", "borderDim")
@@ -644,9 +734,7 @@ function buildPlan(body)
         if scroll.UpdateBar then scroll.UpdateBar() end
         if not scrolls and scroll.SetVerticalScroll then scroll:SetVerticalScroll(0) end
         local top = 0
-        -- the cards get what the slots leave (at least 36 per slot row)
-        local stripH = 54
-        local area = h - top - stripH - 10
+        local area = h - top
         local colW = math.floor((w - 24) * 0.31)
         local midW = w - 2 * colW - 24
         if state.detail then
@@ -661,7 +749,6 @@ function buildPlan(body)
                 b:SetWidth(colW); b:Size(pitch - 4, pitch < 44, true); b:Show()
             end
             mid:Hide()
-            plan.strip:Hide()
             det:ClearAllPoints()
             det:SetPoint("TOPLEFT", colW + 12, -top); det:SetPoint("BOTTOMRIGHT", 0, 0)
             det:Show()
@@ -691,7 +778,7 @@ function buildPlan(body)
             return
         end
         det:Hide()
-        local pitch = math.floor(math.max(40, math.min(62, area / 9)))
+        local pitch = math.floor(math.max(40, math.min(84, area / 9)))
         for k, b in ipairs(plan.left) do
             b:ClearAllPoints(); b:SetPoint("TOPLEFT", 0, -(top + (k - 1) * pitch))
             b:SetWidth(colW); b:Size(pitch - 5); b:Show()
@@ -716,37 +803,41 @@ function buildPlan(body)
         for k, s in ipairs(mid.specs) do
             s:ClearAllPoints(); s:SetPoint("TOPLEFT", (k - 1) * (sw + 4), 0); s:SetWidth(sw)
         end
-        mid.modelBox:ClearAllPoints()
-        mid.modelBox:SetPoint("TOPLEFT", 0, -32); mid.modelBox:SetPoint("BOTTOMRIGHT", 0, 54)
-        local tw = math.floor((midW - 12) / 4)
-        for k, t in ipairs(mid.tiles) do
-            t:ClearAllPoints(); t:SetPoint("BOTTOMLEFT", (k - 1) * (tw + 4), 0); t:SetSize(tw, 48)
-        end
+        local head = 32
+        -- under the numbers: the biggest upgrades one below the other (more of them in a
+        -- high window, the model keeps its room), then where the plan drops
         local strip = plan.strip
+        local tilesH = foreign() and 0 or 54
+        -- (a low window: where the plan drops in one line)
+        local room = 8 * pitch - 6 - head - tilesH - 82
+        local low = room - 3 * 24 < 170
+        strip.drops.Place(low)
+        strip.shown = math.max(3, math.min(#strip.ups, math.floor((room - 240) / 24)))
+        local stripH = 30 + strip.shown * 24 + (low and 26 or 46)
         strip:ClearAllPoints()
         strip:SetPoint("BOTTOMLEFT", 0, 0); strip:SetPoint("BOTTOMRIGHT", 0, 0); strip:SetHeight(stripH)
         strip:Show()
-        -- score and pieces narrow, upgrade and drops wide
-        local parts, x = { 0, 0.12, 0.58, 0.3 }, 0
-        for k, c in ipairs(strip.cells) do
-            local cw = math.floor(w * parts[k])
-            c:ClearAllPoints(); c:SetPoint("TOPLEFT", x, 0); c:SetSize(k == 4 and (w - x) or cw, stripH)
-            x = x + cw
-        end
-        local uw = math.floor((w * parts[3] - 28) / 3)
-        for k, u in ipairs(strip.ups) do
-            u:ClearAllPoints(); u:SetPoint("BOTTOMLEFT", strip.cells[3], "BOTTOMLEFT", 14 + (k - 1) * uw, 7); u:SetWidth(uw - 10)
+        mid.modelBox:ClearAllPoints()
+        mid.modelBox:SetPoint("TOPLEFT", 0, -head); mid.modelBox:SetPoint("BOTTOMRIGHT", 0, stripH + 6 + tilesH)
+        local tw = math.floor((midW - 12) / 4)
+        for k, t in ipairs(mid.tiles) do
+            t:ClearAllPoints(); t:SetPoint("BOTTOMLEFT", (k - 1) * (tw + 4), stripH + 6); t:SetSize(tw, 48)
         end
     end
     scroll:HookScript("OnSizeChanged", function() plan.layout() end)
 end
 
-local function drawStrip(plan, p, spec, gear)
-    local cells = plan.strip.cells
+local function drawStrip(plan, p, spec, gear, plain)
+    local strip = plan.strip
+    -- another class: nothing worn to compare with, the numbers are the items' whole worth
+    strip.up.title = plain and L.BISM_WORTH_MOST or L.BISM_UPGRADE
+    strip.up.cap:SetText(ns.Upper(strip.up.title))
+    strip.pieces:SetShown(not plain)
+    local function num(d) return ((d > 0 and not plain) and "+" or "") .. d end
     -- BiS pieces you have
     local have = p.worn + p.stored
-    cells[2].value:SetText(Theme.HexColor(have > 0 and "good" or "text", tostring(have)) .. Theme.HexColor("textDim", " / " .. p.total))
-    cells[2].tip = function()
+    strip.pieces.value:SetText(Theme.HexColor(have > 0 and "good" or "text", tostring(have)) .. Theme.HexColor("textDim", " / " .. p.total))
+    strip.pieces.tip = function()
         GameTooltip:AddDoubleLine(L.BISM_T_WORN, tostring(p.worn), 1, 1, 1, 1, 1, 1)
         GameTooltip:AddDoubleLine(L.BISM_T_STORED, tostring(p.stored), 1, 1, 1, 1, 1, 1)
         GameTooltip:AddDoubleLine(L.BISM_T_GET, tostring(p.get), 1, 1, 1, 1, 1, 1)
@@ -758,17 +849,19 @@ local function drawStrip(plan, p, spec, gear)
         if st.bis and st.status ~= "worn" and st.delta then list[#list + 1] = st end
     end
     table.sort(list, function(a, b) if a.delta ~= b.delta then return a.delta > b.delta end return a.id < b.id end)
-    local up = cells[3]
-    up.slot = list[1] and list[1].id or nil
-    for k, u in ipairs(plan.strip.ups) do
-        local st = list[k]
+    local up = strip.up
+    for k, u in ipairs(strip.ups) do
+        local st = k <= strip.shown and list[k] or nil
         u:SetShown(st ~= nil)
         u.slot, u.item = st and st.id, st and st.bis
         if st then
             u.icon:SetItem(st.bis)
             local d = math.floor(st.delta + 0.5)
-            u.text:SetText(Items.NameText(st.bis) or slotName(st.id))
-            u.gain:SetText(Theme.HexColor(d > 0 and "good" or "textDim", (d > 0 and "+" or "") .. d))
+            local info = Items.Info(st.bis)
+            local c = info and info.quality and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[info.quality]
+            local name = Items.NameText(st.bis) or slotName(st.id)
+            u.text:SetText((c and (ns.QHex(c) .. name .. "|r") or name) .. Theme.HexColor("muted", "  " .. slotName(st.id)))
+            u.gain:SetText(Theme.HexColor(plain and "text" or (d > 0 and "good" or "textDim"), num(d)))
         end
     end
     up.value:SetText(#list == 0 and Theme.HexColor("textDim", p.total > 0 and L.BISM_UP_NONE or "–") or "")
@@ -777,10 +870,11 @@ local function drawStrip(plan, p, spec, gear)
             local st = list[k]
             local d = math.floor(st.delta + 0.5)
             GameTooltip:AddDoubleLine(slotName(st.id) .. "  " .. (Items.LinkText and Items.LinkText(st.bis) or Items.NameText(st.bis) or ""),
-                (d > 0 and "+" or "") .. d, 1, 1, 1, 0.4, 0.9, 0.4)
+                num(d), 1, 1, 1, 0.4, 0.9, 0.4)
         end
         if #list == 0 then GameTooltip:AddLine(L.BISM_UP_NONE, 0.7, 0.7, 0.7) end
-        GameTooltip:AddLine(L.BISM_COLLECTED:format(p.worn, p.total), 0.6, 0.6, 0.6)
+        GameTooltip:AddLine(plain and L.BISM_WORTH_TIP or L.BISM_GAIN_TIP, 0.7, 0.7, 0.7, true)
+        if not plain then GameTooltip:AddLine(L.BISM_COLLECTED:format(p.worn, p.total), 0.6, 0.6, 0.6) end
     end
     -- where your BiS drops: the missing BiS per raid, with its bosses
     local byRaid, order = {}, {}
@@ -797,7 +891,7 @@ local function drawStrip(plan, p, spec, gear)
     end
     table.sort(order, function(a, b) if byRaid[a].n ~= byRaid[b].n then return byRaid[a].n > byRaid[b].n end return a < b end)
     plan.drops = { order = order, byRaid = byRaid }
-    local dr = cells[4]
+    local dr = strip.drops
     if order[1] then
         local rest = #order - 1
         dr.value:SetText(order[1] .. "  " .. Theme.HexColor("good", L.BISM_N_ITEMS:format(byRaid[order[1]].n))
@@ -850,16 +944,15 @@ local function drawDetail(plan, p, spec, gear, mine, plain)
         local boss, raid = Bis.Source(pickId)
         det.from:SetText((raid or boss) and ((raid or "") .. (raid and boss and " · " or "") .. (boss or "")) or Theme.HexColor("muted", L.BISM_NO_SOURCE))
         local want = W.Score(pickItem, spec, weights)
-        local have = (worn and not plain) and W.Score(worn, spec, weights) or 0
-        if want and (have or plain) then
-            local d = want - (have or 0)
+        if want then
+            local d = want - (plain and 0 or wornScore(gear, st.id, pickItem, spec, weights))
             local r = math.floor(d + (d >= 0 and 0.5 or -0.5))
             det.gain:SetText(Theme.HexColor(r > 0 and "good" or (r < 0 and "bad" or "textDim"), (r > 0 and "+" or "") .. r))
         else
             det.gain:SetText(Theme.HexColor("muted", "?"))
         end
     else
-        det.name:SetText(Theme.HexColor("muted", L.BIS_MY_EMPTY_SLOT)); det.status:SetText(""); det.from:SetText(""); det.gain:SetText("")
+        det.name:SetText(Theme.HexColor("muted", st.blocked and L.BISM_OFF_BLOCKED or L.BIS_MY_EMPTY_SLOT)); det.status:SetText(""); det.from:SetText(""); det.gain:SetText("")
     end
     -- compared with what is worn: the stats either item has, weighted ones first
     local a = (worn and not plain) and W.ItemStats(worn) or {}
@@ -896,7 +989,6 @@ local function drawDetail(plan, p, spec, gear, mine, plain)
     if mine then
         for _, x in ipairs(Bis.MySuggestions()) do if x.st == "open" and x.item then myItems[x.item] = true end end
     end
-    local haveScore = (worn and not plain) and W.Score(worn, spec, weights) or 0
     local q = (state.query or ""):lower()
     local rows = {}
     for _, e in ipairs(st.entries or {}) do
@@ -905,12 +997,15 @@ local function drawDetail(plan, p, spec, gear, mine, plain)
             local sc = W.Score(e.i, spec, weights)
             rows[#rows + 1] = { key = tostring(e.i), e = e, tier = Bis.TierFor(e.i, spec), worn = not plain and wornIds[e.i] or nil,
                 stored = mine and not wornIds[e.i] and inBags(e.i) > 0 or nil, mine = myItems[e.i],
-                gain = sc and (sc - (haveScore or 0)) or nil }
+                gain = sc and (sc - (plain and 0 or wornScore(gear, st.id, e.i, spec, weights))) or nil }
         end
     end
-    for k, r in ipairs(rows) do r.k, r.n = k, #rows end
+    -- (places count in the whole list: a weapon plan shows only a part of it)
+    local place, full = {}, MyBis.SlotEntries(spec, st.id)
+    for k, e in ipairs(full) do place[e.i] = k end
+    for k, r in ipairs(rows) do r.k, r.n = place[r.e.i] or k, #full end
     det.list:SetRows(rows)
-    det.list:SetEmptyText(q ~= "" and L.BISM_SEARCH_NONE or L.BIS_MY_EMPTY_SLOT)
+    det.list:SetEmptyText(q ~= "" and L.BISM_SEARCH_NONE or (st.blocked and L.BISM_OFF_BLOCKED) or L.BIS_MY_EMPTY_SLOT)
     local canSuggest = mine and not foreign()
     det.suggest:SetShown(canSuggest); det.order:SetShown(canSuggest and #(st.entries or {}) > 1); det.hint:SetShown(canSuggest)
     -- my newest suggestion for this slot
@@ -972,6 +1067,17 @@ local function drawPlan()
             or (live and k > live and L.BISM_PHASE_LATER)
             or L.BISM_PHASE_NONE
     end
+    -- the weapon plan: buttons only when the lists give a choice
+    local mode, modes, bestMode = weaponMode(spec)
+    for _, s in ipairs(plan.weapons) do
+        local there = false
+        for _, m in ipairs(modes) do if m == s.mode then there = true end end
+        s:SetShown(has and #modes > 1 and there)
+        s.picked, s.best = s.mode == mode, s.mode == bestMode
+        s:SetText(Theme.HexColor(s.picked and "text" or "muted", L["BISM_WPN_" .. s.mode:upper() .. "_SHORT"]))
+        if s.SetBackdropBorderColor then s:SetBackdropBorderColor(Theme.Color(s.picked and "accent" or "borderDim")) end
+        s:SetAlpha(s.picked and 1 or 0.55)
+    end
     -- (again now that the circles know which can be clicked: a narrow window shows only those)
     plan.placeTop()
     -- spec tabs
@@ -994,7 +1100,7 @@ local function drawPlan()
             s.tip = Bis.HasList(sp) and nil or L.BIS_NO_LIST
         end
     end
-    local p = MyBis.Plan(spec, gear, mine)
+    local p = MyBis.Plan(spec, gear, mine, mode)
     MyBis.lastPlan = p
     for id, b in pairs(plan.rows) do b:Set(not NOLIST[id] and has and p.slots[id] or nil, plain) end
     mid.empty:SetShown(not has)
@@ -1025,9 +1131,7 @@ local function drawPlan()
                 dress[16], dress[17] = nil, nil
             else
                 dress[18] = nil
-                local id = dress[16] and idOf(dress[16])
-                local loc = id and GetItemInfoInstant and select(4, GetItemInfoInstant(id))
-                if loc == "INVTYPE_2HWEAPON" then dress[17] = nil end
+                if dress[16] and MyBis.WeaponKind(dress[16]) == "2h" then dress[17] = nil end
             end
         end
         local mkey = plain and Names.Me() or key
@@ -1037,7 +1141,7 @@ local function drawPlan()
     if state.detail then
         drawDetail(plan, p, spec, gear, mine, plain)
     else
-        drawStrip(plan, p, spec, gear)
+        drawStrip(plan, p, spec, gear, plain)
     end
 end
 
