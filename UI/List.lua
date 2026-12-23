@@ -591,7 +591,8 @@ function UI.List(parent, opts)
                         icons = all
                         if #all > fit then
                             local shown = {}
-                            for k = 1, fit - 1 do shown[k] = all[k] end
+                            -- (always at least one icon: a bare "+2" says nothing)
+                            for k = 1, math.max(1, fit - 1) do shown[k] = all[k] end
                             icons = shown
                         end
                         if not cell.more then

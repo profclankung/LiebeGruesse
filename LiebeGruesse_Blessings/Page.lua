@@ -106,6 +106,8 @@ UI.AddPage("blessings", L.PAGE_BLESSINGS, 33, function(root, page)
             return dots(o().freeAssign and L.BLESS_SUM_FREE, L.BLESS_SUM_ANNOUNCE:format(UI.SummaryWord(ANNOUNCE[o().announce or "group"])))
         end })
         plan:Toggle(L.BLESS_FREE, function() return o().freeAssign end, function(v) o().freeAssign = v; B.Share(B.Me()) end, { tip = L.BLESS_FREE_TIP })
+        plan:Toggle(L.BLESS_TAKE_SMART, function() return o().takeSmart ~= false end, function(v) o().takeSmart = v; B.Share(B.Me()) end, { tip = L.BLESS_TAKE_SMART_TIP })
+        plan:Toggle(L.BLESS_AUTO_SMART, function() return o().autoSmart ~= false end, function(v) o().autoSmart = v; B.Share(B.Me()); if v then B.AutoSoon() end end, { tip = L.BLESS_AUTO_SMART_TIP })
         plan:Toggle(L.BLESS_AUTO_NEW, function() return o().autoNew ~= false end, function(v) o().autoNew = v end, { tip = L.BLESS_AUTO_NEW_TIP })
         plan:Toggle(L.BLESS_MA_TANK, function() return o().mainAssistTank == true end, function(v) o().mainAssistTank = v; B.RosterChanged() end,
             { tip = L.BLESS_MA_TANK_TIP })

@@ -18,9 +18,20 @@ local BURST, RATE = 10, 1.05
 local BUFFER_TTL = 120
 
 local handlers = {}
-local queue = { alert = {}, normal = {}, bulk = {} }
-local tokens, lastRefill = BURST, 0
-local pausedUntil = 0
+-- "now" (loot council) goes before everything else
+local CLASSES = { "now", "alert", "normal", "bulk" }
+local queue = { now = {}, alert = {}, normal = {}, bulk = {} }
+-- in a raid the others leave this many messages of the burst free, so that a loot
+-- session or an award never waits behind a sync (their rate stays the same)
+local RESERVE = { now = 0, alert = 2, normal = 5, bulk = 6 }
+-- the game counts per prefix: one bucket each
+local buckets = {}
+local function bucketOf(prefix)
+    local b = buckets[prefix]
+    if not b then b = { tokens = BURST, last = GetTime(), paused = 0 }; buckets[prefix] = b end
+    return b
+end
+local pausedUntil = 0       -- the game blocks addon messages (boss fight)
 local buffers = {}
 local stats = { sent = 0, received = 0, dropped = 0 }
 Comm.stats = stats
@@ -91,87 +102,108 @@ local function channelReady(channel)
 end
 
 local ticker
-local function refill()
+local function refill(b)
     local now = GetTime()
-    if lastRefill == 0 then lastRefill = now end
-    local gained = math.floor((now - lastRefill) / RATE)
+    local gained = math.floor((now - b.last) / RATE)
     if gained > 0 then
-        tokens = math.min(BURST, tokens + gained)
-        lastRefill = lastRefill + gained * RATE
+        b.tokens = math.min(BURST, b.tokens + gained)
+        b.last = b.last + gained * RATE
     end
-    if tokens >= BURST then lastRefill = now end
+    if b.tokens >= BURST then b.last = now end
 end
 
+-- the next message that may go out: by class, in order; a prefix without room is skipped
 local function nextItem()
-    for _, name in ipairs({ "alert", "normal", "bulk" }) do
-        local q = queue[name]
-        if #q > 0 then return q, q[1] end
+    local raid = IsInRaid()
+    for _, class in ipairs(CLASSES) do
+        local need = 1 + (raid and RESERVE[class] or 0)
+        local full
+        for i, item in ipairs(queue[class]) do
+            if not (full and full[item.prefix]) then
+                local b = bucketOf(item.prefix)
+                refill(b)
+                if b.tokens >= need and GetTime() >= b.paused then return queue[class], i, item, b end
+                full = full or {}
+                full[item.prefix] = true
+            end
+        end
     end
 end
 
 local function pump()
     if GetTime() < pausedUntil then return end
     if ns.AddonMessagesBlocked() then return end
-    refill()
-    while tokens >= 1 do
-        local q, item = nextItem()
+    while true do
+        local q, i, item, b = nextItem()
         if not item then
-            if ticker then ticker:Cancel(); ticker = nil end
+            if ticker and Comm.QueueSize() == 0 then ticker:Cancel(); ticker = nil end
             return
         end
         if item.channel ~= "WHISPER" and not channelReady(item.channel) then
-            table.remove(q, 1)
+            table.remove(q, i)
             stats.dropped = stats.dropped + 1
         elseif item.expires and GetTime() > item.expires then
-            table.remove(q, 1)
+            table.remove(q, i)
             stats.dropped = stats.dropped + 1
         else
             local text = item.text
             if item.build then text = item.build() end
             if not text or (item.channel == "WHISPER" and Comm.TargetGone(item.target)) then
-                table.remove(q, 1)
+                table.remove(q, i)
                 if text then stats.dropped = stats.dropped + 1 end
             else
                 local ok, result = pcall(C_ChatInfo.SendAddonMessage, item.prefix, text, item.channel, item.target)
                 stats.lastResult, stats.lastChannel = ok and tostring(result) or ("error: " .. tostring(result)), item.channel
-                -- 3 = throttled, 8 = channel throttled (Enum.SendAddonMessageResult)
-                if ok and (result == 3 or result == 8) then
-                    -- the game's own bucket is empty: start ours from empty too
-                    pausedUntil = GetTime() + 2
-                    tokens, lastRefill = 0, GetTime()
-                    stats.throttled = (stats.throttled or 0) + 1
-                    return
-                end
                 -- 11 = AddOnMessageLockdown: the game blocks addon messages
                 -- here (e.g. a boss fight); keep the message and try again later
                 local lockdown = Enum and Enum.SendAddonMessageResult and Enum.SendAddonMessageResult.AddOnMessageLockdown or 11
                 if ok and result == lockdown then
-                    pausedUntil = GetTime() + 3
+                    pausedUntil = GetTime() + 1
                     Comm.lockedUntil = pausedUntil
                     stats.locked = (stats.locked or 0) + 1
                     return
                 end
-                table.remove(q, 1)
-                tokens = tokens - 1
-                stats.sent = stats.sent + 1
-                if item.channel == "WHISPER" then Comm.NoteWhisper(item.target) end
+                -- 3 = throttled, 8 = channel throttled (Enum.SendAddonMessageResult)
+                if ok and (result == 3 or result == 8) then
+                    -- the game's own bucket is empty: start ours from empty too
+                    b.paused = GetTime() + RATE
+                    b.tokens, b.last = 0, GetTime()
+                    stats.throttled = (stats.throttled or 0) + 1
+                else
+                    table.remove(q, i)
+                    b.tokens = b.tokens - 1
+                    stats.sent = stats.sent + 1
+                    if item.kind then
+                        -- how long council messages waited (Debug)
+                        if item.at and q == queue.now then stats.nowWait = math.max(stats.nowWait or 0, GetTime() - item.at) end
+                    end
+                    if item.channel == "WHISPER" then Comm.NoteWhisper(item.target) end
+                end
             end
         end
     end
 end
 
 local function ensureTicker()
-    if not ticker then ticker = ns.NewTicker("Comm.lua:163", 0.2, ns.Guard(pump)) end
+    if not ticker then ticker = ns.NewTicker("Comm.lua:163", 0.1, ns.Guard(pump)) end
 end
 
+-- the boss fight is over: what waited goes out at once
+ns.On("ENCOUNTER_END", function()
+    for _, t in ipairs({ 0.1, 0.6 }) do
+        ns.After(t, function() pausedUntil, Comm.lockedUntil = 0, nil; if Comm.QueueSize() > 0 then ensureTicker(); pump() end end)
+    end
+end)
+
 -- Low-level: queue one raw message (used for foreign prefixes as well).
--- opts: priority ("alert"|"normal"|"bulk"), target (whisper), expires (seconds), build (fn returning text)
+-- opts: priority ("now"|"alert"|"normal"|"bulk"), target (whisper), expires (seconds), build (fn returning text)
 function Comm.SendRaw(prefix, text, channel, opts)
     opts = opts or {}
     local q = queue[opts.priority or "normal"]
     q[#q + 1] = {
         prefix = prefix, text = text, build = opts.build, channel = channel, target = opts.target, kind = opts.kind,
         expires = opts.expires and (GetTime() + opts.expires) or nil,
+        at = GetTime(),
     }
     ensureTicker()
     pump()
@@ -221,13 +253,13 @@ function Comm.Send(kind, data, channel, opts)
 end
 
 function Comm.QueueSize()
-    return #queue.alert + #queue.normal + #queue.bulk
+    return #queue.now + #queue.alert + #queue.normal + #queue.bulk
 end
 
 -- what is waiting: { { kind, priority, channel, n }, … } most first
 function Comm.QueueKinds()
     local by, out = {}, {}
-    for _, pr in ipairs({ "alert", "normal", "bulk" }) do
+    for _, pr in ipairs(CLASSES) do
         for _, item in ipairs(queue[pr]) do
             local key = pr .. "|" .. tostring(item.kind or item.prefix) .. "|" .. tostring(item.channel)
             local x = by[key]

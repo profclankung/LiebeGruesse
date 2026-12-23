@@ -195,20 +195,23 @@ local function lootMethod()
 end
 Council.LootMethod = lootMethod
 
+-- the group's master looter (as the game says), or nil
+local function masterLooterKey()
+    local isMaster, partyID, raidID = lootMethod()
+    if not isMaster then return nil end
+    local unit = (raidID and raidID > 0 and "raid" .. raidID) or (partyID == 0 and "player") or (partyID and "party" .. partyID)
+    local name = unit and Names.Unit(unit)
+    return name and Names.Key(name) or nil
+end
+
 function Council.LootMasterKey()
     local cfg = Council.Config()
     if cfg.lootMaster and cfg.lootMaster ~= "" then
         local key = Names.Key(cfg.lootMaster)
         if ns.UnitForKey(key) then return key end
     end
-    do
-        local isMaster, partyID, raidID = lootMethod()
-        if isMaster then
-            local unit = (raidID and raidID > 0 and "raid" .. raidID) or (partyID == 0 and "player") or (partyID and "party" .. partyID)
-            local name = unit and Names.Unit(unit)
-            if name then return Names.Key(name) end
-        end
-    end
+    local master = masterLooterKey()
+    if master then return master end
     for unit, key in ns.GroupUnits() do
         if ns.Call(UnitIsGroupLeader, unit) then return key end
     end
@@ -276,7 +279,7 @@ local function channel(session)
 end
 
 local function send(kind, data, session)
-    return Comm.Send(kind, data, channel(session), { priority = "alert", loopback = true })
+    return Comm.Send(kind, data, channel(session), { priority = "now", loopback = true })
 end
 
 ---------------------------------------------------------------------------
@@ -290,6 +293,8 @@ local function newSession(data, test)
         hideVotes = data.hideVotes, sets = type(data.sets) == "table" and data.sets or nil, view = test and data.view or nil,
         zone = type(data.z) == "string" and data.z or nil, boss = type(data.b) == "string" and data.b or nil,
     }
+    -- joined later: the loot master's clock, not the full time
+    if tonumber(data.l) then s.receivedAt = GetTime() - s.timeout + tonumber(data.l) end
     for i, item in ipairs(data.items or {}) do
         -- ty: item type (own answer buttons), x: trade time left in seconds when sent
         local left = tonumber(item.x)
@@ -528,10 +533,13 @@ function Council.CompareSlots(itemString)
 end
 
 -- Our answer for item i
-function Council.Respond(i, response, note)
+-- again: an answer sent once more (only taken by who does not have it yet); to: only to this player
+function Council.Respond(i, response, note, again, to)
     local s = Council.session
     if not s or not s.items[i] or s.ended then return end
     local item = s.items[i]
+    -- gear our class can never wear: a pass, whatever was pressed
+    if response ~= "pass" and response ~= "none" and response ~= "autopass" and Council.Locked(item.s) then response = "autopass" end
     local equipped = {}
     for _, slot in ipairs(Council.CompareSlots(item.s) or {}) do
         local link = ns.Call(GetInventoryItemLink, "player", slot)
@@ -545,8 +553,10 @@ function Council.Respond(i, response, note)
     s.myNotes[i] = note ~= "" and note or nil
     s.myRolls = s.myRolls or {}
     s.myRolls[i] = s.myRolls[i] or math.random(1, 100)
-    send("LR", { id = s.id, i = i, r = response, n = note ~= "" and note or nil, g = equipped,
-        il = me and me.il, c = class, name = Names.Unit("player"), roll = s.myRolls[i] }, s)
+    local data = { id = s.id, i = i, r = response, n = note ~= "" and note or nil, g = equipped,
+        il = me and me.il, c = class, name = Names.Unit("player"), roll = s.myRolls[i], re = again and true or nil }
+    if to then Comm.Send("LR", data, "WHISPER", { target = to, priority = "now", expires = 30 }); return end
+    send("LR", data, s)
     changed()
 end
 
@@ -576,22 +586,68 @@ function Council.ResetVotes(i)
     send("LX", { id = s.id, i = i }, s)
 end
 
+-- Asked again: the full answer time from now, and items the time ran out on
+-- ("no answer") are open again (i = only that item)
+local function reopen(s, i)
+    s.receivedAt = GetTime()
+    for idx, item in ipairs(s.items) do
+        if (not i or idx == i) and s.mine[idx] == "none" and not item.awarded then s.mine[idx] = nil end
+    end
+end
+-- opens our answer window when something is still to answer
+local function showOpen(s)
+    if ns.Database.Settings().modules.council == false or not ns.CouncilPopup then return end
+    for idx, item in ipairs(s.items) do
+        if not s.mine[idx] and not item.awarded then ns.CouncilPopup.Show(); return end
+    end
+end
+
+-- how many really answered item i (running out of time is no answer)
+function Council.AnswerCount(s, i)
+    local n = 0
+    for _, c in pairs(s and s.cand[i] or {}) do
+        if type(c) ~= "table" or (c.r ~= "none" and c.r ~= "wait") then n = n + 1 end
+    end
+    return n
+end
+
 -- Re-sends the session to the group (for people who missed it)
 function Council.Reannounce()
     local s = Council.session
     if not s or s.ended or not Council.AmML(s) then return end
     if s.test then ns.Print(L.TEST_TAG .. " " .. L.LC_REANNOUNCED); return end
-    -- with the votes and who answered: everybody's answer window opens again
-    -- where an answer is missing, lost answers are sent again, the council
-    -- gets the votes (and asks for the full answers when some are missing)
-    local answered = {}
-    for i, list in pairs(s.cand) do
-        answered[i] = {}
-        for key in pairs(list) do answered[i][#answered[i] + 1] = key end
-    end
-    Comm.Send("LS", { s = sessionData(s), pop = true, a = answered, votes = s.votes }, "GROUP", { priority = "alert" })
+    -- everybody's answer window opens again where an answer is missing. Only the session
+    -- itself is sent (a few messages): the raiders send their answers once more and the
+    -- council its votes – all lists from here were up to 30 messages, one per second
+    Comm.Send("LS", { s = sessionData(s), pop = true }, "GROUP", { priority = "now" })
+    reopen(s)
+    Council.Beat(s, true)
+    changed()
+    showOpen(s)
     ns.Print(L.LC_REANNOUNCED)
 end
+
+-- More time to answer (loot master): everybody's clock goes up; when the time was
+-- already over, the answer windows with something open come back
+function Council.AddTime(seconds)
+    local s = Council.session
+    if not s or s.ended or not Council.AmML(s) then return end
+    send("LT", { id = s.id, x = seconds or 30 }, s)
+end
+Comm.Register("LT", function(data, sender)
+    local s = Council.session
+    local x = tonumber(data.x)
+    if not s or s.id ~= data.id or s.ended or not x or x <= 0 or x > 600 or not Names.Same(s.ml, sender) then return end
+    local left = s.timeout - (GetTime() - s.receivedAt)
+    if left <= 0 then
+        reopen(s)
+        s.receivedAt = GetTime() - s.timeout + x
+    else
+        s.receivedAt = s.receivedAt + x
+    end
+    changed()
+    if left <= 0 then showOpen(s) end
+end)
 
 ---------------------------------------------------------------------------
 -- Loot master tools (right-click menu in the council window, like RCLC)
@@ -747,14 +803,15 @@ function Council.ItemClasses(item)
     local id = Items.ID(item)
     if not id then return nil end
     if classCache[id] ~= nil then return classCache[id] or nil end
-    local fmt = ITEM_CLASSES_ALLOWED
-    if type(fmt) ~= "string" then return nil end
+    local fmt = type(ITEM_CLASSES_ALLOWED) == "string" and ITEM_CLASSES_ALLOWED or "Classes: %s"
     local pattern = "^" .. fmt:gsub("([%(%)%.%+%-%*%?%[%]%^%$])", "%%%1"):gsub("%%s", "(.+)") .. "$"
     local lines = tooltipLines(item)
     if #lines == 0 then return nil end   -- not loaded yet: ask again later
+    -- (a tooltip without the item's data has a line too, but no classes: not kept)
+    local loaded = Items.Info(item) ~= nil
     local found = false
     for _, text in ipairs(lines) do
-        local list = text:match(pattern)
+        local list = text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):match(pattern)
         if list then
             found = {}
             local names = classTokens()
@@ -766,7 +823,7 @@ function Council.ItemClasses(item)
             break
         end
     end
-    classCache[id] = found
+    if found or loaded then classCache[id] = found end
     return found or nil
 end
 -- "Warrior, Hunter, Rogue, Priest" (the classes of a token or set piece)
@@ -816,6 +873,17 @@ function Council.CanUse(item, class)
     return true
 end
 
+-- Armour of a heavier type, shields, relics, tokens and set pieces of other classes:
+-- there is no answer but Pass (weapons are only passed, the raider can change that)
+function Council.Locked(item, class)
+    if Council.CanUse(item, class) then return false end
+    local cls = Council.ItemClasses(item)
+    class = class or select(2, ns.Call(UnitClass, "player"))
+    if cls and not cls[class] then return true end
+    local instant = (C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant
+    return select(6, ns.Call(instant, item)) == 4
+end
+
 ---------------------------------------------------------------------------
 -- Handlers
 ---------------------------------------------------------------------------
@@ -824,22 +892,35 @@ local function senderMayLead(sender, channelName)
     local unit = ns.UnitForKey(sender)
     if not unit then return false end
     if ns.IsGroupLead(unit) then return true end
-    return Names.Same(Council.LootMasterKey(), sender)
+    if Names.Same(Council.LootMasterKey(), sender) then return true end
+    -- the loot master may only be set in his own setup: the game's master looter
+    -- and the guild's officers are taken too (else the window never opened)
+    local master = masterLooterKey()
+    return (master ~= nil and Names.Same(master, sender)) or ns.Guild.IsOfficer(sender) == true
 end
 
 Comm.Register("LS", function(data, sender, ch)
     local d = data.s
     if type(d) ~= "table" or type(d.items) ~= "table" or not d.id then return end
     if Council.session and Council.session.id == d.id then
-        if data.pop then Council.CatchUp(Council.session, data, sender) end
+        if data.pop then Council.CatchUp(Council.session, data, sender)
+        elseif data.sync then Council.TakeState(Council.session, data, sender) end
         return
     end
     if not senderMayLead(sender, ch) then return end
+    -- (a sync somebody else asked for never replaces another running session)
+    local cur = Council.session
+    if data.sync and cur and not cur.ended and not Names.Same(cur.ml, sender) then return end
     Council.session = newSession(d, ch == "LOCAL")
     Council.session.ml = sender
     Council.session.mlRaw = sender
     changed()
     ns.Fire("LG_COUNCIL_START", Council.session)
+    if ch ~= "LOCAL" then
+        if Council.AmML(Council.session) then Council.Beat(Council.session, true) end
+        -- joined a running session as council: the answers so far
+        if data.sync then Council.AskAnswers(Council.session) end
+    end
 end)
 
 local function current(id)
@@ -852,7 +933,10 @@ end
 -- opens when something is still to answer; council members missing answers ask
 -- him for the full state (LQ)
 function Council.CatchUp(s, data, sender)
-    if not s or s.ended or s.test or not Names.Same(s.ml, sender) then return end
+    if not s or s.test or not Names.Same(s.ml, sender) then return end
+    -- (he only re-announces a running session: ours ended by itself, e.g. the group was gone for a moment)
+    s.ended = nil
+    reopen(s)
     local d = data.s
     for i, item in ipairs(d.items or {}) do
         if type(item) == "table" and type(item.s) == "string" then
@@ -870,7 +954,7 @@ function Council.CatchUp(s, data, sender)
             if i and s.votes[i] and type(v) == "table" then s.votes[i] = v end
         end
     end
-    local me, missing, open = Names.Me(), false, 0
+    local me, missing = Names.Me(), false
     for i, item in ipairs(s.items) do
         local got = {}
         for _, key in ipairs(type(data.a) == "table" and type(data.a[i]) == "table" and data.a[i] or {}) do
@@ -882,16 +966,172 @@ function Council.CatchUp(s, data, sender)
             if not (s.cand[i] and s.cand[i][key]) then missing = true end
         end
         if not item.awarded then
-            if s.mine[i] and not mineThere then Council.Respond(i, s.mine[i], s.myNotes and s.myNotes[i])
-            elseif not s.mine[i] then open = open + 1 end
+            if s.mine[i] and not mineThere then Council.Respond(i, s.mine[i], s.myNotes and s.myNotes[i], true) end
         end
     end
-    if missing and Council.AmCouncil(s) then
-        Comm.Send("LQ", {}, "GROUP", { priority = "normal" })
+    if missing and Council.AmCouncil(s) then Council.AskAnswers(s) end
+    if type(data.votes) ~= "table" then Council.ResendVotes(s) end
+    changed()
+    showOpen(s)
+end
+
+---------------------------------------------------------------------------
+-- In step with the loot master: while the session runs his client sends one small
+-- message now and then (id, time left, number of items, awards). Who misses the
+-- session, an item or an award asks, and he sends the session once for all of them
+---------------------------------------------------------------------------
+local BEAT = 10
+local beatToken = 0
+local function awardedText(s)
+    local out = {}
+    for i, item in ipairs(s.items) do if item.awarded then out[#out + 1] = i .. "=" .. tostring(item.awarded) end end
+    return table.concat(out, ",")
+end
+-- a short checksum of the awards (the names would make the message long)
+local function awardSum(s)
+    local t, h = awardedText(s):lower(), 7
+    for k = 1, #t do h = (h * 31 + t:byte(k)) % 1000003 end
+    return h
+end
+local function timeLeft(s) return s.timeout - (GetTime() - s.receivedAt) end
+local function sendBeat(s)
+    Comm.Send("LB", { id = s.id, l = math.floor(math.max(0, timeLeft(s))), n = #s.items, a = awardSum(s) }, "GROUP", { priority = "now", expires = 5 })
+end
+function Council.Beat(s, soon)
+    if s.test then return end
+    beatToken = beatToken + 1
+    local token = beatToken
+    local function step()
+        if token ~= beatToken or Council.session ~= s or s.ended or not IsInGroup() then return end
+        sendBeat(s)
+        ns.After(BEAT, step)
+    end
+    ns.After(soon and 1.5 or BEAT, step)
+end
+
+local asked = {}
+local function askState(id, to)
+    local a = asked[id] or { n = 0, at = -100 }
+    asked[id] = a
+    -- (his answer takes a moment; not for ever when it is never taken)
+    if GetTime() - a.at < 4 or a.n >= 8 then return end
+    a.n, a.at = a.n + 1, GetTime()
+    Comm.Send("LQ", { v = 2, id = id }, "WHISPER", { target = to, priority = "now", expires = 5 })
+end
+Comm.Register("LB", function(data, sender, ch, raw)
+    if type(data.id) ~= "string" or Names.Same(sender, Names.Me()) then return end
+    local s = Council.session
+    if not s or s.id ~= data.id then
+        if s and not s.ended and (s.test or not Names.Same(s.ml, sender)) then return end
+        if senderMayLead(sender, ch) then askState(data.id, raw) end
+        return
+    end
+    if s.test or not Names.Same(s.ml, sender) then return end
+    local back = s.ended
+    s.ended = nil
+    local l = tonumber(data.l)
+    if l and l >= 0 and l <= 86400 and math.abs(math.max(0, timeLeft(s)) - l) > 3 then
+        -- (we missed "+30 s" or the re-announce: what ran out is open again)
+        local over = timeLeft(s) <= 0 and l > 3
+        if over then reopen(s) end
+        s.receivedAt = GetTime() - s.timeout + l
+        if over then showOpen(s) end
+        back = true
+    end
+    if (tonumber(data.n) or 0) > #s.items or (tonumber(data.a) and tonumber(data.a) ~= awardSum(s)) then askState(data.id, raw) end
+    if back then changed() end
+end)
+
+-- the loot master's session as it is now: missed items and awards taken over
+function Council.TakeState(s, data, sender)
+    if s.test or not Names.Same(s.ml, sender) then return end
+    local d, added = data.s, false
+    for i, item in ipairs(d.items or {}) do
+        if type(item) == "table" and type(item.s) == "string" and i <= 80 then
+            if not s.items[i] then
+                local left = tonumber(item.x)
+                s.items[i] = { s = item.s, ty = item.ty, tradeUntil = left and (GetTime() + left) or nil }
+                s.cand[i], s.votes[i], added = {}, {}, true
+            end
+            s.items[i].awarded, s.items[i].ar = item.awarded, item.ar
+        end
+    end
+    if tonumber(d.l) then s.receivedAt = GetTime() - s.timeout + tonumber(d.l) end
+    s.ended = nil
+    changed()
+    if added then showOpen(s) end
+end
+
+-- the council asks for the answers and votes: every raider whispers his own (at once,
+-- instead of a hundred messages from the loot master); from raiders with an older
+-- addon they come from the loot master a moment later
+function Council.AskAnswers(s)
+    if not s or s.test or not Council.AmCouncil(s) or Council.AmML(s) then return end
+    Comm.Send("LAQ", { id = s.id }, "GROUP", { priority = "now", expires = 10 })
+    ns.After(6, function()
+        if Council.session ~= s or s.ended then return end
+        local have = {}
+        for i in ipairs(s.items) do
+            local list = {}
+            for key in pairs(s.cand[i] or {}) do list[#list + 1] = key end
+            have[i] = #list
+        end
+        for unit, key in ns.GroupUnits() do
+            if key and Names.Same(key, s.ml) then
+                Comm.Send("LAR", { id = s.id, n = have }, "WHISPER", { target = Names.Unit(unit), priority = "normal", expires = 30 })
+                break
+            end
+        end
+    end)
+end
+function Council.ResendVotes(s, to)
+    if not Council.AmCouncil(s) then return end
+    local me = Names.Me()
+    for i in ipairs(s.items) do
+        for cand, voters in pairs(s.votes[i] or {}) do
+            for who in pairs(voters) do
+                if Names.Same(who, me) then
+                    local d = { id = s.id, i = i, c = cand, on = true }
+                    if to then Comm.Send("LV", d, "WHISPER", { target = to, priority = "now", expires = 30 })
+                    else Comm.Send("LV", d, "GROUP", { priority = "now", expires = 30 }) end
+                    break
+                end
+            end
+        end
+    end
+end
+Comm.Register("LAQ", function(data, sender, _, raw)
+    local s = Council.session
+    if not s or s.id ~= data.id or s.ended or s.test or Names.Same(sender, Names.Me()) then return end
+    ns.After(math.random() * 0.5, function()
+        if Council.session ~= s or s.ended then return end
+        for i in ipairs(s.items) do
+            if s.mine[i] then Council.Respond(i, s.mine[i], s.myNotes and s.myNotes[i], true, raw) end
+        end
+        Council.ResendVotes(s, raw)
+    end)
+end)
+-- the rest from the loot master, item by item (only where he has more)
+Comm.Register("LAR", function(data, sender, _, raw)
+    local s = Council.session
+    if not s or s.id ~= data.id or s.ended or not Council.AmML(s) or type(data.n) ~= "table" then return end
+    for i in ipairs(s.items) do
+        local n = 0
+        for _ in pairs(s.cand[i] or {}) do n = n + 1 end
+        if n > (tonumber(data.n[i]) or 0) then
+            Comm.Send("LFI", { id = s.id, i = i, c = s.cand[i] }, "WHISPER", { target = raw, priority = "bulk", expires = 180 })
+        end
+    end
+end)
+Comm.Register("LFI", function(data, sender)
+    local s = Council.session
+    local i = tonumber(data.i)
+    if not s or s.id ~= data.id or not i or not s.cand[i] or not Names.Same(s.ml, sender) or type(data.c) ~= "table" then return end
+    for key, c in pairs(data.c) do
+        if type(key) == "string" and type(c) == "table" and not s.cand[i][key] then s.cand[i][key] = c end
     end
     changed()
-    if open > 0 and ns.Database.Settings().modules.council ~= false and ns.CouncilPopup then ns.CouncilPopup.Show() end
-end
+end)
 
 -- items added to the running session (Council.AddItems)
 Comm.Register("LI", function(data, sender)
@@ -924,6 +1164,9 @@ Comm.Register("LR", function(data, sender, ch)
     local key = (ch == "LOCAL" and data.fake) or sender
     -- answers whispered to the loot master by players without the addon
     if data.relay and Names.Same(sender, s.ml) then key = Names.Key(data.relay) or key end
+    -- sent once more: we have it already (maybe changed by the council since)
+    local old = s.cand[i][key]
+    if data.re and old and old.r ~= "none" and old.r ~= "wait" then return end
     s.cand[i][key] = {
         r = tostring(data.r or "none"), n = data.n, g = type(data.g) == "table" and data.g or {},
         il = tonumber(data.il), c = data.c, name = data.name or key, t = ns.Now(), roll = tonumber(data.roll),
@@ -1314,6 +1557,8 @@ Comm.Register("LN", function(data, sender)
             if not data.to or Names.Same(data.to, me) then s.mine[idx] = nil end
         end
     end
+    -- (asked after the time was up: the window would close again at once)
+    if not data.to or Names.Same(data.to, me) then reopen(s, i) end
     changed()
     if (not data.to or Names.Same(data.to, me)) and ns.CouncilPopup then ns.CouncilPopup.Show() end
 end)
@@ -1423,10 +1668,27 @@ Comm.Register("LH", function(data, sender, channel)
 end)
 
 -- Late joiners and /reload: ask the loot master for the full state
-Comm.Register("LQ", function(_, _, _, raw)
+local syncDue, syncAt
+Comm.Register("LQ", function(data, sender, _, raw)
     local s = Council.session
     if not s or s.ended or s.test or not Council.AmML(s) then return end
-    Comm.Send("LF", { s = sessionData(s), cand = s.cand, votes = s.votes }, "WHISPER", { target = raw, priority = "normal" })
+    if tonumber(data.v) then
+        -- several ask at the same moment: the session goes out once for all of them
+        if syncDue then return end
+        syncDue = true
+        ns.After(math.max(0.3, (syncAt or -10) + 3 - GetTime()), function()
+            syncDue = nil
+            if Council.session ~= s or s.ended then return end
+            syncAt = GetTime()
+            Comm.Send("LS", { s = sessionData(s, { l = math.floor(math.max(1, s.timeout - (GetTime() - s.receivedAt))) }), sync = true }, "GROUP", { priority = "now", expires = 20 })
+        end)
+        return
+    end
+    -- an older addon: the session at once; all answers only for the council
+    local council = false
+    for _, key in ipairs(s.council or {}) do if Names.Same(key, sender) then council = true end end
+    if council then Comm.Send("LF", { s = sessionData(s), cand = s.cand, votes = s.votes }, "WHISPER", { target = raw, priority = "bulk" })
+    else Comm.Send("LF", { s = sessionData(s) }, "WHISPER", { target = raw, priority = "now", expires = 60 }) end
 end)
 
 Comm.Register("LF", function(data, sender)
@@ -1561,8 +1823,8 @@ ns.On("GROUP_ROSTER_UPDATE", function()
 end)
 
 function Council:OnLogin()
-    ns.After(10, function()
-        if IsInGroup() and not Council.session then Comm.Send("LQ", {}, "GROUP", { priority = "normal" }) end
+    ns.After(3, function()
+        if IsInGroup() and not Council.session then Comm.Send("LQ", { v = 2 }, "GROUP", { priority = "now", expires = 20 }) end
     end)
 end
 
@@ -1631,75 +1893,122 @@ local function assignTarget(quality)
     return t
 end
 
--- Gives loot slots to the configured players (master loot only)
-function Council.AutoAssign()
-    if not GiveMasterLoot or not GetMasterLootCandidate then return 0 end
+-- a loot slot: item string, { quality, name }. The slot itself says the quality – an item
+-- seen for the first time (new set pieces, tokens) is not loaded yet when the loot opens
+local function slotItem(slot)
+    local s = Items.String(ns.Call(GetLootSlotLink, slot))
+    if not s then return nil end
+    local info = Items.Info(s)
+    if info then return s, info end
+    local _, name, _, _, quality = ns.Call(GetLootSlotInfo, slot)
+    if type(quality) ~= "number" then return nil end
+    return s, { quality = quality, name = type(name) == "string" and name or nil }
+end
+local function forCouncil(s, info)
+    return (info.quality or 0) >= (Council.Config().quality or 4) and not Council.IsIgnored(s, info)
+end
+-- puts an item into the queue once per corpse and slot
+local function queueOnce(slot, s)
+    Council.lootSeen = Council.lootSeen or {}
+    local src = GetLootSourceInfo and ns.Call(GetLootSourceInfo, slot) or ns.Call(UnitGUID, "target") or "?"
+    local key = tostring(src) .. ":" .. slot .. ":" .. s
+    if Council.lootSeen[key] then return false end
+    Council.lootSeen[key] = true
+    table.insert(Council.pending, s)
+    return true
+end
+
+-- Gives loot slots to the configured players (master loot only). done: the slots handed
+-- out while this loot is open ([slot] = how often); one that still holds its item was
+-- refused by the game and is tried again. Returns how many were given, how many are left over
+function Council.AutoAssign(done)
+    if not GiveMasterLoot or not GetMasterLootCandidate then return 0, 0 end
     local method = GetLootMethod and ns.Call(GetLootMethod)
-    if method and method ~= "master" then return 0 end
-    local given = 0
+    if method and method ~= "master" then return 0, 0 end
+    done = done or {}
+    local given, left = 0, 0
+    local o = Council.MLOptions()
     for slot = 1, (ns.Call(GetNumLootItems) or 0) do
-        local link = ns.Call(GetLootSlotLink, slot)
-        local s = Items.String(link)
-        local info = s and Items.Info(s)
+        local s, info = slotItem(slot)
         local target = info and assignTarget(info.quality or 0)
-        if target and not (Council.MLOptions().ignoreLegendary and (info.quality or 0) >= 5) then
+        if not s then
+            -- (no link yet: coins, or an item still loading)
+            local _, _, _, _, quality = ns.Call(GetLootSlotInfo, slot)
+            if type(quality) == "number" and quality >= 2 then left = left + 1 end
+        elseif target and (done[slot] or 0) < 3
+            and not (o.ignoreLegendary and (info.quality or 0) >= 5) then
             for i = 1, 40 do
                 local cand = ns.Call(GetMasterLootCandidate, slot, i)
                 if cand and Names.Same(Names.Key(cand), Names.Key(target)) then
                     ns.Call(GiveMasterLoot, slot, i)
+                    done[slot] = (done[slot] or 0) + 1
                     given = given + 1
                     -- everything to the loot master: what the council votes on goes into the queue
-                    if Council.MLOptions().lootAll and (info.quality or 0) >= (Council.Config().quality or 4)
-                        and not Council.IsIgnored(s, info) then table.insert(Council.pending, s) end
+                    if o.lootAll and forCouncil(s, info) then queueOnce(slot, s) end
                     break
                 end
             end
+            if not done[slot] then left = left + 1 end
         end
     end
-    return given
+    return given, left
 end
 
 local function lootItems()
     local items = {}
-    local cfg = Council.Config()
     for slot = 1, (ns.Call(GetNumLootItems) or 0) do
-        local link = ns.Call(GetLootSlotLink, slot)
-        local s = Items.String(link)
-        local info = s and Items.Info(s)
-        if info and (info.quality or 0) >= (cfg.quality or 4) and not assignTarget(info.quality or 0)
-            and not Council.IsIgnored(s, info) then
-            items[#items + 1] = s
-        end
+        local s, info = slotItem(slot)
+        if s and forCouncil(s, info) and not assignTarget(info.quality or 0) then items[#items + 1] = s end
     end
     return items
 end
 Council.LootItems = lootItems
+
+-- the loot is open: hand out, and again a moment later for what was not ready yet;
+-- what still can't be given to the loot master goes into the queue all the same
+local openLoot
+local function assignPass(state, try)
+    if openLoot ~= state then return end
+    local before = #Council.pending
+    local given, left = Council.AutoAssign(state.done)
+    if left + given > 0 and try < 4 then
+        ns.After(0.5, function() ns.Safe(assignPass, state, try + 1) end)
+    elseif left + given > 0 and Council.MLOptions().lootAll then
+        -- still lying there: say which and why
+        local none, refused = {}, {}
+        for slot = 1, (ns.Call(GetNumLootItems) or 0) do
+            local s, info = slotItem(slot)
+            if s and forCouncil(s, info) and assignTarget(info.quality or 0) then
+                queueOnce(slot, s)
+                local list = state.done[slot] and refused or none
+                list[#list + 1] = Items.Link(s) or info.name or "?"
+            end
+        end
+        if #none > 0 then ns.Print(L.LC_ASSIGN_NONE:format(table.concat(none, ", "))) end
+        if #refused > 0 then ns.Print(L.LC_ASSIGN_REFUSED:format(table.concat(refused, ", "))) end
+    end
+    if #Council.pending > before then ns.Fire("LG_COUNCIL") end
+end
+ns.On("LOOT_CLOSED", function() openLoot = nil end)
 
 ns.On("LOOT_OPENED", function()
     if ns.Database.Settings().modules.council == false then return end
     -- "No council tonight"
     if ns.CouncilMode and ns.CouncilMode.Off() then return end
     if not Council.IsMasterLooter() then return end
-    ns.Safe(Council.AutoAssign)
+    openLoot = { done = {} }
+    ns.Safe(assignPass, openLoot, 1)
     local items = lootItems()
     if #items == 0 then return end
     -- the loot goes into the queue by itself (each corpse's items once): there it can be
     -- removed, exported for the website, and started (or added to a running session) by hand
     if Council.Config().autoSession ~= false and IsInRaid() and Council.MayStart() then
-        Council.lootSeen = Council.lootSeen or {}
-        local fresh, cfg = {}, Council.Config()
-        local corpse = ns.Call(UnitGUID, "target") or "?"
+        local fresh = {}
         for slot = 1, (ns.Call(GetNumLootItems) or 0) do
-            local s = Items.String(ns.Call(GetLootSlotLink, slot))
-            local info = s and Items.Info(s)
-            if info and (info.quality or 0) >= (cfg.quality or 4) and not assignTarget(info.quality or 0) and not Council.IsIgnored(s, info) then
-                local src = GetLootSourceInfo and ns.Call(GetLootSourceInfo, slot) or corpse
-                local key = tostring(src) .. ":" .. slot .. ":" .. s
-                if not Council.lootSeen[key] then Council.lootSeen[key] = true; fresh[#fresh + 1] = s end
-            end
+            local s, info = slotItem(slot)
+            if s and forCouncil(s, info) and not assignTarget(info.quality or 0) and queueOnce(slot, s) then fresh[#fresh + 1] = s end
         end
         if #fresh > 0 then
-            for _, s in ipairs(fresh) do table.insert(Council.pending, s) end
             ns.Print(L.LC_AUTO_QUEUED:format(#fresh, #Council.pending))
             ns.Fire("LG_COUNCIL")
             if ns.CouncilWindow and ns.CouncilWindow.ShowQueue then ns.CouncilWindow.ShowQueue() end

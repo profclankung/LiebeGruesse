@@ -609,6 +609,48 @@ function Bis.Ranking(s, i)
 end
 
 -- how many in the group have the item as P1 (and do not wear it yet)
+-- Raiders for whom item i is BiS (P1, not worn, nothing better) but who did not press
+-- BiS: { { key, name, class, answer = response key or nil (no answer yet) }, … },
+-- the ones with another answer first
+function Bis.NotPressed(s, i)
+    local out = {}
+    local item = s and s.items[i]
+    if not item or not Bis.HasData() then return out end
+    -- the BiS button of this item (an own answer set without one: its first button)
+    local list = Council.ItemResponses(s, i)
+    local bis = list[1] and list[1].k
+    for _, r in ipairs(list) do if r.k == "bis" then bis = "bis" end end
+    local cands = s.cand[i] or {}
+    local function check(key, class)
+        local c = cands[key]
+        if not c then for k, x in pairs(cands) do if Names.Same(k, key) then c = x; break end end end
+        if c and (c.removed or c.r == bis) then return end
+        class = class or (c and c.c) or classOf(key)
+        local spec = Bis.SpecOf(key, class)
+        if not spec or Bis.TierFor(item.s, spec) ~= "p1" then return end
+        local worn = c and type(c.g) == "table" and #c.g > 0 and c.g or Bis.WornFor(item.s, spec, Bis.GearOf(key))
+        local ev = Bis.Evaluate(item.s, spec, worn)
+        if not ev or ev.status == "has" or ev.status == "better" then return end
+        local r = c and c.r
+        if r == "none" or r == "wait" then r = nil end
+        out[#out + 1] = { key = key, name = c and c.name or key, class = class, answer = r }
+    end
+    if s.test then
+        check(Names.Me())
+        for _, f in ipairs(Council.testFakes or {}) do check(f.key, f.class) end
+    else
+        for unit, key in ns.GroupUnits() do
+            local _, class = ns.Call(UnitClass, unit)
+            check(key, class)
+        end
+    end
+    table.sort(out, function(a, b)
+        if (a.answer ~= nil) ~= (b.answer ~= nil) then return a.answer ~= nil end
+        return tostring(a.name) < tostring(b.name)
+    end)
+    return out
+end
+
 function Bis.P1InGroup(item)
     local n = 0
     local function count(key, class)

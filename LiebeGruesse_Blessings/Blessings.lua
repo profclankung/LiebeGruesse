@@ -38,7 +38,8 @@ B.CLASSES = { "WARRIOR", "PALADIN", "HUNTER", "ROGUE", "PRIEST", "SHAMAN", "MAGE
 -- kind of player per class and talent tree (feral = cat or bear, decided by the group role)
 local TREE_TYPES = {
     WARRIOR = { "melee", "melee", "tank" }, PALADIN = { "healer", "tank", "melee" },
-    HUNTER = { "ranged", "ranged", "melee" },   -- survival fights in melee ROGUE = { "melee", "melee", "melee" },
+    HUNTER = { "ranged", "ranged", "melee" },   -- survival fights in melee
+    ROGUE = { "melee", "melee", "melee" },
     PRIEST = { "healer", "healer", "caster" }, SHAMAN = { "caster", "melee", "healer" },
     MAGE = { "caster", "caster", "caster" }, WARLOCK = { "caster", "caster", "caster" },
     DRUID = { "caster", "feral", "healer" },
@@ -250,7 +251,7 @@ function B.Settings()
     local o = s.blessings
     -- bar: off by default (Setup › Blessings or the page switch it on)
     local d = { bar = false, raidOnly = false, solo = true, scale = 1, freeAssign = false, ppRead = true, ppSync = true, live = true,
-        players = true, times = true, counts = true, side = "auto", aura = true, seal = false, fury = false, autoNew = true,
+        players = true, times = true, counts = true, side = "auto", aura = true, seal = false, fury = false, autoNew = true, autoSmart = true, takeSmart = true,
         compact = false, whisperGuests = true, mainAssistTank = false, bench = 0, announce = "group", announceChannel = "" }
     -- 1.3.2: button and strip for paladins only by default (once for everyone; raid leads switch it on under "Who sees it")
     if not o.whoPaladins then o.whoPaladins = true; o.overview = "off" end
@@ -490,6 +491,15 @@ function B.CanEdit(p)
     if not ns.InGroup() then return false end
     if isGuest(p) and isPaladin() then return true end
     return ns.IsGroupLead("player") or p.free == true
+end
+
+-- may Smart assign plan him? Whoever may change him – and every paladin with this
+-- addon the others with this addon (option "takeSmart" of the one who is planned):
+-- with nobody allowed to touch the others, two Kings stayed two Kings
+function B.CanPlan(p)
+    if B.CanEdit(p) then return true end
+    if not p or not ns.InGroup() or not isPaladin() then return false end
+    return p.addon == "lg" and p.takes == true
 end
 
 ---------------------------------------------------------------------------
@@ -837,8 +847,9 @@ local function stamp(p, rev, by)
         char.blessRev, char.blessRevBy = rev, by
     end
 end
+local smartRun = false    -- Smart assign is writing its plan
 local function changed(p, quiet)
-    if not receiving then stamp(p, ns.Now(), Names.Me()) end
+    if not receiving then stamp(p, ns.Now(), Names.Me()); p.smart = smartRun or nil end
     if p.me and not B.test then
         -- p.set usually IS the saved table (Rebuild): wiping it would lose
         -- every assignment, so copy only when they are different tables
@@ -1424,14 +1435,40 @@ local function planOf(p)
     table.sort(singles)
     return encode(p.set) .. "|" .. table.concat(singles, ",") .. "|" .. tostring(p.aura)
 end
-function B.Suggest(onlyMe)
+-- What a plan gives: every player's wishes (the first counts most) that are covered once
+local function worth(all, members, classes, setOf, singleOf)
+    local v, twice = 0, 0
+    for _, class in ipairs(classes) do
+        for _, m in ipairs(members[class]) do
+            local got = {}
+            for _, p in ipairs(all) do
+                local b = (m.key and singleOf(p)[m.key]) or setOf(p)[class]
+                if b then
+                    if got[b] then twice = twice + 1 end
+                    got[b] = true
+                end
+            end
+            for i, b in ipairs(m.wishes) do if got[b] then v = v + #m.wishes - i + 1 end end
+        end
+    end
+    return v, twice
+end
+-- mode true: only yourself (see above); "auto": the check that runs by itself – paladins
+-- without an addon keep what they give (nobody is whispered), and the plan is only taken
+-- when it is better than what is set.
+function B.Suggest(mode)
+    local onlyMe, auto = mode == true, mode == "auto"
     local list = {}
-    for _, p in ipairs(B.PaladinList()) do if B.CanEdit(p) or not ns.InGroup() then list[#list + 1] = p end end
+    for _, p in ipairs(B.PaladinList()) do if B.CanPlan(p) or not ns.InGroup() then list[#list + 1] = p end end
     if #list == 0 then return false end
     local all = B.PaladinList()
     table.sort(all, function(a, b) return a.key < b.key end)
     local members, classes = B.GroupWishes()
-    local function editable(p) return B.CanEdit(p) and (not onlyMe or p.me) end
+    local function editable(p)
+        if onlyMe then return p.me end
+        if auto and isGuest(p) then return false end
+        return B.CanPlan(p)
+    end
 
     local edit, fixed, new = {}, {}, {}
     for _, p in ipairs(all) do
@@ -1594,7 +1631,13 @@ function B.Suggest(onlyMe)
     -- auras: one per paladin, none twice in a (raid) group; not on the first
     -- start of the bar (onlyMe), where your own pick stays
     local auras = not onlyMe and B.SuggestAuras(edit, fixed) or {}
+    if auto then
+        local was, wasTwice = worth(all, members, classes, function(p) return p.set or {} end, function(p) return p.single or {} end)
+        local is, isTwice = worth(all, members, classes, function(p) return new[p.key] end, function(p) return singles[p.key] end)
+        if is < was or (is == was and isTwice >= wasTwice) then return true, 0 end
+    end
     local guests, count = {}, 0
+    smartRun = not onlyMe
     for _, p in ipairs(all) do
         if editable(p) then
             local before = planOf(p)
@@ -1611,6 +1654,7 @@ function B.Suggest(onlyMe)
             end
         end
     end
+    smartRun = false
     if not onlyMe and #guests > 0 and B.Settings().whisperGuests then B.WhisperGuests(guests) end
     return true, count
 end
@@ -1622,7 +1666,72 @@ function B.SmartAssign()
     if not ok then ns.Print(L.BLESS_CANT_EDIT)
     elseif count == 0 then ns.Print(L.BLESS_SUGGEST_SAME)
     else ns.Print(L.BLESS_SUGGESTED) end
+    -- who keeps his own plan (an older version, or he does not take it)
+    local locked = {}
+    for _, p in ipairs(ok and B.PaladinList() or {}) do
+        if not B.CanPlan(p) and next(p.set or {}) then locked[#locked + 1] = Names.Display(p.name or p.key) end
+    end
+    if #locked > 0 then ns.Print(L.BLESS_SMART_LOCKED:format(table.concat(locked, ", "))) end
     return ok
+end
+
+-- By itself: a paladin joined or left, or a class gets a blessing twice. One paladin
+-- with this addon does it for all (the first by name), a moment later, so that the
+-- plans of the others are here. A plan that is as good is never touched.
+local function paladinSig()
+    local keys = {}
+    for key in pairs(B.paladins) do keys[#keys + 1] = key end
+    table.sort(keys)
+    return table.concat(keys, ","), #keys
+end
+local function classTwice()
+    for _, class in ipairs(B.CLASSES) do
+        local seen = {}
+        if classUnits[class] and #classUnits[class] > 0 then
+            for _, p in pairs(B.paladins) do
+                local b = p.set and p.set[class]
+                if b then
+                    if seen[b] then return true end
+                    seen[b] = true
+                end
+            end
+        end
+    end
+    return false
+end
+local lastPlan, lastPlanAt
+function B.AutoCheck()
+    if B.test or not enabled() or not isPaladin() or not ns.InGroup() or B.Settings().autoSmart == false then return false end
+    if InCombatLockdown and InCombatLockdown() then ns.AfterCombat("bless-auto", B.AutoSoon); return false end
+    B.Rebuild()
+    if B.incomplete then return false end
+    local char = ns.Database.Char()
+    local sig, count = paladinSig()
+    if count < 2 then char.blessPals = sig; return false end
+    if sig == char.blessPals and not classTwice() then return false end
+    local first
+    for key, p in pairs(B.paladins) do
+        -- (not one who is offline or has this switched off: the next one does it)
+        local there = p.me or (p.addon == "lg" and p.auto and not (UnitIsConnected and p.unit and ns.Call(UnitIsConnected, p.unit) == false))
+        if there and (not first or key < first) then first = key end
+    end
+    char.blessPals = sig
+    if first ~= Names.Me() then return false end
+    local _, changedN = B.Suggest("auto")
+    if (changedN or 0) == 0 then return false end
+    -- (somebody who always answers with his old plan: not again and again)
+    local plan = {}
+    for _, p in ipairs(B.PaladinList()) do plan[#plan + 1] = p.key .. planOf(p) end
+    plan = table.concat(plan, ";")
+    if plan ~= lastPlan or GetTime() - (lastPlanAt or -999) > 300 then ns.Print(L.BLESS_AUTO_DONE) end
+    lastPlan, lastPlanAt = plan, GetTime()
+    return true
+end
+function B.AutoSoon()
+    if B.test or not isPaladin() or not ns.InGroup() then return end
+    -- (after our own plan: time for the answers, no quick back and forth)
+    local wait = math.max(8, (lastPlanAt or -999) + 30 - GetTime())
+    ns.Debounce("bless-auto", wait, function() ns.Safe(B.AutoCheck) end)
 end
 
 ---------------------------------------------------------------------------
@@ -1919,9 +2028,11 @@ function B.Share(p)
     if not p then return end
     local mine = Names.Same(p.key, me)
     Comm.Send("BL", { p = p.key, s = encode(p.set), i = encodeSingles(p), c = mine and encodeSkills(p.can) or nil, f = mine and (B.Settings().freeAssign and 1 or nil) or nil,
+        sm = p.smart and 1 or nil, ts = mine and B.Settings().takeSmart ~= false and 1 or nil,
+        as = mine and B.Settings().autoSmart ~= false and 1 or nil,
         r = mine and encodeRanks(p.rank) or nil, ak = mine and encodeAuraCan(p.auraCan) or nil, a = p.aura or 0,
         v = p.rev or 0, vb = p.rev and p.revBy or nil },
-        "GROUP", { priority = "normal" })
+        "GROUP", { priority = "alert" })
     -- PallyPower users (guests without this addon) see it too
     local channel = ns.GroupChannel()
     if channel and ppSend() then
@@ -1990,11 +2101,18 @@ end
 Comm.Register("BL", function(data, sender)
     if not enabled() or type(data.p) ~= "string" then return end
     local target = Names.Key(data.p)
-    if not target or not senderMayAssign(sender, target) then return end
-    if Names.Same(sender, Names.Me()) then return end
+    if not target or Names.Same(sender, Names.Me()) then return end
     local p = B.paladins[target]
     if not p then B.Rebuild(); p = B.paladins[target] end
-    if p and Names.Same(target, sender) then p.addon = "lg" end
+    if not senderMayAssign(sender, target) then
+        -- Smart assign of another paladin: taken by whoever allows it
+        local from = B.paladins[sender]
+        local takes
+        if p and p.me then takes = B.Settings().takeSmart ~= false else takes = p and p.takes end
+        if data.sm ~= 1 or not from or not takes then return end
+    end
+    if p and Names.Same(target, sender) then p.addon, p.takes, p.auto = "lg", data.ts == 1, data.as == 1 end
+    B.AutoSoon()
     -- an older plan than ours (he missed the newer one): keep ours, and
     -- whoever made ours sends it again. Older versions send no revision.
     local v = tonumber(data.v)
@@ -2020,6 +2138,7 @@ Comm.Register("BL", function(data, sender)
     if not ok then error(err, 0) end
     p = B.paladins[target]
     if not p then return end
+    p.smart = data.sm == 1 or nil
     if v then stamp(p, v, type(data.vb) == "string" and Names.Key(data.vb) or sender)
     elseif p.me then stamp(p, ns.Now(), sender) end
     -- ranks, known auras (from the paladin himself) and his aura (older versions send none)
@@ -2240,6 +2359,7 @@ local function rosterChanged()
     end
     if wanted() then ns.Debounce("bless-scan", 0.5, B.Scan) end
     if ns.BlessingsBar then ns.BlessingsBar.Update() end
+    if ns.InGroup() and paladinSig() ~= ns.Database.Char().blessPals then B.AutoSoon() end
 end
 B.RosterChanged = rosterChanged
 ns.On("GROUP_ROSTER_UPDATE", function() ns.Debounce("bless-roster", 1, rosterChanged) end)

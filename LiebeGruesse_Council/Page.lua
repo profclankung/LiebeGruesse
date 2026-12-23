@@ -1540,6 +1540,8 @@ UI.AddPage("council", L.PAGE_COUNCIL, 40, function(content, page)
     ml:Toggle(L.LC_IGNORE_BOE, function() return o().ignoreBoE end, function(v) o().ignoreBoE = v end)
     ml:Edit(L.LC_IGNORE_LIST, function() return o().ignore end, function(v) o().ignore = v or "" end,
         { col = 2, width = 220, placeholder = L.LC_IGNORE_LIST_PH, tip = L.LC_IGNORE_LIST_TIP })
+    ml:Toggle(L.LC_LOOT_ALL, function() return o().lootAll == true end, function(v) o().lootAll = v and true or false end,
+        { col = 0, tip = L.LC_LOOT_ALL_TIP })
     ml:Toggle(L.LC_AUTO_ASSIGN, function() return o().autoAssign end, function(v) o().autoAssign = v end, { col = 0, tip = L.LC_AUTO_ASSIGN_TIP })
     for q = 0, 5 do
         local c = ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[q]

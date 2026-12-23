@@ -422,7 +422,7 @@ local function refresh()
         if ns.BisPanel and not previewing then ns.BisPanel.Update(frame, s, nil, true) end
         frame.titleText:SetText(L.LC_PREP_TITLE)
         frame.sub:SetText("")
-        for _, c in ipairs({ frame.chipHidden, frame.chipAnswered, frame.timer, frame.reannounce }) do c:Hide() end
+        for _, c in ipairs({ frame.chipHidden, frame.chipAnswered, frame.timer, frame.reannounce, frame.moreTime }) do c:Hide() end
         refreshPrep()
         return
     end
@@ -577,10 +577,18 @@ function CouncilWindow.UpdateStats()
     frame.chipAnswered:Show()
     -- not everybody answered: send it again (only those without the window or
     -- an answer get it again – nobody sees it twice)
-    frame.reannounce:SetShown(Council.AmML(s) and not s.ended and answers < total)
+    frame.reannounce:SetShown(Council.AmML(s) and not s.ended and Council.AnswerCount(s, state.item) < total)
     frame.chipHidden:ClearAllPoints()
-    frame.chipHidden:SetPoint("RIGHT", frame.reannounce:IsShown() and frame.reannounce or frame.chipAnswered, "LEFT", -8, 0)
+    -- (more time stands left of Re-announce, or in its place)
+    frame.moreTime:SetShown(Council.AmML(s) and not s.ended)
+    frame.moreTime:ClearAllPoints()
+    frame.moreTime:SetPoint("RIGHT", frame.reannounce:IsShown() and frame.reannounce or frame.chipAnswered, "LEFT", -8, 0)
+    frame.chipHidden:SetPoint("RIGHT", (frame.moreTime:IsShown() and frame.moreTime) or (frame.reannounce:IsShown() and frame.reannounce) or frame.chipAnswered, "LEFT", -8, 0)
     frame.chipHidden:SetShown(s.hideVotes and not s.ended or false)
+    -- the line in the head ends before the first of them
+    frame.sub:SetWordWrap(false)
+    frame.sub:SetPoint("RIGHT", (frame.chipHidden:IsShown() and frame.chipHidden) or (frame.moreTime:IsShown() and frame.moreTime)
+        or (frame.reannounce:IsShown() and frame.reannounce) or frame.chipAnswered, "LEFT", -8, 0)
     local left = s.ended and 0 or math.max(0, s.timeout - (GetTime() - s.receivedAt))
     frame.timer:SetShown(not s.ended)
     frame.timer:SetText(("%d:%02d"):format(math.floor(left / 60), math.floor(left % 60)))
@@ -734,6 +742,9 @@ local function create()
     frame.reannounce:SetPoint("RIGHT", frame.chipAnswered, "LEFT", -8, 0)
     frame.reannounce.tip = { L.LCX_REANNOUNCE_TIP }
     frame.reannounce:Hide()
+    frame.moreTime = UI.Button(frame, L.LCX_MORE_TIME, 58, 24, function() Council.AddTime(30) end)
+    frame.moreTime.tip = { L.LCX_MORE_TIME_TIP }
+    frame.moreTime:Hide()
     frame.headRule = UI.Fill(frame, "borderDim", "ARTWORK")
     ns.UI.Hair(frame.headRule)
     frame.headRule:SetPoint("TOPLEFT", 0, -HEAD_H); frame.headRule:SetPoint("TOPRIGHT", 0, -HEAD_H)
@@ -965,7 +976,7 @@ local function create()
                   local d = level - worst
                   return Theme.HexColor(d > 0 and "good" or (d < 0 and "bad" or "muted"), (d > 0 and "+" or "") .. math.floor(d))
               end) },
-            { key = "gear", title = L.LCX_COL_WEARS, width = 46, optional = 1,
+            { key = "gear", title = L.LCX_COL_WEARS, width = 54, optional = 1,
               text = cell(function(r) return (#(r.c.g or {}) == 0) and Theme.HexColor("muted", "–") or "" end),
               iconRow = function(r)
                   if r.head or r.fold or #(r.c.g or {}) == 0 then return nil end
@@ -1113,7 +1124,13 @@ ns.On("LG_COUNCIL_START", function(_, s)
     if ns.Database.Settings().modules.council == false then return end
     if Council.AmCouncil(s) then CouncilWindow.Show() end
 end)
-ns.On("LG_COUNCIL", function() ns.Debounce("council-window", 0.2, refresh) end)
+-- (once per 0.1 s at most: a whole raid answers at the same moment; never put off further)
+local refreshDue
+ns.On("LG_COUNCIL", function()
+    if refreshDue then return end
+    refreshDue = true
+    ns.After(0.1, function() refreshDue = nil; refresh() end)
+end)
 ns.On("LG_ITEMS", function() refresh() end)
 ns.On("GROUP_ROSTER_UPDATE", function() ns.Debounce("council-window", 0.5, refresh) end)
 ns.On("BAG_UPDATE_DELAYED", function()

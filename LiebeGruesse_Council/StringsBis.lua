@@ -49,6 +49,7 @@ local strings = {
     BIS_SUGG_AGREE = "The votes agree: %s has %d of %d votes.",
     BIS_SUGG_DIFFER = "The votes differ: most votes for %s.",
     BIS_SUGG_NO_VOTES = "No votes yet.",
+    BIS_SUGG_MISSED = "Didn't press BiS: %s", BIS_SUGG_MISSED_CAP = "BiS for them, but not answered with BiS", BIS_SUGG_NO_ANSWER = "no answer yet",
     BIS_SUGG_VOTE = "Vote for %s", 
     BIS_SUGG_FOOT = "Raiders without an answer or with Pass are left out. Off in the settings if you do not want it.",
     BIS_SUGG_EMPTY = "Nobody wants it yet.", 

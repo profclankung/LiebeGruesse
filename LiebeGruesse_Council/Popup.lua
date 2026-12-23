@@ -64,7 +64,8 @@ local function worn(info)
     return best, bl, #slots > 0
 end
 
--- "Two-hand sword · P1 BiS for you", "Tier token · Warrior, Rogue"
+-- "Two-hand sword · not on your list", "Tier token · Warrior, Rogue"; an upgrade of
+-- your list (P1, P2) comes back as second and third value: tier, "P1 · BiS for you"
 local function kindLine(item, info)
     if item.ty == "token" then
         local cls = Council.ClassNames(item.s)
@@ -74,7 +75,7 @@ local function kindLine(item, info)
     local instant = (C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant
     local _, _, subType, _, _, classID = ns.Call(instant, item.s)
     if classID == 2 and type(subType) == "string" and subType ~= "" and slot ~= subType then slot = slot .. " " .. subType:lower() end
-    local parts = {}
+    local parts, tier, tag = {}, nil, nil
     if slot ~= "" then parts[#parts + 1] = slot end
     -- (no item level: room for the prio hint)
     -- the guild's list: "P1 BiS for you", "P2 close to BiS (−0.6)", "– not on your list"
@@ -91,10 +92,33 @@ local function kindLine(item, info)
             elseif ev.tier == "p3" then hint = L.BIS_POP_P3:format(Bis.DeltaText(ev.entry))
             else hint = L.BIS_POP_NONE end
             if ev.status == "better" and ev.tier ~= "none" then hint = L.BIS_POP_BETTER end
-            parts[#parts + 1] = Bis.TierText(ev.tier) .. " " .. Theme.HexColor(ev.tier == "p1" and "text" or "textDim", hint)
+            if (ev.tier == "p1" or ev.tier == "p2") and ev.status ~= "has" and ev.status ~= "better" then
+                tier, tag = ev.tier, ev.tier:upper() .. " · " .. hint
+            else parts[#parts + 1] = Bis.TierText(ev.tier) .. " " .. Theme.HexColor("textDim", hint) end
         end
     end
-    return table.concat(parts, " · ")
+    return table.concat(parts, " · "), tier, tag
+end
+
+-- P1 / P2 on a card: a bar down its left side, its edge and a filled tag in the tier's colour
+local function markTier(c, tier, tag)
+    c.bar:SetShown(tier ~= nil)
+    c.tag:SetShown(tier ~= nil)
+    c.kind:ClearAllPoints()
+    if tier then
+        local hex = ns.Bis.TIER_HEX[tier]
+        local r, g, b = tonumber(hex:sub(3, 4), 16) / 255, tonumber(hex:sub(5, 6), 16) / 255, tonumber(hex:sub(7, 8), 16) / 255
+        c.bar:SetVertexColor(r, g, b, 1)
+        c:SetBackdropBorderColor(r, g, b, 1)
+        c.tag:SetBackdropColor(r, g, b, 1)
+        c.tag.text:SetText(tag)
+        c.tag:SetWidth(math.ceil(c.tag.text:GetStringWidth() or 80) + 12)
+        c.kind:SetPoint("LEFT", c.tag, "RIGHT", 7, 0)
+    else
+        c:SetBackdropBorderColor(Theme.Color("borderDim"))
+        c.kind:SetPoint("TOPLEFT", c.icon, "TOPRIGHT", 8, -16)
+    end
+    c.kind:SetPoint("RIGHT", c.worn, "LEFT", -8, 0)
 end
 
 local refresh
@@ -104,6 +128,7 @@ local function respond(i, key)
     local card = frame and frame.cards[i]
     Council.Respond(i, key, card and card.note:GetText() or "")
     if card then card.need = nil end
+    if frame and frame:IsShown() then refresh() end
 end
 
 -- the answer button that needs a note: waits for the note, else sends
@@ -131,6 +156,15 @@ local function buildCard(parent, i)
     c.kind = UI.Text(c, 10, "textDim")
     c.kind:SetPoint("TOPLEFT", c.icon, "TOPRIGHT", 8, -16)
     c.kind:SetHeight(12); c.kind:SetWordWrap(false)
+    c.bar = UI.Fill(c, "accent", "ARTWORK")
+    c.bar:SetWidth(4)
+    c.bar:SetPoint("TOPLEFT", 0, 0); c.bar:SetPoint("BOTTOMLEFT", 0, 0)
+    c.tag = UI.RoundFill(c, 3)
+    c.tag:SetHeight(15)
+    c.tag:SetPoint("TOPLEFT", c.icon, "TOPRIGHT", 8, -15)
+    c.tag.text = UI.Text(c.tag, 10.5, "text", "CENTER", nil, true)
+    c.tag.text:SetPoint("CENTER", 0, 0)
+    c.tag.text:SetTextColor(0.06, 0.06, 0.07)
     c.icon:EnableMouse(true)
     c.icon:SetScript("OnEnter", function(self) local s = Council.session; local it = s and s.items[i]; if it then Items.ShowTooltip(self, it.s) end end)
     c.icon:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -189,6 +223,12 @@ end
 -- the answer buttons of a card in one row
 local function layoutButtons(c, s, i, answered, y, width)
     local list = Council.ItemResponses(s, i)
+    -- your class can never wear it: only Pass
+    if not previewing and Council.Locked(s.items[i].s) then
+        local pass
+        for _, r in ipairs(list) do if r.k == "pass" then pass = r end end
+        list = { pass or { k = "pass", t = L.LC_AUTOPASSED, c = { 0.5, 0.5, 0.5 } } }
+    end
     local n = #list
     local gap = 5
     local bw = math.floor((width - (n - 1) * gap) / math.max(1, n))
@@ -400,7 +440,8 @@ function refresh()
         local info = Items.Info(item.s)
         local answered = s.mine[i]
         local never = unusable(item)
-        if not answered and not item.awarded and never and st.lcAutoPass ~= false and not previewing then
+        -- (hiding them passes them too: it needs no auto-pass)
+        if not answered and not item.awarded and never and (st.lcAutoPass ~= false or hideUnusable) and not previewing then
             s.mine[i] = "autopass"
             answered = "autopass"
             ns.After(0.1, function() Council.Respond(i, "autopass", "") end)
@@ -436,7 +477,9 @@ function refresh()
         c.icon:SetItem(item.s)
         Text.Apply(c.name, ns.CouncilPopup.Options(), "item", 12.5, true, "text")
         c.name:SetText(info and (qualityHex(info) .. info.name .. "|r") or L.LOADING)
-        c.kind:SetText(kindLine(item, info))
+        local kind, tier, tag = kindLine(item, info)
+        c.kind:SetText(kind)
+        markTier(c, tier, tag)
         -- right: your worn item and the difference, or the token chip
         local s0 = Council.session
         local ownSet = item.ty == "token" and s0 and type(s0.sets) == "table" and type(s0.sets.token) == "table"
@@ -731,7 +774,9 @@ ns.On("LG_COUNCIL_START", function(_, s)
     if ns.Database.Settings().modules.council == false then return end
     if s and not s.ended then Popup.Show() end
 end)
-ns.On("LG_COUNCIL", function()
+-- answers of the whole raid come in at the same moment: drawn once per 0.1 s at most
+local redrawDue
+local function redraw()
     if frame and frame:IsShown() then
         local open = refresh()
         if open == 0 then ns.After(4, function()
@@ -741,6 +786,11 @@ ns.On("LG_COUNCIL", function()
             if still == 0 and frame then frame:Hide() end
         end) end
     end
+end
+ns.On("LG_COUNCIL", function()
+    if redrawDue then return end
+    redrawDue = true
+    ns.After(0.1, function() redrawDue = nil; redraw() end)
 end)
 ns.On("LG_ITEMS", function() if frame and frame:IsShown() then refresh() end end)
 

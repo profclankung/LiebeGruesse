@@ -8,6 +8,7 @@ local BisPanel = {}
 ns.BisPanel = BisPanel
 
 local W, ROW_H, MAX_ROWS = 340, 58, 8
+local MISSED_H, MISSED_NAMES = 46, 3
 local panel
 
 function BisPanel.Enabled() return ns.Database.Settings().lcSuggest ~= false end
@@ -172,6 +173,24 @@ local function create(host)
     panel.agree.text:SetPoint("LEFT", 10, 0)
     panel.agree.text:SetPoint("RIGHT", -10, 0)
     panel.agree.text:SetWordWrap(true)
+    -- above it: for whom it is BiS without having pressed BiS (all names in the tooltip)
+    panel.missed = CreateFrame("Frame", nil, panel, "BackdropTemplate")
+    UI.Round(panel.missed, 3, true)
+    UI.Skin(panel.missed, "row", "row")
+    panel.missed:SetHeight(MISSED_H)
+    panel.missed:SetPoint("BOTTOMLEFT", 12, 118)
+    panel.missed:SetPoint("BOTTOMRIGHT", -12, 118)
+    panel.missed.bar = UI.Fill(panel.missed, "warn", "ARTWORK")
+    panel.missed.bar:SetWidth(2)
+    panel.missed.bar:SetPoint("TOPLEFT", 0, 0); panel.missed.bar:SetPoint("BOTTOMLEFT", 0, 0)
+    panel.missed.text = UI.Text(panel.missed, 10.5, "text", "LEFT")
+    panel.missed.text:SetPoint("LEFT", 10, 0)
+    panel.missed.text:SetPoint("RIGHT", -10, 0)
+    panel.missed.text:SetWordWrap(true)
+    panel.missed:EnableMouse(true)
+    panel.missed:SetScript("OnEnter", function(self) if self.lines then UI.Tooltip(self, L.BIS_SUGG_MISSED_CAP, self.lines) end end)
+    panel.missed:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    panel.missed:Hide()
     host:HookScript("OnHide", function() panel:Hide() end)
 end
 
@@ -199,6 +218,25 @@ local function statusText(ev, s)
     return L.BIS_SUGG_NEEDS_EMPTY
 end
 
+-- "Didn't press BiS: Bela (Upgrade), Yu (no answer yet)"; true when there is somebody
+local function drawMissed(s, i)
+    local list = s.items[i].awarded and {} or ns.Bis.NotPressed(s, i)
+    local box = panel.missed
+    box:SetShown(#list > 0)
+    if #list == 0 then return false end
+    local names, lines = {}, {}
+    for k, x in ipairs(list) do
+        local info = x.answer and Council.ResponseInfo(x.answer, s)
+        local text = ns.ColorName(Names.Display(x.name), x.class) .. Theme.HexColor("textDim", " (" .. (info and info.t or L.BIS_SUGG_NO_ANSWER) .. ")")
+        lines[k] = text
+        if k <= MISSED_NAMES then names[k] = text end
+    end
+    if #list > MISSED_NAMES then names[#names + 1] = Theme.HexColor("textDim", "+" .. (#list - MISSED_NAMES)) end
+    box.lines = lines
+    box.text:SetText(L.BIS_SUGG_MISSED:format(table.concat(names, ", ")))
+    return true
+end
+
 -- draws the panel for item i (hide = prep view, outsider, no session)
 function BisPanel.Update(host, s, i, hide)
     local Bis = ns.Bis
@@ -217,6 +255,7 @@ function BisPanel.Update(host, s, i, hide)
     local info = Items.Info(item.s)
     panel.sub:SetText(Theme.HexColor("text", info and info.name or L.LOADING) .. " · " .. L.BIS_SUGG_ORDER)
     local list = Bis.Ranking(s, i)
+    local missed = drawMissed(s, i)
     -- the pick holds for this item only
     if panel.pickItem ~= i or panel.pickSession ~= s then panel.pick, panel.pickItem, panel.pickSession = nil, i, s end
     local picked
@@ -242,7 +281,7 @@ function BisPanel.Update(host, s, i, hide)
             r.mark:SetAlpha(picked and ev == picked and 0.22 or 0.10)
             r:SetAlpha(ev.out and 0.62 or 1)
             -- (only the rows that fit above the vote box)
-            local room = (panel:GetHeight() or 600) - 74 - 130
+            local room = (panel:GetHeight() or 600) - 74 - 130 - (missed and MISSED_H + 4 or 0)
             r:SetShown(k * ROW_H <= room)
         else
             r:Hide()

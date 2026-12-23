@@ -2,6 +2,22 @@
 
 All notable changes to Liebe Grüße – Guild Tools. Newest first.
 
+## [1.5.13] – 2026-12-23
+
+- fix(blessings): Smart assign – any paladin's click now plans all paladins with the addon, not only the raid lead's; two paladins no longer both keep Kings
+- feat(blessings): Smart assign by itself – when a paladin joins or leaves or a class gets a blessing twice (Settings)
+- fix(loot council): Re-announce – the answer window opens again for everybody with an open item, also after the time ran out, with the full answer time
+- fix(loot council): Start – raiders whose addon did not know the loot master yet get the answer window too
+- fix(loot council): Armour, tokens and set pieces your class can't wear – nothing but Pass, also with auto-pass switched off
+- fix(loot council): Council window – worn rings, trinkets and one-handers show both icons again instead of "+2"
+- change(loot council): Answer window – P1 and P2 items stand out with a coloured tag and edge
+- change(loot council): Sessions, awards, votes and answers go out at once and before all other addon messages – they could wait a minute behind the addon's own syncs
+- fix(loot council): Who missed the session, an item, an award or extra time gets it by itself within seconds, and everybody's clock shows the same time
+- feat(loot council): +30 s – a button beside Re-announce gives everybody more time to answer
+- feat(loot council): All loot to me – a switch for the master looter, set pieces and tokens included; what the game does not hand out is tried again and then named in chat
+- fix(loot council): Set pieces and other items seen for the first time are handed out and queued when the loot opens – they were left out
+- feat(loot council): Suggestion – says for whom the item is BiS but who didn't press BiS
+
 ## [1.5.12] – 2026-12-22
 
 - change(blessings): One Blessings window – paladins and classes at a glance; the players of a class unfold under its name, single blessings stand under the paladin who gives them
