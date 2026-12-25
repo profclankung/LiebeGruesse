@@ -162,7 +162,10 @@ local function scanRow(row)
     if not unit or not UnitExists(unit) then return end
     if ns.Call(UnitIsConnected, unit) == false then row.scanned = false; return end
     local food, flask, elixirs, buffs = false, false, {}, {}
-    for _, a in ipairs(ns.RaidCheck.Auras(unit)) do
+    local auras, whole = ns.RaidCheck.Auras(unit)
+    -- (the game hides buffs, e.g. right at a pull: what was read before stays)
+    if not whole and row.scanned then return end
+    for _, a in ipairs(auras) do
         local kind = ns.RaidCheck.Kind(a)
         local info = { name = a.name, icon = a.icon, exp = a.exp, id = a.id }
         if kind == "food" then food = info

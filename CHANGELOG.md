@@ -2,6 +2,10 @@
 
 All notable changes to Liebe Grüße – Guild Tools. Newest first.
 
+## [1.5.14] – 2026-12-25
+
+- fix(reminders): No Thorns, Righteous Fury, blessings and ready check – buffs the game hides at a boss pull no longer count as missing
+
 ## [1.5.13] – 2026-12-23
 
 - fix(blessings): Smart assign – any paladin's click now plans all paladins with the addon, not only the raid lead's; two paladins no longer both keep Kings

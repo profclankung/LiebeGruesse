@@ -244,6 +244,7 @@ local function speak(text)
     if ns.Texts and ns.Texts.Speak then ns.Texts.Speak(text) end
 end
 
+local goneSince = {}   -- [name] = since when it is not in the list any more
 function RF.Update()
     local s = RF.Settings()
     if RF.Watch then RF.Watch() end
@@ -265,6 +266,14 @@ function RF.Update()
         elseif n then
             local has, how = RF.HasRF(unit)
             local asked = has
+            -- on a moment ago, not in the list now: only once a second look says the same
+            -- (at a pull the game hides the buffs before the fight is known)
+            if has == false and known[n] and how ~= "aura id gone" then
+                goneSince[n] = goneSince[n] or now
+                if now - goneSince[n] < 1.5 then has = nil end
+            else
+                goneSince[n] = nil
+            end
             if has == nil then has = known[n] end   -- hidden: keep what we knew
             if has ~= known[n] and ns.DebugLog then
                 ns.DebugLog("rf", ("%s: %s → %s (%s%s)"):format(n, tostring(known[n]), tostring(has), how or "?",

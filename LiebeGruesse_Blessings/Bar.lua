@@ -495,6 +495,7 @@ local function readOath(unit, key, name)
         if ns.IsSecret(a.name) then return oathSeen[key] end
         if a.name == name then oathSeen[key] = true; return true end
     end
+    if ns.InCombat() then return oathSeen[key] end   -- (left out in a fight is no proof)
     oathSeen[key] = false
     return false
 end

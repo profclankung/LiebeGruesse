@@ -100,28 +100,33 @@ function RA.KindOf(v)
     return RA.AuraKind({ name = v })
 end
 
--- helpful auras of a unit: { name, id, icon, exp } (hidden values come back as nil)
+-- helpful auras of a unit: { name, id, icon, exp } (hidden values come back as nil),
+-- and whether the list is whole: false when the game refused or hid a part of it –
+-- a buff that is not in such a list is unknown, not missing
 function RA.Auras(unit)
-    local list = {}
+    local list, whole = {}, true
     for i = 1, 40 do
         local name, id, icon, exp
         if C_UnitAuras and C_UnitAuras.GetAuraDataByIndex then
-            local a = ns.Call(C_UnitAuras.GetAuraDataByIndex, unit, i, "HELPFUL")
-            if not a then break end
+            local ok, a = pcall(C_UnitAuras.GetAuraDataByIndex, unit, i, "HELPFUL")
+            if not ok or ns.IsSecret(a) then whole = false; break end
+            if type(a) ~= "table" then break end
             name, id, icon, exp = a.name, a.spellId, a.icon, a.expirationTime
         elseif UnitBuff then
-            local r = { ns.Call(UnitBuff, unit, i) }
-            if not r[1] then break end
-            name, id, icon, exp = r[1], r[10], r[2], r[6]
+            local r = { pcall(UnitBuff, unit, i) }
+            if not r[1] then whole = false; break end
+            if not r[2] then break end
+            name, id, icon, exp = r[2], r[11], r[3], r[7]
         else
+            whole = false
             break
         end
-        if type(name) ~= "string" then name = nil end
+        if ns.IsSecret(name) or type(name) ~= "string" then name = nil end
         if not ns.Num(id) then id = nil end
         if not ns.Num(exp) then exp = nil end
-        if name or id then list[#list + 1] = { name = name, id = id, icon = icon, exp = exp } end
+        if name or id then list[#list + 1] = { name = name, id = id, icon = icon, exp = exp } else whole = false end
     end
-    return list
+    return list, whole
 end
 
 -- weapon enchant id of a stone or oil → its item (for name and icon)
@@ -260,8 +265,10 @@ end
 local snap      -- the last state read out of combat
 function RA.ReadSnapshot()
     if ns.InCombat() then return end
+    local auras, whole = RA.Auras("player")
+    if not whole and snap then return end   -- (hidden at the pull: the last good state stays)
     local s = { at = GetTime(), fx = {}, bags = {} }
-    for _, a in ipairs(RA.Auras("player")) do
+    for _, a in ipairs(auras) do
         local kind = RA.AuraKind(a)
         if kind == "flask" or kind == "elixir" then s.fx[#s.fx + 1] = a.id or a.name
         elseif kind == "food" then s.food = a.id or a.name or 1 end

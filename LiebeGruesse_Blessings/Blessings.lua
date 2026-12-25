@@ -713,7 +713,14 @@ local function noteGuests(seen)
     return changedAny
 end
 
-local scratch, fromScratch = {}, {}
+local scratch, fromScratch, lastSeen = {}, {}, {}
+-- in a fight the game can leave single buffs out of the list: a blessing read
+-- before and not run out is unknown then, not missing
+local function leftOut(unit, has)
+    if not ns.InCombat() or ns.Call(UnitIsUnit, unit, "player") == true then return false end
+    for b in pairs(rememberedBlessings(unit, lastSeen)) do if not has[b] then return true end end
+    return false
+end
 function B.Scan()
     if B.test then return B.TestScan() end
     B.lastScan = GetTime()
@@ -730,6 +737,7 @@ function B.Scan()
                 st.total = st.total + 1
                 local key = B.unitKey[unit]
                 local has, reliable = unitBlessings(unit, scratch, fromScratch)
+                if reliable and leftOut(unit, has) then reliable = false end
                 -- dead: every blessing is gone. In combat the remembered state
                 -- would keep him green, so it is dropped (rebuffed after the rez).
                 if not reliable and isDead(unit) then

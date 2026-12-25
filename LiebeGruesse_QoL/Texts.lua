@@ -591,14 +591,19 @@ T.CheckShield = checkShield
 local THORNS_IDS = { [467] = true, [782] = true, [1075] = true, [8914] = true, [9756] = true, [9910] = true }
 local THORNS_WORDS = { "thorns", "dornen" }
 local thornsKnown = {}
+local thornsGone = {}   -- [name] = since when a Thorns seen before is not in the list any more
+local THORNS_SURE = 1.5
 function T.HasThorns(unit)
-    local list = ns.RaidCheck and ns.RaidCheck.Auras and ns.RaidCheck.Auras(unit) or {}
+    if not (ns.RaidCheck and ns.RaidCheck.Auras) then return nil end
+    local list, whole = ns.RaidCheck.Auras(unit)
     for _, a in ipairs(list) do
         if (a.id and THORNS_IDS[a.id]) or (type(a.name) == "string" and (a.name:lower() == "thorns" or a.name:lower() == "dornen")) then return true end
     end
     -- in a fight the game hides single buffs (Thorns among them) while others stay
     -- readable: not seen is no proof there – unknown, the last known state stays
-    if Q.InCombat() then return nil end
+    -- (a boss pull hides them before you are in combat yourself)
+    if not whole or Q.InCombat() or ns.InCombat() then return nil end
+    if unit ~= "player" and (plain(ns.Call(UnitAffectingCombat, unit)) == true or plain(ns.Call(UnitIsVisible, unit)) == false) then return nil end
     return false
 end
 
@@ -630,6 +635,18 @@ function T.NoThorns()
             local n = plain(ns.Call(UnitName, unit))
             if n then
                 local has = T.HasThorns(unit)
+                -- seen a moment ago and gone now: only once a second look says the same
+                -- (at a pull the buffs vanish from the list before the fight is known)
+                if has == false and thornsKnown[n] then
+                    local now = GetTime()
+                    if not thornsGone[n] then
+                        thornsGone[n] = now
+                        ns.After(THORNS_SURE + 0.1, function() T.CheckThorns() end)
+                    end
+                    if now - thornsGone[n] < THORNS_SURE then has = true end
+                else
+                    thornsGone[n] = nil
+                end
                 if has == nil then has = thornsKnown[n] end
                 if has ~= nil then thornsKnown[n] = has end
                 if has == false then out[#out + 1] = n end
