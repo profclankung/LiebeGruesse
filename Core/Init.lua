@@ -476,8 +476,19 @@ function ns.AfterCombat(key, fn)
     if not ns.InCombat() then return ns.Safe(fn) end
     afterCombat[key] = fn
 end
-local function flushAfterCombat()
-    if ns.InCombat() then return end
+-- (after a wipe the game can report the fight for some seconds more and sends no
+-- event when that ends: what waits is tried again until it is really over)
+local flushAgain = false
+local flushAfterCombat
+function flushAfterCombat()
+    if not next(afterCombat) then return end
+    if ns.InCombat() then
+        if not flushAgain then
+            flushAgain = true
+            ns.After(2, function() flushAgain = false; flushAfterCombat() end)
+        end
+        return
+    end
     local list = afterCombat
     afterCombat = {}
     for _, fn in pairs(list) do ns.Safe(fn) end

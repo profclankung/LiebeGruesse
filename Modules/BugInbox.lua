@@ -85,6 +85,26 @@ function Inbox.SetStatus(sig, status)
 end
 
 function Inbox.Delete(sig) store()[sig] = nil; ns.Fire("LG_BUGS") end
+-- done with: solved, or only seen in an older version and quiet for some days
+-- (a bug that is still there comes back as a new report)
+local QUIET = 3 * 86400
+function Inbox.Old()
+    local newest, list = ns.Versions.Newest(), {}
+    for sig, b in pairs(store()) do
+        local older = b.v and b.v ~= "?" and ns.CompareVersions(b.v, newest) < 0
+        if b.status == "solved" or (older and ns.Now() - (b.last or 0) > QUIET) then list[#list + 1] = sig end
+    end
+    return list
+end
+function Inbox.CleanUp()
+    local list = Inbox.Old()
+    for _, sig in ipairs(list) do
+        store()[sig] = nil
+        if state.selected == sig then state.selected = nil end
+    end
+    ns.Fire("LG_BUGS")
+    return #list
+end
 function Inbox.DeleteAll() wipe(store()); state.selected = nil; ns.Fire("LG_BUGS") end
 
 -- reports: only to officers, only from guild members, at most 10 per player
@@ -159,6 +179,20 @@ function Inbox.Build(parent)
     end, "trash-2")
     delAll:SetPoint("TOPRIGHT")
     delAll.tip = { L.BUG_DELETE_ALL_TIP }
+    -- only what is done with (shown while there is something)
+    local clean = UI.Button(f, L.BUG_CLEAN, 120, 24, function()
+        local n = #Inbox.Old()
+        if n == 0 then return end
+        StaticPopupDialogs.LIEBEGRUESSE_BUGS_CLEAN = {
+            text = L.BUG_CLEAN_CONFIRM:format(n), button1 = YES or "Yes", button2 = NO or "No",
+            OnAccept = function() ns.Print(L.BUG_CLEAN_DONE:format(Inbox.CleanUp())) end,
+            timeout = 0, whileDead = true, hideOnEscape = true, preferredIndex = 3,
+        }
+        StaticPopup_Show("LIEBEGRUESSE_BUGS_CLEAN")
+    end, "check")
+    clean:SetPoint("RIGHT", delAll, "LEFT", -8, 0)
+    clean.tip = { L.BUG_CLEAN_TIP }
+    f.clean = clean
 
     -- detail on the right
     local DETAIL_W = 360
@@ -281,6 +315,7 @@ function Inbox.Build(parent)
             end
         end
         for k, n in pairs(counts) do chips:SetCount(k, n) end
+        clean:SetShown(#Inbox.Old() > 0)
         list:SetRows(rows)
         d.Show_(sel)
     end

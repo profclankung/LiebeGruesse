@@ -263,13 +263,15 @@ function RC.CleanData(data)
     local d = ns.Clean(data, 1)
     if type(d) ~= "table" then return nil end
     return { d = num(d.d, 0, 100), dl = num(d.dl, 0, 100), w = num(d.w, 0, 7200), wo = num(d.wo, 0, 7200),
-        cf = num(d.cf, 0, 999), cp = num(d.cp, 0, 999), at = now() }
+        cf = num(d.cf, 0, 999), cp = num(d.cp, 0, 999), at = now(),
+        v = type(d.v) == "string" and #d.v <= 12 and d.v:match("^%d+[%d%.]*$") or nil }
 end
 
 local function sendOwn(st)
     ns.After(0.2 + math.random() * 1.0, function()
         if RC.state ~= st or not RC.On() or not IsInGroup() then return end
         local d = RC.OwnData()
+        d.v = ns.sharedVersion or ns.version   -- (for the addon line of the raid lead)
         st.rk[Names.Key(Names.Me())] = RC.CleanData(d)
         ns.Comm.Send("RK", d, "GROUP")
         RC.Redraw()
@@ -287,6 +289,7 @@ ns.Comm.Register("RK", function(data, sender, channel)
     local d = RC.CleanData(data)
     if not d then return end
     st.rk[Names.Key(sender)] = d
+    if d.v and ns.Versions and ns.Versions.Heard then ns.Versions.Heard(Names.Key(sender), d.v) end
     RC.Redraw()
 end)
 
@@ -525,6 +528,107 @@ function RC.AddonTag(row)
     local m = ns.Database.Member(row.key)
     local known = (m and m.v) or (ns.Versions and ns.Versions.heard and ns.Versions.heard[row.key])
     return known and "noreply" or "missing"
+end
+
+---------------------------------------------------------------------------
+-- The addon line under the list (leader, assist, officers): who has no Liebe
+-- Grüße, an old version, or did not answer – with a button that whispers them
+---------------------------------------------------------------------------
+function RC.SeesAddons()
+    local st = RC.state
+    if not st or st.snapshot then return false end
+    return st.test == true or ns.IsGroupLead("player") or (ns.Versions and ns.Versions.CanNudge() or false)
+end
+
+-- { none = {}, old = {}, quiet = {}, waiting = n, newest = v }; entries: { row, v }
+function RC.AddonState()
+    local st = RC.state
+    local out = { none = {}, old = {}, quiet = {}, waiting = 0 }
+    if not st then return out end
+    local Versions = ns.Versions
+    out.newest = st.newest or (Versions and Versions.Newest()) or ns.version
+    for _, row in pairs(st.rows) do
+        if row.online ~= false and not isMe(row) then
+            local has, tag = RC.Installed(row), RC.AddonTag(row)
+            if has == nil then out.waiting = out.waiting + 1
+            elseif tag == "missing" then out.none[#out.none + 1] = { row = row }
+            elseif tag then out.quiet[#out.quiet + 1] = { row = row }
+            else
+                -- the version sent with this check; older versions do not send it: the last one heard
+                local h, m = Versions and Versions.heard[row.key], ns.Database.Member(row.key)
+                local v = data(row).v or (h and h.v) or (m and m.v)
+                if v and ns.CompareVersions(v, out.newest) < 0 then out.old[#out.old + 1] = { row = row, v = v } end
+            end
+        end
+    end
+    for _, k in ipairs({ "none", "old", "quiet" }) do
+        table.sort(out[k], function(a, b) return Names.Display(a.row.name or a.row.key) < Names.Display(b.row.name or b.row.key) end)
+    end
+    return out
+end
+
+local function addonNames(list)
+    local o = {}
+    for _, e in ipairs(list) do
+        o[#o + 1] = ns.ColorName(e.row.name or e.row.key, e.row.class) .. (e.v and Theme.HexColor("muted", " " .. e.v) or "")
+    end
+    return table.concat(o, ", ")
+end
+
+-- the line's text, and the lines of its tooltip
+function RC.AddonLine(s)
+    s = s or RC.AddonState()
+    local parts, tip = {}, {}
+    local function part(list, role, short, long)
+        if #list == 0 then return end
+        local names = addonNames(list)
+        parts[#parts + 1] = Theme.HexColor(role, short:format(#list)) .. " " .. names
+        tip[#tip + 1] = Theme.HexColor(role, long) .. " " .. names
+    end
+    part(s.none, "warn", L.RK_AD_NONE, L.RK_AD_NONE_TIP)
+    part(s.old, "warn", L.RK_AD_OLD, L.RK_AD_OLD_TIP:format(s.newest))
+    part(s.quiet, "muted", L.RK_AD_QUIET, L.RK_AD_QUIET_TIP)
+    if #parts == 0 then
+        if s.waiting > 0 then return Theme.HexColor("muted", L.RK_AD_WAIT), nil end
+        return Theme.HexColor("good", L.RK_AD_FINE), nil
+    end
+    return table.concat(parts, "  ·  "), tip
+end
+
+-- whispered today already? (one whisper per player and day)
+local function remindedAt()
+    local o = RC.Settings()
+    o.reminded = type(o.reminded) == "table" and o.reminded or {}
+    return o.reminded
+end
+local function today(t) return date("%Y%m%d", t or ns.Now()) end
+-- who the button would whisper: guild members only, nobody twice a day
+function RC.ToRemind(s)
+    s = s or RC.AddonState()
+    local out, at = {}, remindedAt()
+    for _, list in ipairs({ s.none, s.old }) do
+        for _, e in ipairs(list) do
+            if RC.state.test or (ns.Guild.IsMember(e.row.key) and not (at[e.row.key] and today(at[e.row.key]) == today())) then
+                out[#out + 1] = { row = e.row, text = e.v and L.RK_AD_SAY_OLD:format(e.v, s.newest) or L.RK_AD_SAY_NONE }
+            end
+        end
+    end
+    return out
+end
+function RC.Remind()
+    if not RC.SeesAddons() then return 0 end
+    local list = RC.ToRemind()
+    if #list == 0 then return 0 end
+    if RC.state.test then ns.Print(L.TEST_TAG .. " " .. L.RK_AD_SENT:format(#list)); return 0 end
+    if ns.EncounterInProgress() then ns.Print(L.CD_CHAT_LOCKED); return 0 end
+    local at, n = remindedAt(), 0
+    for key, t in pairs(at) do if today(t) ~= today() then at[key] = nil end end
+    for _, e in ipairs(list) do
+        if ns.SendChat(e.text, "WHISPER", e.row.name or Names.Display(e.row.key)) then at[e.row.key] = ns.Now(); n = n + 1 end
+    end
+    ns.Print(L.RK_AD_SENT:format(n))
+    RC.Redraw()
+    return n
 end
 
 local function nameText(row)
@@ -868,6 +972,7 @@ local function draw()
         win.count:SetText(count)
         win.clock:SetText(plain or clock)
         win.by:SetText(by)
+        RC.PaintAddons()
     end
     if page and page.info then
         local st = RC.state
@@ -930,6 +1035,21 @@ local function createWindow()
     win.list = makeList(win)
     win.list:SetPoint("TOPLEFT", 8, -50)
     win.list:SetPoint("BOTTOMRIGHT", -8, 40)
+
+    -- the addon line (leader, assist, officers) between the list and the footer
+    win.addons = CreateFrame("Frame", nil, win)
+    win.addons:SetHeight(22)
+    win.addons:SetPoint("BOTTOMLEFT", 14, 40); win.addons:SetPoint("BOTTOMRIGHT", -14, 40)
+    win.addons:EnableMouse(true)
+    win.addons.remind = UI.Button(win.addons, L.RK_AD_REMIND, 84, 18, function() RC.Remind() end)
+    win.addons.remind:SetPoint("RIGHT", 0, 0)
+    win.addons.text = UI.Text(win.addons, 11, "textDim")
+    win.addons.text:SetPoint("LEFT", 0, 0)
+    win.addons.text:SetWordWrap(false)
+    win.addons.text:SetJustifyH("LEFT")
+    win.addons:SetScript("OnEnter", function(self) if self.tip then UI.Tooltip(self, L.RK_AD_TITLE, self.tip) end end)
+    win.addons:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    win.addons:Hide()
 
     -- footer: scale and Close
     win.foot = UI.Fill(win, "header", "BACKGROUND")
@@ -996,12 +1116,39 @@ local function nameWidth(rows)
     w = math.max(w, measure:GetStringWidth() or 0)
     return math.max(130, math.min(300, math.ceil(w) + 14))   -- the name column wants 120 at least
 end
+local ADDON_H = 24     -- the addon line (its room is there from the start: nothing jumps when answers come)
+function RC.PaintAddons()
+    local f = win and win.addons
+    if not f then return end
+    local show = RC.SeesAddons() and RC.Settings().minimized ~= true
+    f:SetShown(show)
+    local bottom = RC.SeesAddons() and FIT_FOOT + ADDON_H or FIT_FOOT
+    if win.listBottom ~= bottom then
+        win.listBottom = bottom
+        win.list:SetPoint("BOTTOMRIGHT", -FIT_SIDE, bottom)
+    end
+    if not show then return end
+    local s = RC.AddonState()
+    local text, tip = RC.AddonLine(s)
+    f.text:SetText(text)
+    f.tip = tip
+    local list = RC.ToRemind(s)
+    f.remind:SetShown(#list > 0)
+    f.text:SetPoint("RIGHT", #list > 0 and -92 or 0, 0)
+    if #list > 0 then
+        local lines, seen = { L.RK_AD_REMIND_TIP }, {}
+        for _, e in ipairs(list) do
+            if not seen[e.text] then seen[e.text] = true; lines[#lines + 1] = Theme.HexColor("muted", "“" .. e.text .. "”") end
+        end
+        f.remind.tip = lines
+    end
+end
 function RC.FitSize(rows)
     local n = math.max(MIN_ROWS, #rows)
     local scale = math.max(0.5, math.min(2, tonumber(RC.Settings().scale) or 1))
     local screenH = (UIParent and UIParent:GetHeight()) or 768
     local maxH = math.max(220, (screenH - 60) / math.max(0.1, scale))
-    local chrome = FIT_TOP + FIT_FOOT + win.list:HeaderHeight() + 2
+    local chrome = FIT_TOP + FIT_FOOT + (RC.SeesAddons() and ADDON_H or 0) + win.list:HeaderHeight() + 2
     local rowH = ROW_H
     if chrome + n * rowH > maxH then rowH = math.max(ROW_MIN, math.floor((maxH - chrome) / n)) end
     local h = math.min(maxH, chrome + n * rowH)
@@ -1122,6 +1269,7 @@ function RC.PaintControls()
     local min = o.minimized == true
     win.list:SetShown(not min)
     for _, k in ipairs({ "foot", "footLine", "scaleLabel", "scale", "close" }) do if win[k] then win[k]:SetShown(not min) end end
+    RC.PaintAddons()
     if win.grip then win.grip:SetShown(not min) end
     if win.ready then RC.PaintAnswer() end
     if min then
@@ -1238,6 +1386,7 @@ function RC.Test()
     st.test = true
     st.endsAt = now() + 20
     st.initiator = SAMPLE[5][1]
+    st.newest = ns.releasedVersion or ns.version
     local t = now()
     for i, s in ipairs(SAMPLE) do
         local key = s[1]:lower()
@@ -1253,7 +1402,7 @@ function RC.Test()
         st.rows[key] = row
         if i % 5 ~= 2 then
             st.rk[key] = { d = 100 - (i * 9) % 85, dl = 100 - (i * 13) % 95, w = (i % 3 == 0) and 0 or 600 + i * 120,
-                cf = i % 4, cp = (i * 3) % 17, at = t }
+                cf = i % 4, cp = (i * 3) % 17, at = t, v = i == 6 and "1.0.9" or st.newest }
         end
     end
     RC.state = st

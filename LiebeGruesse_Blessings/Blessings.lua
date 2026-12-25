@@ -83,7 +83,19 @@ function B.DefaultWishes(kind, class)
     return out
 end
 
-B.testTypes = {}
+B.testTypes, B.testPoints = {}, {}
+-- talent points of a player ("a/b/c": own profile or inspect); data with only a
+-- spec name gives its tree. nil: unknown
+function B.SpecPoints(key, class)
+    if B.test then return B.testPoints[key] end
+    local m = key and ns.Database.Member(key)
+    local points = m and ns.SpecPoints(m)
+    if ns.SpecTree(points) then return points end
+    local name = m and ns.SpecName(m.sp or (m.insp and m.insp.sp), class)
+    for i, t in ipairs(name and ns.TreeNames(class) or {}) do
+        if t == name then return (i == 1 and "1/0/0") or (i == 2 and "0/1/0") or "0/0/1" end
+    end
+end
 -- what a group member plays: tank role, talents (own profile or inspect), group role, class
 function B.UnitType(unit, key, class)
     if B.test then return B.testTypes[unit] or CLASS_TYPE[class] or "melee", "test" end
@@ -91,13 +103,7 @@ function B.UnitType(unit, key, class)
     if role == "TANK" and TANKS[class] then return "tank", "role" end
     -- raid marks: Main Tank (and Main Assist, option) count as tanks
     if TANKS[class] and B.RaidMark(unit) then return "tank", "mark" end
-    local m = key and ns.Database.Member(key)
-    local tree = m and ns.SpecTree(ns.SpecPoints(m))
-    if not tree and m then
-        -- only a spec name (data without points): find its tree
-        local name = ns.SpecName(m.sp or (m.insp and m.insp.sp), class)
-        for i, t in ipairs(ns.TreeNames(class)) do if name and t == name then tree = i end end
-    end
+    local tree = ns.SpecTree(B.SpecPoints(key, class))
     local kind = tree and TREE_TYPES[class] and TREE_TYPES[class][tree]
     if kind == "feral" then kind = "melee" end
     if kind then return kind, "talents" end
@@ -251,7 +257,7 @@ function B.Settings()
     local o = s.blessings
     -- bar: off by default (Setup › Blessings or the page switch it on)
     local d = { bar = false, raidOnly = false, solo = true, scale = 1, freeAssign = false, ppRead = true, ppSync = true, live = true,
-        players = true, times = true, counts = true, side = "auto", aura = true, seal = false, fury = false, autoNew = true, autoSmart = true, takeSmart = true,
+        players = true, times = true, counts = true, side = "auto", aura = true, seal = false, fury = false, autoNew = true, autoSmart = true, takeSmart = true, listPlayers = false,
         compact = false, whisperGuests = true, mainAssistTank = false, bench = 0, announce = "group", announceChannel = "" }
     -- 1.3.2: button and strip for paladins only by default (once for everyone; raid leads switch it on under "Who sees it")
     if not o.whoPaladins then o.whoPaladins = true; o.overview = "off" end
@@ -283,7 +289,7 @@ local function ownSet()
     char.blessings = clean(char.blessings or {})
     return char.blessings
 end
--- own single blessings: [player key] = blessing; pinned = set by hand (shown in tooltips)
+-- own single blessings: [player key] = blessing; pinned = set by hand (Smart assign keeps it)
 local function ownSingles()
     local char = ns.Database.Char()
     char.blessSingle = clean(char.blessSingle or {})
@@ -377,6 +383,7 @@ local lastGood = {}     -- last good aura reading per unit: [unit] = { guid, [bl
 B.classUnits = classUnits
 B.members = {}   -- [player key] = { key, name, unit, class }
 B.unitKey = {}   -- [unit] = player key
+B.lacks = {}     -- [player key] = { blessing, ... } planned for him but not on him
 B.unitHas = {}   -- [player key] = { has = { [blessing] = seconds left }, estimated }
 
 local function addMember(unit, key, name, class)
@@ -552,6 +559,13 @@ local function isDead(unit)
     return v == true or (v ~= nil and v ~= false and not ns.IsSecret(v) and v ~= 0)
 end
 B.IsDead = isDead
+-- why nobody can bless him now: "dead", "offline" or nil
+function B.Away(unit)
+    if B.test then return unit == "lgtest-mage-5" and "offline" or nil end
+    if not unit then return nil end
+    if UnitIsConnected and ns.Call(UnitIsConnected, unit) == false then return "offline" end
+    return isDead(unit) and "dead" or nil
+end
 
 local function rememberedBlessings(unit, out)
     wipe(out)
@@ -727,6 +741,7 @@ function B.Scan()
     learnNames()
     wipe(B.status)
     wipe(B.missing)
+    wipe(B.lacks)
     wipe(B.unitHas)
     local guestSeen = {}   -- [paladin key] = { [class] = { [blessing] = players } }
     for class, units in pairs(classUnits) do
@@ -797,6 +812,7 @@ function B.CountUnit(st, unit, key, class, has)
         end
     end
     if #miss > 0 then
+        if key then B.lacks[key] = miss end
         local m = key and B.members[key]
         local name = (m and m.name) or Names.Unit(unit) or unit
         B.missing[#B.missing + 1] = { key = key or Names.Key(name), name = name, class = class, list = miss, unit = unit }
@@ -971,7 +987,7 @@ function B.WheelClass(p, class, delta, keep)
 end
 
 -- Single blessing for one player (replaces this paladin's class blessing on him).
--- Set by hand = pinned (smart assign replaces it anyway). blessing nil removes it.
+-- Set by hand = pinned (Smart assign keeps it and plans around it). blessing nil removes it.
 function B.SetSingle(p, key, blessing, auto)
     if not B.CanEdit(p) or type(key) ~= "string" then return false end
     p.single = p.single or {}
@@ -1042,7 +1058,8 @@ function B.GivenTo(key, class)
     for _, p in ipairs(B.PaladinList()) do
         local single = p.single and p.single[key]
         local classB = p.set and p.set[class]
-        if single or classB then out[#out + 1] = { p = p, blessing = single or classB, single = single ~= nil, classB = classB } end
+        if single or classB then out[#out + 1] = { p = p, blessing = single or classB, single = single ~= nil, classB = classB,
+            pinned = single ~= nil and p.pinned ~= nil and p.pinned[key] == true } end
     end
     return out
 end
@@ -1053,6 +1070,88 @@ function B.Clear(p)
     setAura(p, nil)
     changed(p)
     return true
+end
+
+---------------------------------------------------------------------------
+-- Undo: what replaces a whole plan (Smart assign, also by itself; Clear; a
+-- preset) remembers how the paladins it changed stood before. The last few
+-- steps of this group; single changes by hand are no steps of their own.
+---------------------------------------------------------------------------
+local UNDO_MAX = 10
+local undo, undoing = {}, false
+local undonePlan   -- the plan the last undo went back to: Smart assign by itself leaves it
+local function copyOf(t)
+    local out = {}
+    for k, v in pairs(t or {}) do out[k] = v end
+    return out
+end
+local function planOf(p)
+    local singles = {}
+    for key, b in pairs(p.single or {}) do singles[#singles + 1] = key .. "=" .. b end
+    table.sort(singles)
+    return encode(p.set) .. "|" .. table.concat(singles, ",") .. "|" .. tostring(p.aura)
+end
+local function wholePlan()
+    local plan = {}
+    for _, p in ipairs(B.PaladinList()) do plan[#plan + 1] = p.key .. planOf(p) end
+    table.sort(plan)
+    return table.concat(plan, ";")
+end
+function B.ForgetUndo() wipe(undo); undonePlan = nil end
+-- runs fn as one step; label = what the tooltip of the undo button names
+function B.Step(label, fn, ...)
+    if undoing then return fn(...) end
+    local before = {}
+    for key, p in pairs(B.paladins) do
+        before[key] = { plan = planOf(p), set = copyOf(p.set), single = copyOf(p.single), pinned = copyOf(p.pinned), aura = p.aura, planned = p.planned }
+    end
+    undoing = true
+    local ok, a, b = pcall(fn, ...)
+    undoing = false
+    local step, n = { label = label, paladins = {} }, 0
+    for key, e in pairs(before) do
+        local p = B.paladins[key]
+        if p and planOf(p) ~= e.plan then step.paladins[key] = e; n = n + 1 end
+    end
+    if n > 0 then
+        undo[#undo + 1] = step
+        if #undo > UNDO_MAX then table.remove(undo, 1) end
+    end
+    if not ok then error(a, 0) end
+    return a, b
+end
+-- what an undo would take back (label), or nil
+function B.UndoLabel() return undo[#undo] and undo[#undo].label or nil end
+function B.Undo()
+    if InCombatLockdown and InCombatLockdown() then ns.Print(L.BLESS_WHEEL_COMBAT); return false end
+    local step = table.remove(undo)
+    if not step then return false end
+    if not B.test then B.Rebuild() end
+    local n = 0
+    for key, e in pairs(step.paladins) do
+        local p = B.paladins[key]
+        if p and B.CanPlan(p) then
+            p.set, p.single, p.pinned = clean(copyOf(e.set)), clean(copyOf(e.single)), copyOf(e.pinned)
+            setAura(p, e.aura)
+            -- (a paladin only Smart assign may change takes it as one)
+            smartRun = not B.CanEdit(p)
+            changed(p)
+            smartRun = false
+            p.planned = e.planned
+            n = n + 1
+        end
+    end
+    undonePlan = wholePlan()
+    ns.Print(L.BLESS_UNDONE:format(step.label))
+    return n > 0
+end
+-- Clear: every paladin you may change, as one step. Returns how many
+function B.ClearAll()
+    return B.Step(L.BLESS_CLEAR, function()
+        local n = 0
+        for _, p in ipairs(B.PaladinList()) do if B.Clear(p) then n = n + 1 end end
+        return n
+    end)
 end
 
 ---------------------------------------------------------------------------
@@ -1089,11 +1188,6 @@ local function presetStore()
     o.presets = o.presets or {}
     return o.presets
 end
-local function copyTable(t)
-    local out = {}
-    for k, v in pairs(t or {}) do out[k] = v end
-    return out
-end
 function B.PresetNames()
     local list = {}
     for name in pairs(presetStore()) do list[#list + 1] = name end
@@ -1107,7 +1201,7 @@ function B.SavePreset(name)
     local pals, n = {}, 0
     for _, p in pairs(B.paladins) do
         if next(p.set or {}) or next(p.single or {}) or p.aura then
-            pals[p.key] = { name = p.name, set = copyTable(p.set), single = copyTable(p.single), aura = p.aura }
+            pals[p.key] = { name = p.name, set = copyOf(p.set), single = copyOf(p.single), pinned = copyOf(p.pinned), aura = p.aura }
             n = n + 1
         end
     end
@@ -1123,7 +1217,9 @@ function B.DeletePreset(name)
     return true
 end
 -- returns how many paladins got their plan back
-function B.LoadPreset(name)
+local loadPreset
+function B.LoadPreset(name) return (B.Step(L.BLESS_PRESETS .. " · " .. tostring(name), loadPreset, name)) end
+loadPreset = function(name)
     local pr = presetStore()[name]
     if not pr then return 0 end
     if ns.InCombat() then ns.Print(L.BLESS_WHEEL_COMBAT); return 0 end
@@ -1136,10 +1232,11 @@ function B.LoadPreset(name)
         if not p then away[#away + 1] = shown
         elseif not B.CanEdit(p) then locked[#locked + 1] = shown
         else
-            p.set = clean(copyTable(e.set))
-            p.single = clean(copyTable(e.single))
+            p.set = clean(copyOf(e.set))
+            p.single = clean(copyOf(e.single))
+            -- (presets saved before 1.5.15 do not say which singles were set by hand: none)
             p.pinned = {}
-            for k in pairs(p.single) do p.pinned[k] = true end
+            for k in pairs(e.pinned or {}) do if p.single[k] then p.pinned[k] = true end end
             setAura(p, e.aura)
             changed(p)
             done = done + 1
@@ -1174,9 +1271,9 @@ end
 -- Smart assign: class blessings from what the players of each class play,
 -- then single blessings for players who want something else than their
 -- class gets (feral druid among restoration druids, a tank among holy
--- paladins). It starts fresh: every assignment you may change is replaced,
--- singles set by hand too; paladins you may not change keep their blessings
--- and count as given. Only classes in the group get something.
+-- paladins). It starts fresh: every assignment you may change is replaced –
+-- except singles set by hand, they stay and the rest is planned around them;
+-- paladins you may not change keep their blessings and count as given. Only classes in the group get something.
 ---------------------------------------------------------------------------
 -- rank of a blessing a paladin knows (0: unknown – guests without data)
 local function rankOf(p, b) return (p and p.rank and p.rank[b]) or 0 end
@@ -1437,12 +1534,6 @@ end
 -- Whoever clicks gets the same plan: the paladins are taken by name (not
 -- yourself first), and a second click without changes in the raid changes
 -- nothing. Returns true and how many paladins got a new plan (0: it stood).
-local function planOf(p)
-    local singles = {}
-    for key, b in pairs(p.single or {}) do singles[#singles + 1] = key .. "=" .. b end
-    table.sort(singles)
-    return encode(p.set) .. "|" .. table.concat(singles, ",") .. "|" .. tostring(p.aura)
-end
 -- What a plan gives: every player's wishes (the first counts most) that are covered once
 local function worth(all, members, classes, setOf, singleOf)
     local v, twice = 0, 0
@@ -1554,19 +1645,28 @@ function B.Suggest(mode)
     end
     fill(best or perms, new)
 
-    -- singles start fresh (only those of paladins we may not change stay)
-    local singles = {}
+    -- singles start fresh; those of paladins we may not change stay, and those
+    -- set by hand for somebody in the group (byHand: [player key] = true)
+    local singles, pins, byHand = {}, {}, {}
     for _, p in ipairs(all) do
-        local s = {}
+        local s, pin = {}, {}
         if not editable(p) then
             for key, b in pairs(p.single or {}) do s[key] = b end
+        else
+            for key in pairs(p.pinned or {}) do
+                local b = p.single and p.single[key]
+                if b and canCast(p, b) and (B.members[key] or ns.UnitForKey(key)) then
+                    s[key], pin[key], byHand[key] = b, true, true
+                end
+            end
         end
-        singles[p.key] = s
+        singles[p.key], pins[p.key] = s, pin
     end
-    for _, class in ipairs(roles and {} or classes) do
+    for _, class in ipairs(classes) do
         for _, m in ipairs(members[class]) do
-            if m.key then
-                local function locked(p) return not editable(p) end
+            -- (one blessing per paladin: only who has one by hand needs a look)
+            if m.key and (not roles or byHand[m.key]) then
+                local function locked(p) return not editable(p) or pins[p.key][m.key] end
                 -- as many wishes as paladins can give him: one paladin = his first wish only
                 local givers = #edit
                 for _, p in ipairs(fixed) do
@@ -1585,7 +1685,9 @@ function B.Suggest(mode)
                 for _, p in ipairs(edit) do
                     if not locked(p) then
                         local b = new[p.key][class]
-                        if p == kingsP then covered[b or 0] = true   -- (only Kings, never a single)
+                        if p == kingsP then
+                            -- only Kings, never a single – unless he has Kings from another one by hand
+                            if byHand[m.key] and covered.kings then redo[#redo + 1] = p else covered[b or 0] = true end
                         elseif not b then idle[#idle + 1] = p
                         elseif rank[b] and rank[b] <= givers and not covered[b] then covered[b] = true
                         else redo[#redo + 1] = p end
@@ -1621,7 +1723,7 @@ function B.Suggest(mode)
         for _, p in ipairs(edit) do
             local same
             for _, m in ipairs(members[class]) do
-                local b = m.key and singles[p.key][m.key]
+                local b = m.key and not pins[p.key][m.key] and singles[p.key][m.key]
                 if not b or (same and b ~= same) then same = nil; break end
                 same = b
             end
@@ -1649,13 +1751,12 @@ function B.Suggest(mode)
     for _, p in ipairs(all) do
         if editable(p) then
             local before = planOf(p)
-            local hadPins = next(p.pinned or {}) ~= nil
             p.set = new[p.key]
-            p.single, p.pinned = singles[p.key], {}
+            p.single, p.pinned = singles[p.key], pins[p.key]
             if not onlyMe then setAura(p, auras[p.key]) end
             if not p.addon and not p.me then p.planned = true end
             -- unchanged: nothing is sent and the revision stays
-            if planOf(p) ~= before or hadPins then
+            if planOf(p) ~= before then
                 count = count + 1
                 if not p.addon and not p.me then guests[#guests + 1] = p end
                 changed(p)
@@ -1670,7 +1771,7 @@ end
 -- the Smart assign button (page, bar, quick window, raid menu, key binding)
 function B.SmartAssign()
     if InCombatLockdown and InCombatLockdown() then ns.Print(L.BLESS_WHEEL_COMBAT); return false end
-    local ok, count = B.Suggest()
+    local ok, count = B.Step(L.BLESS_SMART, B.Suggest)
     if not ok then ns.Print(L.BLESS_CANT_EDIT)
     elseif count == 0 then ns.Print(L.BLESS_SUGGEST_SAME)
     else ns.Print(L.BLESS_SUGGESTED) end
@@ -1725,12 +1826,11 @@ function B.AutoCheck()
     end
     char.blessPals = sig
     if first ~= Names.Me() then return false end
-    local _, changedN = B.Suggest("auto")
+    if undonePlan and undonePlan == wholePlan() then return false end
+    local _, changedN = B.Step(L.BLESS_AUTO_SMART, B.Suggest, "auto")
     if (changedN or 0) == 0 then return false end
     -- (somebody who always answers with his old plan: not again and again)
-    local plan = {}
-    for _, p in ipairs(B.PaladinList()) do plan[#plan + 1] = p.key .. planOf(p) end
-    plan = table.concat(plan, ";")
+    local plan = wholePlan()
     if plan ~= lastPlan or GetTime() - (lastPlanAt or -999) > 300 then ns.Print(L.BLESS_AUTO_DONE) end
     lastPlan, lastPlanAt = plan, GetTime()
     return true
@@ -2363,6 +2463,7 @@ local function rosterChanged()
         present = now
         if next(newClasses) and isPaladin() then ns.Debounce("bless-fill-new", 6, fillLater) end
     else
+        if present then B.ForgetUndo() end
         present, newClasses = nil, {}
     end
     if wanted() then ns.Debounce("bless-scan", 0.5, B.Scan) end
@@ -2372,7 +2473,7 @@ end
 B.RosterChanged = rosterChanged
 ns.On("GROUP_ROSTER_UPDATE", function() ns.Debounce("bless-roster", 1, rosterChanged) end)
 ns.On("PLAYER_ENTERING_WORLD", function() ns.Debounce("bless-roster", 2, rosterChanged) end)
-ns.On("GROUP_JOINED", function() joinedAt = GetTime(); ns.After(3, B.Request) end)
+ns.On("GROUP_JOINED", function() joinedAt = GetTime(); B.ForgetUndo(); ns.After(3, B.Request) end)
 ns.On("SPELLS_CHANGED", function()
     if not isPaladin() then return end
     ns.Debounce("bless-skills", 2, function()
@@ -2406,10 +2507,14 @@ local TEST_FIRST = { "Arwen", "Borin", "Cara", "Dorn", "Elin", "Falk", "Gwen", "
 local TEST_LAST = { "Stormwind", "Ironfist", "Lightweaver", "Shadowsong", "Morningdew", "Greyholt", "Ashvale", "Brightwater" }
 -- what the made-up raiders play: a warrior tank, a protection paladin, a feral druid
 local TEST_TYPES = { ["lgtest-warrior-1"] = "tank", ["lgtest-paladin-4"] = "tank", ["lgtest-druid-3"] = "melee" }
+local TEST_POINTS = { WARRIOR = "17/34/0", ROGUE = "15/31/5", HUNTER = "5/31/15", PRIEST = "20/31/0", MAGE = "10/0/41",
+    WARLOCK = "30/21/0", DRUID = "11/0/40", PALADIN = "35/16/0", ["lgtest-warrior-1"] = "8/5/38", ["lgtest-paladin-4"] = "0/40/11",
+    ["lgtest-druid-3"] = "0/40/11", ["lgtest-priest-4"] = "13/0/38" }
 
 function B.TestScan()
     wipe(B.status)
     wipe(B.missing)
+    wipe(B.lacks)
     wipe(B.unitHas)
     for class, units in pairs(classUnits) do
         local st = { total = #units, have = {}, left = {}, need = {}, want = {}, units = {} }
@@ -2435,7 +2540,8 @@ function B.Test(seconds)
     B.test = GetTime() + seconds
     wipe(B.paladins)
     wipe(classUnits)
-    wipe(B.members); wipe(B.unitKey); wipe(B.testTypes)
+    wipe(B.members); wipe(B.unitKey); wipe(B.testTypes); wipe(B.testPoints)
+    B.ForgetUndo()
     local n = 0
     for _, class in ipairs(B.CLASSES) do
         local count = TEST_RAID[class]
@@ -2448,6 +2554,7 @@ function B.Test(seconds)
                 local name = TEST_FIRST[(n - 1) % #TEST_FIRST + 1] .. " " .. TEST_LAST[(n - 1) % #TEST_LAST + 1]
                 addMember(unit, Names.Key(name), name, class)
                 B.testTypes[unit] = TEST_TYPES[unit]
+                B.testPoints[Names.Key(name)] = TEST_POINTS[unit] or TEST_POINTS[class]
             end
         end
     end
@@ -2459,7 +2566,7 @@ function B.Test(seconds)
     B.paladins[me] = { key = me, name = Names.Unit("player") or Names.Display(me), unit = "player", addon = "lg", me = true,
         can = isPaladin() and B.OwnSkills() or full, set = { WARRIOR = "might", ROGUE = "might", HUNTER = "might", PALADIN = "wisdom",
             PRIEST = "wisdom", MAGE = "wisdom", WARLOCK = "wisdom", DRUID = "wisdom" },
-        single = { [keyOf("lgtest-druid-3")] = "might" }, pinned = {},
+        single = { [keyOf("lgtest-druid-3")] = "might" }, pinned = { [keyOf("lgtest-druid-3")] = true },
         rank = isPaladin() and B.OwnRanks() or { kings = 1, might = 7, wisdom = 6 }, auraCan = isPaladin() and B.OwnAuras() or allAuras, aura = 1, testGroup = 1 }
     B.paladins["test lightbringer"] = { key = "test lightbringer", name = "Test Lightbringer", addon = "lg", can = full,
         set = { WARRIOR = "kings", ROGUE = "kings", HUNTER = "kings", PRIEST = "kings", MAGE = "kings", WARLOCK = "kings", DRUID = "kings", PALADIN = "kings" },
@@ -2520,7 +2627,8 @@ function B.StopTest()
     wipe(B.paladins)
     wipe(B.status)
     wipe(B.missing)
-    wipe(B.testTypes)
+    wipe(B.testTypes); wipe(B.testPoints); wipe(B.lacks)
+    B.ForgetUndo()
     rosterChanged()
     if wanted() then B.Scan() else ns.Fire("LG_BLESSINGS") end
     ns.AfterCombat("bless-bar", function() if ns.BlessingsBar then ns.BlessingsBar.Update() end end)

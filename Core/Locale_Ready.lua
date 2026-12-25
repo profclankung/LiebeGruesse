@@ -37,6 +37,13 @@ local strings = {
     RK_OPT_SCALE = "Window scale",
     RK_NOTE = "Your client sends your durability, weapon oil and bag counts to the group once per ready check (only group members receive it). Buffs are read only outside of combat.",
     RK_MODULE_OFF = "The ready check window is switched off (Modules).",
+    RK_AD_TITLE = "Liebe Grüße in the raid", RK_AD_WAIT = "Addon: waiting for answers …", RK_AD_FINE = "Addon: everyone has the current version",
+    RK_AD_NONE = "No addon (%d):", RK_AD_OLD = "Old version (%d):", RK_AD_QUIET = "No reply (%d):",
+    RK_AD_NONE_TIP = "No addon seen:", RK_AD_OLD_TIP = "Older than %s:", RK_AD_QUIET_TIP = "Has the addon, but it did not answer this check:",
+    RK_AD_REMIND = "Whisper", RK_AD_REMIND_TIP = "Whispers the guild members without the addon or with an old version – each of them once a day.",
+    RK_AD_SAY_NONE = "Hi! Please install our guild addon \"Liebe Grüße\" (CurseForge) – without it the raid analysis and the ready check miss your data.",
+    RK_AD_SAY_OLD = "Hi! Your Liebe Grüße addon is version %s, the current one is %s – please update it, thanks!",
+    RK_AD_SENT = "Ready check: whispered %d players about the addon.",
     RK_TEST_NOTE = "Test ready check with sample players – nothing is sent.",
 }
 for k, v in pairs(strings) do L[k] = v end

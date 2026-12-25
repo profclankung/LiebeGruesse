@@ -2,6 +2,18 @@
 
 All notable changes to Liebe Grüße – Guild Tools. Newest first.
 
+## [1.5.15] – 2026-12-25
+
+- feat(blessings): List every player – a switch in the Blessings window shows all names over their class again for single blessings; red edge = a blessing is missing, grey = dead or offline
+- change(blessings): Smart assign – single blessings set by hand stay (small lock) and the rest is planned around them
+- feat(blessings): Undo – a button in the Blessings window takes back Smart assign, Clear and loaded presets
+- feat(blessings): Spec icons – beside single blessings and in the player lists; unknown talents are looked up while the window is open
+- change(bis & prio): The lists that come with the addon are up to date – Shockadin: Cloak of the Unerring, Talons of the Iron Raven and Drazhuul are BiS; Shadow: Vest of Unshackled Beasts
+- change(raid analysis): One raid at a time – pick instance and evening, the running or last raid shows by itself; Raid Night no longer mixes two raids, arrows reach every pull, and who is missing or has no addon is told apart
+- fix(raid analysis): Nobody missing after a wipe – records were lost when the game reported the fight a few seconds longer, or when the next boss was pulled right away
+- feat(ready check): Who has no addon – a line for raid lead, assist and officers names players without Liebe Grüße or with an old version; one click whispers the guild members among them
+- feat(guild admin): Clean up bug reports – one click removes solved reports and old ones that did not come back, so new ones stand out
+
 ## [1.5.14] – 2026-12-25
 
 - fix(reminders): No Thorns, Righteous Fury, blessings and ready check – buffs the game hides at a boss pull no longer count as missing

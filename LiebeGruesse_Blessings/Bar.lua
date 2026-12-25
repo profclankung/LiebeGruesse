@@ -430,7 +430,7 @@ function Bar.AddSingle(anchor, after, p, onlyClass)
                         local kind = B.UnitType(m.unit, m.key, class)
                         out[#out + 1] = { value = m.key, text = ns.ColorName(m.name, class),
                             right = single and blessIcon(single, 14) or "", tag = L["BLESS_TYPE_" .. kind:upper()],
-                            setIcon = function(tex) ns.SetSpecIcon(tex, class, ns.SpecPoints(ns.Database.Member(m.key))) end }
+                            setIcon = function(tex) ns.SetSpecIcon(tex, class, B.SpecPoints(m.key, class)) end }
                     end
                 end
             end
@@ -1065,7 +1065,7 @@ end
 local function paintPlayer(b)
     local m = B.members[b.key]
     if not m then return end
-    if not ns.SetSpecIcon(b.spec, m.class, ns.SpecPoints(ns.Database.Member(b.key))) then ns.SetClassIcon(b.spec, m.class) end
+    if not ns.SetSpecIcon(b.spec, m.class, B.SpecPoints(b.key, m.class)) then ns.SetClassIcon(b.spec, m.class) end
     b.bless:SetTexture(b.blessing and B.Icon(b.blessing) or nil)
     local name = ns.Names.Display(m.name) or m.name   -- full name (two "Salty"s stay apart)
     local cr, cg, cb = ns.ClassColor(m.class)

@@ -343,6 +343,7 @@ end
 -- The fight
 ---------------------------------------------------------------------------
 local fight
+local fights = 0      -- pulls of this session (is a later one running?)
 local castFrame = CreateFrame("Frame")
 RA.castFrame = castFrame
 castFrame:SetScript("OnEvent", function(_, event, unit, _, spellID)
@@ -369,8 +370,9 @@ ns.On("ENCOUNTER_START", function(_, encounterID, name)
     if not RA.Active() or ns.IsSecret(encounterID) then return end
     -- (nothing read before the pull, e.g. a /reload in the fight: flask, food and weapon unknown)
     local base = snap or { fx = {}, bags = {}, trinkets = {}, unknown = true }
+    fights = fights + 1
     fight = { e = encounterID, n = (type(name) == "string" and not ns.IsSecret(name)) and name or nil,
-        at = ns.Now(), t0 = GetTime(), base = base, casts = {}, cdLeft = {} }
+        at = ns.Now(), t0 = GetTime(), base = base, casts = {}, cdLeft = {}, no = fights }
     -- own cooldowns still running at the pull: from the cooldown tracking's own
     -- record (taken at each cast), not read from the game
     local me = ns.Cooldowns and ns.Cooldowns.members[Names.Me() or ""]
@@ -450,9 +452,20 @@ function RA.Build(f, len, kill)
     return r
 end
 
+-- the consumables in the bags right now; nil when the game does not tell all of them
+local function bagsNow()
+    local out = {}
+    for _, id in ipairs(RA.USED_ITEMS) do
+        local n = ns.Call(C_Item and C_Item.GetItemCount or GetItemCount, id)
+        if not ns.Num(n) then return nil end
+        if n > 0 then out[id] = n end
+    end
+    return out
+end
+
 local function finish(f, len, kill)
-    if fight ~= f then return end
-    fight = nil
+    -- no later pull yet: the bags as they are now (else as they were at the end of this fight)
+    if f.no == fights then f.bagsAfter = nil end
     learnTrinkets(f.base.trinkets or {})
     local r = RA.Build(f, len, kill)
     RA.last = r
@@ -469,8 +482,18 @@ ns.On("ENCOUNTER_END", function(_, encounterID, _, _, _, success)
     castFrame:UnregisterAllEvents()
     local len = GetTime() - f.t0
     local kill = (not ns.IsSecret(success)) and success == 1
-    -- the bags are counted once the fight is over (potions taken at the very end count)
-    ns.AfterCombat("ra-finish", function() finish(f, len, kill) end)
+    fight = nil
+    f.bagsAfter = bagsNow()
+    -- the next boss pulled before the state was read again: its bags start here
+    if f.bagsAfter and snap and snap == f.base then
+        local s = {}
+        for k, v in pairs(snap) do s[k] = v end
+        s.bags = f.bagsAfter
+        snap = s
+    end
+    -- the bags are counted once the fight is over (potions taken at the very end count);
+    -- every fight waits on its own: the next pull does not throw this one away
+    ns.AfterCombat("ra-finish-" .. f.no, function() finish(f, len, kill) end)
 end)
 -- left the raid in the fight: nothing is sent
 ns.On("GROUP_LEFT", function() fight = nil; castFrame:UnregisterAllEvents() end)

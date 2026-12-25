@@ -47,11 +47,11 @@ local function create()
         win.pulls:SetShown(key == "pulls")
         win.night:SetShown(key == "night")
     end)
-    -- the raid night on the right of the tab row (for both views)
-    win.nightPick = A.NightPicker(win, 200)
-    win.nightPick:SetPoint("TOPRIGHT", win, "TOPRIGHT", -16, -53)
+    -- the raid on the right of the tab row (for both views)
+    win.raidPick = A.RaidPicker(win, 280)
+    win.raidPick:SetPoint("TOPRIGHT", win, "TOPRIGHT", -16, -53)
     win.tabs:SetPoint("TOPLEFT", 16, -52)
-    win.tabs:SetPoint("RIGHT", win.nightPick, "LEFT", -12, 0)
+    win.tabs:SetPoint("RIGHT", win.raidPick, "LEFT", -12, 0)
     win.tabs:Select("pulls")
 
     win:SetScript("OnShow", function(self) self:Raise(); self.key:SetText(keyText()); A.Redraw() end)
@@ -63,10 +63,13 @@ end
 function A.Open(id)
     if not A.CanSee() then ns.Print(L.AN_ONLY_OFFICERS); return end
     if not win then create() end
-    -- (a pull of another night: the picker goes back to every night)
+    -- (a pull of another raid: the picker goes to that raid)
     if id then
         local p = A.ByID(id)
-        if p and A.night and A.Night(p) ~= A.night then A.night = nil end
+        if p and A.raid ~= "all" and A.RaidKey(p) ~= A.RaidShown() then
+            A.raid = nil
+            if A.RaidKey(p) ~= A.RaidShown() then A.raid = A.RaidKey(p) end
+        end
         A.selected = id; win.tabs:Select("pulls")
     end
     win:Show()

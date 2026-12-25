@@ -4,8 +4,10 @@
 -- below it the single blessings of that paladin ("icon Name"). Hovering a cell
 -- unfolds the class for that paladin's singles, hovering or clicking a class
 -- head its players (wheel = your single, click = pick a paladin's blessing).
+-- Option "listPlayers" (footer, settings): every player listed by name over his
+-- class instead, for single blessings without unfolding anything.
 -- Header: smart assign, announce, clear (raid lead: whisper), presets, refresh,
--- settings. Footer: free assignment, hint. Movable, remembers its place.
+-- undo, settings. Footer: free assignment, hint. Movable, remembers its place.
 -- Nothing runs while it is closed.
 local _, ns = ...
 local UI, Theme, L = ns.UI, ns.Theme, ns.L
@@ -16,10 +18,13 @@ ns.BlessAssign = A
 
 local PAD, NAME_W, COL_W, HEAD_H, CLASS_H = 14, 186, 90, 52, 46
 local ROW_H, BADGE, CELL_TOP, FOOT_H = 58, 30, 46, 40
+local CHIP_H, CHIP_GAP = 24, 3   -- the player list over the table (option)
 local BADGE_X = -14            -- icon and count together sit in the middle of the column
 local frame
 local rowsUI, heads = {}, {}
-A.rows, A.heads = rowsUI, heads   -- (tests)
+local chips = {}               -- [class index] = { player buttons }
+A.rows, A.heads, A.chips = rowsUI, heads, chips   -- (tests)
+local function listed() return B.Settings().listPlayers == true end
 
 local function isLead()
     if not ns.InGroup() then return false end
@@ -287,13 +292,18 @@ local function create()
     frame.presets.tip, frame.presets.tipLines = L.BLESS_PRESETS, { L.BLESS_PRESETS_TIP }
     frame.sep = UI.Fill(frame, "border", "ARTWORK")
     frame.sep:SetSize(1, 20)
-    frame.sep:SetPoint("RIGHT", frame.presets, "LEFT", -9, 0)
+    -- undo: the plan as it was before Smart assign, Clear or a preset
+    frame.undo = UI.IconButton(frame, "undo-2", 22, function(self)
+        if B.Undo() then A.Draw() end
+        if self:IsMouseOver() then self:GetScript("OnEnter")(self) end
+    end)
+    frame.undo:SetPoint("RIGHT", frame.presets, "LEFT", -4, 0)
+    frame.undo.tip = L.BLESS_UNDO
+    frame.sep:SetPoint("RIGHT", frame.undo, "LEFT", -9, 0)
     -- clear every assignment you may edit; a raid lead who is no paladin whispers them instead
     frame.second = UI.Button(frame, L.BLESS_CLEAR, 90, 28, function()
         if frame.second.whisper then B.WhisperAll(); return end
-        local n = 0
-        for _, p in ipairs(B.PaladinList()) do if B.CanEdit(p) and B.Clear(p) then n = n + 1 end end
-        if n == 0 then ns.Print(L.BLESS_CANT_EDIT) end
+        if B.ClearAll() == 0 then ns.Print(L.BLESS_CANT_EDIT) end
     end, "x")
     frame.second:SetPoint("RIGHT", frame.sep, "LEFT", -9, 0)
     frame.announce = UI.Button(frame, L.BLESS_ANNOUNCE, 100, 28, function() B.Announce() end, "megaphone")
@@ -327,8 +337,10 @@ local function create()
         h.chevron = UI.Icon(h, "chevron-down", 9, "muted")
         h.chevron:SetPoint("LEFT", h.count, "RIGHT", 2, 0)
         -- hovering or a click: the players of the class (singles)
-        h:SetScript("OnEnter", function(self) P.ShowClass(self) end)
-        h:SetScript("OnClick", function(self) P.ShowClass(self) end)
+        -- (not while the names are listed above anyway)
+        local function unfold(self) if not listed() then P.ShowClass(self) end end
+        h:SetScript("OnEnter", unfold)
+        h:SetScript("OnClick", unfold)
         heads[i] = h
     end
     -- last column: the aura of each paladin
@@ -339,7 +351,17 @@ local function create()
     frame.auraSub:SetPoint("TOP", frame.auraHead, "BOTTOM", 0, -2)
     frame.auraSub:SetText(L.BLESS_AURA_HEAD_SUB)
 
-    -- footer: free assignment, the hint
+    -- over the table (option): the players of every class by name
+    frame.plHead = UI.Text(frame, 13, "text", nil, nil, true)
+    frame.plHead:SetPoint("TOPLEFT", PAD + 1, -(HEAD_H + 12))
+    frame.plHead:SetText(L.BLESS_PLAYERS_HEAD)
+    frame.plHint = UI.Text(frame, 10, "muted")
+    frame.plHint:SetPoint("TOPLEFT", frame.plHead, "BOTTOMLEFT", 0, -4)
+    frame.plHint:SetWidth(NAME_W - 14)
+    frame.plHint:SetWordWrap(true)
+    frame.plHint:SetText(L.BLESS_PLAYERS_HINT)
+
+    -- footer: free assignment, the player list, the hint
     frame.footBg = UI.Fill(frame, "panel", "BACKGROUND")
     frame.footBg:SetPoint("BOTTOMLEFT", 1, 1); frame.footBg:SetPoint("BOTTOMRIGHT", -1, 1); frame.footBg:SetHeight(FOOT_H - 1)
     frame.footRule = UI.Fill(frame, "borderDim", "ARTWORK")
@@ -349,12 +371,78 @@ local function create()
         function(v) B.Settings().freeAssign = v; B.Share(B.Me()) end, L.BLESS_FREE_TIP)
     free:SetPoint("BOTTOMLEFT", PAD, 9)
     frame.free = free
+    local list = UI.Check(frame, L.BLESS_LIST_PLAYERS, listed,
+        function(v) B.Settings().listPlayers = v; P.HideFlies(); A.Draw() end, L.BLESS_LIST_PLAYERS_TIP)
+    list:SetPoint("LEFT", free, "RIGHT", 18, 0)
+    frame.list = list
     frame.hint = UI.Text(frame, 11, "muted", "RIGHT")
     frame.hint:SetPoint("BOTTOMRIGHT", -PAD, 14)
     frame.hint:SetText(L.BLESS_ASSIGN_HINT)
     frame.empty = UI.Empty(frame.card)
     frame:HookScript("OnShow", function() A.Draw() end)
+    -- while it is open: talents of players nobody knows yet (their spec icon, and what
+    -- Smart assign plans for them), and who died or went offline in the player list
+    frame.elapsed = 0
+    ns.OnUpdate(frame, "Assign.lua:look", function(self, el)
+        self.elapsed = self.elapsed + el
+        if self.elapsed < 2.2 then return end
+        self.elapsed = 0
+        if B.test then return end
+        A.LookUpSpecs()
+        if listed() and A.AwaySig() ~= self.awaySig then A.Draw() end
+    end)
     frame:Hide()
+end
+
+-- one inspect at a time, twice per player at most (Inspect.Request has the rules: range, no combat)
+local asked = {}
+function A.LookUpSpecs()
+    if ns.InCombat() then return false end
+    for key, m in pairs(B.members) do
+        if key ~= ns.Names.Me() and (asked[key] or 0) < 2 and not B.SpecPoints(key, m.class) and ns.Inspect.Request(m.unit, true) then
+            asked[key] = (asked[key] or 0) + 1
+            return true
+        end
+    end
+    return false
+end
+ns.On("LG_PROFILE", function(_, key)
+    if frame and frame:IsShown() and key and B.members[key] then ns.Debounce("bless-assign-draw", 0.2, A.Draw) end
+end)
+function A.AwaySig()
+    local out = {}
+    for key, m in pairs(B.members) do local a = B.Away(m.unit); if a then out[#out + 1] = key .. a end end
+    table.sort(out)
+    return table.concat(out, ",")
+end
+
+-- the players of every class by name, each column over its class; returns the
+-- height it takes (0: switched off or nobody there)
+local function drawPlayers()
+    local on, most = listed(), 0
+    for i, class in ipairs(B.CLASSES) do
+        local keys = on and P.ClassPlayers(class) or {}
+        chips[i] = chips[i] or {}
+        for j, key in ipairs(keys) do
+            local b = chips[i][j]
+            if not b then
+                b = P.Button(frame)
+                b.short = true
+                b.bg = UI.Fill(b, "rowAlt", "BACKGROUND"); b.bg:SetAllPoints()
+                b:SetSize(COL_W - 4, CHIP_H)
+                b:SetPoint("TOPLEFT", colX(i) + 1, -(HEAD_H + 10 + (j - 1) * (CHIP_H + CHIP_GAP)))
+                chips[i][j] = b
+            end
+            b:Set(key)
+        end
+        for j = #keys + 1, #chips[i] do chips[i][j]:Hide(); chips[i][j].key = nil end
+        most = math.max(most, #keys)
+    end
+    frame.plHead:SetShown(most > 0); frame.plHint:SetShown(most > 0)
+    if most == 0 then return 0 end
+    -- (at least as high as the heading and its hint on the left)
+    local text = 12 + 16 + 4 + math.max(12, frame.plHint:GetStringHeight() or 0) + 10
+    return math.max(text, 10 + most * (CHIP_H + CHIP_GAP) - CHIP_GAP + 10)
 end
 
 function A.Draw()
@@ -374,12 +462,21 @@ function A.Draw()
     frame.second:SetText(lead and L.BLESS_WHISPER_BTN or L.BLESS_CLEAR)
     frame.second.tip = { lead and L.BLESS_WHISPER_TIP or L.BLESS_CLEAR_TIP }
     frame.free.toggle:Refresh()
+    frame.list.toggle:Refresh()
+    local step = B.UndoLabel()
+    frame.undo:SetEnabled(step ~= nil)
+    frame.undo:SetAlpha(step and 1 or 0.35)
+    frame.undo.tipLines = { step and L.BLESS_UNDO_TIP:format(step) or L.BLESS_UNDO_NONE }
+    frame.awaySig = listed() and A.AwaySig() or nil
+    local top = HEAD_H + drawPlayers()
+    frame.card:ClearAllPoints()
+    frame.card:SetPoint("TOPLEFT", 1, -top); frame.card:SetPoint("TOPRIGHT", -1, -top)
     local solo = not ns.InGroup() and not B.test
     local players, singles = 0, 0
     for i, class in ipairs(B.CLASSES) do
         local n = #(B.classUnits[class] or {})
         heads[i].count:SetText(n > 0 and (n == 1 and L.BLESS_ONE_PLAYER or L.BLESS_N_PLAYERS:format(n)) or "–")
-        heads[i].chevron:SetShown(n > 0)
+        heads[i].chevron:SetShown(n > 0 and not listed())
         players = players + n
         heads[i]:SetAlpha((n > 0 or solo) and 1 or 0.35)
     end
@@ -453,7 +550,7 @@ function A.Draw()
         y = y + 96
     end
     frame.card:SetHeight(y)
-    frame:SetHeight(HEAD_H + y + FOOT_H + 1)
+    frame:SetHeight(top + y + FOOT_H + 1)
     P.UpdateFly()
     P.Retip()
 end

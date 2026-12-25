@@ -145,12 +145,30 @@ local function findPull(e, at)
     end
 end
 
+-- the raid instance we are in (nil outside: a world boss)
+local function placeNow()
+    if not ns.RaidInstance() then return nil end
+    local name = ns.Call(GetInstanceInfo)
+    if type(name) == "string" and name ~= "" and not ns.IsSecret(name) then return name end
+end
+
+-- too many pulls: whole raids go, the oldest first – never a part of one (so up
+-- to one raid more than the setting stays). list: oldest first
+local function trim(list)
+    while #list > A.Keep() do
+        local key, n = A.RaidKey(list[1]), 0
+        for _, p in ipairs(list) do if A.RaidKey(p) == key then n = n + 1 end end
+        if #list - n < A.Keep() then return end
+        for i = #list, 1, -1 do if A.RaidKey(list[i]) == key then table.remove(list, i) end end
+    end
+end
+
 local function newPull(e, name, at)
     local list = A.Pulls()
     local p = { id = ("%s:%d"):format(tostring(e), at), e = e, n = name, at = at, p = {}, roster = {} }
     list[#list + 1] = p
     table.sort(list, function(a, b) return (a.at or 0) < (b.at or 0) end)
-    while #list > A.Keep() do table.remove(list, 1) end
+    trim(list)
     return p
 end
 
@@ -169,39 +187,70 @@ end
 function A.Night(p) return date("%Y-%m-%d", (p.at or 0) - NIGHT_SHIFT) end
 function A.NightTitle(p) return date("%a %d %b", (p.at or 0) - NIGHT_SHIFT) end
 
--- the raid night picked above the views (A.Night key; nil = every night)
-A.night = nil
--- every raid night, newest first: { key, title, n (pulls), at (first pull) }
-function A.Nights()
+-- which raid a boss belongs to: by its encounter id (pulls kept before the place
+-- was noted, and the same raid from clients in other languages), else the place
+-- noted at the pull. { first id, last id, raid }
+local BOSS_RAID = {
+    { 3337, 3349, "Hyjal Summit" }, { 3483, 3491, "The Barrow Deeps" }, { 1084, 1084, "Onyxia's Lair" },
+    { 663, 672, "Molten Core" }, { 610, 617, "Blackwing Lair" }, { 709, 717, "Temple of Ahn'Qiraj" },
+    { 718, 723, "Ruins of Ahn'Qiraj" }, { 784, 793, "Zul'Gurub" }, { 1107, 1121, "Naxxramas" },
+    { 267, 276, "Blackrock Spire" }, { 3062, 3069, "Blackrock Spire" },
+}
+local function placeKey(p)
+    for _, b in ipairs(BOSS_RAID) do
+        if ns.Num(p.e) and p.e >= b[1] and p.e <= b[2] then return b[3] end
+    end
+    return p.z
+end
+function A.Place(p) return p.z or placeKey(p) or L.AN_WORLD end
+-- one raid = one instance on one raid night
+function A.RaidKey(p) return A.Night(p) .. "|" .. (placeKey(p) or "?"):lower() end
+
+-- the raid picked above the views: nil = the newest one (a running raid shows by
+-- itself), "all", or the key of a raid
+A.raid = nil
+-- every raid, the newest first: { key, title (instance), day, n (pulls), at (first), last (last pull) }
+function A.Raids()
     local out, byKey = {}, {}
     for _, p in ipairs(A.Sorted()) do
-        local k = A.Night(p)
+        local k = A.RaidKey(p)
         local e = byKey[k]
-        if not e then e = { key = k, title = A.NightTitle(p), n = 0, at = p.at or 0 }; byKey[k] = e; out[#out + 1] = e end
+        if not e then e = { key = k, title = A.Place(p), day = A.NightTitle(p), n = 0, at = p.at or 0, last = p.at or 0 }; byKey[k] = e; out[#out + 1] = e end
         e.n = e.n + 1
         e.at = math.min(e.at, p.at or e.at)
     end
     return out, byKey
 end
--- the pulls the views show: those of the picked night (all when none or it is gone), newest first
+-- the key of the raid shown ("all": every one), nil without pulls
+function A.RaidShown()
+    if A.raid == "all" then return "all" end
+    local newest
+    for _, p in ipairs(A.Sorted()) do
+        local k = A.RaidKey(p)
+        newest = newest or k
+        if not A.raid or k == A.raid then return k end
+    end
+    A.raid = nil   -- (the picked raid is gone)
+    return newest
+end
+-- the pulls the views show, newest first
 function A.Shown()
-    local list = A.Sorted()
-    if not A.night then return list end
+    local list, key = A.Sorted(), A.RaidShown()
+    if key == "all" then return list end
     local out = {}
-    for _, p in ipairs(list) do if A.Night(p) == A.night then out[#out + 1] = p end end
-    if #out == 0 then A.night = nil; return list end
+    for _, p in ipairs(list) do if A.RaidKey(p) == key then out[#out + 1] = p end end
     return out
 end
 
--- the pulls of the night of p, oldest first, and the number of p in it
-function A.NightPulls(p)
-    local key, out = A.Night(p), {}
-    for _, q in ipairs(A.Pulls()) do if A.Night(q) == key then out[#out + 1] = q end end
+-- the pulls of the raid of p, oldest first, and the number of p in it
+function A.RaidPulls(p)
+    local key, out = A.RaidKey(p), {}
+    for _, q in ipairs(A.Pulls()) do if A.RaidKey(q) == key then out[#out + 1] = q end end
     table.sort(out, function(a, b) return (a.at or 0) < (b.at or 0) end)
     return out
 end
 function A.Number(p)
-    for i, q in ipairs(A.NightPulls(p)) do if q == p then return i end end
+    for i, q in ipairs(A.RaidPulls(p)) do if q == p then return i end end
     return 1
 end
 
@@ -245,6 +294,9 @@ ns.On("ENCOUNTER_END", function(_, e, _, _, _, success)
     p.l = math.floor(GetTime() - c.t0 + 0.5)
     if not ns.IsSecret(success) then p.ok = success == 1 end
     p.roster = rosterNow()
+    p.z = p.z or placeNow()
+    -- the first boss of a new raid: the views go to it, also when an older raid was picked
+    if A.raid ~= "all" and #A.RaidPulls(p) == 1 then A.raid = nil end
     changed()
     A.ToastSoon(p)
 end)
@@ -296,7 +348,13 @@ end
 
 local GROUP = { RAID = true, PARTY = true, INSTANCE_CHAT = true, LOCAL = true }
 function A.Add(sender, d)
-    local p = findPull(d.e, d.at) or newPull(d.e, d.n, d.at)
+    local p = findPull(d.e, d.at)
+    if not p then
+        p = newPull(d.e, d.n, d.at)
+        -- (our own client missed the end of the fight, e.g. a /reload in it: the
+        -- group now tells who is missing)
+        if IsInRaid() and not A.testing then p.roster, p.z = rosterNow(), placeNow() end
+    end
     p.n = p.n or d.n
     local key = Names.Key(sender)
     p.p[key] = d
@@ -311,7 +369,7 @@ end
 -- and take it, by whisper; pulls of the last two weeks, merged by pull id.
 ---------------------------------------------------------------------------
 local SHARE_DAYS, SHARE_MAX = 14, 40
-local function pack(p) return { id = p.id, e = p.e, n = p.n, at = p.at, p = p.p, roster = p.roster } end
+local function pack(p) return { id = p.id, e = p.e, n = p.n, at = p.at, z = p.z, p = p.p, roster = p.roster } end
 local function count(t) local n = 0; for _ in pairs(t or {}) do n = n + 1 end; return n end
 local function officersOnline()
     local names = {}
@@ -338,6 +396,7 @@ function A.Merge(list)
             if fresh then
                 p = { id = id, e = e, n = type(x.n) == "string" and x.n:sub(1, 60) or nil, at = at, p = {}, roster = {} }
             end
+            p.z = p.z or (type(x.z) == "string" and x.z ~= "" and ns.Clean(x.z:sub(1, 60)) or nil)
             local got = 0
             for key, r in pairs(x.p) do
                 if type(key) == "string" and #key <= 64 and not p.p[key] then
@@ -354,7 +413,7 @@ function A.Merge(list)
     end
     if added > 0 then
         table.sort(own, function(a, b) return (a.at or 0) < (b.at or 0) end)
-        while #own > A.Keep() do table.remove(own, 1) end
+        trim(own)
         changed()
     end
     return added
@@ -369,7 +428,7 @@ function A.ShareNight(p)
     local names = officersOnline()
     if #names == 0 then ns.Print(L.AN_SHARE_NONE); return 0 end
     local out = {}
-    for _, q in ipairs(A.NightPulls(p)) do out[#out + 1] = pack(q) end
+    for _, q in ipairs(A.RaidPulls(p)) do out[#out + 1] = pack(q) end
     send("RAS", { pulls = out }, names)
     ns.Print(L.AN_SHARE_SENT:format(#out, #names))
     return #out
@@ -512,6 +571,19 @@ function A.Rows(p)
     table.sort(missing, function(a, b) return a.key < b.key end)
     for _, m in ipairs(missing) do rows[#rows + 1] = m end
     return rows
+end
+
+-- who was there without a record in this pull: "lost" sent one in another pull of
+-- the raid (it did not arrive this time), "none" never did (no addon, old version)
+function A.Missing(p, pulls)
+    local lost, none = {}, {}
+    local sent = {}
+    for _, q in ipairs(pulls or A.RaidPulls(p)) do for key in pairs(q.p) do sent[key] = true end end
+    for key in pairs(p.roster or {}) do
+        if not p.p[key] then local t = sent[key] and lost or none; t[#t + 1] = key end
+    end
+    table.sort(lost); table.sort(none)
+    return lost, none
 end
 
 -- the numbers of the tiles

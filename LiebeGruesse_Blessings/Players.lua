@@ -28,6 +28,20 @@ P.First = first
 -- full names everywhere (two "Salty"s in one raid must stay apart)
 local function full(name) return Names.Display(name or "") or name or "?" end
 P.Full = full
+-- his spec as an icon in a text ("" while his talents are unknown)
+local function specText(key, class, size)
+    local tex = ns.SpecIcon(class, B.SpecPoints(key, class))
+    return tex and ("|T%s:%d:%d:0:0:64:64:5:59:5:59|t "):format(tex, size, size) or ""
+end
+-- a small lock on the corner of a blessing icon: set by hand, Smart assign keeps it
+local function lockBadge(parent)
+    local f = CreateFrame("Frame", nil, parent)
+    f:SetSize(11, 11)
+    f.bg = UI.Fill(f, "bg", "BACKGROUND"); f.bg:SetAllPoints()
+    f.icon = UI.Icon(f, "lock", 9, "accent"); f.icon:SetPoint("CENTER")
+    f:Hide()
+    return f
+end
 
 -- the first name where room is short (singles in a cell); two players with the
 -- same first name keep their initial ("Salty B."). The tooltip has the full name.
@@ -90,6 +104,7 @@ local function hideFlies()
     if P.fly then P.fly:Hide() end
     if P.classFly then P.classFly:Hide() end
 end
+P.HideFlies = hideFlies
 
 -- mouse wheel on a player: your own single blessing for him
 function P.Cycle(key, delta, p)
@@ -108,6 +123,7 @@ function P.TipLines(key, class)
         local text = Theme.HexColor("muted", full(g.p.name or g.p.key) .. ": ") .. icon(g.blessing, 14) .. " " .. (B.Name(g.blessing) or "")
         if g.single then
             text = text .. Theme.HexColor("accent", "  " .. (g.classB and L.BLESS_TIP_INSTEAD_OF:format(B.Name(g.classB)) or L.BLESS_TIP_SINGLE_SHORT))
+            if g.pinned then text = text .. Theme.HexColor("muted", " · " .. L.BLESS_SRC_PINNED) end
         end
         lines[#lines + 1] = text
     end
@@ -122,6 +138,13 @@ local function tooltip(owner, key, extra, anchorTo, anchor)
     local cr, cg, cb = ns.ClassColor(m.class)
     GameTooltip:SetText(m.name, cr, cg, cb)
     for _, line in ipairs(P.TipLines(key, m.class)) do GameTooltip:AddLine(line, 1, 1, 1) end
+    local away, lacks = B.Away(m.unit), B.lacks[key]
+    if away then GameTooltip:AddLine(Theme.HexColor("muted", away == "dead" and L.BLESS_DEAD or L.BLESS_OFFLINE))
+    elseif lacks then
+        local names = {}
+        for i, b in ipairs(lacks) do names[i] = B.Name(b) end
+        GameTooltip:AddLine(Theme.HexColor("bad", L.BLESS_TIP_MISSING:format(table.concat(names, ", "))))
+    end
     GameTooltip:AddLine(extra or L.BLESS_PLAYER_LIST_TIP, 0.5, 0.5, 0.5, true)
     GameTooltip:Show()
 end
@@ -235,7 +258,7 @@ local function makePicker()
     function f.Draw()
         local m = B.members[f.key]
         if not m then f:Hide(); return end
-        if not ns.SetSpecIcon(f.spec, m.class, ns.SpecPoints(ns.Database.Member(m.key))) then ns.SetClassIcon(f.spec, m.class) end
+        if not ns.SetSpecIcon(f.spec, m.class, B.SpecPoints(m.key, m.class)) then ns.SetClassIcon(f.spec, m.class) end
         f.title:SetText(ns.ColorName(m.name, m.class))
         local kind = B.UnitType(m.unit, m.key, m.class)
         f.sub:SetText(L.BLESS_PICK_TITLE:format(L["BLESS_TYPE_" .. kind:upper()] or kind))
@@ -312,7 +335,7 @@ function P.Picker(anchor, key)
 end
 
 ---------------------------------------------------------------------------
--- Player button (list under a class head)
+-- Player button (list under a class head; .short: first names, narrow columns)
 ---------------------------------------------------------------------------
 local function playerClick(self, mouse)
     if not self.key then return end
@@ -334,6 +357,18 @@ function P.Button(parent)
     b.hl = UI.Fill(b, "hover", "HIGHLIGHT"); b.hl:SetAllPoints()
     b.mark = UI.Fill(b, "accent", "ARTWORK")
     b.mark:SetPoint("TOPLEFT"); b.mark:SetPoint("BOTTOMLEFT"); b.mark:SetWidth(2)
+    -- red: a blessing he should have is missing (edge all around in the player list)
+    b.bad = UI.Fill(b, "bad", "OVERLAY")
+    b.bad:SetPoint("TOPLEFT"); b.bad:SetPoint("BOTTOMLEFT"); b.bad:SetWidth(2)
+    b.edge = {}
+    for i, e in ipairs({ { "TOPLEFT", "TOPRIGHT" }, { "BOTTOMLEFT", "BOTTOMRIGHT" }, { "TOPRIGHT", "BOTTOMRIGHT" } }) do
+        local t = UI.Fill(b, "bad", "OVERLAY")
+        t:SetPoint(e[1]); t:SetPoint(e[2])
+        if i < 3 then t:SetHeight(1) else t:SetWidth(1) end
+        b.edge[i] = t
+    end
+    b.lock = lockBadge(b)
+    b.lock:SetPoint("BOTTOMRIGHT", 0, 1)
     b.spec = b:CreateTexture(nil, "ARTWORK"); b.spec:SetSize(P.ICON, P.ICON); b.spec:SetPoint("LEFT", 4, 0)
     b.icons = UI.Text(b, P.FONT, "text", "RIGHT")
     b.icons:SetPoint("RIGHT", -2, 0)
@@ -353,14 +388,25 @@ function P.Button(parent)
         local m = B.members[key]
         if not m then self:Hide(); return false end
         self.class = m.class
-        if not ns.SetSpecIcon(self.spec, m.class, ns.SpecPoints(ns.Database.Member(key))) then ns.SetClassIcon(self.spec, m.class) end
+        if not ns.SetSpecIcon(self.spec, m.class, B.SpecPoints(key, m.class)) then ns.SetClassIcon(self.spec, m.class) end
+        -- dead or offline: grey, and not marked as missing (nobody can bless him now)
+        local away = B.Away(m.unit)
+        local lacks = not away and B.lacks[key] ~= nil
+        self.away, self.lacks = away, lacks
+        self.spec:SetDesaturated(away ~= nil)
+        self:SetAlpha(away and 0.6 or 1)
+        self.bad:SetShown(lacks)
+        for _, t in ipairs(self.edge) do t:SetShown(lacks and self.short == true) end
+        local name = self.short and P.Short(m.name) or full(m.name)
         local cr, cg, cb = ns.ClassColor(m.class)
-        local text = ns.Hex(cr, cg, cb, full(m.name))
+        local text = away and Theme.HexColor("muted", name) or ns.Hex(cr, cg, cb, name)
         self.name:SetText(query and ns.Highlight(text, query) or text)
-        local icons = {}
+        local icons, pinned = {}, false
         for _, g in ipairs(B.GivenTo(key, m.class)) do
             if g.single and #icons < 2 then icons[#icons + 1] = icon(g.blessing, P.ICON) end
+            pinned = pinned or g.pinned
         end
+        self.lock:SetShown(pinned)
         -- no single: the name gets the whole width (no empty icon slot)
         self.icons:SetText(table.concat(icons, ""))
         self.icons:SetShown(#icons > 0)
@@ -390,6 +436,8 @@ local function lineButton(cell, i)
     l.text:SetPoint("LEFT", 3, 0)
     l.text:SetPoint("RIGHT", -1, 0)
     l.text:SetWordWrap(false)
+    l.lock = lockBadge(l)
+    l.lock:SetPoint("BOTTOMLEFT", 3 + P.ICON - 8, 0)
     l:SetScript("OnClick", function(self, mouse)
         if not self.p or not self.key then return end
         if not B.CanEdit(self.p) then ns.Print(L.BLESS_CANT_EDIT); return end
@@ -426,7 +474,8 @@ function P.CellLines(cell, p, class, y, query)
         local cr, cg, cb = ns.ClassColor(s.member.class)
         local has = B.SingleState(s.key, s.blessing)
         local name = ns.Hex(cr, cg, cb, P.Short(s.member.name))
-        l.text:SetText(icon(s.blessing, P.ICON) .. " " .. (query and ns.Highlight(name, query) or name))
+        l.lock:SetShown(s.pinned and true or false)
+        l.text:SetText(icon(s.blessing, P.ICON) .. " " .. specText(s.key, s.member.class, 13) .. (query and ns.Highlight(name, query) or name))
         l:SetAlpha(has and 1 or 0.8)
         l:Show()
     end
@@ -455,6 +504,8 @@ local function flyLine(f, i)
     l.icon:SetSize(P.ICON, P.ICON)
     l.icon:SetPoint("LEFT", 6, 0)
     ns.Theme.Crop(l.icon)
+    l.lock = lockBadge(l)
+    l.lock:SetPoint("BOTTOMRIGHT", l.icon, "BOTTOMRIGHT", 3, -2)
     l.dash = UI.Text(l, P.FONT, "borderDim", "CENTER")
     l.dash:SetPoint("CENTER", l.icon, "CENTER", 0, 0)
     l.dash:SetText("—")
@@ -547,7 +598,8 @@ local function makeFly()
             end
             l.mark:SetShown(single ~= nil)
             local mr, mg, mb = ns.ClassColor(m and m.class or class)
-            l.name:SetText(ns.Hex(mr, mg, mb, full(m and m.name or key)))
+            l.name:SetText(specText(key, m and m.class or class, P.ICON - 2) .. ns.Hex(mr, mg, mb, full(m and m.name or key)))
+            l.lock:SetShown(single ~= nil and p.pinned ~= nil and p.pinned[key] == true)
             l:SetAlpha(B.CanEdit(p) and 1 or 0.6)
             l:Show()
             y = y + P.LINE_H
