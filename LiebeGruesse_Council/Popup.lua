@@ -67,7 +67,8 @@ end
 -- "Two-hand sword · not on your list", "Tier token · Warrior, Rogue"; an upgrade of
 -- your list (P1, P2) comes back as second and third value: tier, "P1 · BiS for you"
 local function kindLine(item, info)
-    if item.ty == "token" then
+    local tok = ns.Bis and ns.Bis.Token(item.s)
+    if item.ty == "token" and not (tok and ns.Bis.HasData()) then
         local cls = Council.ClassNames(item.s)
         return L.LCX_TOKEN .. (cls and (" · " .. cls) or "")
     end
@@ -76,6 +77,7 @@ local function kindLine(item, info)
     local _, _, subType, _, _, classID = ns.Call(instant, item.s)
     if classID == 2 and type(subType) == "string" and subType ~= "" and slot ~= subType then slot = slot .. " " .. subType:lower() end
     local parts, tier, tag = {}, nil, nil
+    if tok then slot = L.LCX_TOKEN end
     if slot ~= "" then parts[#parts + 1] = slot end
     -- (no item level: room for the prio hint)
     -- the guild's list: "P1 BiS for you", "P2 close to BiS (−0.6)", "– not on your list"
@@ -85,6 +87,8 @@ local function kindLine(item, info)
         if spec and Bis.HasList(spec) then
             local gear = ns.Profile and ns.Profile.ReadGear("player") or {}
             local ev = Bis.Evaluate(item.s, spec, Bis.WornFor(item.s, spec, gear))
+            -- a token: the set piece it becomes for your spec
+            if ev.piece then parts = { L.BIS_POP_PIECE:format(Items.NameText("item:" .. ev.piece)) } end
             local hint
             if ev.status == "has" then hint = L.BIS_POP_HAS
             elseif ev.tier == "p1" then hint = L.BIS_POP_P1
@@ -110,7 +114,8 @@ local function markTier(c, tier, tag)
         local r, g, b = tonumber(hex:sub(3, 4), 16) / 255, tonumber(hex:sub(5, 6), 16) / 255, tonumber(hex:sub(7, 8), 16) / 255
         c.bar:SetVertexColor(r, g, b, 1)
         c:SetBackdropBorderColor(r, g, b, 1)
-        c.tag:SetBackdropColor(r, g, b, 1)
+        c.tag:SetBackdropColor(r, g, b, 0.2)
+        c.tag.text:SetTextColor(r, g, b)
         c.tag.text:SetText(tag)
         c.tag:SetWidth(math.ceil(c.tag.text:GetStringWidth() or 80) + 12)
         c.kind:SetPoint("LEFT", c.tag, "RIGHT", 7, 0)
@@ -121,7 +126,7 @@ local function markTier(c, tier, tag)
     c.kind:SetPoint("RIGHT", c.worn, "LEFT", -8, 0)
 end
 
-local refresh
+local refresh, giveBack
 local previewing   -- building / drawing the preview instance of the settings
 
 local function respond(i, key)
@@ -164,7 +169,6 @@ local function buildCard(parent, i)
     c.tag:SetPoint("TOPLEFT", c.icon, "TOPRIGHT", 8, -15)
     c.tag.text = UI.Text(c.tag, 10.5, "text", "CENTER", nil, true)
     c.tag.text:SetPoint("CENTER", 0, 0)
-    c.tag.text:SetTextColor(0.06, 0.06, 0.07)
     c.icon:EnableMouse(true)
     c.icon:SetScript("OnEnter", function(self) local s = Council.session; local it = s and s.items[i]; if it then Items.ShowTooltip(self, it.s) end end)
     c.icon:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -293,7 +297,7 @@ local function create()
         MAX_BODY = math.max(160, math.floor(frame:GetHeight() + 0.5) - HEAD_H - FOOT_H - 60)
         if refresh then refresh() end
     end
-    grip:HookScript("OnMouseUp", takeSize)
+    grip:HookScript("OnMouseUp", function() takeSize(); if ns.CouncilPopup then ns.CouncilPopup.Dock() end end)
     grip:HookScript("OnDoubleClick", function() W, MAX_BODY = 440, 380; frame:SetWidth(W); if refresh then refresh() end end)
     frame.lgTitleH = HEAD_H
     UI.Float(frame)
@@ -301,13 +305,13 @@ local function create()
     frame:EnableMouse(true)
     frame:RegisterForDrag("LeftButton")
     frame:SetClampedToScreen(true)
-    -- (dragged: it stays where it was put until the next vote; else it sits
-    -- right of the suggestions / the council window)
-    frame:SetScript("OnDragStart", function(self) self.moved = true; self:StartMoving() end)
-    frame:SetScript("OnDragStop", frame.StopMovingOrSizing)
+    -- (council: dragged away it stays there until "Dock" brings it back beside the council window)
+    frame:SetScript("OnDragStart", function(self) self:StartMoving() end)
+    frame:SetScript("OnDragStop", function(self) self:StopMovingOrSizing(); ns.CouncilPopup.Dragged() end)
     if not previewing then
         ns.Movers.Attach("lcPopup", frame)
         _G.LiebeGruesseCouncilPopup = frame
+        frame:HookScript("OnHide", function() giveBack() end)
     end
 
     -- head: crest, "Loot Council", from the loot master; sound, time left, close
@@ -330,8 +334,16 @@ local function create()
         refresh()
     end)
     frame.sound:SetPoint("RIGHT", frame.time, "LEFT", -12, 0)
-    -- (the line ends before the speaker instead of running under it)
-    frame.title:SetPoint("RIGHT", frame.sound, "LEFT", -8, 0)
+    -- dragged away: back beside the council window
+    frame.pin = UI.IconButton(frame, "magnet", 18, function() ns.CouncilPopup.DockAgain() end)
+    frame.pin:SetPoint("RIGHT", frame.sound, "LEFT", -6, 0)
+    frame.pin.tip = L.LCP_DOCK
+    -- (the line ends before the buttons instead of running under them)
+    function frame.ShowPin(on)
+        frame.pin:SetShown(on)
+        frame.title:SetPoint("RIGHT", frame.sound, "LEFT", on and -30 or -8, 0)
+    end
+    frame.ShowPin(false)
     frame.title:SetWordWrap(false)
     -- time bar: drains while the session waits for answers
     frame.track = UI.Fill(frame, "accent", "ARTWORK")
@@ -483,11 +495,12 @@ function refresh()
         -- right: your worn item and the difference, or the token chip
         local s0 = Council.session
         local ownSet = item.ty == "token" and s0 and type(s0.sets) == "table" and type(s0.sets.token) == "table"
-        if item.ty == "token" and not ownSet then
+        local tok = ns.Bis and ns.Bis.Token(item.s)
+        if item.ty == "token" and not ownSet and not tok then
             -- (a token: nothing worn to show, the normal buttons)
             c.worn.s = nil
             c.worn:Hide()
-        elseif item.ty == "token" then
+        elseif item.ty == "token" and ownSet then
             c.worn.s = nil
             c.worn.icon:Hide()
             c.worn.text:ClearAllPoints(); c.worn.text:SetPoint("LEFT", 10, 0)
@@ -495,7 +508,7 @@ function refresh()
             c.worn:SetWidth(math.ceil(c.worn.text:GetStringWidth() or 80) + 20)
             c.worn:Show()
         else
-            local ws, wl, hasSlot = worn(info)
+            local ws, wl, hasSlot = worn(tok and { equipLoc = tok.loc } or info)
             c.worn.s = ws
             c.worn.icon:Show()
             c.worn.text:ClearAllPoints(); c.worn.text:SetPoint("LEFT", c.worn.icon, "RIGHT", 6, 0)
@@ -503,7 +516,8 @@ function refresh()
                 local wi = Items.Info(ws)
                 c.worn.icon:SetTexture(Items.Icon(ws))
                 -- "You wear name" (no item level: room for the name; it is in the tooltip)
-                c.worn.text:SetText(Theme.HexColor("muted", L.LCP_YOU_WEAR .. " ") .. ((wi and wi.name) or ""))
+                -- (tokens: the icon only, the line names the set piece)
+                c.worn.text:SetText(Theme.HexColor("muted", L.LCP_YOU_WEAR .. " ") .. (not tok and wi and wi.name or ""))
                 c.worn.tipD = nil
             else
                 c.worn.icon:Hide()
@@ -573,7 +587,9 @@ function refresh()
     end
     frame.body:SetWidth(width)
     frame.body:SetHeight(math.max(1, cy))
-    local bodyH = math.min(MAX_BODY, math.max(1, cy - 6))
+    -- (never higher than the screen: the items scroll)
+    local screen = (UIParent:GetHeight() or 768) * (UIParent:GetEffectiveScale() or 1) / (frame:GetEffectiveScale() or 1)
+    local bodyH = math.min(MAX_BODY, math.max(120, screen + y - FOOT_H - 80), math.max(1, cy - 6))
     frame.scroll:ClearAllPoints()
     frame.scroll:SetPoint("TOPLEFT", PAD, y)
     frame.scroll:SetPoint("TOPRIGHT", -PAD, y)
@@ -625,11 +641,11 @@ function Popup.Refresh()
 end
 
 function Popup.Show(quiet)
-    if not frame then create() end
+    if not frame then create(); frame:Hide() end      -- (a new frame counts as shown)
     local was = frame:IsShown()
     frame:Show()
     refresh()
-    if not was then frame.moved = nil; Popup.AvoidCouncil() end
+    if not was then Popup.Dock() end
     -- a sound when it opens (switch it off with the speaker in its head)
     if not was and not quiet and ns.Database.Settings().lcSound ~= false then
         if PlaySound then pcall(PlaySound, SOUNDKIT and SOUNDKIT.RAID_WARNING or 8959) end
@@ -638,57 +654,101 @@ end
 
 function Popup.Frame() return frame end
 
--- the answer window never sits on the council window or its suggestion panel:
--- when it would, it moves beside them (right if there is room, else left,
--- else below) – only for this time, the saved place stays as it is
-function Popup.AvoidCouncil()
-    if not frame or not frame:IsShown() then return end
-    local cw = ns.CouncilWindow and ns.CouncilWindow.Frame and ns.CouncilWindow.Frame()
-    if not cw or not cw:IsShown() then
-        -- no council window: back to its own place (not beside a hidden one)
-        if frame.docked and not frame.moved and ns.Movers and ns.Movers.Rehome then pcall(ns.Movers.Rehome, "lcPopup", frame) end
-        frame.docked = nil
+-- For council members the answer window belongs to the council window: docked right of
+-- it, else left of it; with room on neither side the council window makes room (it moves,
+-- on a small screen it gets narrower) and goes back afterwards. With the council window
+-- folded up it docks to the loot bar. Dragged away it stays there (saved) until "Dock".
+-- Raiders outside the council keep the place from the move-elements mode.
+local GAP = 8
+local function rect(f)
+    local s = (f:GetEffectiveScale() or 1) / (UIParent:GetEffectiveScale() or 1)
+    local l, b, w, h = f:GetLeft(), f:GetBottom(), f:GetWidth(), f:GetHeight()
+    if not l or not b or not w or not h then return nil end
+    return l * s, b * s, (l + w) * s, (b + h) * s, s
+end
+local function hostFrame()
+    local s = Council.session
+    local cw = ns.CouncilWindow and ns.CouncilWindow.Frame()
+    if cw and cw:IsShown() then return cw, true end
+    local bar = ns.CouncilBar and ns.CouncilBar.Frame()
+    if bar and bar:IsShown() and s and Council.AmCouncil(s) then return bar, false end
+end
+local function savedPos()
+    local pos = ns.Database.Settings().lcPopupPos
+    return type(pos) == "table" and tonumber(pos[1]) and tonumber(pos[2]) and pos or nil
+end
+-- the council window back to where (and as wide as) it was
+function giveBack()
+    local cw = ns.CouncilWindow and ns.CouncilWindow.Frame()
+    local back = cw and cw.lgBack
+    if not back then return end
+    cw.lgBack = nil
+    cw:SetWidth(back.w)
+    cw:ClearAllPoints()
+    cw:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", back.x, back.y)
+end
+local function makeRoom(cw, need)
+    local l, _, r, t, s = rect(cw)
+    if not cw.lgBack then cw.lgBack = { w = cw:GetWidth(), x = l / s, y = t / s } end
+    local free = (UIParent:GetWidth() or 1920) - need - 2 * GAP
+    local w = math.min(r - l, math.max(ns.CouncilWindow.MinWidth() * s, free))
+    if w < r - l then cw:SetWidth(w / s) end
+    cw:ClearAllPoints()
+    cw:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", math.max(0, free - w) / s, t / s)
+end
+function Popup.GiveBack() giveBack() end
+function Popup.Dock()
+    if not frame or previewing or not frame:IsShown() then return end
+    local host, isWindow = hostFrame()
+    if not host then
+        frame.ShowPin(false)
+        if frame.side then
+            frame.side = nil
+            if ns.Movers and ns.Movers.Rehome then pcall(ns.Movers.Rehome, "lcPopup", frame) end
+        end
         return
     end
-    -- docked right of the suggestions (or the council window) while there is room
-    if not frame.moved then
-        local p = ns.BisPanel and ns.BisPanel.Frame and ns.BisPanel.Frame()
-        local host = (p and p:IsShown() and p.side ~= "inside") and p or cw
-        local hs = (host:GetEffectiveScale() or 1) / (UIParent:GetEffectiveScale() or 1)
-        local fs = (frame:GetEffectiveScale() or 1) / (UIParent:GetEffectiveScale() or 1)
-        local right = (host:GetRight() or 0) * hs
-        if (UIParent:GetWidth() or 1920) - right >= (frame:GetWidth() or 440) * fs + 8 then
-            frame:ClearAllPoints()
-            frame:SetPoint("TOPLEFT", host, "TOPRIGHT", 8, 0)
-            frame.docked = true
-            return
-        end
-    end
-    local function rect(f)
-        local s = (f:GetEffectiveScale() or 1) / (UIParent:GetEffectiveScale() or 1)
-        local l, b, w, h = f:GetLeft(), f:GetBottom(), f:GetWidth(), f:GetHeight()
-        if not l or not b or not w or not h then return nil end
-        return l * s, b * s, (l + w) * s, (b + h) * s
-    end
-    local l, b, r, t = rect(cw)
-    if not l then return end
-    local p = ns.BisPanel and ns.BisPanel.Frame and ns.BisPanel.Frame()
-    if p and p:IsShown() then
-        local pl, pb, pr, pt = rect(p)
-        if pl then l, b, r, t = math.min(l, pl), math.min(b, pb), math.max(r, pr), math.max(t, pt) end
-    end
-    local fl, fb, fr, ft = rect(frame)
-    if not fl then return end
-    if fr <= l or fl >= r or ft <= b or fb >= t then return end
     local s = (frame:GetEffectiveScale() or 1) / (UIParent:GetEffectiveScale() or 1)
-    local w, h = fr - fl, ft - fb
-    local W, H = UIParent:GetWidth() or 1920, UIParent:GetHeight() or 1080
-    local x, y
-    if W - r >= w + 8 then x, y = r + 8, math.min(t, H)
-    elseif l >= w + 8 then x, y = l - 8 - w, math.min(t, H)
-    else x, y = math.max(0, math.min(fl, W - w)), math.max(h, b - 8) end
+    local pos = savedPos()
+    frame.ShowPin(pos ~= nil)
+    if pos then
+        giveBack()
+        frame.side = "free"
+        frame:ClearAllPoints()
+        frame:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", pos[1] / s, pos[2] / s)
+        return
+    end
+    local l, _, r = rect(host)
+    if not l then return end
+    local need = (frame:GetWidth() or 440) * s
+    local W = UIParent:GetWidth() or 1920
+    local side
+    if W - r >= need + GAP then side = "right"
+    elseif l >= need + GAP then side = "left"
+    elseif isWindow then makeRoom(host, need); side = "right"
+    else side = (W - r >= l) and "right" or "left" end
+    frame.side = side
     frame:ClearAllPoints()
-    frame:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", x / s, y / s)
+    if side == "right" then frame:SetPoint("TOPLEFT", host, "TOPRIGHT", GAP, 0)
+    else frame:SetPoint("TOPRIGHT", host, "TOPLEFT", -GAP, 0) end
+end
+-- after a drag of the answer window
+function Popup.Dragged()
+    if not hostFrame() then return end
+    local l, _, _, t = rect(frame)
+    if not l then return end
+    ns.Database.Settings().lcPopupPos = { math.floor(l + 0.5), math.floor(t + 0.5) }
+    Popup.Dock()
+end
+function Popup.DockAgain()
+    ns.Database.Settings().lcPopupPos = nil
+    Popup.Dock()
+end
+-- the council window was dragged or resized: that is its place now; look for a side again
+function Popup.HostMoved()
+    local cw = ns.CouncilWindow and ns.CouncilWindow.Frame()
+    if cw then cw.lgBack = nil end
+    Popup.Dock()
 end
 
 -- the real popup as a preview (settings): its own instance, drawn with a sample session

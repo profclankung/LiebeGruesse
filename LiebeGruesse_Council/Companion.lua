@@ -1,8 +1,9 @@
--- Loot master list: every item of the session and of tonight's awards with
--- its state – open (answers), going to a winner (trade time left), traded,
--- no award – a box per item to tick it off, and the most used council
--- actions in the footer. Only for the real master looter; docked onto the
--- trade expiration timers by default.
+-- The loot bar: the council window folded up. Every item of the session and of tonight's
+-- awards in the same three parts as in the window (open, to trade, done – they fold),
+-- a box per item to tick it off, the time left and the most used council actions in the
+-- footer. For the master looter it is there whenever the council window is closed;
+-- council members get it with the window's "–". Docked onto the trade expiration timers
+-- by default. It scrolls; the corner grip changes width and height.
 local _, ns = ...
 local UI, Theme, L, Items, Names, Council = ns.UI, ns.Theme, ns.L, ns.Items, ns.Names, ns.Council
 local Bar = {}
@@ -100,6 +101,25 @@ end
 
 function Bar.Rows()
     local rows, seen = {}, {}
+    local cur = Council.session
+    -- council members: only what is open and what is given
+    if cur and not Council.AmML(cur) and Council.AmCouncil(cur) then
+        for _, i in ipairs(Council.ItemOrder(cur)) do
+            local item = cur.items[i]
+            local row = { s = item.s, sessionIndex = i, item = item }
+            if item.awarded then
+                local c, g = cur.cand[i] and cur.cand[i][item.awarded], ns.Guild.Find(item.awarded)
+                row.state, row.to, row.class = "given", item.awarded, (g and g.class) or (c and c.c)
+            elseif cur.ended then row.state = "noaward"
+            else
+                local n = 0
+                for _ in pairs(cur.cand[i] or {}) do n = n + 1 end
+                row.state, row.answered, row.total = "open", n, math.max(n, cur.test and #(Council.testFakes or {}) or groupSize())
+            end
+            rows[#rows + 1] = row
+        end
+        return rows
+    end
     local H = ns.CouncilTrade
     local _, where = H.Plan()
     local recent = myRecent()
@@ -131,7 +151,7 @@ function Bar.Rows()
                 local n = 0
                 for _ in pairs(s.cand[i] or {}) do n = n + 1 end
                 row.state, row.answered = "open", n
-                row.total = math.max(n, s.test and 7 or groupSize())
+                row.total = math.max(n, s.test and #(Council.testFakes or {}) or groupSize())
             end
             rows[#rows + 1] = row
         end
@@ -169,7 +189,7 @@ end
 
 function Bar.Given(rows)
     local done = 0
-    for _, r in ipairs(rows) do if r.state == "traded" or r.state == "noaward" or r.state == "kept" then done = done + 1 end end
+    for _, r in ipairs(rows) do if r.state == "traded" or r.state == "noaward" or r.state == "kept" or r.state == "given" then done = done + 1 end end
     return done, #rows
 end
 
@@ -180,6 +200,7 @@ local function statusText(r)
         return UI.Glyph("x", "muted", 11) .. " " .. Theme.HexColor("muted", L.LMB_NO_AWARD)
     end
     local who = r.to and ns.ColorName(r.to, r.class) or "?"
+    if r.state == "given" then return UI.Glyph("check", "good", 11) .. " " .. who end
     if r.state == "traded" then
         return UI.Glyph("check", "good", 11) .. " " .. who .. " " .. Theme.HexColor("muted", L.LMB_TRADED)
     elseif r.state == "kept" then
@@ -196,14 +217,52 @@ local function statusText(r)
     return UI.Glyph("arrow-left-right", "accent", 11) .. " " .. who .. " " .. tail
 end
 Bar.StatusText = statusText
+-- compact: only the winner, or how many answered; the time once it gets short
+local function shortStatus(r)
+    if r.state == "open" then return Theme.HexColor("muted", (r.answered or 0) .. "/" .. (r.total or 0)) end
+    if r.state == "noaward" then return Theme.HexColor("muted", L.LMB_NO_AWARD) end
+    local who = r.to and ns.ColorName(Names.Display(r.to), r.class) or "?"
+    if r.state ~= "trade" then return who end
+    if r.left and r.left < 1800 then return Theme.HexColor("warn", ns.CouncilTrade.LeftText(r.left)) .. " " .. who end
+    if not r.left and r.inBags == false and r.rec then return UI.Glyph("triangle-alert", "bad", 11) .. " " .. who end
+    return who
+end
 
 ---------------------------------------------------------------------------
 -- Frame
 ---------------------------------------------------------------------------
 local frame
 local ROW_H, HEAD_H, FOOT_H = 36, 30, 30
+-- compact: one line per item, a slim head, no footer (its actions are in the "⋮" menu)
+local function sizes(o)
+    if not o.compact then return ROW_H, HEAD_H, FOOT_H end
+    return math.max(22, (o.nameSize or 0) + 8, (o.statusSize or 0) + 8), 26, 0
+end
+function Bar.SetCompact(on)
+    Bar.Settings().compact = on and true or false
+    if frame then frame.scroll:SetVerticalScroll(0) end
+    GameTooltip:Hide()
+    Bar.Layout()
+end
+
+function Bar.WindowOpen()
+    local cw = ns.CouncilWindow and ns.CouncilWindow.Frame()
+    return cw ~= nil and cw:IsShown() and true or false
+end
+-- the window's "–": the bar takes its place, for the session that runs
+function Bar.Collapse()
+    local s = Council.session
+    Bar.collapsed, Bar.closed = s and s.id or nil, nil
+    -- (its own key: answers coming in all the time would put it off again and again)
+    ns.Debounce("lc-bar-now", 0.05, Bar.Layout)
+end
+local function collapsedNow()
+    local s = Council.session
+    return Bar.collapsed ~= nil and s ~= nil and s.id == Bar.collapsed and not s.ended
+end
 
 local function toggleRow(r)
+    if r.state == "given" then return end      -- (council members: only the loot master ticks off)
     if r.test then
         r.state = (r.state == "traded") and "trade" or (r.state == "trade" and "traded" or r.state)
     elseif r.rec then
@@ -212,10 +271,67 @@ local function toggleRow(r)
         r.item.lmTraded = not r.item.lmTraded or nil
     end
     Bar.Layout()
+    ns.CouncilWindow.Refresh()
+end
+
+-- the state box of an item (ticked = done), here and in the council window's list
+function Bar.Box(parent)
+    local box = CreateFrame("Button", nil, parent, "BackdropTemplate")
+    box:SetSize(16, 16)
+    box:SetFrameLevel(parent:GetFrameLevel() + 3)
+    UI.Skin(box, "input", "border")
+    box.glyph = box:CreateFontString(nil, "OVERLAY")
+    Theme.SetFont(box.glyph, Theme.Font(), 10, "")
+    box.glyph:SetPoint("CENTER", 1, 0)
+    box:SetScript("OnClick", function(self) if self.row then ns.Safe(toggleRow, self.row) end end)
+    box:SetScript("OnEnter", function(self)
+        local row = self.row
+        if not row then return end
+        local lines = {}
+        if row.state == "trade" then lines[1] = L.LMB_BOX_MARK
+        elseif row.state == "traded" then lines[1] = L.LMB_BOX_UNMARK end
+        UI.Tooltip(self, L["LMB_STATE_" .. row.state] or row.state, lines)
+    end)
+    box:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    return box
+end
+-- "Trade" on an item that still has to go to its winner: opens the trade (the item goes in
+-- by itself, a finished trade ticks it off). Right click: only mark it as traded.
+function Bar.OpenTrade(row)
+    if row.test or (row.item and Council.session and Council.session.test) then return toggleRow(row) end
+    local unit = row.to and ns.UnitForKey(row.to)
+    if not unit then return ns.Print(L.LMB_TRADE_NO_UNIT:format(Names.Display(row.to or "?"))) end
+    if InitiateTrade then ns.Call(InitiateTrade, unit) end
+end
+Bar.Toggle = toggleRow
+function Bar.TradeButton(parent)
+    local b
+    b = UI.Button(parent, L.LMB_TRADE, 50, 22, function(_, button)
+        if not b.row then return end
+        if button == "RightButton" then toggleRow(b.row) else Bar.OpenTrade(b.row) end
+    end)
+    b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    b:SetFrameLevel(parent:GetFrameLevel() + 3)
+    UI.AccentButton(b)
+    b.tip = { L.LMB_TRADE_TIP, L.LMB_TRADE_TIP2 }
+    return b
+end
+-- ticked (traded / kept / given), dim tick (no award), dot (open), empty (to trade)
+function Bar.PaintBox(box, row)
+    box.row = row
+    local st = row.state
+    local done = st == "traded" or st == "kept" or st == "given"
+    box:SetBackdropColor(Theme.Color(done and "good" or "input"))
+    box:SetBackdropBorderColor(Theme.Color(done and "good" or "border"))
+    if done then box.glyph:SetText(UI.Glyph("check", "text", 11))
+    elseif st == "noaward" then box.glyph:SetText(UI.Glyph("check", "muted", 11))
+    elseif st == "open" then box.glyph:SetText(UI.Glyph("dot", "muted", 11))
+    else box.glyph:SetText("") end
+    if done then box:SetBackdropColor(0.25, 0.6, 0.35, 0.9) end
 end
 
 local function buildRow(i)
-    local r = CreateFrame("Button", nil, frame)
+    local r = CreateFrame("Button", nil, frame.body)
     r:SetHeight(ROW_H - 2)
     r.hl = UI.Fill(r, "hover", "HIGHLIGHT"); r.hl:SetAllPoints()
     r.mark = UI.Fill(r, "accent", "ARTWORK")
@@ -231,24 +347,21 @@ local function buildRow(i)
     r.status = UI.Text(r, 11, "textDim")
     r.status:SetPoint("BOTTOMLEFT", r.icon, "BOTTOMRIGHT", 7, -1)
     r.status:SetWordWrap(false)
-    -- the state box on the right: ticked = done
-    r.box = CreateFrame("Button", nil, r, "BackdropTemplate")
-    r.box:SetSize(16, 16)
-    r.box:SetPoint("RIGHT", -8, 0)
-    UI.Skin(r.box, "input", "border")
-    r.box.glyph = r.box:CreateFontString(nil, "OVERLAY")
-    Theme.SetFont(r.box.glyph, Theme.Font(), 10, "")
-    r.box.glyph:SetPoint("CENTER", 1, 0)
-    r.box:SetScript("OnClick", function(self) if self.row then ns.Safe(toggleRow, self.row) end end)
-    r.box:SetScript("OnEnter", function(self)
-        local row = self.row
-        if not row then return end
-        local lines = {}
-        if row.state == "trade" then lines[1] = L.LMB_BOX_MARK
-        elseif row.state == "traded" then lines[1] = L.LMB_BOX_UNMARK end
-        UI.Tooltip(self, L["LMB_STATE_" .. row.state] or row.state, lines)
+    r.box = Bar.Box(r)
+    r.box:SetPoint("RIGHT", -10, 0)
+    r.trade = Bar.TradeButton(r)
+    r.trade:SetPoint("RIGHT", -10, 0)
+    -- compact: the same button as an icon
+    r.swap = UI.IconButton(r, "arrow-left-right", 18)
+    r.swap:SetFrameLevel(r:GetFrameLevel() + 3)
+    r.swap:SetPoint("RIGHT", -9, 0)
+    r.swap:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    r.swap.tip, r.swap.tipLines = L.LMB_TRADE, { L.LMB_TRADE_TIP, L.LMB_TRADE_TIP2 }
+    r.swap:SetScript("OnClick", function(_, button)
+        if not r.row then return end
+        if button == "RightButton" then ns.Safe(toggleRow, r.row) else ns.Safe(Bar.OpenTrade, r.row) end
     end)
-    r.box:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    UI.AccentButton(r.swap)
     r:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     r:SetScript("OnEnter", function(self)
         if not self.row then return end
@@ -276,10 +389,11 @@ local function create()
     frame:SetFrameStrata("MEDIUM")
     frame:SetClampedToScreen(true)
     frame:EnableMouse(true)
-    frame.rows, frame.buttons = {}, {}
+    frame.rows, frame.buttons, frame.heads = {}, {}, {}
     frame.items = frame.buttons     -- older name of the button list (tools look for it)
     ns.Movers.Attach("lcBar", frame)
     local crest = frame:CreateTexture(nil, "OVERLAY")
+    frame.crest = crest
     crest:SetTexture(ns.media .. "icon")
     crest:SetSize(16, 16)
     crest:SetPoint("TOPLEFT", 8, -7)
@@ -291,17 +405,24 @@ local function create()
     frame.sep:SetPoint("LEFT", frame.title, "RIGHT", 8, 0)
     frame.given = UI.Text(frame, 11, "muted")
     frame.given:SetPoint("LEFT", frame.sep, "RIGHT", 8, 0)
+    frame.time = UI.Text(frame, 13, "warn", "RIGHT", nil, true)
+    frame.time:SetPoint("TOPRIGHT", -10, -8)
     -- control strip in the header while the mouse is over the bar: minimise, lock (not while
     -- docked to the trade timers – move those), close (back with the next loot method change or zone)
     frame.ctl = ns.Movers.Controls("lcBar", frame, { inside = true, size = 16, point = { "TOPRIGHT", frame, "TOPRIGHT", -6, -6 },
         close = function()
-            Bar.closed = true
+            Bar.closed, Bar.collapsed = true, nil
             frame:Hide()
             ns.Print(L.LCB_CLOSED)
         end, closeTip = { L.LCB_CLOSE_TIP },
         minimize = function() Bar.Layout() end, minTip = { L.LCB_MIN_TIP },
         lockShown = function() return not Bar.docked end })
     frame.closeX = frame.ctl.close
+    -- (the strip takes the place of the time while the mouse is there)
+    if frame.ctl.strip then
+        frame.ctl.strip:HookScript("OnShow", function() frame.time:SetAlpha(0) end)
+        frame.ctl.strip:HookScript("OnHide", function() frame.time:SetAlpha(1) end)
+    end
     frame.rule = UI.Fill(frame, "borderDim", "ARTWORK")
     ns.UI.Hair(frame.rule)
     frame.rule:SetPoint("TOPLEFT", 0, -HEAD_H); frame.rule:SetPoint("TOPRIGHT", 0, -HEAD_H)
@@ -312,32 +433,123 @@ local function create()
     frame.empty = UI.Text(frame, 11, "muted", "CENTER")
     frame.empty:SetWordWrap(true)
     frame.empty:SetText(L.LMB_EMPTY)
-    frame.more = UI.Text(frame, 10, "muted", "RIGHT")
-    -- more items than rows: the mouse wheel scrolls the list, a thin bar on the right shows where
-    frame.scrollTrack = UI.Fill(frame, "borderDim", "ARTWORK")
-    frame.scrollTrack:SetWidth(2)
-    frame.scrollThumb = UI.Fill(frame, "accent", "OVERLAY")
-    frame.scrollThumb:SetWidth(2)
-    frame:EnableMouseWheel(true)
-    frame:SetScript("OnMouseWheel", function(_, delta)
-        if ns.Movers.IsMinimized("lcBar") and not ns.Movers.active then return end
-        local before = Bar.offset or 0
-        Bar.offset = math.max(0, before - delta)
-        Bar.Layout()
-        if (Bar.offset or 0) ~= before then GameTooltip:Hide() end
-    end)
+    -- the items scroll (wheel or the slim bar)
+    frame.scroll, frame.body = UI.ScrollArea(frame)
+    frame.scroll:SetPoint("TOPLEFT", 1, -HEAD_H - 1)
+    frame.scroll:SetPoint("BOTTOMRIGHT", -1, FOOT_H + 1)
+    if frame.scroll.SetClipsChildren then frame.scroll:SetClipsChildren(true) end
+    local track = frame.scroll.bar.track
+    track:ClearAllPoints()
+    track:SetPoint("TOPRIGHT", frame.scroll, "TOPRIGHT", -1, 0)
+    track:SetPoint("BOTTOMRIGHT", frame.scroll, "BOTTOMRIGHT", -1, 0)
+    -- the corner grip: width, and how many rows show at once
+    frame.corner = UI.Resizable(frame, "lcBarGrip", 200, 120, 420, 900)
+    frame.corner:SetScript("OnMouseUp", function() Bar.TakeSize() end)
+    frame.corner:SetScript("OnDoubleClick", nil)
     frame.footRule = UI.Fill(frame, "borderDim", "ARTWORK")
     ns.UI.Hair(frame.footRule)
     frame.footRule:SetPoint("BOTTOMLEFT", 0, FOOT_H); frame.footRule:SetPoint("BOTTOMRIGHT", 0, FOOT_H)
+    ns.OnUpdate(frame, "Companion.lua:time", function(self, elapsed)
+        self.acc = (self.acc or 0) + elapsed
+        if self.acc < 1 then return end
+        self.acc = 0
+        Bar.DrawTime()
+    end)
     frame.council = UI.Button(frame, L.LMB_COUNCIL, 100, 22, function() ns.CouncilWindow.Toggle() end, "scale")
     frame.council:SetPoint("BOTTOMLEFT", 6, 4)
     frame.council.tipTitle = L.LCB_WINDOW
     frame.council.tip = { L.LCB_TIP_WINDOW }
+    -- the council window as an icon: compact, or when the footer has no room for the button
+    frame.councilIcon = UI.IconButton(frame, "scale", 22, function() ns.CouncilWindow.Toggle() end)
+    frame.councilIcon.tip, frame.councilIcon.tipLines = L.LCB_WINDOW, { L.LCB_TIP_WINDOW }
+    -- compact on / off
+    frame.compact = UI.IconButton(frame, "arrow-down-left", 22, function() Bar.SetCompact(not Bar.Settings().compact) end)
+end
+
+-- the head: compact it is slimmer, without the title, with the two buttons at its right
+local function layoutHead(slim, headH, footH)
+    frame.crest:ClearAllPoints()
+    frame.crest:SetPoint("TOPLEFT", 8, slim and -5 or -7)
+    frame.title:SetShown(not slim); frame.sep:SetShown(not slim)
+    frame.given:ClearAllPoints()
+    if slim then frame.given:SetPoint("LEFT", frame.crest, "RIGHT", 7, 0) else frame.given:SetPoint("LEFT", frame.sep, "RIGHT", 8, 0) end
+    local right = slim and -52 or -10
+    frame.time:ClearAllPoints()
+    frame.time:SetPoint("TOPRIGHT", right, slim and -6 or -8)
+    if frame.ctl.strip then
+        frame.ctl.strip:ClearAllPoints()
+        frame.ctl.strip:SetPoint("TOPRIGHT", frame, "TOPRIGHT", slim and -52 or -6, slim and -5 or -6)
+    end
+    frame.rule:ClearAllPoints()
+    frame.rule:SetPoint("TOPLEFT", 0, -headH); frame.rule:SetPoint("TOPRIGHT", 0, -headH)
+    frame.progress:ClearAllPoints()
+    frame.progress:SetPoint("TOPLEFT", 0, -headH + 1)
+    frame.scroll:ClearAllPoints()
+    frame.scroll:SetPoint("TOPLEFT", 1, -headH - 1)
+    frame.scroll:SetPoint("BOTTOMRIGHT", -1, footH + 1)
+    local size = slim and 20 or 22
+    Theme.SetIcon(frame.compact.icon, slim and "arrow-up-right" or "arrow-down-left")
+    frame.compact.tip = slim and L.LMB_FULL or L.LMB_COMPACT
+    frame.compact.tipLines = { slim and L.LMB_FULL_TIP or L.LMB_COMPACT_TIP }
+    frame.compact:SetSize(size, size); frame.councilIcon:SetSize(size, size)
+    frame.compact:ClearAllPoints(); frame.councilIcon:ClearAllPoints()
+    if slim then
+        frame.compact:SetPoint("TOPRIGHT", -5, -3)
+        frame.councilIcon:SetPoint("RIGHT", frame.compact, "LEFT", -2, 0)
+    else
+        frame.compact:SetPoint("BOTTOMRIGHT", -20, 4)
+        frame.councilIcon:SetPoint("BOTTOMLEFT", 6, 4)
+    end
+end
+
+-- the "⋮" menu: compact on / off, and in compact mode what the footer had
+local function menuExtra(o, ml)
+    local a = ns.Movers.anchors and ns.Movers.anchors.lcBar
+    if not a then return end
+    local list = { { text = L.LMB_COMPACT, checked = o.compact and true or false, tip = L.LMB_COMPACT_TIP,
+        func = function() Bar.SetCompact(not Bar.Settings().compact) end } }
+    if o.compact and ml then
+        for _, def in ipairs(Bar.BUTTONS) do
+            if def.key ~= "window" and o.buttons[def.key] then
+                list[#list + 1] = { text = def.text(), func = function() ns.Safe(def.run); ns.After(0.2, Bar.Layout) end }
+            end
+        end
+    end
+    a.opts.extra = list
+end
+
+-- the time left to answer, in the head
+function Bar.DrawTime()
+    local s = running()
+    local left = s and s.timeout and s.receivedAt and math.max(0, s.timeout - (GetTime() - s.receivedAt)) or 0
+    frame.time:SetShown(left > 0)
+    if left <= 0 then return end
+    frame.time:SetText(("%d:%02d"):format(math.floor(left / 60), math.floor(left % 60)))
+    frame.time:SetTextColor(Theme.Color(left < 20 and "bad" or "warn"))
+end
+
+-- after the corner grip: the width (docked: of the trade timers, they share it) and the rows
+function Bar.TakeSize()
+    frame:StopMovingOrSizing()
+    local o = Bar.Settings()
+    local w, h = frame:GetWidth(), frame:GetHeight()
+    ns.Database.Settings().sizes.lcBarGrip = nil
+    w = math.floor(math.max(200, math.min(420, w)) + 0.5)
+    local tt = Bar.docked and ns.TradeTimers and ns.TradeTimers.Settings()
+    if tt then tt.width = math.floor(math.max(160, math.min(420, w * (o.scale or 1) / (tt.scale or 1))) + 0.5); ns.TradeTimers.Layout()
+    else o.listWidth = w end
+    local rowH, headH, footH = sizes(o)
+    o.maxRows = math.max(3, math.min(15, math.floor((h - headH - footH - 2) / rowH + 0.5)))
+    Bar.Layout()
 end
 
 local function shouldShow(o)
-    if not o.enabled or ns.Database.Settings().modules.council == false then return false end
-    if ns.Movers.ShowSamples() then return true end
+    if ns.Database.Settings().modules.council == false then return false end
+    if ns.Movers.ShowSamples() then return o.enabled end
+    -- the open council window shows all of it
+    if Bar.WindowOpen() then return false end
+    if collapsedNow() then return true end
+    if not o.enabled then return false end
     if Bar.closed then return false end
     -- tests show the bar for a few minutes, so it can be tried without being loot master
     -- (a test session left open does not keep it on screen)
@@ -348,14 +560,44 @@ local function shouldShow(o)
 end
 Bar.ShouldShow = function() return shouldShow(Bar.Settings()) end
 
+-- the placeholders of the bar and of the trade timers (docked it hangs on theirs) know how
+-- big the two really are, so a small or folded bar reaches every edge of the screen
+function Bar.FitEdges()
+    local M = ns.Movers
+    if not M.SetVisible then return end
+    local bar = frame and frame:IsShown() and not M.active
+    local sc = Bar.Settings().scale or 1
+    local w, h = bar and frame:GetWidth() * sc or 0, bar and frame:GetHeight() * sc or 0
+    if bar and not Bar.docked then M.SetVisible("lcBar", 0, 0, w, -h) else M.SetVisible("lcBar") end
+    local tt = ns.TradeTimers and ns.TradeTimers.Frame()
+    local ts = ns.TradeTimers and ns.TradeTimers.Settings().scale or 1
+    local list = tt and tt:IsShown() and not M.active
+    local tw, th = list and tt:GetWidth() * ts or 0, list and tt:GetHeight() * ts or 0
+    if bar and Bar.docked then
+        local low = (Bar.dockY or 2) * sc
+        M.SetVisible("tradeTimers", 0, low + h, math.max(w, tw), list and -th or low)
+    elseif list then M.SetVisible("tradeTimers", 0, 0, tw, -th)
+    else M.SetVisible("tradeTimers") end
+end
+
 local tickToken = 0
 function Bar.Layout()
     local o = Bar.Settings()
     if not frame then
-        if not shouldShow(o) then return end
+        if not shouldShow(o) then Bar.FitEdges(); return end
         create()
     end
-    if not shouldShow(o) then frame:Hide(); return end
+    if not shouldShow(o) then
+        if frame:IsShown() then
+            frame:Hide()
+            if ns.CouncilPopup then ns.CouncilPopup.Dock() end
+        end
+        Bar.FitEdges()
+        return
+    end
+    local wasShown = frame:IsShown()
+    local ml = not (Council.session and not Council.session.ended) or Council.AmML(Council.session)
+    frame.title:SetText(ns.Upper(ml and L.LMB_TITLE or L.LCX_TITLE))
     -- docked: sits on top of the trade expiration timers and takes their width
     local tt = ns.TradeTimers and ns.TradeTimers.Settings()
     local ttAnchor = ns.Movers.anchors and ns.Movers.anchors.tradeTimers
@@ -364,6 +606,12 @@ function Bar.Layout()
     local w = o.listWidth or 270
     if docked then w = math.max(200, math.floor(tt.width * (tt.scale or 1) / (o.scale or 1))) end
     frame:SetWidth(w)
+    -- minimised (control strip): the title with "given x / y" only
+    local mini = ns.Movers.IsMinimized("lcBar") and not ns.Movers.active
+    local compact = o.compact and true or false
+    local rowH, headH, footH = sizes(o)
+    layoutHead(compact and not mini, mini and HEAD_H or headH, footH)
+    menuExtra(o, ml)
 
     local rows = Bar.Rows()
     frame.list = rows
@@ -371,60 +619,84 @@ function Bar.Layout()
     frame.given:SetText(L.LMB_GIVEN:format(given, total))
     frame.progress:SetWidth(math.max(1, w * (total > 0 and given / total or 0)))
     frame.progress:SetShown(total > 0 and given > 0)
-    local maxRows = math.max(1, o.maxRows or 8)
-    -- scrolled list: rows offset+1 … offset+maxRows (the wheel moves offset, kept in range)
-    local offset = math.max(0, math.min(Bar.offset or 0, #rows - maxRows))
-    Bar.offset = offset
-    local n, timed, firstOpen = 0, false, nil
-    for idx = offset + 1, #rows do
-        local row = rows[idx]
-        if n >= maxRows then break end
-        n = n + 1
-        local r = frame.rows[n] or buildRow(n)
-        r.row = row
-        r.box.row = row
-        r:ClearAllPoints()
-        r:SetPoint("TOPLEFT", 1, -HEAD_H - 2 - (n - 1) * ROW_H)
-        r:SetPoint("TOPRIGHT", -1, -HEAD_H - 2 - (n - 1) * ROW_H)
-        r.icon:SetTexture(Items.Icon(row.s) or 134400)
-        local info = Items.Info(row.s)
-        local c = info and info.quality and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[info.quality]
-        -- own look of item name and state line (settings page "⋮")
-        ns.CouncilText.Apply(r.name, o, "name", 12, false, "text")
-        ns.CouncilText.Apply(r.status, o, "status", 11, false, "textDim")
-        r.name:SetText((c and ns.QHex(c) or "|cffffffff") .. (info and info.name or (Items.Link(row.s) or row.s)) .. "|r")
-        r.name:SetWidth(math.max(40, w - 26 - 6 - 7 - 34))
-        r.status:SetText(statusText(row))
-        r.status:SetWidth(math.max(40, w - 26 - 6 - 7 - 34))
-        -- state box: ticked (traded / kept), dim tick (no award), dot (open), empty (to trade)
-        local st = row.state
-        local done = st == "traded" or st == "kept"
-        r.box:SetBackdropColor(Theme.Color(done and "good" or "input"))
-        r.box:SetBackdropBorderColor(Theme.Color(done and "good" or "border"))
-        if done then r.box.glyph:SetText(UI.Glyph("check", "text", 11))
-        elseif st == "noaward" then r.box.glyph:SetText(UI.Glyph("check", "muted", 11))
-        elseif st == "open" then r.box.glyph:SetText(UI.Glyph("dot", "muted", 11))
-        else r.box.glyph:SetText("") end
-        if done then r.box:SetBackdropColor(0.25, 0.6, 0.35, 0.9) end
-        r:SetAlpha((st == "noaward" or st == "kept") and 0.75 or 1)
-        local mark = not firstOpen and (st == "trade" or st == "open")
-        if mark then firstOpen = n end
-        r.mark:SetShown(mark and true or false)
-        if row.left then timed = true end
-        r:Show()
+    -- the three parts, each with a head line that folds it
+    local Fold = ns.CouncilFold
+    local parts = { open = {}, trade = {}, done = {} }
+    for _, row in ipairs(rows) do table.insert(parts[Fold.PartOf(row.state)], row) end
+    local n, nh, y, timed, first = 0, 0, 0, false, false
+    for _, part in ipairs(Fold.PARTS) do
+        if #parts[part] > 0 then
+            nh = nh + 1
+            local head = frame.heads[nh]
+            if not head then head = Fold.Head(frame.body); frame.heads[nh] = head end
+            head:Set(part, Fold.PartText(part), #parts[part])
+            head:SetHeight(compact and 20 or 26)
+            head:ClearAllPoints()
+            head:SetPoint("TOPLEFT", 0, -y); head:SetPoint("TOPRIGHT", 0, -y)
+            head:Show()
+            y = y + head:GetHeight()
+            for _, row in ipairs(parts[part]) do if row.left then timed = true end end
+            for _, row in ipairs(Fold.Is(part) and {} or parts[part]) do
+                n = n + 1
+                local r = frame.rows[n] or buildRow(n)
+                r.row = row
+                r:SetHeight(rowH - 2)
+                r:ClearAllPoints()
+                r:SetPoint("TOPLEFT", 0, -y - 1)
+                r:SetPoint("TOPRIGHT", 0, -y - 1)
+                r.icon:SetTexture(Items.Icon(row.s) or 134400)
+                local info = Items.Info(row.s)
+                local c = info and info.quality and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[info.quality]
+                -- own look of item name and state line (settings page "⋮")
+                ns.CouncilText.Apply(r.name, o, "name", 12, false, "text")
+                ns.CouncilText.Apply(r.status, o, "status", 11, false, "textDim")
+                r.name:SetText((c and ns.QHex(c) or "|cffffffff") .. (info and info.name or (Items.Link(row.s) or row.s)) .. "|r")
+                local size = compact and 16 or 26
+                r.icon:SetSize(size, size)
+                r.name:ClearAllPoints(); r.status:ClearAllPoints()
+                r.status:SetJustifyH(compact and "RIGHT" or "LEFT")
+                if compact then
+                    -- one line: the name, at the right the winner or the answers
+                    r.status:SetText(shortStatus(row))
+                    local room = w - 6 - size - 6 - 40
+                    local sw = math.min(math.ceil((r.status:GetStringWidth() or 40) + 2), math.floor(room * 0.5))
+                    r.status:SetWidth(sw)
+                    r.status:SetPoint("RIGHT", -34, 0)
+                    r.name:SetPoint("LEFT", r.icon, "RIGHT", 6, 0)
+                    r.name:SetWidth(math.max(40, room - sw - 6))
+                else
+                    local right = row.state == "trade" and (r.trade:GetWidth() + 20) or 38
+                    r.name:SetPoint("TOPLEFT", r.icon, "TOPRIGHT", 7, 1)
+                    r.name:SetWidth(math.max(40, w - 26 - 6 - 7 - right))
+                    r.status:SetPoint("BOTTOMLEFT", r.icon, "BOTTOMRIGHT", 7, -1)
+                    r.status:SetText(statusText(row))
+                    r.status:SetWidth(math.max(40, w - 26 - 6 - 7 - right))
+                end
+                Bar.PaintBox(r.box, row)
+                r.trade.row = row
+                r.trade:SetShown(row.state == "trade" and not compact); r.swap:SetShown(row.state == "trade" and compact)
+                r.box:SetShown(row.state ~= "trade")
+                r:SetAlpha((row.state == "noaward" or row.state == "kept") and 0.75 or 1)
+                r.mark:SetShown(not first and part ~= "done")
+                first = first or part ~= "done"
+                r:Show()
+                y = y + rowH
+            end
+        end
     end
     for i = n + 1, #frame.rows do frame.rows[i]:Hide() end
+    for i = nh + 1, #frame.heads do frame.heads[i]:Hide() end
     frame.empty:ClearAllPoints()
-    frame.empty:SetPoint("TOPLEFT", 10, -HEAD_H - 10)
-    frame.empty:SetPoint("TOPRIGHT", -10, -HEAD_H - 10)
-    frame.empty:SetShown(n == 0)
+    frame.empty:SetPoint("TOPLEFT", 10, -headH - 10)
+    frame.empty:SetPoint("TOPRIGHT", -10, -headH - 10)
+    frame.empty:SetShown(#rows == 0)
 
     -- footer: the council button and the chosen actions as small icon buttons
     local k = 0
-    local x = -6
+    local x = -44      -- (the compact button and the corner grip sit right of them)
     for i = #Bar.BUTTONS, 1, -1 do
         local def = Bar.BUTTONS[i]
-        if def.key ~= "window" and o.buttons[def.key] then
+        if ml and not compact and def.key ~= "window" and o.buttons[def.key] then
             k = k + 1
             local b = frame.buttons[k]
             if not b then
@@ -450,37 +722,26 @@ function Bar.Layout()
         end
     end
     for i = k + 1, #frame.buttons do frame.buttons[i]:Hide() end
-    frame.council:SetShown(o.buttons.window ~= false)
-    frame.more:ClearAllPoints()
-    frame.more:SetPoint("BOTTOMRIGHT", -8, FOOT_H + 4)
-    -- below the list: how many more come further down (scrolled: the wheel shows them)
-    local below = #rows - offset - n
-    frame.more:SetText(below > 0 and L.LMB_MORE:format(below) or "")
-    local scrolls = #rows > maxRows
-    local bodyH = (n == 0) and 40 or (n * ROW_H + 4 + (scrolls and 14 or 0))
-    -- the scroll bar: track over the rows, thumb as long as the shown part
-    local listH = n * ROW_H
-    frame.scrollTrack:ClearAllPoints()
-    frame.scrollTrack:SetPoint("TOPRIGHT", -2, -HEAD_H - 2)
-    frame.scrollTrack:SetHeight(math.max(1, listH))
-    frame.scrollThumb:ClearAllPoints()
-    if scrolls then
-        local thumbH = math.max(12, math.floor(listH * maxRows / #rows))
-        local top = math.floor((listH - thumbH) * offset / math.max(1, #rows - maxRows))
-        frame.scrollThumb:SetHeight(thumbH)
-        frame.scrollThumb:SetPoint("TOPRIGHT", -2, -HEAD_H - 2 - top)
-    end
-    -- minimised (control strip): the title with "given x / y" only
-    local mini = ns.Movers.IsMinimized("lcBar") and not ns.Movers.active
-    frame.scrollTrack:SetShown(scrolls and not mini)
-    frame.scrollThumb:SetShown(scrolls and not mini)
+    local council = o.buttons.window ~= false or not ml
+    local fits = w + x - 6 >= 86
+    frame.council:SetWidth(math.max(86, math.min(100, w + x - 6)))
+    frame.council:SetShown(council and not compact and fits)
+    frame.councilIcon:SetShown(council and (compact or not fits))
+    frame.compact:Show()
+    -- as high as its items, at most the chosen number of rows and never higher than the screen
+    frame.body:SetHeight(math.max(1, y))
+    local most = math.max(3, o.maxRows or 8) * rowH
+    local screen = (UIParent:GetHeight() or 768) / math.max(0.1, o.scale or 1) - headH - footH - 40
+    local bodyH = (#rows == 0) and 40 or math.max(26, math.min(y, most, screen)) + 2
+    frame.scroll:SetShown(not mini)
+    frame.scroll.bar.track:SetAlpha(mini and 0 or 1)
+    frame.corner:SetShown(not mini and not compact)      -- (compact: width and rows in the "⋮" menu)
     if mini then
-        for i = 1, #frame.rows do frame.rows[i]:Hide() end
         for i = 1, #frame.buttons do frame.buttons[i]:Hide() end
-        frame.council:Hide(); frame.empty:Hide(); frame.more:SetText("")
+        frame.council:Hide(); frame.councilIcon:Hide(); frame.compact:Hide(); frame.empty:Hide()
     end
-    frame.footRule:SetShown(not mini)
-    local fullH = HEAD_H + bodyH + FOOT_H + 2
+    frame.footRule:SetShown(not mini and not compact)
+    local fullH = headH + bodyH + footH + 2
     local h = mini and (HEAD_H + 2) or fullH
     frame:SetHeight(h)
     ns.UI.Motion.GlideScale(frame, o.scale)
@@ -488,12 +749,19 @@ function Bar.Layout()
     frame:ClearAllPoints()
     if docked then
         -- minimised it folds up into its head: the head (with the controls) stays where it was
-        frame:SetPoint("BOTTOMLEFT", ttAnchor.holder, "TOPLEFT", 0, 2 + (fullH - h))
+        Bar.dockY = 2 + (fullH - h)
+        frame:SetPoint("BOTTOMLEFT", ttAnchor.holder, "TOPLEFT", 0, Bar.dockY)
     else
         frame:SetPoint("TOPLEFT", ns.Movers.anchors.lcBar and ns.Movers.anchors.lcBar.holder or UIParent, "TOPLEFT")
     end
     if ns.Movers.SetDisabled then ns.Movers.SetDisabled("lcBar", docked) end
     frame:Show()
+    Bar.FitEdges()
+    Bar.DrawTime()
+    local max = math.max(0, y - bodyH)
+    if (frame.scroll:GetVerticalScroll() or 0) > max then frame.scroll:SetVerticalScroll(max) end
+    frame.scroll.UpdateBar()
+    if not wasShown and ns.CouncilPopup then ns.CouncilPopup.Dock() end
     -- trade times count down: redrawn every 30 s while such a row is shown (nothing while idle)
     tickToken = tickToken + 1
     if timed then

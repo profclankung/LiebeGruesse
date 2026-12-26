@@ -1,324 +1,357 @@
--- The suggestion next to the council window: one ranking per item from the guild's BiS
--- lists, with the website's raid night rules (prio → needs it → fewer items tonight →
--- spec weight). Docked to the window's right edge; raiders without an answer or with
--- Pass are left out. A personal setting turns it off.
+-- The players of the council window, drawn as suggestions, two lines each: rank, spec
+-- icon, name and P1 / P2 / P3 tag, under it why it is (or is not) for them; beside it the
+-- answer, what they wear, items won in 30 days, the roll, the votes and the Vote button.
+-- Under them the folded parts "not answered yet" and "passed". The order comes from the
+-- guild's BiS lists with the website's raid night rules (prio → needs it → fewer items
+-- tonight → spec weight). Rows of different height in a scroll area (UI.List knows only one).
 local _, ns = ...
 local UI, Theme, L, Items, Names, Council = ns.UI, ns.Theme, ns.L, ns.Items, ns.Names, ns.Council
-local BisPanel = {}
-ns.BisPanel = BisPanel
+local Players = {}
+ns.CouncilPlayers = Players
 
-local W, ROW_H, MAX_ROWS = 340, 58, 8
-local MISSED_H, MISSED_NAMES = 46, 3
-local panel
+local ROW_H, SMALL_H, HEAD_H = 44, 28, 26
+local VOTE_W, COUNT_W, PILL_W, WORN_W, WON_W, ROLL_W = 74, 40, 100, 60, 56, 40
+local TIGHT = 600         -- below: smaller columns, the roll moves into the second line (Wears always stays)
 
-function BisPanel.Enabled() return ns.Database.Settings().lcSuggest ~= false end
+-- personal setting: the suggestion's order (off: by answer and votes)
+function Players.Suggest()
+    return ns.Database.Settings().lcSuggest ~= false and ns.Bis ~= nil and ns.Bis.HasData() and true or false
+end
 
-local function makeRow(parent)
-    local r = CreateFrame("Button", nil, parent, "BackdropTemplate")
-    UI.Round(r, 3, true)
-    UI.Skin(r, "row", "row")
-    r:SetHeight(ROW_H - 4)
-    r.n = UI.Text(r, 13, "text", "CENTER", nil, true)
-    r.n:SetPoint("TOPLEFT", 8, -8)
-    r.n:SetWidth(20)
-    r.name = UI.Text(r, 12, "text", "LEFT", nil, true)
-    -- (top corners on both sides: a "RIGHT" point would also pull the height to the row's middle)
-    r.name:SetPoint("TOPLEFT", 36, -7)
-    r.name:SetPoint("TOPRIGHT", -8, -7)
+---------------------------------------------------------------------------
+-- Texts
+---------------------------------------------------------------------------
+-- the reason: "Needs it · close to BiS" (what they wear has its own column)
+local WHY = { p1 = "BIS_WHY_P1", p2 = "BIS_WHY_P2", p3 = "BIS_WHY_P3" }
+function Players.Reason(ev, c, s)
+    local Bis = ns.Bis
+    if not ev then
+        return not (c and c.g and c.g[1]) and Theme.HexColor("muted", L.LCX_GEAR_UNKNOWN) or nil
+    end
+    local text
+    if ev.status == "has" then text = Theme.HexColor("good", L.BIS_SUGG_WEARS_IT)
+    elseif ev.status == "better" then
+        local e = ev.wornEntry
+        text = Theme.HexColor("textDim", L.BIS_SUGG_BETTER:format(e and Bis.TierText(Bis.TierOf(e)) or "?"))
+    elseif ev.status == "nogear" then
+        local info = Council.ResponseInfo(ev.answer, s)
+        text = L.BIS_SUGG_NEEDS_NOGEAR:format(info and info.t or "?")
+    elseif ev.worn then
+        local e = Bis.Best(ev.spec, Bis.ItemId(ev.worn))
+        text = e and L.BIS_SUGG_NEEDS_WEARS:format(Bis.TierText(Bis.TierOf(e))) or L.BIS_SUGG_NEEDS
+    else text = L.BIS_SUGG_NEEDS_EMPTY end
+    local why
+    if not ev.hasList then why = L.BIS_WHY_NO_LIST
+    elseif WHY[ev.tier] then why = L[WHY[ev.tier]]
+    else why = L.BIS_NOT_ON_LIST end
+    return text .. Theme.HexColor("muted", " · ") .. Theme.HexColor("textDim", why)
+end
+
+-- the second line: the reason · "+6 ilvl" · "1 item tonight" · “note”
+function Players.Line(row, s, i, roll)
+    local c = row.c
+    local parts = { Players.Reason(row.ev, c, s) }
+    local level, worst = Items.Level(s.items[i].s), nil
+    for _, g in ipairs(c.g or {}) do
+        local l = Items.Level(g)
+        if l and (not worst or l < worst) then worst = l end
+    end
+    if level and worst and level ~= worst then
+        local d = math.floor(level - worst)
+        parts[#parts + 1] = Theme.HexColor(d > 0 and "good" or "bad", L.LCX_ILVL_DIFF:format((d > 0 and "+" or "") .. d))
+    end
+    local tonight = row.ev and row.ev.tonight
+    if not tonight then
+        tonight = 0
+        for _, it in ipairs(s.items) do if it.awarded and Names.Same(it.awarded, row.key) then tonight = tonight + 1 end end
+    end
+    if tonight > 0 then parts[#parts + 1] = Theme.HexColor("warn", (tonight == 1 and L.BIS_SUGG_COUNT1 or L.BIS_SUGG_COUNTS):format(tonight)) end
+    if roll and c.roll then parts[#parts + 1] = L.LCX_ROLLED:format(tostring(c.roll)) end
+    if c.n and c.n ~= "" then parts[#parts + 1] = Theme.HexColor("text", "“" .. c.n .. "”") end
+    return table.concat(parts, Theme.HexColor("muted", " · "))
+end
+
+-- when the player got this item in the loot council: "Received: 23 Dec 2026 · BiS"
+function Players.Received(key, item)
+    local id = Items.ID(item)
+    local last
+    for _, r in ipairs(id and Council.AllRecords() or {}) do
+        if r.to and Names.Same(r.to, key) and Items.ID(r.i) == id and (not last or (r.t or 0) > (last.t or 0)) then last = r end
+    end
+    if not last then return nil end
+    return L.LCX_RECEIVED:format(date("%d %b %Y", last.t or 0)) .. (last.r and last.r ~= "" and (" · " .. last.r) or "")
+end
+
+---------------------------------------------------------------------------
+-- Rows
+---------------------------------------------------------------------------
+-- where the columns begin for a width: x.votes, x.roll (nil: no room), x.won, x.worn, x.answer
+local function columns(w)
+    local tight = w < TIGHT
+    local x = { tight = tight, pill = tight and 90 or PILL_W }
+    x.votes = w - VOTE_W - COUNT_W
+    x.won = x.votes - WON_W
+    if not tight then x.roll = x.votes - ROLL_W; x.won = x.roll - WON_W end
+    x.worn = x.won - (tight and 56 or WORN_W)
+    x.answer = x.worn - x.pill
+    return x
+end
+local function tint(hex)
+    return tonumber(hex:sub(3, 4), 16) / 255, tonumber(hex:sub(5, 6), 16) / 255, tonumber(hex:sub(7, 8), 16) / 255
+end
+
+local function makeRow(list)
+    local opts = list.opts
+    local r = CreateFrame("Button", nil, list.body)
+    r:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    r.sel = UI.Fill(r, "accent", "BACKGROUND")
+    r.sel:SetAllPoints(); r.sel:SetAlpha(0.13)
+    r.bar = UI.Fill(r, "accent", "ARTWORK")
+    r.bar:SetWidth(2); r.bar:SetPoint("TOPLEFT"); r.bar:SetPoint("BOTTOMLEFT")
+    r.hl = UI.Fill(r, "hover", "HIGHLIGHT"); r.hl:SetAllPoints()
+    r.rule = UI.Fill(r, "borderDim", "BORDER")
+    UI.Hair(r.rule)
+    r.rule:SetPoint("BOTTOMLEFT"); r.rule:SetPoint("BOTTOMRIGHT")
+    r.n = UI.Text(r, 14, "text", "CENTER", nil, true)
+    r.n:SetWidth(22)
+    r.n:SetPoint("LEFT", 6, 0)
+    r.spec = r:CreateTexture(nil, "ARTWORK")
+    r.spec:SetSize(16, 16)
+    r.name = UI.Text(r, 12.5, "text", "LEFT", nil, true)
     r.name:SetWordWrap(false); r.name:SetHeight(15)
-    r.status = UI.Text(r, 10.5, "text", "LEFT")
-    r.status:SetPoint("TOPLEFT", 36, -24)
-    r.status:SetPoint("TOPRIGHT", -8, -24)
-    r.status:SetWordWrap(false); r.status:SetHeight(13)
-    r.extra = UI.Text(r, 10, "textDim", "LEFT")
-    r.extra:SetPoint("TOPLEFT", 36, -38)
-    r.extra:SetPoint("TOPRIGHT", -8, -38)
-    r.extra:SetWordWrap(false); r.extra:SetHeight(12)
-    r.mark = UI.Fill(r, "accent", "BACKGROUND")
-    r.mark:SetAllPoints()
-    r.mark:SetAlpha(0.10)
-    r:SetScript("OnEnter", function(self)
-        if not self.worn then return end
-        ns.TipOwner(self, "ANCHOR_RIGHT")
-        if ns.Items.ShowTooltip then ns.Items.ShowTooltip(self.worn) end
-    end)
+    r.tag = UI.RoundFill(r, 3)
+    r.tag:SetHeight(15)
+    r.tag.text = UI.Text(r.tag, 10.5, "text", "CENTER", nil, true)
+    r.tag.text:SetPoint("CENTER", 0, 0)
+    r.why = UI.Text(r, 11, "text", "LEFT")
+    r.why:SetWordWrap(false); r.why:SetHeight(14)
+    r.won = UI.Text(r, 12, "text", "LEFT", nil, true)
+    r.roll = UI.Text(r, 12, "text", "LEFT")
+    r.pill = UI.RoundFill(r, 3)
+    r.pill:SetHeight(18)
+    r.pill.text = UI.Text(r.pill, 10, "text", "CENTER", nil, true)
+    r.pill.text:SetPoint("CENTER", 0, 0)
+    r.warn = UI.Icon(r, "triangle-alert", 12, "warn")
+    r.warn:SetPoint("LEFT", r.pill, "RIGHT", 5, 0)
+    -- over the triangle: what is wrong
+    r.warnHit = CreateFrame("Button", nil, r)
+    r.warnHit:SetSize(24, 26)
+    r.warnHit:SetPoint("CENTER", r.warn, "CENTER", 0, 0)
+    r.warnHit:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    r.warnHit:SetScript("OnEnter", function(self) if r.row and opts.onWarn then ns.Safe(opts.onWarn, self, r.row) end end)
+    r.warnHit:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    r.warnHit:SetScript("OnClick", function(_, button) if r.row then ns.Safe(opts.onClick, r.row, button) end end)
+    r.worn = {}
+    for k = 1, 2 do
+        local b = CreateFrame("Button", nil, r)
+        b:SetSize(24, 24)
+        b.icon = b:CreateTexture(nil, "ARTWORK")
+        b.icon:SetAllPoints()
+        Theme.Crop(b.icon)
+        b:SetScript("OnEnter", function(self)
+            if not self.item then return end
+            Items.ShowTooltip(self, self.item)
+            GameTooltip:AddLine(" ")
+            GameTooltip:AddLine(Players.Received(r.row.key, self.item) or L.LCX_RECEIVED_NOT, 0.91, 0.76, 0.48, true)
+            GameTooltip:Show()
+        end)
+        b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+        b:SetScript("OnClick", function(self)
+            if self.item and IsShiftKeyDown() and ChatEdit_InsertLink then ChatEdit_InsertLink(Items.Link(self.item) or "") end
+        end)
+        r.worn[k] = b
+    end
+    r.bare = UI.Text(r, 12, "muted", "LEFT")
+    r.bare:SetText("–")
+    r.votes = UI.Text(r, 13, "text", "CENTER", nil, true)
+    r.votes:SetWidth(COUNT_W - 4)
+    -- over the number: who voted
+    r.votesHit = CreateFrame("Button", nil, r)
+    r.votesHit:SetSize(COUNT_W + 4, 26)
+    r.votesHit:SetPoint("CENTER", r.votes, "CENTER", 0, 0)
+    r.votesHit:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    r.votesHit:SetScript("OnEnter", function(self) if r.row and opts.onVotes then ns.Safe(opts.onVotes, self, r.row) end end)
+    r.votesHit:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    r.votesHit:SetScript("OnClick", function(_, button) if r.row then ns.Safe(opts.onClick, r.row, button) end end)
+    r.vote = UI.Button(r, L.LC_VOTE, VOTE_W - 8, 22, function() if r.row then ns.Safe(opts.onVote, r.row) end end)
+    r.vote:SetPoint("RIGHT", -8, 0)
+    r.vote:SetFrameLevel(r:GetFrameLevel() + 5)
+    r:SetScript("OnClick", function(self, button) if self.row then ns.Safe(opts.onClick, self.row, button) end end)
+    r:SetScript("OnEnter", function(self) if self.row and opts.onEnter then ns.Safe(opts.onEnter, self, self.row) end end)
     r:SetScript("OnLeave", function() GameTooltip:Hide() end)
-    -- a click: this one gets the vote (and is picked in the council window)
-    r:SetScript("OnClick", function(self)
-        if not self.key or self.out then return end
-        panel.pick = self.key
-        local cw = ns.CouncilWindow
-        if cw then
-            local st = cw.State()
-            st.selected = self.key
-            cw.Refresh()
-        end
-    end)
     return r
 end
 
--- where the panel sits: next to the council window on the side with room
--- (right first), or where it was dragged to (saved; the pin docks it again)
-local function savedPos() return ns.Database.Settings().lcSuggestPos end
-local function dock(host)
-    local pos = savedPos()
-    local side
-    if type(pos) == "table" then
-        side = "free"
-    else
-        local scale = (host:GetEffectiveScale() or 1) / (UIParent:GetEffectiveScale() or 1)
-        local right, left = (host:GetRight() or 0) * scale, (host:GetLeft() or 0) * scale
-        local screen = UIParent:GetWidth() or 1920
-        if screen - right >= W + 12 then side = "right"
-        elseif left >= W + 12 then side = "left"
-        else side = "inside" end
+local function paint(list, r, row, w)
+    local s, i = list.session, list.item
+    local card = row.kind == "cand"
+    local at = columns(w)
+    r.row = row
+    r:SetHeight(card and ROW_H or SMALL_H)
+    r.sel:SetShown(row.selected or false); r.bar:SetShown(row.selected or false)
+    r.n:SetText(card and (row.n and tostring(row.n) or "–") or "")
+    r.n:SetTextColor(Theme.Color(row.n == 1 and "accent" or "muted"))
+    -- Vote, votes, roll, won, worn items, answer
+    r.vote:SetShown(card and row.mayVote or false)
+    if card and row.mayVote then
+        r.vote:SetText(row.mine and (UI.Glyph("check", "accent", 11) .. " " .. L.LCX_VOTED) or L.LC_VOTE)
+        if r.vote.SetBackdropBorderColor then r.vote:SetBackdropBorderColor(Theme.Color(row.mine and "accent" or "border")) end
+        r.vote:SetEnabled(row.voteOk)
     end
-    if panel.side == side and panel.host == host and side ~= "free" then return end
-    panel.side, panel.host = side, host
-    panel:ClearAllPoints()
-    if side == "free" then
-        panel:SetPoint(pos[1] or "CENTER", UIParent, pos[1] or "CENTER", pos[2] or 0, pos[3] or 0)
-        panel:SetHeight(pos[4] or (host:GetHeight() or 600))
-    elseif side == "right" then
-        panel:SetPoint("TOPLEFT", host, "TOPRIGHT", 8, 0)
-        panel:SetPoint("BOTTOMLEFT", host, "BOTTOMRIGHT", 8, 0)
-    elseif side == "left" then
-        panel:SetPoint("TOPRIGHT", host, "TOPLEFT", -8, 0)
-        panel:SetPoint("BOTTOMRIGHT", host, "BOTTOMLEFT", -8, 0)
-    else
-        -- no room on either side: over the right edge of the window, below its head
-        panel:SetPoint("TOPRIGHT", host, "TOPRIGHT", -8, -60)
-        panel:SetPoint("BOTTOMRIGHT", host, "BOTTOMRIGHT", -8, 8)
-    end
-    if panel.pin then
-        panel.pin:SetShown(side == "free")
-        panel.same:ClearAllPoints()
-        panel.same:SetPoint("TOPRIGHT", side == "free" and -36 or -16, -18)
-    end
-end
-BisPanel.Dock = dock
-
-local function create(host)
-    panel = UI.Panel(UIParent, "bg", "border")
-    panel:SetWidth(W)
-    panel:SetFrameStrata(host:GetFrameStrata())
-    panel:EnableMouse(true)
-    panel:SetMovable(true)
-    panel:SetClampedToScreen(true)
-    panel:RegisterForDrag("LeftButton")
-    panel:SetScript("OnDragStart", function(self) self:StartMoving() end)
-    panel:SetScript("OnDragStop", function(self)
-        self:StopMovingOrSizing()
-        local x, y = self:GetCenter()
-        local cx, cy = UIParent:GetCenter()
-        local s = self:GetEffectiveScale() / UIParent:GetEffectiveScale()
-        ns.Database.Settings().lcSuggestPos = { "CENTER", math.floor(x * s - cx + 0.5), math.floor(y * s - cy + 0.5), math.floor(self:GetHeight() + 0.5) }
-        self.side = nil
-        dock(self.host or host)
-    end)
-    panel.pin = UI.IconButton(panel, "magnet", 18, function()
-        ns.Database.Settings().lcSuggestPos = nil
-        panel.side = nil
-        dock(panel.host or host)
-    end)
-    panel.pin:SetPoint("TOPRIGHT", -10, -10)
-    panel.pin:Hide()
-    panel.pin.tip = L.BIS_SUGG_DOCK
-    panel.title = UI.Text(panel, 16, "text", "LEFT", nil, true)
-    panel.title:SetPoint("TOPLEFT", 16, -14)
-    panel.title:SetText(L.BIS_SUGG)
-    panel.same = UI.Text(panel, 10, "textDim", "RIGHT")
-    panel.same:SetPoint("TOPRIGHT", -16, -18)
-    panel.same:SetText(L.BIS_SUGG_SAME)
-    panel.sub = UI.Text(panel, 10.5, "textDim", "LEFT")
-    panel.sub:SetPoint("TOPLEFT", 16, -40)
-    panel.sub:SetPoint("TOPRIGHT", -16, -40)
-    panel.sub:SetWordWrap(true)
-    panel.sub:SetHeight(28)
-    panel.sub:SetJustifyV("TOP")
-    panel.rows = {}
-    for k = 1, MAX_ROWS do
-        local r = makeRow(panel)
-        r:SetPoint("TOPLEFT", 12, -74 - (k - 1) * ROW_H)
-        r:SetPoint("TOPRIGHT", -12, -74 - (k - 1) * ROW_H)
-        r:Hide()
-        panel.rows[k] = r
-    end
-    panel.empty = UI.Text(panel, 11, "muted", "LEFT")
-    panel.empty:SetPoint("TOPLEFT", 16, -80)
-    panel.empty:SetPoint("TOPRIGHT", -16, -80)
-    panel.empty:SetWordWrap(true)
-    -- the votes: agree or not, then the two buttons
-    panel.foot = UI.Text(panel, 9.5, "muted", "LEFT")
-    panel.foot:SetPoint("BOTTOMLEFT", 16, 12)
-    panel.foot:SetPoint("BOTTOMRIGHT", -16, 12)
-    panel.foot:SetWordWrap(true)
-    panel.foot:SetText(L.BIS_SUGG_FOOT)
-    panel.vote = UI.Button(panel, "", 150, 28, function()
-        local cw = ns.CouncilWindow
-        local s = Council.session
-        if not cw or not s or not panel.target then return end
-        Council.Vote(cw.State().item, panel.target, true)
-    end)
-    -- (awarding goes through the council window's own button)
-    UI.AccentButton(panel.vote)
-    panel.vote:SetPoint("BOTTOMLEFT", 12, 44); panel.vote:SetPoint("BOTTOMRIGHT", -12, 44)
-    panel.agree = CreateFrame("Frame", nil, panel, "BackdropTemplate")
-    UI.Round(panel.agree, 3, true)
-    UI.Skin(panel.agree, "row", "row")
-    panel.agree:SetHeight(34)
-    panel.agree:SetPoint("BOTTOMLEFT", 12, 80)
-    panel.agree:SetPoint("BOTTOMRIGHT", -12, 80)
-    panel.agree.text = UI.Text(panel.agree, 10.5, "text", "LEFT")
-    panel.agree.text:SetPoint("LEFT", 10, 0)
-    panel.agree.text:SetPoint("RIGHT", -10, 0)
-    panel.agree.text:SetWordWrap(true)
-    -- above it: for whom it is BiS without having pressed BiS (all names in the tooltip)
-    panel.missed = CreateFrame("Frame", nil, panel, "BackdropTemplate")
-    UI.Round(panel.missed, 3, true)
-    UI.Skin(panel.missed, "row", "row")
-    panel.missed:SetHeight(MISSED_H)
-    panel.missed:SetPoint("BOTTOMLEFT", 12, 118)
-    panel.missed:SetPoint("BOTTOMRIGHT", -12, 118)
-    panel.missed.bar = UI.Fill(panel.missed, "warn", "ARTWORK")
-    panel.missed.bar:SetWidth(2)
-    panel.missed.bar:SetPoint("TOPLEFT", 0, 0); panel.missed.bar:SetPoint("BOTTOMLEFT", 0, 0)
-    panel.missed.text = UI.Text(panel.missed, 10.5, "text", "LEFT")
-    panel.missed.text:SetPoint("LEFT", 10, 0)
-    panel.missed.text:SetPoint("RIGHT", -10, 0)
-    panel.missed.text:SetWordWrap(true)
-    panel.missed:EnableMouse(true)
-    panel.missed:SetScript("OnEnter", function(self) if self.lines then UI.Tooltip(self, L.BIS_SUGG_MISSED_CAP, self.lines) end end)
-    panel.missed:SetScript("OnLeave", function() GameTooltip:Hide() end)
-    panel.missed:Hide()
-    host:HookScript("OnHide", function() panel:Hide() end)
-end
-
--- the line under the name: why it is (or is not) for them
-local function statusText(ev, s)
-    local Bis = ns.Bis
-    local function wornName(g)
-        if not g then return "" end
-        local info = Items.Info(g)
-        local name = info and info.name or Items.NameText(g) or "?"
-        local e = Bis.Best(ev.spec, Bis.ItemId(g))
-        if e then return L.BIS_SUGG_LISTED:format(name, Bis.TierText(Bis.TierOf(e))) end
-        return L.BIS_SUGG_UNLISTED:format(name)
-    end
-    if ev.status == "has" then return Theme.HexColor("good", L.BIS_SUGG_WEARS_IT) end
-    if ev.status == "better" then
-        local e = ev.wornEntry
-        return Theme.HexColor("textDim", L.BIS_SUGG_BETTER:format(e and Bis.TierText(Bis.TierOf(e)) or "?"))
-    end
-    if ev.status == "nogear" then
-        local info = Council.ResponseInfo(ev.answer, s)
-        return L.BIS_SUGG_NEEDS_NOGEAR:format(info and info.t or "?")
-    end
-    if ev.worn then return L.BIS_SUGG_NEEDS_WEARS:format(wornName(ev.worn)) end
-    return L.BIS_SUGG_NEEDS_EMPTY
-end
-
--- "Didn't press BiS: Bela (Upgrade), Yu (no answer yet)"; true when there is somebody
-local function drawMissed(s, i)
-    local list = s.items[i].awarded and {} or ns.Bis.NotPressed(s, i)
-    local box = panel.missed
-    box:SetShown(#list > 0)
-    if #list == 0 then return false end
-    local names, lines = {}, {}
-    for k, x in ipairs(list) do
-        local info = x.answer and Council.ResponseInfo(x.answer, s)
-        local text = ns.ColorName(Names.Display(x.name), x.class) .. Theme.HexColor("textDim", " (" .. (info and info.t or L.BIS_SUGG_NO_ANSWER) .. ")")
-        lines[k] = text
-        if k <= MISSED_NAMES then names[k] = text end
-    end
-    if #list > MISSED_NAMES then names[#names + 1] = Theme.HexColor("textDim", "+" .. (#list - MISSED_NAMES)) end
-    box.lines = lines
-    box.text:SetText(L.BIS_SUGG_MISSED:format(table.concat(names, ", ")))
-    return true
-end
-
--- draws the panel for item i (hide = prep view, outsider, no session)
-function BisPanel.Update(host, s, i, hide)
-    local Bis = ns.Bis
-    local show = host and host:IsShown() and not hide and s and i and s.items[i] and BisPanel.Enabled()
-        and Council.AmCouncil(s) and Bis and Bis.HasData()
-    if not show then
-        if panel then panel:Hide() end
-        return
-    end
-    if not panel then create(host) end
-    dock(host)
-    local was = panel:IsShown()
-    panel:Show()
-    if not was and ns.CouncilPopup and ns.CouncilPopup.AvoidCouncil then ns.CouncilPopup.AvoidCouncil() end
-    local item = s.items[i]
-    local info = Items.Info(item.s)
-    panel.sub:SetText(Theme.HexColor("text", info and info.name or L.LOADING) .. " · " .. L.BIS_SUGG_ORDER)
-    local list = Bis.Ranking(s, i)
-    local missed = drawMissed(s, i)
-    -- the pick holds for this item only
-    if panel.pickItem ~= i or panel.pickSession ~= s then panel.pick, panel.pickItem, panel.pickSession = nil, i, s end
-    local picked
-    for _, ev in ipairs(list) do if panel.pick and not ev.out and Names.Same(ev.key, panel.pick) then picked = ev end end
-    local n = 0
-    for k, r in ipairs(panel.rows) do
-        local ev = list[k]
-        if ev then
-            n = n + 1
-            r.key, r.worn, r.out = ev.key, ev.worn, ev.out
-            r.n:SetText(ev.out and "–" or tostring(n))
-            r.n:SetTextColor(Theme.Color(ev.out and "muted" or (n == 1 and "accent" or "text")))
-            local spec = ev.spec and Bis.SpecName(ev.spec) or "?"
-            r.name:SetText(ns.ColorName(Names.Display(ev.name or ev.key), ev.class) .. "  " .. Bis.TierText(ev.tier) .. "  " ..
-                Theme.HexColor("textDim", spec .. (ev.hasList and "" or (" " .. L.BIS_NO_LIST))))
-            r.status:SetText(statusText(ev, s))
-            if ev.out then
-                r.extra:SetText(L.BIS_SUGG_LEFT_OUT)
-            else
-                r.extra:SetText((ev.tonight == 1 and L.BIS_SUGG_COUNT1 or L.BIS_SUGG_COUNTS):format(ev.tonight or 0, ev.won30 or 0))
-            end
-            r.mark:SetShown(not ev.out and ((picked and ev == picked) or (not picked and k == 1)))
-            r.mark:SetAlpha(picked and ev == picked and 0.22 or 0.10)
-            r:SetAlpha(ev.out and 0.62 or 1)
-            -- (only the rows that fit above the vote box)
-            local room = (panel:GetHeight() or 600) - 74 - 130 - (missed and MISSED_H + 4 or 0)
-            r:SetShown(k * ROW_H <= room)
-        else
-            r:Hide()
+    r.votes:ClearAllPoints(); r.votes:SetPoint("LEFT", at.votes - 2, 0)
+    r.votesHit:SetShown(card)
+    r.votes:SetText(not card and "" or row.hidden and Theme.HexColor("muted", "?")
+        or Theme.HexColor(row.mine and "warn" or (row.votes > 0 and "text" or "muted"), tostring(row.votes)))
+    r.won:SetShown(card); r.roll:SetShown(card and at.roll ~= nil)
+    if card then
+        local won = row.ev and row.ev.won30 or Council.WonRecent(row.key, 30) or 0
+        r.won:ClearAllPoints(); r.won:SetPoint("LEFT", at.won + 4, 0)
+        r.won:SetText(Theme.HexColor(won >= 3 and "warn" or (won > 0 and "text" or "muted"), tostring(won)))
+        if at.roll then
+            r.roll:ClearAllPoints(); r.roll:SetPoint("LEFT", at.roll + 2, 0)
+            r.roll:SetText(row.c.roll and tostring(row.c.roll) or Theme.HexColor("muted", "–"))
         end
     end
-    panel.empty:SetShown(#list == 0)
-    panel.empty:SetText(L.BIS_SUGG_EMPTY)
-    -- the top suggestion against the votes
-    local top = list[1] and not list[1].out and list[1] or nil
-    panel.top = top and top.key or nil
-    local most, mostN, total = nil, 0, 0
-    for cand, voters in pairs(s.votes[i] or {}) do
-        local c = 0
-        for _ in pairs(voters) do c = c + 1 end
-        total = total + c
-        if c > mostN then most, mostN = cand, c end
+    local x = at.worn
+    r.bare:ClearAllPoints(); r.bare:SetPoint("LEFT", x + 6, 0)
+    r.bare:SetShown(not (row.c.g and row.c.g[1]))
+    for k, b in ipairs(r.worn) do
+        local g = row.c.g and row.c.g[k]
+        b.item = g or nil
+        b:SetShown(g and true or false)
+        if g then
+            b.icon:SetTexture(Items.Icon(g) or 134400)
+            b:ClearAllPoints(); b:SetPoint("LEFT", x + (k - 1) * 26, 0)
+        end
     end
-    local hidden = Council.VotesHidden(s, i)
-    if not top then
-        panel.agree.text:SetText(Theme.HexColor("muted", L.BIS_SUGG_EMPTY))
-    elseif hidden or total == 0 then
-        panel.agree.text:SetText(Theme.HexColor("muted", L.BIS_SUGG_NO_VOTES))
-    elseif most and Names.Same(most, top.key) then
-        panel.agree.text:SetText(UI.Glyph("check", "good", 11) .. " " .. L.BIS_SUGG_AGREE:format(
-            Theme.HexColor("accent", Names.Display(top.name or top.key)), mostN, total))
-    else
-        local c = most and s.cand[i] and s.cand[i][most]
-        panel.agree.text:SetText(Theme.HexColor("warn", L.BIS_SUGG_DIFFER:format(Names.Display(c and c.name or most or "?"))))
+    x = at.answer
+    local pr, pg, pb
+    if row.kind == "wait" then pr, pg, pb = Theme.Color("warn") else pr, pg, pb = row.info.c[1], row.info.c[2], row.info.c[3] end
+    r.pill:ClearAllPoints(); r.pill:SetPoint("LEFT", x, 0)
+    r.pill:SetBackdropColor(pr, pg, pb, 0.16)
+    r.pill.text:SetText(row.kind == "wait" and L.LCX_WAITING or row.info.t)
+    r.pill.text:SetTextColor(pr, pg, pb)
+    r.pill:SetWidth(math.min(at.pill - 24, math.max(56, math.ceil((r.pill.text:GetStringWidth() or 40) + 14))))
+    r.warn:SetShown(row.missed or false); r.warnHit:SetShown(row.missed or false)
+    -- the texts on the left
+    local left = card and 58 or 36
+    local room = math.max(60, x - left - 8)
+    local top = -7
+    -- the spec as an icon (its name: in the tooltip); not known: the class
+    local icon = row.ev and row.ev.spec and ns.Bis.SpecIconFile(row.ev.spec)
+    if icon then r.spec:SetTexture(icon); Theme.Crop(r.spec) else ns.SetClassIcon(r.spec, row.c.c) end
+    r.spec:SetShown(icon ~= nil or row.c.c ~= nil)
+    r.spec:ClearAllPoints(); r.spec:SetPoint("TOPLEFT", left - 22, top + 1)
+    r.name:ClearAllPoints(); r.name:SetPoint("TOPLEFT", left, top)
+    r.name:SetText(row.name)
+    r.name:SetWidth(0)
+    local nameW = math.min(room - (card and 30 or 0), math.ceil(r.name:GetStringWidth() or 80) + 1)
+    r.name:SetWidth(nameW)
+    local after = left + nameW + 6
+    local tier = row.ev and ns.Bis and ns.Bis.TIER_HEX[row.ev.tier] and row.ev.tier ~= "none" and row.ev.tier or nil
+    r.tag:SetShown(tier ~= nil and after + 24 < x)
+    if tier then
+        local tr, tg, tb = tint(ns.Bis.TIER_HEX[tier])
+        r.tag:SetBackdropColor(tr, tg, tb, 0.2)
+        r.tag.text:SetTextColor(tr, tg, tb)
+        r.tag.text:SetText(tier:upper())
+        r.tag:SetWidth(24)
+        r.tag:ClearAllPoints(); r.tag:SetPoint("TOPLEFT", after, top)
     end
-    -- the vote: for the clicked one, else for the top suggestion
-    local target = picked or top
-    panel.target = target and target.key or nil
-    local name = target and Names.Display(target.name or target.key) or ""
-    local open = not item.awarded and not s.ended
-    panel.vote:SetText(L.BIS_SUGG_VOTE:format(name))
-    panel.vote:SetShown(target ~= nil and open and Council.AmCouncil(s))
-    panel.vote:SetEnabled(target ~= nil and (s.selfVote or not Names.Same(target.key, Names.Me())))
+    r.why:SetShown(card)
+    if card then
+        r.why:ClearAllPoints(); r.why:SetPoint("TOPLEFT", left - 22, -24); r.why:SetWidth(room + 22)
+        r.why:SetText(Players.Line(row, s, i, at.roll == nil))
+    end
+    r:SetAlpha((not card or row.dim) and 0.7 or 1)
 end
 
-function BisPanel.Frame() return panel end
+---------------------------------------------------------------------------
+-- The list. opts: onClick(row, button), onVote(row), onEnter(frame, row), onFold(key)
+---------------------------------------------------------------------------
+function Players.Create(parent, opts)
+    local list = CreateFrame("Frame", nil, parent, "BackdropTemplate")
+    if list.SetClipsChildren then list:SetClipsChildren(true) end
+    list.lgScrolls = true
+    list.opts = opts
+    UI.Round(list, 3); UI.Skin(list, "panel", "borderDim")
+    -- head: what the order means, the columns
+    list.head = CreateFrame("Frame", nil, list)
+    list.head:SetPoint("TOPLEFT", 1, -1); list.head:SetPoint("TOPRIGHT", -1, -1)
+    list.head:SetHeight(HEAD_H)
+    local rule = UI.Fill(list.head, "borderDim", "ARTWORK")
+    UI.Hair(rule); rule:SetPoint("BOTTOMLEFT"); rule:SetPoint("BOTTOMRIGHT")
+    local function cap(text, align)
+        local t = UI.Text(list.head, 10, "muted", align or "LEFT", nil, true)
+        t:SetWordWrap(false); t:SetHeight(14)
+        t:SetText(text)
+        return t
+    end
+    list.head.order, list.head.answer, list.head.wears, list.head.votes = cap(""), cap(L.LCX_COL_ANSWER), cap(L.LCX_COL_WEARS), cap(L.LC_VOTES)
+    list.head.won, list.head.roll = cap(L.LCX_COL_WON), cap(L.LC_ROLL)
+    list.scroll, list.body = UI.ScrollArea(list)
+    list.scroll:SetPoint("TOPLEFT", 1, -HEAD_H - 1)
+    list.scroll:SetPoint("BOTTOMRIGHT", -1, 1)
+    if list.scroll.SetClipsChildren then list.scroll:SetClipsChildren(true) end
+    local track = list.scroll.bar.track
+    if track then
+        track:ClearAllPoints()
+        track:SetPoint("TOPRIGHT", list.scroll, "TOPRIGHT", -2, 0)
+        track:SetPoint("BOTTOMRIGHT", list.scroll, "BOTTOMRIGHT", -2, 0)
+    end
+    list.empty = UI.Text(list, 12, "muted", "CENTER")
+    list.empty:SetPoint("TOP", 0, -HEAD_H - 30)
+    list.empty:SetText(L.LC_NO_ANSWERS)
+    list.empty:Hide()
+    list.lines, list.heads, list.rows = {}, {}, {}
+
+    -- rows: { kind = "cand" | "wait" | "pass", … } and { kind = "fold", fold = key, text, n }
+    function list:SetRows(rows, s, i)
+        if self.item ~= i or self.session ~= s then self.scroll:SetVerticalScroll(0) end
+        self.rows, self.session, self.item = rows, s, i
+        self:Draw()
+    end
+    function list:Draw()
+        local w = (self:GetWidth() or 0) - 2
+        if w <= 0 then return end
+        local cw = w - 8
+        local at = columns(cw)
+        for key, x in pairs({ votes = at.votes, roll = at.roll or 0, won = at.won, wears = at.worn, answer = at.answer }) do
+            self.head[key]:ClearAllPoints(); self.head[key]:SetPoint("LEFT", x, 0)
+        end
+        self.head.roll:SetShown(at.roll ~= nil)
+        local x = at.answer
+        self.head.order:ClearAllPoints(); self.head.order:SetPoint("LEFT", 12, 0)
+        self.head.order:SetWidth(math.max(40, x - 20))
+        self.head.order:SetText(Players.Suggest() and (L.BIS_SUGG .. " · " .. L.BIS_SUGG_ORDER) or L.LCX_COL_PLAYER)
+        local y, nl, nh = 0, 0, 0
+        for _, row in ipairs(self.rows) do
+            local f
+            if row.kind == "fold" then
+                nh = nh + 1
+                f = self.heads[nh]
+                if not f then f = ns.CouncilFold.Head(self.body, opts.onFold); self.heads[nh] = f end
+                f:Set(row.fold, row.text, row.n)
+            else
+                nl = nl + 1
+                f = self.lines[nl]
+                if not f then f = makeRow(self); self.lines[nl] = f end
+                paint(self, f, row, cw)
+            end
+            f:ClearAllPoints()
+            f:SetPoint("TOPLEFT", 0, -y)
+            f:SetWidth(cw)
+            f:Show()
+            y = y + f:GetHeight()
+        end
+        for k = nl + 1, #self.lines do self.lines[k]:Hide() end
+        for k = nh + 1, #self.heads do self.heads[k]:Hide() end
+        self.empty:SetShown(#self.rows == 0)
+        self.body:SetHeight(math.max(1, y))
+        local max = math.max(0, y - (self.scroll:GetHeight() or 0))
+        if (self.scroll:GetVerticalScroll() or 0) > max then self.scroll:SetVerticalScroll(max) end
+        self.scroll.UpdateBar()
+    end
+    list:SetScript("OnSizeChanged", function(self) self:Draw() end)
+    return list
+end

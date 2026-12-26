@@ -2,6 +2,20 @@
 
 All notable changes to Liebe Grüße – Guild Tools. Newest first.
 
+## [1.5.16] – 2026-12-26
+
+- change(loot council): One window instead of overlapping ones – suggestions with spec icon, P1/P2/P3 badge and reason sit in the council window, beside answer, worn items, won in 30 days, roll and votes
+- change(loot council): Items on the left as Open, To trade and Done – each part folds and shows per item what the BiS lists say and how many did not press BiS
+- change(loot council): Your answer docks beside the council window – drag it away and it stays there until you click the magnet
+- change(loot council): "–" folds the council window into the small loot bar – for council members too; bar and trade timers step aside while the window is open
+- feat(loot council): Compact loot bar – one line per item, switched with the small arrow in the bar
+- feat(loot council): Trade button – opens the trade with the winner, right click marks the item as traded
+- feat(loot council): More in the tooltips – who voted, what a player won and when, and who did not press BiS and what they pressed instead
+- feat(bis & prio): Tier tokens count as the set piece of your spec – with badge, suggestions and the piece's name in the answer window
+- change(loot council): Fits every size – each list scrolls for itself, a narrow council window shows the items as icons
+- fix(loot council): Loot bar at the edge – a small or folded bar can be dragged right to the edge of the screen
+- fix(loot council): First answer window – it plays its sound after logging in too
+
 ## [1.5.15] – 2026-12-25
 
 - feat(blessings): List every player – a switch in the Blessings window shows all names over their class again for single blessings; red edge = a blessing is missing, grey = dead or offline

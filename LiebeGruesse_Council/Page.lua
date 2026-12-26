@@ -1571,6 +1571,7 @@ UI.AddPage("council", L.PAGE_COUNCIL, 40, function(content, page)
     cb:Toggle(L.LCB_ENABLED, function() return B().enabled end, function(v) B().enabled = v; relayout() end)
     cb:Note(L.LCB_ONLY_ML_NOTE, { col = 2, height = 36 })
     cb:Toggle(L.LCB_DOCK, function() return B().dock end, function(v) B().dock = v; relayout() end, { col = 0, tip = L.LCB_DOCK_TIP })
+    cb:Toggle(L.LMB_COMPACT, function() return B().compact end, function(v) ns.CouncilBar.SetCompact(v) end, { col = 0, tip = L.LMB_COMPACT_TIP })
     cb:Toggle(L.LCB_ONLY_RAID, function() return B().onlyRaid end, function(v) B().onlyRaid = v; relayout() end)
     cb:Slider(L.CD_SCALE, 0.5, 2, 0.05, function() return B().scale end, function(v) B().scale = v; relayout() end,
         { col = 2, fmt = function(v) return ("%d%%"):format(v * 100 + 0.5) end })

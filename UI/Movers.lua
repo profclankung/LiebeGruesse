@@ -571,6 +571,35 @@ Movers.guideWatch = guideWatch
 -- Snapping: re-anchors the frame TOPLEFT to UIParent BOTTOMLEFT – pulled to
 -- a nearby element (magnet) or else on the grid
 ---------------------------------------------------------------------------
+-- What is really on screen of an anchor: x1, y1, x2, y2 from the placeholder's top left
+-- (UIParent units, down is negative). The placeholder has a fixed size; without this a
+-- smaller element stops short of the screen's edge. No numbers: the placeholder itself.
+function Movers.SetVisible(key, x1, y1, x2, y2)
+    local a = Movers.anchors and Movers.anchors[key]
+    if not a or not a.holder.SetClampRectInsets then return end
+    local h = a.holder
+    h.lgVisible = x1 and { x1, y1, x2, y2 } or nil
+    if x1 then h:SetClampRectInsets(x1, x2 - (h:GetWidth() or 0), y1, y2 + (h:GetHeight() or 0))
+    else h:SetClampRectInsets(0, 0, 0, 0) end
+end
+local function visibleRect(f)
+    local r, v = rectOf(f), f.lgVisible
+    if not r or not v then return r end
+    return { l = r.l + v[1], r = r.l + v[3], t = r.t + v[2], b = r.t + v[4] }
+end
+-- close to the screen's edge: flush with it
+local EDGE = 10
+-- (x0, y0: where it was dropped – the edge wins over the pull of a neighbour)
+local function toEdge(f, x, y, x0, y0)
+    local v = f.lgVisible
+    if not v then return x, y end
+    local W, H = UIParent:GetWidth() or 0, UIParent:GetHeight() or 0
+    local function near(at, now, was) return math.abs(at - now) < EDGE or math.abs(at - was) < EDGE end
+    if near(-v[1], x, x0) then x = -v[1] elseif near(W - v[3], x, x0) then x = W - v[3] end
+    if near(-v[4], y, y0) then y = -v[4] elseif near(H - v[2], y, y0) then y = H - v[2] end
+    return x, y
+end
+
 function Movers.Snap(f, noSnap)
     local left, top = f:GetLeft(), f:GetTop()
     if not left or not top then
@@ -582,7 +611,8 @@ function Movers.Snap(f, noSnap)
     local x, y = left * ratio, top * ratio
     local s = settings()
     local free = noSnap or Movers.FreeKey()
-    local pull = not free and s.magnet and rectOf(f) and Movers.Magnet(f, rectOf(f)) or nil
+    local seen = visibleRect(f)
+    local pull = not free and s.magnet and seen and Movers.Magnet(f, seen) or nil
     if s.snap and not free then
         -- snap relative to the screen centre (the grid's origin)
         local cx, cy = (UIParent:GetWidth() or 0) / 2, (UIParent:GetHeight() or 0) / 2
@@ -593,6 +623,7 @@ function Movers.Snap(f, noSnap)
         x = x + (pull.dx or 0)
         y = y + (pull.dy or 0)
     end
+    x, y = toEdge(f, x, y, left * ratio, top * ratio)
     x, y = x / ratio, y / ratio
     f:ClearAllPoints()
     f:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", x, y)

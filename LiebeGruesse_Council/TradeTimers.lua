@@ -235,6 +235,7 @@ local function row(i)
 end
 
 local warned = {}
+function TT.Frame() return frame end
 function TT.Layout()
     local o = TT.Settings()
     local list = TT.test or TT.items
@@ -248,6 +249,10 @@ function TT.Layout()
     end
     -- only for the master looter (option), except in tests and move mode
     local forMe = not o.onlyML or TT.test or ns.Movers.ShowSamples() or (ns.Council and ns.Council.IsMasterLooter())
+    -- (the loot master's open council window lists them under "To trade"; still warned about)
+    local cs = ns.Council and ns.Council.session
+    local inWindow = not TT.test and not ns.Movers.ShowSamples() and cs and not cs.ended and ns.Council.AmML(cs)
+        and ns.CouncilBar and ns.CouncilBar.WindowOpen() or false
     local show = o.enabled and forMe and ns.Database.Settings().modules.council ~= false and (#list > 0 or ns.Movers.ShowSamples())
         and (not TT.hidden or ns.Movers.ShowSamples())
     if not show then
@@ -305,7 +310,7 @@ function TT.Layout()
     end
     frame.title:SetWidth(math.max(20, o.width - 8 - 3 * 20 - 8))
     ns.UI.Motion.GlideScale(frame, o.scale)
-    frame:SetShown(n > 0 or ns.Movers.ShowSamples())
+    frame:SetShown((n > 0 or ns.Movers.ShowSamples()) and not inWindow)
     TT.ticker:SetShown(n > 0)
     if ns.CouncilBar then ns.Debounce("lc-bar", 0.1, ns.CouncilBar.Layout) end
 end

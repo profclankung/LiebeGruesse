@@ -514,6 +514,8 @@ local TOKEN_WORDS = {
     { 8, { "boot", "feet", "sabaton", "stiefel", "füße" } },
 }
 function Council.CompareSlots(itemString)
+    local tok = ns.Bis and ns.Bis.Token(itemString)
+    if tok then return Items.EQUIP_SLOTS[tok.loc] end
     local instant = (C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant
     local _, _, _, equipLoc = ns.Call(instant, itemString)
     if type(equipLoc) ~= "string" or equipLoc == "" then
@@ -806,7 +808,9 @@ function Council.ItemClasses(item)
     local fmt = type(ITEM_CLASSES_ALLOWED) == "string" and ITEM_CLASSES_ALLOWED or "Classes: %s"
     local pattern = "^" .. fmt:gsub("([%(%)%.%+%-%*%?%[%]%^%$])", "%%%1"):gsub("%%s", "(.+)") .. "$"
     local lines = tooltipLines(item)
-    if #lines == 0 then return nil end   -- not loaded yet: ask again later
+    -- (tier tokens and set pieces: their classes are known, also before the item is loaded)
+    local known = ns.Bis and ns.Bis.KnownClasses(id)
+    if #lines == 0 then return known end   -- not loaded yet: ask again later
     -- (a tooltip without the item's data has a line too, but no classes: not kept)
     local loaded = Items.Info(item) ~= nil
     local found = false
@@ -823,6 +827,7 @@ function Council.ItemClasses(item)
             break
         end
     end
+    if not found and known then return known end
     if found or loaded then classCache[id] = found end
     return found or nil
 end
@@ -838,6 +843,7 @@ end
 
 -- gear (normal buttons), token (tier token), weapon or set (a piece of a class set)
 function Council.ItemType(item)
+    if ns.Bis and ns.Bis.Token(item) then return "token" end
     local instant = (C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant
     local _, _, _, equipLoc, _, classID = ns.Call(instant, item)
     local equippable = type(equipLoc) == "string" and equipLoc ~= "" and equipLoc ~= "INVTYPE_NON_EQUIP_IGNORE"
@@ -2119,7 +2125,7 @@ end
 
 -- Test sessions (Test tab): a local session with simulated raiders – nothing is
 -- sent to the raid, nothing goes into the history. opts:
---   view = "ml" | "council" | "raider", size = 10 | 20 | 40, items = 1 | 4 | 8,
+--   view = "ml" | "council" | "raider", size (20 raiders at most), items = 4 | 12 | 20,
 --   speed = "now" | "raid" | "slow", silent (some never answer), unusable,
 --   token (tier token + set piece), votes (other council members vote)
 Council.TEST_NAMES = {
@@ -2134,15 +2140,98 @@ Council.TEST_COUNCIL = { "Mily Moon", "Ali Frost", "Bullimon Bright" }
 -- items of the tests: gear, a weapon, a ring, a tier token and a class set piece
 -- (ones Forever delivers: several classic items exist in the client but never load there)
 local TEST_ITEMS = { "item:17068", "item:18814", "item:17075", "item:18820", "item:19019", "item:19138", "item:18203" }
--- the test items this client can show: loaded ones first, then your own gear
+-- the slot of an item, chest and robe alike
+local function slotOf(it)
+    local tok = ns.Bis and ns.Bis.Token(it)
+    if tok then return tok.loc end
+    local loc = select(4, ns.Call((C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant, it))
+    return loc == "INVTYPE_ROBE" and "INVTYPE_CHEST" or loc
+end
+-- the spec a simulated raider of this class plays in the lists
+local function testSpec(class) return ns.Bis and (ns.Bis.SpecFromTalents(class, nil)) or nil end
+
+-- what a test shows for yourself: upgrades of your spec's list (BiS first, one per slot,
+-- not worn), then its P2; tokens = tier tokens that become such a piece
+local function mySpec()
+    local me = Names.Me()
+    local class = select(2, ns.Call(UnitClass, "player"))
+    return ns.Bis and me and ns.Bis.SpecOf(me, class) or testSpec(class), class
+end
+local function forMe(tier, count, taken, tokens)
+    local Bis = ns.Bis
+    local out, slots = {}, {}
+    local spec = Bis and Bis.HasData() and mySpec()
+    if not spec or count < 1 then return out end
+    local instant = (C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant
+    local gear = ns.Profile and ns.Profile.ReadGear("player") or {}
+    local list = {}
+    local function add(id, slot, rank)
+        if taken[id] or not ns.Call(instant, "item:" .. id) or Bis.TierFor(id, spec) ~= tier then return end
+        local ev = Bis.Evaluate("item:" .. id, spec, Bis.WornFor("item:" .. id, spec, gear))
+        if ev and ev.status == "need" then list[#list + 1] = { id = id, slot = slot, no = Items.Info("item:" .. id) and 0 or 1, rank = rank } end
+    end
+    if tokens then for id, t in pairs(Bis.TOKENS) do add(id, t.slot, id) end
+    else for k, e in ipairs(Bis.Data().lists[spec] or {}) do add(e.i, e.slot, k) end end
+    table.sort(list, function(a, b) if a.no ~= b.no then return a.no < b.no end; return a.rank < b.rank end)
+    for _, x in ipairs(list) do
+        if #out >= count then break end
+        if not taken[x.id] and not slots[x.slot] then
+            taken[x.id], slots[x.slot] = true, true
+            out[#out + 1] = "item:" .. x.id
+            if x.no == 1 and C_Item and C_Item.RequestLoadItemDataByID then ns.Call(C_Item.RequestLoadItemDataByID, x.id) end
+        end
+    end
+    return out
+end
+
+-- the test items this client can show. With the guild's BiS lists: most are BiS (P1) for
+-- classes of the test raid, some only listed, a few not on the lists; loaded ones first.
+-- Without lists: the fixed ones, then your own gear
 -- (a server without an item leaves it "loading" forever), the rest last
-function Council.TestItems()
+function Council.TestItems(want)
+    want = want or 4
     local instant = (C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant
     local ready, later, seen = {}, {}, {}
+    local d = ns.Bis and ns.Bis.HasData() and ns.Bis.Data()
+    if d and d.items then
+        local specs = {}
+        for _, class in ipairs(Council.TEST_CLASSES) do local sp = testSpec(class); if sp then specs[sp] = true end end
+        local p1, listed = {}, {}
+        for id in pairs(d.items) do
+            id = tonumber(id)
+            if id and ns.Call(instant, "item:" .. id) then
+                local hit = false
+                for sp in pairs(specs) do if ns.Bis.TierFor(id, sp) == "p1" then hit = true; break end end
+                table.insert(hit and p1 or listed, { id = id, no = Items.Info("item:" .. id) and 0 or 1, mix = (id * 7919) % 1009 })
+            end
+        end
+        local function fill(list, upTo)
+            table.sort(list, function(a, b)
+                if a.no ~= b.no then return a.no < b.no end
+                if a.mix ~= b.mix then return a.mix < b.mix end
+                return a.id < b.id
+            end)
+            for _, x in ipairs(list) do
+                if #ready >= upTo then return end
+                if not seen[x.id] then
+                    seen[x.id] = true
+                    ready[#ready + 1] = "item:" .. x.id
+                    if x.no == 1 and C_Item and C_Item.RequestLoadItemDataByID then ns.Call(C_Item.RequestLoadItemDataByID, x.id) end
+                end
+            end
+        end
+        -- first some for yourself, so the answer window shows its P1 and P2 cards
+        for _, it in ipairs(forMe("p1", want >= 12 and 3 or 1, seen)) do ready[#ready + 1] = it end
+        for _, it in ipairs(forMe("p2", want >= 12 and 1 or 0, seen)) do ready[#ready + 1] = it end
+        local off = math.max(1, math.floor(want / 6))
+        fill(p1, want - off - math.floor(want / 4))
+        fill(listed, want - off)
+        fill(p1, want - off)
+    end
     for _, it in ipairs(TEST_ITEMS) do
         local id = Items.ID(it)
         local known = ns.Call(instant, it)
-        if known then
+        if known and not seen[id] and #ready < math.max(want, 4) then
             if Items.Info(it) then ready[#ready + 1] = it else later[#later + 1] = it end
             seen[id] = true
         end
@@ -2179,6 +2268,33 @@ local function firstKnown(list, fallback)
     end
     return list[1]
 end
+-- the token of a test: one that becomes a BiS piece for you, else P2, P3
+local function testToken(fallback)
+    for _, t in ipairs({ "p1", "p2", "p3" }) do
+        local it = forMe(t, 1, {}, true)[1]
+        if it then return it end
+    end
+    return firstKnown(TEST_TOKENS, fallback)
+end
+-- the set piece of a test: of another class (you can only pass) or of your own
+local function testSet(foreign, fallback)
+    local Bis = ns.Bis
+    local d = Bis and Bis.HasData() and Bis.Data()
+    local _, class = mySpec()
+    local instant = (C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant
+    for _, c in ipairs(d and Council.TEST_CLASSES or {}) do
+        local range = Bis.SET_IDS[c]
+        if range and (c ~= class) == (foreign and true or false) then
+            for id = range[1], range[2] do
+                if d.items[id] and ns.Call(instant, "item:" .. id) then
+                    if not Items.Info("item:" .. id) and C_Item and C_Item.RequestLoadItemDataByID then ns.Call(C_Item.RequestLoadItemDataByID, id) end
+                    return "item:" .. id
+                end
+            end
+        end
+    end
+    return firstKnown(TEST_SETS, fallback)
+end
 local TEST_LEFT = { 2880, 720, 3900, 6700, 6720, 5100, 4400, 7000 }
 Council.testFakes = {}
 
@@ -2187,8 +2303,10 @@ function Council.TestOptions()
     st.lcTest = type(st.lcTest) == "table" and st.lcTest or {}
     local o = st.lcTest
     o.view = o.view or "ml"
+    -- (always a raid of 20; enough items to scroll)
+    if o.v ~= 2 then o.v, o.size, o.items = 2, 20, 12 end
     o.size = o.size or 20
-    o.items = o.items or 4
+    o.items = o.items or 12
     o.speed = o.speed or "raid"
     if o.silent == nil then o.silent = true end
     if o.unusable == nil then o.unusable = true end
@@ -2206,17 +2324,17 @@ function Council.TestSession(opts)
     wipe(Council.testLog)
     wipe(Council.testFakes)
     local items, left = {}, {}
-    local n = math.max(1, math.min(8, tonumber(opts.items) or 4))
+    local n = math.max(1, math.min(20, tonumber(opts.items) or 12))
+    local pool = Council.TestItems(n)
     for k = 1, n do
-        local pool = Council.TestItems()
         local it = pool[(k - 1) % #pool + 1]
-        if opts.token and n >= 3 and k == n - 1 then it = firstKnown(TEST_TOKENS, it) end
-        if opts.token and n >= 2 and k == n then it = firstKnown(TEST_SETS, it) end
+        if opts.token and n >= 3 and k == math.min(n - 1, 5) then it = testToken(it) end
+        if opts.token and n >= 2 and k == n then it = testSet(opts.unusable, it) end
         items[#items + 1] = it
         left[#left + 1] = TEST_LEFT[(k - 1) % #TEST_LEFT + 1]
     end
     -- unusable for you: a set piece of a class that is not yours stays in the list
-    if opts.unusable and n == 1 then items[1] = firstKnown(TEST_SETS) end
+    if opts.unusable and n == 1 then items[1] = testSet(true) end
     local council = {}
     for _, name in ipairs(Council.TEST_COUNCIL) do council[#council + 1] = Names.Key(name) end
     local data = Council.Start(items, true, { view = opts.view, council = council, left = left, timeout = Council.Config().timeout })
@@ -2228,9 +2346,26 @@ function Council.TestSession(opts)
         ns.CouncilBar.Layout()
         ns.After(301, ns.CouncilBar.Layout)
     end
-    local size = math.max(2, math.min(40, tonumber(opts.size) or 20))
+    local size = math.max(2, math.min(20, tonumber(opts.size) or 20))
     local spread = opts.speed == "now" and 1 or (opts.speed == "slow" and 70 or 25)
     local cfg = Council.Config()
+    -- worn items of the same slot from the lists; who has the item as P1: every third
+    -- presses BiS, every third something else ("Didn't press BiS"), the rest at random
+    local bySlot, p1Seen = {}, {}
+    local d = ns.Bis and ns.Bis.HasData() and ns.Bis.Data()
+    for id in pairs(d and d.items or {}) do
+        local loc = slotOf("item:" .. id)
+        if loc then bySlot[loc] = bySlot[loc] or {}; table.insert(bySlot[loc], tonumber(id)) end
+    end
+    for _, l in pairs(bySlot) do table.sort(l) end
+    local function worn(i, it, spec, f)
+        local l = bySlot[slotOf(it) or ""] or {}
+        for k = 1, #l do
+            local id = l[(f * 5 + k) % #l + 1]
+            if id ~= Items.ID(it) and not (spec and ns.Bis.TierFor(id, spec) == "p1") then return "item:" .. id end
+        end
+        return TEST_ITEMS[(i % #TEST_ITEMS) + 1]
+    end
     for f = 1, size - 1 do
         local name = Council.TEST_NAMES[(f - 1) % #Council.TEST_NAMES + 1]
         local class = Council.TEST_CLASSES[(f - 1) % #Council.TEST_CLASSES + 1]
@@ -2238,17 +2373,27 @@ function Council.TestSession(opts)
         local silent = opts.silent and (f % 7 == 3)
         Council.testFakes[#Council.testFakes + 1] = { key = key, name = name, class = class, silent = silent }
         if not silent then
+            local spec = testSpec(class)
             for i, it in ipairs(items) do
+                local turn
+                if spec and ns.Bis.HasData() and ns.Bis.TierFor(it, spec) == "p1" then
+                    p1Seen[i] = (p1Seen[i] or 0) + 1
+                    turn = p1Seen[i] % 3
+                end
+                local g = worn(i, it, spec, f)
                 ns.After(0.6 + math.random() * spread + i * 0.2, function()
                     local s = Council.session
                     if testRun ~= run or not s or s.id ~= data.id or s.ended then return end
                     local list = Council.ItemResponses(s, i)
                     local r
                     if not Council.CanUse(it, class) then r = { k = "autopass" }
-                    else r = list[math.random(1, #list)] end
+                    else
+                        r = list[math.random(1, #list)]
+                        if turn == 1 then r = list[math.min(#list, 2 + i % 2)] elseif turn == 2 then r = list[1] end
+                    end
                     local note = (r.note or math.random() < 0.25) and L.LC_TEST_NOTE or nil
                     Comm.Send("LR", { id = data.id, i = i, r = r.k, fake = key, name = name, c = class,
-                        il = math.random(60, 75) + 0.1 * math.random(0, 9), g = { TEST_ITEMS[(i % #TEST_ITEMS) + 1] }, n = note,
+                        il = math.random(60, 75) + 0.1 * math.random(0, 9), g = { g }, n = note,
                         roll = math.random(1, 100) }, "LOCAL")
                 end)
             end

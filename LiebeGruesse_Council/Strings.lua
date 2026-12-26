@@ -5,7 +5,7 @@ local L = ns.L
 
 local strings = {
     -- answer popup: the worn item chip
-    LCP_YOU_WEAR = "You wear", 
+    LCP_YOU_WEAR = "You wear",
     LCP_DIFF_TIP = "Green or red: item level of the drop minus the item you wear in that slot (the lower one for rings and trinkets). Item level only – no damage or stat calculation.",
     -- test log
     LCT2_LOG_START = "Test started · %d items · %d simulated raiders", LCT2_LOG_STOP = "Test stopped",
@@ -26,15 +26,19 @@ local strings = {
     LC_AWARD_CHANGED_CHAT = "Change: %s goes to %s now (was %s)",
     -- council window
     LCX_TITLE = "Council", LCX_FROM = "from %s", LCX_ILVL = "ilvl %d", LCX_TRADE_LEFT = "%s trade time left",
-    LCX_TOKEN = "Tier token", LCX_ITEMS_CAP = "Items · least trade time first",
-    LCX_NAV_HINT = "Red: under 15 min to trade. Given items get a tick.",
+    LCX_TOKEN = "Tier token",
+    LCX_PART_OPEN = "Open", LCX_PART_TRADE = "To trade", LCX_PART_DONE = "Done",
+    LCX_COLLAPSE = "Fold up into the small loot bar",
     LCX_VOTES_HIDDEN = "Votes show after your own vote", LCX_N_OF_ANSWERED = "%d of %d answered",
     LCX_WANT = "%d want it", LCX_SET_CAN = "set piece · %d can use",
-    LCX_NOT_ANSWERED = "Not answered yet · %d", LCX_ANSWERED = "Answered · %d", LCX_NEVER_ANSWERED = "Never answered · %d",
-    LCX_PASSED = "%d passed · %d autopassed (can't use it)", LCX_SHOW = "show", LCX_HIDE = "hide",
+    LCX_WAITING_N = "%d waiting", LCX_WAIT_CAP = "Not answered yet", LCX_NEVER_CAP = "Never answered", LCX_PASS_CAP = "Passed",
+    LCX_GEAR_UNKNOWN = "Gear not known", LCX_ILVL_DIFF = "%s ilvl", LCX_ROLLED = "rolled %s",
+    LCX_VOTED_BY_N = "Votes (%d)",
+    LCX_RECEIVED = "Received: %s", LCX_RECEIVED_NOT = "Not in the loot council history", LCX_WON_MORE = "+%d more",
+    LCX_MOST_VOTES = "Most votes: %s (%d)",
     LCX_WAITING = "Waiting…", LCX_VOTED = "Voted", LCX_YOU = "you",
-    LCX_COL_PLAYER = "Player", LCX_COL_RANK = "Rank", LCX_COL_ANSWER = "Answer", LCX_COL_DIFF = "+ilvl",
-    LCX_COL_WEARS = "Wears", LCX_COL_WON = "Won 30 d", LCX_RANK_TEST = "Raider", LCX_RANK_OFFICER = "Officer",
+    LCX_COL_PLAYER = "Player", LCX_COL_ANSWER = "Answer",
+    LCX_COL_WEARS = "Wears", LCX_COL_WON = "Won/30d", LCX_RANK_TEST = "Raider",
     LCX_AWARD_LATER = "Award later", LCX_REANNOUNCE = "Re-announce", LCX_REOPEN_ALL = "Open the answer window for everybody again", LCX_REANNOUNCE_TIP = "Sends the session to the raid again: everybody who has not answered every item gets the answer window again, lost answers come back, the council gets all votes.",
     LCX_AWARD_TO = "Award to %s", LCX_CONFIRM_CHANGE = "Change the award of %s to %s? It is announced, the old trade is cancelled and the history is updated.",
     LCX_JUMP = "After the award the window jumps to %s – the next item nobody got yet.",
@@ -55,6 +59,7 @@ local strings = {
     LCX_SHOW_BTN = "Show", LCX_HIDE_BTN = "Hide", LCP_TOKEN_BUTTONS = "Token buttons",
     LCP_ANSWERED_N = "Answered · %d", LCP_CHANGE_UNTIL = "(change until it is given)",
     LCP_LEFT_N = "%d left · closes by itself when all are answered", LCP_ALL_ANSWERED = "All answered – closes by itself",
+    LCP_DOCK = "Dock beside the council window again",
     LCP_SOUND_ON = "Sound when it opens: on", LCP_SOUND_OFF = "Sound when it opens: off",
     -- loot / history tabs
     LCH_UNDO = "Undo", LCH_DELETED_N = "%d entries deleted", LCH_FOR_GUILD = "for the whole guild",
@@ -79,7 +84,7 @@ local strings = {
     LCT_MODE = "Test mode", LCT_MODE_TEXT = "nothing is sent to the raid and nothing goes into the history. Ends by itself after 10 minutes or with Stop.",
     LCT_STOP = "Stop", LCT_RUNNING = "RUNNING · %d:%02d", LCT_SEE_AS = "See it as",
     LCT_V_RAIDER = "Raider", LCT_V_RAIDER_SUB = "answers", LCT_V_COUNCIL = "Council", LCT_V_COUNCIL_SUB = "votes",
-    LCT_V_ML = "Loot master", LCT_V_ML_SUB = "awards", LCT_SCENARIO = "Scenario", LCT_SIZE = "Raid size", LCT_ITEMS = "Items",
+    LCT_V_ML = "Loot master", LCT_V_ML_SUB = "awards", LCT_SCENARIO = "Scenario", LCT_ITEMS = "Items",
     LCT_SPEED = "Answers come", LCT_SPEED_NOW = "At once", LCT_SPEED_RAID = "Like a raid", LCT_SPEED_SLOW = "Slowly",
     LCT_SILENT = "Some never answer", LCT_UNUSABLE = "Items nobody can use", LCT_UNUSABLE_SUB = "tests autopass and hiding",
     LCT_TOKEN = "Tier token + set piece", LCT_VOTES = "Other council members vote",

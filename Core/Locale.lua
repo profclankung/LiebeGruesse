@@ -62,12 +62,11 @@ local enUS = {
     LC_TEST_STARTED = "Test session started: answer in the popup, vote and award in the council window.",
     LC_TEST_NOTE = "would be a big upgrade", LC_TEST_TAG = "[TEST]",
     LC_ADD_LOOT = "Loot council: add %d item(s)", LC_ADDED = "%d item(s) added, %d waiting.",
-    LC_NOTE = "Note", 
     LC_AWARDED_TO = "Goes to %s", LC_YOUR_ANSWER = "Your answer: %s",
     LC_SESSION_ENDED = "session ended", 
     LC_VOTE = "Vote", LC_UNVOTE = "Withdraw vote", LC_AWARD = "Award", LC_END_SESSION = "End session",
     LC_START_PENDING = "Start session (%d items)", LC_CONFIRM_AWARD = "Award %s to %s?",
-    LC_NO_ANSWERS = "No answers yet.", LC_VOTED_BY = "Votes: %s",
+    LC_NO_ANSWERS = "No answers yet.",
 
     AREA_SIMPLE = "Simple", AREA_ALL = "All", AREA_MORE = "More",
     SET_MINIMAP = "Show minimap button", SET_TOASTS = "Feed pop-ups", SET_TOASTS_TIP = "Short notifications for new guild feed events.",

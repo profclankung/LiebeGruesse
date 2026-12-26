@@ -353,10 +353,51 @@ local function itemId(item)
 end
 Bis.ItemId = itemId
 
--- the tier of an item for a spec: an override from the website counts as it is, else the list
-function Bis.TierFor(item, spec)
+---------------------------------------------------------------------------
+-- Tier tokens: "Corrupted Helm of the Harbinger" becomes the class's set piece for that
+-- slot, in the variant the raider picks. The lists only know the pieces, so a token
+-- counts as the best piece of its slot on the spec's list.
+---------------------------------------------------------------------------
+local TOKEN_GROUPS = {
+    { "HUNTER", "MAGE", "DRUID" },          -- of the Warden
+    { "PALADIN", "ROGUE", "PRIEST" },       -- of the Sentinel
+    { "WARRIOR", "SHAMAN", "WARLOCK" },     -- of the Harbinger
+}
+local TOKENS = {}
+for first, slot in pairs({ [279024] = { "chest", "INVTYPE_CHEST" }, [279028] = { "shoulder", "INVTYPE_SHOULDER" }, [279031] = { "head", "INVTYPE_HEAD" },
+    [279034] = { "hands", "INVTYPE_HAND" }, [279037] = { "legs", "INVTYPE_LEGS" }, [279040] = { "feet", "INVTYPE_FEET" } }) do
+    for g, classes in ipairs(TOKEN_GROUPS) do
+        local set = {}
+        for _, c in ipairs(classes) do set[c] = true end
+        TOKENS[first + g - 1] = { id = first + g - 1, slot = slot[1], loc = slot[2], classes = set }
+    end
+end
+Bis.TOKENS = TOKENS
+-- the pieces the tokens turn into: the item ids of each class's sets
+local SET_IDS = { MAGE = { 280450, 280455 }, ROGUE = { 280872, 280879 }, WARLOCK = { 280882, 280889 }, HUNTER = { 280893, 280898 },
+    WARRIOR = { 280899, 280910 }, PRIEST = { 280912, 280924 }, PALADIN = { 280925, 280942 }, SHAMAN = { 280944, 280963 }, DRUID = { 280965, 281003 } }
+Bis.SET_IDS = SET_IDS
+-- { id, slot, loc, classes } of a tier token, nil for everything else
+function Bis.Token(item)
     local id = itemId(item)
-    if not id or not spec then return "none" end
+    return id and TOKENS[id] or nil
+end
+
+-- the classes of a token or a set piece, known before the game has loaded the item
+local setClasses = {}
+function Bis.KnownClasses(item)
+    local id = itemId(item)
+    if not id then return nil end
+    if TOKENS[id] then return TOKENS[id].classes end
+    for class, r in pairs(SET_IDS) do
+        if id >= r[1] and id <= r[2] then
+            setClasses[class] = setClasses[class] or { [class] = true }
+            return setClasses[class]
+        end
+    end
+end
+
+local function plainTier(id, spec)
     local d = Bis.Data()
     local it = d and d.items and d.items[id]
     if it and it.ov then
@@ -369,11 +410,60 @@ function Bis.TierFor(item, spec)
     return e and tierOf(e) or "none"
 end
 
+-- the set piece a spec takes for a token (item id), nil when none is on its list
+function Bis.TokenPiece(item, spec)
+    local tok = Bis.Token(item)
+    local info = tok and spec and Bis.SpecInfo(spec)
+    local range = info and tok.classes[info.class] and SET_IDS[info.class]
+    if not range then return nil end
+    local idx = index()
+    idx.pieces = idx.pieces or {}
+    local key = tok.id .. ":" .. spec
+    if idx.pieces[key] == nil then
+        local pick, order, score
+        for _, e in ipairs(Bis.SlotList(spec, tok.slot)) do
+            if e.i >= range[1] and e.i <= range[2] then
+                local o, sc = TIER_ORDER[plainTier(e.i, spec)] or 9, scoreOf(e)
+                if not pick or o < order or (o == order and sc > score) then pick, order, score = e.i, o, sc end
+            end
+        end
+        idx.pieces[key] = pick or false
+    end
+    return idx.pieces[key] or nil
+end
+-- the item that counts for a spec: the piece of a token, else the item itself
+local function countsAs(item, spec)
+    if Bis.Token(item) then return Bis.TokenPiece(item, spec) end
+    return itemId(item)
+end
+
+-- the tier of an item for a spec: an override from the website counts as it is, else the list
+function Bis.TierFor(item, spec)
+    local id = spec and countsAs(item, spec)
+    return id and plainTier(id, spec) or "none"
+end
+
 -- the specs per tier of an item, as the website computed them (weights, overrides)
 function Bis.ItemTiers(item)
     local d = Bis.Data()
     local id = itemId(item)
-    return d and id and d.items and d.items[id] or nil
+    local tok = d and Bis.Token(id)
+    if not tok then return d and id and d.items and d.items[id] or nil end
+    -- a token: every spec of its classes with the piece it would take
+    local idx = index()
+    idx.tokenTiers = idx.tokenTiers or {}
+    if not idx.tokenTiers[id] then
+        local out = {}
+        local specs = {}
+        for spec in pairs(d.lists or {}) do specs[#specs + 1] = spec end
+        table.sort(specs)
+        for _, spec in ipairs(specs) do
+            local t = Bis.TierFor(id, spec)
+            if t ~= "none" then out[t] = out[t] or {}; table.insert(out[t], spec) end
+        end
+        idx.tokenTiers[id] = out
+    end
+    return next(idx.tokenTiers[id]) and idx.tokenTiers[id] or nil
 end
 -- where it drops: "Boss", "Raid"
 function Bis.Source(item)
@@ -504,12 +594,14 @@ end
 -- worn: list of itemStrings in the slots the drop would fill, or nil (unknown)
 ---------------------------------------------------------------------------
 function Bis.Evaluate(item, spec, worn)
-    local id = itemId(item)
-    if not id or not spec then return nil end
+    if not itemId(item) or not spec then return nil end
+    -- (a token: the piece it becomes; without one it is on no list)
+    local id = countsAs(item, spec) or itemId(item)
     local tier = Bis.TierFor(id, spec)
     local drop = Bis.Best(spec, id)
     local dropScore = drop and scoreOf(drop) or NEG
-    local out = { tier = tier, entry = drop, score = drop and scoreOf(drop) or 0, spec = spec }
+    local out = { tier = tier, entry = drop, score = drop and scoreOf(drop) or 0, spec = spec,
+        piece = Bis.Token(item) and id ~= itemId(item) and id or nil }
     if not worn then out.status = "nogear"; return out end
     for _, g in ipairs(worn) do
         if itemId(g) == id then out.status, out.worn = "has", g; return out end
@@ -530,8 +622,9 @@ end
 -- the worn items for a drop: the slots it fits (the list's slot, else the item's own slot)
 function Bis.WornFor(item, spec, gear)
     if not gear then return nil end
-    local e = Bis.Best(spec, itemId(item))
-    local slots = e and Bis.INV[e.slot] or (Council.CompareSlots and Council.CompareSlots(type(item) == "string" and item or ("item:" .. tostring(item))))
+    local tok = Bis.Token(item)
+    local e = not tok and Bis.Best(spec, itemId(item))
+    local slots = tok and Bis.INV[tok.slot] or e and Bis.INV[e.slot] or (Council.CompareSlots and Council.CompareSlots(type(item) == "string" and item or ("item:" .. tostring(item))))
     local out = {}
     for _, s in ipairs(slots or {}) do
         local g = gear[s] or gear[tostring(s)]
@@ -1488,6 +1581,15 @@ function Bis.SpecNames(list, n)
         out[#out + 1] = Bis.SpecName(spec)
     end
     return table.concat(out, " · ")
+end
+-- the same as icons, for tight lines; named = icon and name (tooltips)
+function Bis.SpecIcons(list, n, size, named)
+    local out = {}
+    for k, spec in ipairs(list or {}) do
+        if k > n then out[#out + 1] = "+" .. (#list - n); break end
+        out[#out + 1] = Bis.SpecIcon(spec, size) .. (named and (" " .. Bis.SpecName(spec)) or "")
+    end
+    return table.concat(out, named and " · " or " ")
 end
 -- class colour of a spec
 function Bis.SpecHex(spec)

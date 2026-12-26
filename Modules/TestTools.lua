@@ -68,7 +68,11 @@ function Test.Council() ns.Council.Test() end
 function Test.Cooldowns() ns.Cooldowns.Test() end
 function Test.Unlock() ns.Window.ToggleMovers() end
 function Test.Trade() ns.TradeTimers.Test() end
-function Test.Bar() ns.CouncilBar.testUntil = GetTime() + 120; ns.CouncilBar.Layout(); ns.After(121, ns.CouncilBar.Layout) end
+function Test.Bar()
+    -- (the open council window has all of it: the bar shows when it is closed)
+    if ns.CouncilBar.WindowOpen() then ns.CouncilWindow.Frame():Hide() end
+    ns.CouncilBar.testUntil = GetTime() + 120; ns.CouncilBar.Layout(); ns.After(121, ns.CouncilBar.Layout)
+end
 
 -- running state and "off" of the tests that keep running (test suite switches)
 function Test.BarActive() return ns.CouncilBar.testUntil ~= nil and GetTime() < ns.CouncilBar.testUntil end

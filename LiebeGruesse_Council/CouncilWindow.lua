@@ -1,7 +1,8 @@
--- Council window: the items on the left (least trade time first), the players
--- of the chosen item in two groups (not answered yet on top, then answered),
--- a Vote button on every row, the award at the bottom – after an award the
--- window jumps to the next item nobody got yet.
+-- Council window: the items on the left in three parts that fold (open, to trade,
+-- done; least trade time first), the players of the chosen item as suggestions with
+-- the reason per player (BisPanel.lua), a Vote button on every row, the award at the
+-- bottom – after an award the window jumps to the next item nobody got yet. "–" folds
+-- it into the small loot bar (Companion.lua); the answer window docks to its side.
 local _, ns = ...
 local UI, Theme, L, Items, Names, Council = ns.UI, ns.Theme, ns.L, ns.Items, ns.Names, ns.Council
 
@@ -11,7 +12,51 @@ ns.CouncilWindow = CouncilWindow
 local frame, list
 local state = { item = 1, selected = nil, prep = false }
 local previewing   -- building / drawing the preview instance of the settings
-local NAV_W, HEAD_H, BAND_H = 216, 40, 44
+local NAV_W, NAV_SMALL, HEAD_H, BAND_H = 236, 64, 40, 44
+local NARROW = 880      -- below: the items as icons, fewer buttons in the head
+local MIN_W, MIN_H = 760, 420      -- never smaller: every column has room
+
+---------------------------------------------------------------------------
+-- Folded parts, the same in the window and in the loot bar (saved)
+---------------------------------------------------------------------------
+local Fold = {}
+ns.CouncilFold = Fold
+local function folds()
+    local st = ns.Database.Settings()
+    st.lcFold = st.lcFold or { done = true, wait = true, pass = true }
+    return st.lcFold
+end
+function Fold.Is(key) return folds()[key] and true or false end
+function Fold.Toggle(key)
+    folds()[key] = not folds()[key]
+    CouncilWindow.Refresh()
+    if ns.CouncilBar then ns.CouncilBar.Layout() end
+end
+-- the head line of a part: arrow, name, number; h:Set(key, text, n [, small])
+function Fold.Head(parent, onClick)
+    local h = CreateFrame("Button", nil, parent)
+    h:SetHeight(26)
+    local bg = UI.Fill(h, "input", "BACKGROUND"); bg:SetAllPoints()
+    h.hl = UI.Fill(h, "hover", "HIGHLIGHT"); h.hl:SetAllPoints()
+    local rule = UI.Fill(h, "borderDim", "BORDER")
+    UI.Hair(rule); rule:SetPoint("BOTTOMLEFT"); rule:SetPoint("BOTTOMRIGHT")
+    h.arrow = UI.Icon(h, "chevron-down", 10, "textDim")
+    h.arrow:SetPoint("LEFT", 10, 0)
+    h.text = UI.Text(h, 10.5, "textDim", "LEFT", nil, true)
+    h.text:SetPoint("LEFT", 26, 0); h.text:SetPoint("RIGHT", -8, 0)
+    h.text:SetWordWrap(false)
+    h:SetScript("OnClick", function(self) ns.Safe(onClick or Fold.Toggle, self.key) end)
+    h:SetScript("OnEnter", function(self)
+        if self.small then UI.Tooltip(self, self.label .. " · " .. self.n) end
+    end)
+    h:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    function h:Set(key, text, n, small)
+        self.key, self.label, self.n, self.small = key, text, n, small
+        Theme.SetIcon(self.arrow, Fold.Is(key) and "chevron-right" or "chevron-down")
+        self.text:SetText((small and "" or (text .. "  ")) .. Theme.HexColor("muted", tostring(n)))
+    end
+    return h
+end
 
 local function voteCount(s, i, key)
     local n = 0
@@ -25,7 +70,7 @@ end
 
 local function filter()
     local st = ns.Database.Settings()
-    st.lcFilter = st.lcFilter or { pass = false, waiting = true, removed = true }
+    st.lcFilter = st.lcFilter or { removed = true }
     return st.lcFilter
 end
 
@@ -62,94 +107,122 @@ local function kindText(s)
     return slot
 end
 
--- the players of the item shown: not answered yet (top until the item is given),
--- answered, then the ones who passed (folded)
+local function display(key, c)
+    local g = ns.Guild.Find(key)
+    return ns.ColorName(g and g.name or (c and c.name) or Names.Display(key), (g and g.class) or (c and c.c))
+end
+
+-- the waiting raiders of an item: { key, name, class }
+local function waitingOf(s, i)
+    local out, seen = {}, s.cand[i] or {}
+    local function add(key, name, class) if not seen[key] then out[#out + 1] = { key = key, name = name, class = class } end end
+    if s.test then
+        for _, f in ipairs(Council.testFakes or {}) do add(f.key, f.name, f.class) end
+    else
+        for unit, key, name in ns.GroupUnits() do
+            local _, class = ns.Call(UnitClass, unit)
+            add(key, name, class)
+        end
+    end
+    table.sort(out, function(a, b) return tostring(a.name) < tostring(b.name) end)
+    return out
+end
+
+-- the names, for the list: class colour, removed, council notes, whispered, changed
+local function rowName(key, c)
+    local name
+    if c.removed then name = Theme.HexColor("muted", Names.Display(c.name or key) .. " " .. L.LC_REMOVED_TAG)
+    else name = display(key, c) end
+    local notes = ns.CouncilNotes and ns.CouncilNotes.Count(key) or 0
+    return name .. (notes > 0 and (" " .. UI.Glyph("pencil", "warn", 11)) or "")
+        .. (c.whisper and Theme.HexColor("muted", " (w)") or "") .. (c.changed and Theme.HexColor("muted", " *") or "")
+end
+
+-- the players of the item shown, best first: the suggestion's order (guild lists), or by
+-- answer and votes. Who wears it already, has better, was left out or let the time run
+-- out comes last without a number. Then the folded parts: not answered yet, passed.
 local function rows()
     local s = Council.session
     local result = {}
     if not s or not s.items[state.item] then return result end
     local i = state.item
     local item = s.items[i]
-    local f = filter()
-    local seen, waiting, answered, passed = {}, {}, {}, {}
-    local nPass, nAuto = 0, 0
+    local open = not item.awarded and not s.ended
+    local suggest, hasLists = ns.CouncilPlayers.Suggest(), ns.Bis and ns.Bis.HasData()
+    local hidden, member = Council.VotesHidden(s, i), Council.AmCouncil(s)
+    local missed = {}
+    if hasLists and not item.awarded then for _, x in ipairs(ns.Bis.NotPressed(s, i)) do missed[x.key] = true end end
+    -- (one look per player: the ranking has done it for most)
+    local place, evs = {}, {}
+    if suggest then for k, ev in ipairs(ns.Bis.Ranking(s, i)) do place[ev.key], evs[ev.key] = k, ev end end
+    local cands, passed = {}, {}
     for key, c in pairs(s.cand[i]) do
-        seen[key] = true
         local info, order = Council.ResponseInfo(c.r, s)
-        local row = { key = key, c = c, info = info, order = order, votes = voteCount(s, i, key) }
-        if ns.Bis and ns.Bis.HasData() then row.ev = ns.Bis.Candidate(s, i, key, c) end
+        local row = { kind = "cand", key = key, c = c, info = info, order = order, votes = voteCount(s, i, key), name = rowName(key, c) }
         if c.r == "pass" or c.r == "autopass" then
-            if c.r == "pass" then nPass = nPass + 1 else nAuto = nAuto + 1 end
+            row.kind = "pass"
             passed[#passed + 1] = row
-        elseif not (c.removed and not f.removed) then
-            if c.removed then row.order = row.order + 200 end
-            answered[#answered + 1] = row
-        end
-    end
-    local function waitRow(key, name, class)
-        local info = Council.ResponseInfo("wait", s)
-        waiting[#waiting + 1] = { key = key, c = { name = name, c = class, g = {} }, info = info, order = 98, votes = 0, waiting = true }
-    end
-    if s.test then
-        for _, fk in ipairs(Council.testFakes or {}) do
-            if not seen[fk.key] then waitRow(fk.key, fk.name, fk.class) end
-        end
-    else
-        for unit, key, name in ns.GroupUnits() do
-            if not seen[key] then
-                local _, class = ns.Call(UnitClass, unit)
-                waitRow(key, name, class)
-            end
+        elseif not c.removed or filter().removed then
+            if hasLists then row.ev = evs[key] or ns.Bis.Candidate(s, i, key, c) end
+            row.last = c.removed or c.r == "none" or (suggest and row.ev and row.ev.out) or false
+            row.dim, row.hidden, row.mine = row.last, hidden, myVote(s, i, key)
+            row.missed = missed[key]
+            row.mayVote = member and open
+            row.voteOk = s.selfVote or not Names.Same(key, Names.Me())
+            row.selected = key == state.selected
+            cands[#cands + 1] = row
         end
     end
     local TO = ns.Bis and ns.Bis.TIER_ORDER or {}
-    table.sort(answered, function(a, b)
+    table.sort(cands, function(a, b)
+        if a.last ~= b.last then return not a.last end
+        local pa, pb = place[a.key] or 999, place[b.key] or 999
+        if pa ~= pb then return pa < pb end
         if a.order ~= b.order then return a.order < b.order end
         local ta, tb = a.ev and TO[a.ev.tier] or 3, b.ev and TO[b.ev.tier] or 3
         if ta ~= tb then return ta < tb end
-        if a.votes ~= b.votes then return a.votes > b.votes end
-        return (a.c.il or 0) > (b.c.il or 0)
+        if a.votes ~= b.votes and not hidden then return a.votes > b.votes end
+        if (a.c.il or 0) ~= (b.c.il or 0) then return (a.c.il or 0) > (b.c.il or 0) end
+        return tostring(a.key) < tostring(b.key)
     end)
-    table.sort(waiting, function(a, b) return tostring(a.c.name) < tostring(b.c.name) end)
-    local function add(list) for _, r in ipairs(list) do result[#result + 1] = r end end
-    local open = not item.awarded and not s.ended
-    if open and #waiting > 0 and f.waiting then
-        result[#result + 1] = { key = "h:wait", head = L.LCX_NOT_ANSWERED:format(#waiting), role = "warn" }
-        add(waiting)
+    for k, row in ipairs(cands) do
+        if suggest and not row.last then row.n = k end
+        result[#result + 1] = row
     end
-    result[#result + 1] = { key = "h:answered", head = L.LCX_ANSWERED:format(#answered), role = "muted" }
-    add(answered)
-    if nPass + nAuto > 0 then
-        result[#result + 1] = { key = "fold", fold = true, nPass = nPass, nAuto = nAuto }
-        if f.pass then add(passed) end
+    local waiting = waitingOf(s, i)
+    if #waiting > 0 then
+        result[#result + 1] = { kind = "fold", fold = "wait", n = #waiting, text = open and L.LCX_WAIT_CAP or L.LCX_NEVER_CAP }
+        if not Fold.Is("wait") then
+            local info = Council.ResponseInfo("wait", s)
+            for _, x in ipairs(waiting) do
+                local c = { name = x.name, c = x.class, g = {} }
+                result[#result + 1] = { kind = "wait", key = x.key, c = c, info = info, votes = 0, waiting = true, name = rowName(x.key, c) }
+            end
+        end
     end
-    if not open and #waiting > 0 and f.waiting then
-        result[#result + 1] = { key = "h:never", head = L.LCX_NEVER_ANSWERED:format(#waiting), role = "muted" }
-        add(waiting)
+    if #passed > 0 then
+        table.sort(passed, function(a, b)
+            if a.c.r ~= b.c.r then return a.c.r == "pass" end
+            return tostring(a.c.name or a.key) < tostring(b.c.name or b.key)
+        end)
+        result[#result + 1] = { kind = "fold", fold = "pass", n = #passed, text = L.LCX_PASS_CAP }
+        if not Fold.Is("pass") then for _, row in ipairs(passed) do result[#result + 1] = row end end
     end
     return result
 end
 
--- the player the award button gives to: the one picked, else the most votes
-local function awardTarget()
+-- the player the award button gives to: the one picked, else the most votes; without
+-- votes or with a tie the first of the list
+local function awardTarget(all)
     local s = Council.session
     if not s or not s.items[state.item] then return nil end
     local i = state.item
     if state.selected and s.cand[i][state.selected] then return state.selected end
-    local best, bv, bo
-    for key, c in pairs(s.cand[i]) do
-        if c.r ~= "pass" and c.r ~= "autopass" and not c.removed then
-            local v = voteCount(s, i, key)
-            local _, order = Council.ResponseInfo(c.r, s)
-            if not best or v > bv or (v == bv and order < bo) then best, bv, bo = key, v, order end
-        end
+    local best, bv
+    for _, row in ipairs(all or rows()) do
+        if row.kind == "cand" and not row.c.removed and (not best or row.votes > bv) then best, bv = row.key, row.votes end
     end
     return best
-end
-
-local function display(key, c)
-    local g = ns.Guild.Find(key)
-    return ns.ColorName(g and g.name or (c and c.name) or Names.Display(key), (g and g.class) or (c and c.c))
 end
 
 ---------------------------------------------------------------------------
@@ -157,7 +230,7 @@ end
 ---------------------------------------------------------------------------
 local function candidateMenu(row)
     local s = Council.session
-    if not s or row.head or row.fold then return end
+    if not s or row.fold then return end
     local i = state.item
     local item = s.items[i]
     local key = row.key
@@ -229,8 +302,32 @@ local function itemMenu(i)
     local ml = Council.AmML(s) and not s.ended
     local open = not item.awarded
     local f = filter()
-    local function toggle(k) return function() f[k] = not f[k]; CouncilWindow.Refresh() end end
     local entries = { { title = Items.Link(item.s) or Items.NameText and Items.NameText(item.s) or "" } }
+    -- given, still to hand over (the "Trade" button has no room in a narrow window)
+    if ml and item.awarded and ns.CouncilBar then
+        for _, r in ipairs(ns.CouncilBar.Rows()) do
+            if r.sessionIndex == i and r.state == "trade" then
+                entries[#entries + 1] = { text = L.LCW_OPEN_TRADE:format(Names.Display(r.to)), func = function() ns.CouncilBar.OpenTrade(r) end }
+                entries[#entries + 1] = { text = L.LCS_MARK_TRADED, func = function() ns.CouncilBar.Toggle(r) end }
+                entries[#entries + 1] = { divider = true }
+            end
+        end
+    end
+    -- your own answers: the window opens again
+    if not s.ended and ns.CouncilPopup then
+        entries[#entries + 1] = { text = L.LC_OPEN_POPUP, func = function() ns.CouncilPopup.Show(true) end }
+        entries[#entries + 1] = { divider = true }
+    end
+    -- (a narrow window has no room for these in its head)
+    if frame and frame.narrow then
+        if ml then
+            entries[#entries + 1] = { text = L.LCX_MORE_TIME, tip = L.LCX_MORE_TIME_TIP, func = function() Council.AddTime(30) end }
+            entries[#entries + 1] = { text = L.LCB_ADD_ALL, tip = L.LCB_TIP_ADD_ALL, func = function() CouncilWindow.AddAll() end }
+        end
+        if Council.AmCouncil(s) or Council.MayExportRaid() then
+            entries[#entries + 1] = { text = L.LCW2_BTN, tip = L.LCW2_TIP, func = function() Council.ExportForWebsite() end }
+        end
+    end
     if ml and open then
         entries[#entries + 1] = { text = L.LC_REASK_EVERYONE, func = function() Council.Reask(i, nil) end }
         if not s.test then entries[#entries + 1] = { text = L.LCX_REOPEN_ALL, tip = L.LCX_REANNOUNCE_TIP, func = function() Council.Reannounce() end } end
@@ -243,9 +340,9 @@ local function itemMenu(i)
         if ChatEdit_InsertLink then ChatEdit_InsertLink(Items.Link(item.s) or "") end
     end }
     entries[#entries + 1] = { divider = true }
-    entries[#entries + 1] = { text = L.LC_FILTER_PASS, checked = f.pass, func = toggle("pass") }
-    entries[#entries + 1] = { text = L.LC_FILTER_WAITING, checked = f.waiting, func = toggle("waiting") }
-    entries[#entries + 1] = { text = L.LC_FILTER_REMOVED, checked = f.removed, func = toggle("removed") }
+    entries[#entries + 1] = { text = L.LC_FILTER_PASS, checked = not Fold.Is("pass"), func = function() Fold.Toggle("pass") end }
+    entries[#entries + 1] = { text = L.LC_FILTER_WAITING, checked = not Fold.Is("wait"), func = function() Fold.Toggle("wait") end }
+    entries[#entries + 1] = { text = L.LC_FILTER_REMOVED, checked = f.removed, func = function() f.removed = not f.removed; CouncilWindow.Refresh() end }
     entries[#entries + 1] = { divider = true }
     entries[#entries + 1] = { text = L.LC_QUEUE_BUTTON:format(#Council.pending), func = function() state.prep = true; CouncilWindow.Refresh() end }
     if ml then entries[#entries + 1] = { text = L.LC_END_SESSION, func = function() Council.End() end } end
@@ -299,11 +396,12 @@ end
 ---------------------------------------------------------------------------
 -- The item column (nav) on the left
 ---------------------------------------------------------------------------
-local function navRow(i)
-    local b = frame.navRows[i]
+local NAV_ROW = 46
+local function navRow(k)
+    local b = frame.navRows[k]
     if b then return b end
     b = CreateFrame("Button", nil, frame.navBody)
-    b:SetHeight(46)
+    b:SetHeight(NAV_ROW)
     b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     b.sel = UI.Fill(b, "accent", "BACKGROUND")
     b.sel:SetAllPoints(); b.sel:SetAlpha(0.12)
@@ -311,82 +409,209 @@ local function navRow(i)
     b.bar:SetWidth(2); b.bar:SetPoint("TOPLEFT"); b.bar:SetPoint("BOTTOMLEFT")
     b.hl = UI.Fill(b, "hover", "HIGHLIGHT"); b.hl:SetAllPoints()
     b.icon = UI.ItemIcon(b, 30)
-    b.icon:SetPoint("LEFT", 12, 0)
     b.icon:EnableMouse(false)
     b.name = UI.Text(b, 12, "text", nil, nil, true)
-    b.name:SetPoint("TOPLEFT", b.icon, "TOPRIGHT", 9, -1)
-    b.name:SetPoint("RIGHT", -8, 0)
     b.name:SetHeight(15); b.name:SetWordWrap(false)
     b.sub = UI.Text(b, 10.5, "textDim")
-    b.sub:SetPoint("TOPLEFT", b.icon, "TOPRIGHT", 9, -17)
-    b.sub:SetPoint("RIGHT", -8, 0)
     b.sub:SetHeight(13); b.sub:SetWordWrap(false)
-    b:SetScript("OnEnter", function(self) if self.s then Items.ShowTooltip(self, self.s) end end)
+    -- how many didn't press BiS although it is BiS for them
+    b.warn = UI.Text(b, 10.5, "warn", "RIGHT", nil, true)
+    b.warn:SetPoint("BOTTOMRIGHT", -12, 8)
+    b.warnHit = CreateFrame("Button", nil, b)
+    b.warnHit:SetFrameLevel(b:GetFrameLevel() + 4)
+    b.warnHit:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    b.warnHit:SetScript("OnEnter", function(self) if CouncilWindow.MissedTip then ns.Safe(CouncilWindow.MissedTip, self, b.i) end end)
+    b.warnHit:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    b.warnHit:SetScript("OnClick", function(_, button) local fn = b:GetScript("OnClick"); if fn then fn(b, button) end end)
+    -- what the guild's lists say: "P1 ×3" = BiS for three here, else its best tier
+    b.tag = UI.RoundFill(b, 3)
+    b.tag:SetHeight(15)
+    b.tag:SetFrameLevel(b:GetFrameLevel() + 3)
+    b.tag.text = UI.Text(b.tag, 10, "text", "CENTER", nil, true)
+    b.tag.text:SetPoint("CENTER", 0, 0)
+    b:SetScript("OnEnter", function(self)
+        if not self.s then return end
+        Items.ShowTooltip(self, self.s)
+        if self.tips and #self.tips > 0 and GameTooltip:IsShown() then
+            GameTooltip:AddLine(" ")
+            for _, line in ipairs(self.tips) do GameTooltip:AddLine(line, 0.8, 0.8, 0.8, true) end
+            GameTooltip:Show()
+        end
+    end)
     b:SetScript("OnLeave", function() GameTooltip:Hide() end)
-    frame.navRows[i] = b
+    frame.navRows[k] = b
     return b
 end
 
+-- numbers of an item that cost a look at every raider (P1 in the group, who didn't press
+-- BiS): kept until its answers change, at most 15 s
+local counted = setmetatable({}, { __mode = "k" })
+local function bisCounts(s, i)
+    local item = s.items[i]
+    if not ns.Bis or not ns.Bis.HasData() or item.awarded or (item.ty == "token" and not ns.Bis.Token(item.s)) then return 0, nil end
+    local n, sum = 0, 0
+    for _, c in pairs(s.cand[i] or {}) do
+        local _, order = Council.ResponseInfo(c.r, s)
+        n, sum = n + 1, sum + (order or 0) * (order or 0) + (c.removed and 1000 or 0)
+    end
+    local sig = n .. ":" .. sum .. ":" .. tostring(item.s)
+    counted[s] = counted[s] or {}
+    local have = counted[s][i]
+    if not have or have.sig ~= sig or GetTime() - have.at > 15 then
+        have = { sig = sig, at = GetTime(), missed = #ns.Bis.NotPressed(s, i), p1 = ns.Bis.P1InGroup(item.s) }
+        counted[s][i] = have
+    end
+    return have.missed, have.p1
+end
+
+-- the badge of an item: its text, the tier (its colour); nil: not on the lists
+local function itemBadge(item, p1)
+    if (p1 or 0) > 0 then return "P1 ×" .. p1, "p1" end
+    local tiers = p1 and ns.Bis.ItemTiers(item.s)
+    for _, t in ipairs({ "p2", "p3" }) do if tiers and #(tiers[t] or {}) > 0 then return t:upper(), t end end
+    if tiers and #(tiers.p1 or {}) > 0 then return "P1", "none" end      -- (for nobody here)
+end
+
+-- the items in their parts: open, to trade, done (the loot master knows what was handed over)
+local PARTS = { "open", "trade", "done" }
+local PART_TEXT = { open = "LCX_PART_OPEN", trade = "LCX_PART_TRADE", done = "LCX_PART_DONE" }
+function Fold.PartText(key) return L[PART_TEXT[key]] end
+function Fold.PartOf(st) return (st == "open" or st == "trade") and st or "done" end
+Fold.PARTS = PARTS
+
 local function refreshNav(s)
-    local order = Council.ItemOrder(s)
-    local y = 0
-    for k, i in ipairs(order) do
+    local small = frame.narrow
+    local byItem = {}
+    if not previewing and Council.AmML(s) and ns.CouncilBar then
+        for _, row in ipairs(ns.CouncilBar.Rows()) do if row.sessionIndex then byItem[row.sessionIndex] = row end end
+    end
+    local parts = { open = {}, trade = {}, done = {} }
+    for _, i in ipairs(Council.ItemOrder(s)) do
         local item = s.items[i]
-        local b = navRow(k)
-        b.s = item.s
-        b.icon:SetItem(item.s)
-        local hex, info = qualityHex(item.s)
-        b.name:SetText(hex .. (info and info.name or L.LOADING) .. "|r")
-        local left = Council.TradeLeft(s, i)
-        local parts = {}
-        if left then parts[#parts + 1] = leftText(left) end
-        if item.awarded then
-            parts[#parts + 1] = UI.Glyph("check", "good", 10) .. " " .. display(item.awarded, s.cand[i][item.awarded])
-        else
-            local want, answered = 0, 0
-            for _, c in pairs(s.cand[i] or {}) do
-                answered = answered + 1
-                if c.r ~= "pass" and c.r ~= "autopass" then want = want + 1 end
-            end
-            if item.ty == "set" or item.ty == "token" then
-                parts[#parts + 1] = L.LCX_SET_CAN:format(want)
-            elseif i == state.item then
-                local total = math.max(answered, CouncilWindow.GroupSize(s))
-                parts[#parts + 1] = L.LCX_N_OF_ANSWERED:format(answered, total)
-            else
-                parts[#parts + 1] = L.LCX_WANT:format(want)
-            end
-            if ns.Bis and ns.Bis.HasData() and item.ty ~= "token" then
-                local n = ns.Bis.P1InGroup(item.s)
-                parts[#parts + 1] = n > 0 and ("|c" .. ns.Bis.TIER_HEX.p1 .. L.BIS_NAV_P1:format(n) .. "|r") or Theme.HexColor("muted", L.BIS_NAV_NO_P1)
+        local part = byItem[i] and Fold.PartOf(byItem[i].state) or ((item.awarded or s.ended) and "done" or "open")
+        table.insert(parts[part], i)
+    end
+    local y, k, h, selTop = 0, 0, 0, nil
+    local rowH = small and 52 or NAV_ROW
+    local group = CouncilWindow.GroupSize(s)
+    for _, part in ipairs(PARTS) do
+        if #parts[part] > 0 then
+            h = h + 1
+            local head = frame.navHeads[h]
+            if not head then head = Fold.Head(frame.navBody); frame.navHeads[h] = head end
+            head:Set(part, Fold.PartText(part), #parts[part], small)
+            head:ClearAllPoints()
+            head:SetPoint("TOPLEFT", 0, -y); head:SetPoint("TOPRIGHT", 0, -y)
+            head:Show()
+            y = y + head:GetHeight()
+            for _, i in ipairs(Fold.Is(part) and {} or parts[part]) do
+                k = k + 1
+                local item = s.items[i]
+                local b = navRow(k)
+                b.s, b.i = item.s, i
+                b.icon:SetItem(item.s)
+                local hex, info = qualityHex(item.s)
+                b.name:SetText(hex .. (info and info.name or L.LOADING) .. "|r")
+                local left = Council.TradeLeft(s, i)
+                local bits, tips, missed, badge, tier = {}, {}, 0, nil, nil
+                if left and part ~= "done" then bits[#bits + 1] = leftText(left) end
+                if item.awarded then
+                    bits[#bits + 1] = UI.Glyph(part == "trade" and "arrow-left-right" or "check", part == "trade" and "accent" or "good", 10)
+                        .. " " .. display(item.awarded, s.cand[i][item.awarded])
+                else
+                    local want, answered = 0, 0
+                    for _, c in pairs(s.cand[i] or {}) do
+                        answered = answered + 1
+                        if c.r ~= "pass" and c.r ~= "autopass" and c.r ~= "none" then want = want + 1 end
+                    end
+                    bits[#bits + 1] = (item.ty == "set" or item.ty == "token") and L.LCX_SET_CAN:format(want) or L.LCX_WANT:format(want)
+                    if not s.ended and group > answered then bits[#bits + 1] = L.LCX_WAITING_N:format(group - answered) end
+                    local p1
+                    missed, p1 = bisCounts(s, i)
+                    badge, tier = itemBadge(item, p1)
+                    if p1 then tips[#tips + 1] = p1 > 0 and L.BIS_NAV_P1:format(p1) or L.BIS_NAV_NO_P1 end
+                    if missed > 0 then tips[#tips + 1] = L.BIS_NAV_MISSED:format(missed) end
+                end
+                b.tips = tips
+                b.warn:SetText(missed > 0 and (UI.Glyph("triangle-alert", "warn", 11) .. " " .. missed) or "")
+                -- to trade: "Trade"; done: the box of the loot bar (a click takes the tick back)
+                local barRow = part ~= "open" and byItem[i] or nil
+                if barRow and not b.box then
+                    b.box = ns.CouncilBar.Box(b)
+                    b.box:SetPoint("RIGHT", -12, 0)
+                end
+                local toTrade = barRow ~= nil and part == "trade"
+                if toTrade and not b.trade then
+                    b.trade = ns.CouncilBar.TradeButton(b)
+                    b.trade:SetPoint("RIGHT", -10, 0)
+                end
+                if b.trade then b.trade.row = barRow; b.trade:SetShown(toTrade and not small) end
+                if b.box then
+                    b.box:SetShown(barRow ~= nil and not toTrade and not small)
+                    if barRow then ns.CouncilBar.PaintBox(b.box, barRow) end
+                end
+                b.tag:SetShown(badge ~= nil)
+                if badge then
+                    local hex = ns.Bis.TIER_HEX[tier]
+                    local r, g, bl = tonumber(hex:sub(3, 4), 16) / 255, tonumber(hex:sub(5, 6), 16) / 255, tonumber(hex:sub(7, 8), 16) / 255
+                    b.tag.text:SetText(small and badge:sub(1, 2) or badge)
+                    b.tag.text:SetTextColor(r, g, bl)
+                    b.tag:SetWidth(math.max(22, math.ceil(b.tag.text:GetStringWidth() or 20) + 10))
+                    b.tag:ClearAllPoints()
+                    -- (narrow: on the icon's corner, on a dark ground)
+                    if small then b.tag:SetPoint("TOPRIGHT", b.icon, "TOPRIGHT", 9, 3); b.tag:SetBackdropColor(0.07, 0.07, 0.08, 0.95)
+                    else b.tag:SetPoint("TOPRIGHT", -12, -7); b.tag:SetBackdropColor(r, g, bl, 0.2) end
+                end
+                b.icon:ClearAllPoints(); b.name:ClearAllPoints(); b.sub:ClearAllPoints()
+                b.name:SetShown(not small)
+                b.warn:SetShown(not small)
+                -- (narrow: the triangle is the line under the icon)
+                b.warnHit:SetShown(missed > 0)
+                b.warnHit:ClearAllPoints()
+                if small then b.warnHit:SetPoint("BOTTOMLEFT"); b.warnHit:SetPoint("BOTTOMRIGHT", -6, 0); b.warnHit:SetHeight(17)
+                else b.warnHit:SetPoint("BOTTOMRIGHT", -6, 2); b.warnHit:SetSize(44, 22) end
+                if small then
+                    b.icon:SetPoint("TOP", -2, -5)
+                    b.sub:SetPoint("BOTTOMLEFT", 2, 3); b.sub:SetPoint("BOTTOMRIGHT", -6, 3)
+                    b.sub:SetJustifyH("CENTER")
+                    b.sub:SetText(missed > 0 and (UI.Glyph("triangle-alert", "warn", 10) .. " " .. missed)
+                        or (part == "done" and UI.Glyph("check", "good", 10)) or (left and leftText(left):gsub(" h", "")) or "")
+                else
+                    local right = (toTrade and -(b.trade:GetWidth() + 18)) or (barRow and -36) or (missed > 0 and -44) or -10
+                    b.icon:SetPoint("LEFT", 12, 0)
+                    b.name:SetPoint("TOPLEFT", b.icon, "TOPRIGHT", 9, -1); b.name:SetPoint("RIGHT", badge and -(b.tag:GetWidth() + 18) or (barRow and right or -10), 0)
+                    b.sub:SetPoint("TOPLEFT", b.icon, "TOPRIGHT", 9, -17); b.sub:SetPoint("RIGHT", right, 0)
+                    b.sub:SetJustifyH("LEFT")
+                    b.sub:SetText(table.concat(bits, Theme.HexColor("muted", " · ")))
+                end
+                local on = i == state.item
+                if on then selTop = y end
+                b.sel:SetShown(on); b.bar:SetShown(on)
+                b:SetAlpha((part == "done" and not on) and 0.62 or 1)
+                b:SetHeight(rowH)
+                b:ClearAllPoints()
+                b:SetPoint("TOPLEFT", 0, -y); b:SetPoint("TOPRIGHT", 0, -y)
+                b:SetScript("OnClick", function(_, button)
+                    state.item = i; state.selected = nil; CouncilWindow.Refresh()
+                    if button == "RightButton" then itemMenu(i) end
+                end)
+                b:Show()
+                y = y + rowH
             end
         end
-        b.sub:SetText(table.concat(parts, Theme.HexColor("muted", " · ")))
-        local on = i == state.item
-        b.sel:SetShown(on); b.bar:SetShown(on)
-        b:SetAlpha((item.awarded and not on) and 0.62 or 1)
-        b:ClearAllPoints()
-        b:SetPoint("TOPLEFT", 0, y); b:SetPoint("TOPRIGHT", 0, y)
-        b:SetScript("OnClick", function(_, button)
-            state.item = i; state.selected = nil; CouncilWindow.Refresh()
-            if button == "RightButton" then itemMenu(i) end
-        end)
-        b:Show()
-        y = y - 46
     end
-    for k = #order + 1, #frame.navRows do frame.navRows[k]:Hide() end
+    for n = k + 1, #frame.navRows do frame.navRows[n]:Hide() end
+    for n = h + 1, #frame.navHeads do frame.navHeads[n]:Hide() end
     -- the list scrolls when the items do not fit; the chosen one stays in view
-    frame.navBody:SetHeight(math.max(1, -y))
+    frame.navBody:SetHeight(math.max(1, y))
     local sc = frame.navScroll
-    local selK
-    for k, i in ipairs(order) do if i == state.item then selK = k end end
-    local h = sc:GetHeight() or 0
-    if h > 46 then
-        local max = math.max(0, -y - h)
+    local room = sc:GetHeight() or 0
+    if room > rowH then
+        local max = math.max(0, y - room)
         local cur = math.min(max, sc:GetVerticalScroll() or 0)
-        if selK and state.navShown ~= state.item then
-            local top = (selK - 1) * 46
-            if top < cur then cur = top elseif top + 46 > cur + h then cur = math.min(max, top + 46 - h) end
+        if selTop and state.navShown ~= state.item then
+            if selTop < cur + 26 then cur = math.max(0, selTop - 26)
+            elseif selTop + rowH > cur + room then cur = math.min(max, selTop + rowH - room) end
             state.navShown = state.item
         end
         sc:SetVerticalScroll(cur)
@@ -405,21 +630,40 @@ end
 ---------------------------------------------------------------------------
 -- Drawing
 ---------------------------------------------------------------------------
+-- where everything sits: by the window's width and height
+local function place(prep, foot, missed)
+    local narrow = (frame:GetWidth() or 900) < NARROW
+    frame.narrow = narrow
+    local nav = narrow and NAV_SMALL or NAV_W
+    frame.nav:SetWidth(nav)
+    frame.navFoot:SetShown(foot and not narrow)
+    frame.navScroll:SetPoint("BOTTOMRIGHT", frame.nav, "BOTTOMRIGHT", -1, (foot and not narrow) and 45 or 1)
+    frame.itemIcon:SetPoint("TOPLEFT", nav + 14, -HEAD_H - 12)
+    frame.missed:SetPoint("TOPLEFT", nav + 14, -HEAD_H - 60)
+    frame.band:SetPoint("BOTTOMLEFT", nav + 14, 12)
+    list:ClearAllPoints()
+    list:SetPoint("TOPLEFT", nav + 14, -HEAD_H - (missed and 92 or 62))
+    list:SetPoint("BOTTOMRIGHT", -14, BAND_H + 20)
+    frame.outsider:SetPoint("CENTER", nav / 2, 0)
+    frame.outsider:SetWidth(math.min(560, math.max(200, (frame:GetWidth() or 900) - nav - 60)))
+end
+
 local function refresh()
     if not frame or not frame:IsShown() then return end
     local s = Council.session
     local prep = prepVisible()
     frame.prep:SetShown(prep)
     frame.nav:SetShown(not prep)
-    for _, region in ipairs({ frame.itemIcon, frame.itemName, frame.itemInfo, frame.later, frame.itemMore, frame.band, list }) do
+    for _, region in ipairs({ frame.itemIcon, frame.itemName, frame.itemInfo, frame.later, frame.itemMore, frame.band, frame.prioTip, list }) do
         region:SetShown(not prep)
     end
     local ticking = s and not s.ended and not prep
     ns.OnUpdate(frame, "CouncilWindow.lua:tick", ticking and CouncilWindow.Tick or nil)
     updatePrepButtons()
     if prep then
-        frame.strip:Hide()
-        if ns.BisPanel and not previewing then ns.BisPanel.Update(frame, s, nil, true) end
+        frame.missed:Hide()
+        frame.min:Hide()
+        frame.outsider:Hide()
         frame.titleText:SetText(L.LC_PREP_TITLE)
         frame.sub:SetText("")
         for _, c in ipairs({ frame.chipHidden, frame.chipAnswered, frame.timer, frame.reannounce, frame.moreTime }) do c:Hide() end
@@ -430,6 +674,10 @@ local function refresh()
     if not s.items[state.item] then state.item = Council.ItemOrder(s)[1] or 1 end
     local i = state.item
     local item = s.items[i]
+    local outsider = not Council.AmCouncil(s)
+    local ml = Council.AmML(s) and not s.ended
+    frame.min:SetShown(not outsider and not s.ended)
+    place(prep, ml, CouncilWindow.DrawMissed(s, i, outsider))
     frame.titleText:SetText(L.LCX_TITLE)
     local zone = ns.Call(GetInstanceInfo)
     local where = type(zone) == "string" and zone ~= "" and zone or nil
@@ -450,10 +698,11 @@ local function refresh()
     if left then parts[#parts + 1] = L.LCX_TRADE_LEFT:format(leftText(left, true)) end
     if item.awarded then parts[#parts + 1] = Theme.HexColor("good", L.LC_AWARDED_TO:format(Names.Display((s.cand[i][item.awarded] or {}).name or item.awarded))) end
     if s.ended and not item.awarded then parts[#parts + 1] = Theme.HexColor("muted", L.LC_SESSION_ENDED) end
+    local prio = not outsider and CouncilWindow.PrioLine(item)
+    if prio then parts[#parts + 1] = prio end
     frame.itemInfo:SetText(table.concat(parts, " · "))
-    local ml = Council.AmML(s) and not s.ended
     frame.later:SetShown(ml and not item.awarded)
-    frame.webExport:SetShown(Council.AmCouncil(s) or Council.MayExportRaid())
+    frame.webExport:SetShown(not frame.narrow and (Council.AmCouncil(s) or Council.MayExportRaid()))
     frame.webExport:ClearAllPoints()
     frame.webExport:SetPoint("RIGHT", frame.itemMore, "LEFT", -8, 0)
     local right = frame.webExport:IsShown() and frame.webExport or frame.itemMore
@@ -461,107 +710,145 @@ local function refresh()
     frame.later:SetPoint("RIGHT", right, "LEFT", -8, 0)
     CouncilWindow.UpdateStats()
     -- raiders outside the council: only their own answer
-    local outsider = not Council.AmCouncil(s)
     list:SetShown(not outsider)
     frame.band:SetShown(not outsider)
     frame.outsider:SetShown(outsider)
-    CouncilWindow.UpdateStrip(s, i, outsider)
-    if ns.BisPanel and not previewing then ns.BisPanel.Update(frame, s, i, outsider or prep) end
     if outsider then
         local mine = s.mine and s.mine[i]
         local r = mine and Council.ResponseInfo(mine, s)
         frame.outsider:SetText(L.LC_ONLY_COUNCIL .. "\n\n" .. (r and L.LC_YOUR_ANSWER:format(ns.Hex(r.c[1], r.c[2], r.c[3], r.t))
             or L.LC_NO_ANSWER_YET))
-        list:SetRows({})
         return
     end
-    list:Relayout()
-    list:SetRows(rows())
-    -- the band: where the window goes after the award, and the award
-    local target = awardTarget()
-    local nextI = Council.NextOpen(s, i)
-    local nextName = nextI and Items.Info(s.items[nextI].s)
-    if item.awarded then
-        frame.band.text:SetText(UI.Glyph("check", "good", 11) .. "  " .. L.LCX_GIVEN_BAND:format(display(item.awarded, s.cand[i][item.awarded])))
-    elseif ml and nextName and Council.Config().jumpNext ~= false then
-        frame.band.text:SetText(UI.Glyph("chevron-right", "textDim", 10) .. "  " .. L.LCX_JUMP:format(Theme.HexColor("text", nextName.name)))
-    elseif ml then
-        frame.band.text:SetText(UI.Glyph("chevron-right", "textDim", 10) .. "  " .. L.LCX_LAST_ITEM)
-    else
-        frame.band.text:SetText(UI.Glyph("chevron-right", "textDim", 10) .. "  " .. L.LCX_COUNCIL_BAND:format(Theme.HexColor("text", mlName)))
-    end
-    if not item.awarded then CouncilWindow.BandPrio(s, i, target) end
+    local all = rows()
+    list:SetRows(all, s, i)
+    -- the band: the votes against the suggestion, what happens next, and the award
+    local target = awardTarget(all)
     frame.award:SetShown(ml and not item.awarded and target ~= nil)
     if target then
         local c = s.cand[i][target]
+        frame.award:SetWidth(120)
         frame.award:SetText(L.LCX_AWARD_TO:format(Names.Display(c and c.name or target)))
     end
+    frame.band.text:SetPoint("RIGHT", frame.award:IsShown() and frame.award or frame.band, frame.award:IsShown() and "LEFT" or "RIGHT", -12, 0)
+    if item.awarded then
+        frame.band.text:SetText(UI.Glyph("check", "good", 11) .. "  " .. L.LCX_GIVEN_BAND:format(display(item.awarded, s.cand[i][item.awarded])))
+        return
+    end
+    local second
+    local nextI = Council.NextOpen(s, i)
+    local nextName = nextI and Items.Info(s.items[nextI].s)
+    if ml and nextName and Council.Config().jumpNext ~= false then second = L.LCX_JUMP:format(Theme.HexColor("text", nextName.name))
+    elseif ml then second = L.LCX_LAST_ITEM
+    else second = L.LCX_COUNCIL_BAND:format(Theme.HexColor("text", mlName)) end
+    frame.band.text:SetText(CouncilWindow.VoteLine(s, i, all) .. "\n" .. Theme.HexColor("muted", second))
 end
 CouncilWindow.Refresh = refresh
 
 ---------------------------------------------------------------------------
--- BiS & Prio: the prio cell, the strip under the item, the band
+-- BiS & Prio: the prio in the item's line, who didn't press BiS, votes against suggestion
 ---------------------------------------------------------------------------
--- "P1  Fury  has BiS" – the raider's loot spec on the guild's list
-function CouncilWindow.PrioCell(r)
+-- P1 and the icons of its specs, P2 … for the item's line; its tooltip has the names and
+-- says from when the list is
+function CouncilWindow.PrioLine(item)
     local Bis = ns.Bis
-    local ev = r.ev
-    if not Bis or not ev then return Theme.HexColor("muted", "–") end
-    local spec = ev.spec and Bis.SpecName(ev.spec) or "?"
-    if not ev.hasList then return Theme.HexColor("muted", "–  " .. spec .. " " .. L.BIS_NO_LIST) end
-    local tag = ""
-    if ev.status == "has" then tag = "  " .. Theme.HexColor("good", ev.tier == "p1" and L.BIS_STATUS_HAS or L.BIS_STATUS_HAS_IT)
-    elseif ev.status == "better" then tag = "  " .. Theme.HexColor("muted", L.BIS_STATUS_BETTER) end
-    return Bis.TierText(ev.tier) .. "  " .. Theme.HexColor("textDim", spec) .. tag
-end
-
--- the strip: "PRIO · PHASE 3   P1 Fury · Arms   P2 …   P3 …        from the website, 20 Dec 18:40 · 1 override"
-function CouncilWindow.UpdateStrip(s, i, outsider)
-    local Bis = ns.Bis
-    local item = s and s.items[i]
-    local show = Bis and Bis.HasData() and item and not outsider and not prepVisible() or false
-    frame.strip:SetShown(show)
-    list:ClearAllPoints()
-    list:SetPoint("TOPLEFT", NAV_W + 14, -HEAD_H - (show and 94 or 66))
-    list:SetPoint("BOTTOMRIGHT", -14, BAND_H + 24)
-    frame.nav.hint:SetText((Bis and Bis.HasData()) and L.BIS_NAV_HINT or L.LCX_NAV_HINT)
-    if not show then return end
-    local d = Bis.Data()
-    local tiers = Bis.ItemTiers(item.s)
-    local parts = { Theme.HexColor("textDim", ns.Upper(L.BIS_STRIP:format(d.phaseName or d.phase or "?"))) }
-    local any = false
+    frame.prioTip.lines = nil
+    if not Bis or not Bis.HasData() then return nil end
+    local d, tiers = Bis.Data(), Bis.ItemTiers(item.s)
+    local parts, tip = {}, {}
+    -- as many icons as the line has room for (kind, item level and time stand before them)
+    local used = 0
+    for _, t in ipairs(Bis.TIERS) do if tiers and #(tiers[t] or {}) > 0 then used = used + 1 end end
+    local room = (frame.itemInfo:GetWidth() or 0) - 230 - used * 45
+    local most = math.max(3, math.min(10, math.floor(room / 18 / math.max(1, used))))
     for _, t in ipairs(Bis.TIERS) do
-        local list = tiers and tiers[t] or {}
-        if #list > 0 then
-            any = true
-            parts[#parts + 1] = Bis.TierText(t) .. " " .. Theme.HexColor("text", Bis.SpecNames(list, 3))
+        local specs = tiers and tiers[t] or {}
+        if #specs > 0 then
+            parts[#parts + 1] = Bis.TierText(t) .. " " .. Bis.SpecIcons(specs, most, 14)
+            tip[#tip + 1] = Bis.TierText(t) .. "  " .. Bis.SpecIcons(specs, 99, 14, true)
         end
     end
-    if not any then parts[#parts + 1] = Theme.HexColor("muted", L.BIS_NOT_ON_LIST) end
-    frame.strip.text:SetText(table.concat(parts, "     "))
-    local right = L.BIS_STRIP_FROM:format(Bis.When(d.ex))
-    if tiers and tiers.ov then right = right .. " · " .. Theme.HexColor("warn", L.BIS_STRIP_ITEM_OV) end
-    frame.strip.right:SetText(right)
+    if #parts == 0 then tip[1] = L.BIS_NOT_ON_LIST end
+    tip[#tip + 1] = L.BIS_STRIP_FROM:format(Bis.When(d.ex))
+    if tiers and tiers.ov then tip[#tip + 1] = Theme.HexColor("warn", L.BIS_STRIP_ITEM_OV) end
+    frame.prioTip.title, frame.prioTip.lines = L.BIS_STRIP:format(d.phaseName or d.phase or "?"), tip
+    if #parts == 0 then return Theme.HexColor("muted", L.BIS_NOT_ON_LIST) end
+    return table.concat(parts, "  ")
 end
 
--- the band before the award: "Most votes: Yu Yu · P1 Fury · not worn yet · 0 won in 30 days · <where it jumps>"
-function CouncilWindow.BandPrio(s, i, target)
-    local Bis = ns.Bis
-    if not Bis or not Bis.HasData() or not target then return end
-    local c = s.cand[i] and s.cand[i][target]
-    if not c then return end
-    local ev = Bis.Candidate(s, i, target, c)
-    local parts = { L.BIS_BAND_MOST:format(Theme.HexColor("accent", Names.Display(c.name or target))) }
-    if ev.hasList then
-        parts[#parts + 1] = Bis.TierText(ev.tier) .. " " .. Bis.SpecName(ev.spec)
-        if ev.status == "has" then parts[#parts + 1] = Theme.HexColor("good", L.BIS_STATUS_HAS_IT)
-        elseif ev.status == "better" then parts[#parts + 1] = Theme.HexColor("muted", L.BIS_STATUS_BETTER)
-        elseif ev.status == "need" then parts[#parts + 1] = L.BIS_BAND_NOT_WORN end
+-- "Didn't press BiS  Bela (Upgrade), Yu (no answer yet)"; true when there is somebody
+-- one line per player: "Elara · Arms   pressed Upgrade" / "no answer yet"
+function CouncilWindow.MissedLines(s, who)
+    for _, x in ipairs(who) do
+        local info = x.answer and Council.ResponseInfo(x.answer, s)
+        local spec = ns.Bis.SpecOf(x.key, x.class)
+        local icon = spec and ns.Bis.SpecIcon(spec, 14)
+        GameTooltip:AddDoubleLine((icon and (icon .. " ") or "") .. ns.ColorName(Names.Display(x.name), x.class),
+            info and L.BIS_MISSED_PRESSED:format(ns.Hex(info.c[1], info.c[2], info.c[3], info.t)) or L.BIS_SUGG_NO_ANSWER,
+            1, 1, 1, 0.75, 0.75, 0.75)
     end
-    parts[#parts + 1] = L.BIS_BAND_WON:format(ev.won30 or 0)
-    local rest = frame.band.text:GetText() or ""
-    rest = rest:gsub("^.-  ", "", 1)
-    frame.band.text:SetText(Theme.HexColor("textDim", table.concat(parts, " · ")) .. (rest ~= "" and (Theme.HexColor("muted", " · ") .. rest) or ""))
+end
+-- the triangle of an item (list on the left) and the line over the players: everybody
+local function missedTip(owner, i)
+    local s = Council.session
+    if not s or not s.items[i] then return end
+    ns.TipOwner(owner, "ANCHOR_RIGHT")
+    GameTooltip:SetText(UI.Glyph("triangle-alert", "warn", 13) .. " " .. Theme.HexColor("warn", L.BIS_MISSED))
+    GameTooltip:AddLine(Items.Link(s.items[i].s) or Items.NameText(s.items[i].s) or "", 1, 1, 1)
+    GameTooltip:AddLine(L.BIS_SUGG_MISSED_CAP, 0.7, 0.7, 0.7, true)
+    GameTooltip:AddLine(" ")
+    CouncilWindow.MissedLines(s, ns.Bis.NotPressed(s, i))
+    GameTooltip:Show()
+end
+CouncilWindow.MissedTip = missedTip
+-- the triangle beside an answer: this player
+local function warnTip(owner, row)
+    local s = Council.session
+    if not s or not s.items[state.item] then return end
+    ns.TipOwner(owner, "ANCHOR_RIGHT")
+    GameTooltip:SetText(UI.Glyph("triangle-alert", "warn", 13) .. " " .. Theme.HexColor("warn", L.BIS_MISSED))
+    GameTooltip:AddLine(display(row.key, row.c), 1, 1, 1)
+    local spec = row.ev and row.ev.spec or ns.Bis.SpecOf(row.key, row.c.c)
+    GameTooltip:AddLine(L.BIS_MISSED_WHY:format(ns.Bis.SpecName(spec, true)), 0.9, 0.9, 0.9, true)
+    local r = row.c.r
+    GameTooltip:AddLine((r == "none" or r == "wait") and L.BIS_MISSED_NONE
+        or L.BIS_MISSED_ANSWER:format(ns.Hex(row.info.c[1], row.info.c[2], row.info.c[3], row.info.t)), 0.9, 0.9, 0.9, true)
+    GameTooltip:Show()
+end
+
+function CouncilWindow.DrawMissed(s, i, outsider)
+    local box = frame.missed
+    local who = not outsider and not s.items[i].awarded and ns.Bis and ns.Bis.HasData() and ns.Bis.NotPressed(s, i) or {}
+    box:SetShown(#who > 0)
+    if #who == 0 then return false end
+    local names = {}
+    for k, x in ipairs(who) do
+        local info = x.answer and Council.ResponseInfo(x.answer, s)
+        names[k] = ns.ColorName(Names.Display(x.name), x.class) .. Theme.HexColor("textDim", " (" .. (info and info.t or L.BIS_SUGG_NO_ANSWER) .. ")")
+    end
+    box.i = i
+    box.text:SetText(UI.Glyph("triangle-alert", "warn", 12) .. " " .. Theme.HexColor("warn", L.BIS_MISSED) .. "   " .. table.concat(names, ", "))
+    return true
+end
+
+-- "The votes agree: Ali has 3 of 4 votes." / "Most votes: Nia (3) · Suggestion: Ali"
+function CouncilWindow.VoteLine(s, i, all)
+    local first, most, total = nil, nil, 0
+    for _, row in ipairs(all) do
+        if row.kind == "cand" and not row.c.removed then
+            if row.n == 1 then first = row end
+            total = total + row.votes
+            if row.votes > 0 and (not most or row.votes > most.votes) then most = row end
+        end
+    end
+    local function name(row) return display(row.key, row.c) end
+    if Council.VotesHidden(s, i) then most = nil end
+    if most and first and most.key == first.key then
+        return UI.Glyph("check", "good", 11) .. " " .. L.BIS_SUGG_AGREE:format(name(first), most.votes, total)
+    end
+    local parts = { most and L.LCX_MOST_VOTES:format(name(most), most.votes) or L.BIS_SUGG_NO_VOTES }
+    if first then parts[#parts + 1] = L.BIS_SUGG .. ": " .. name(first) end
+    return table.concat(parts, Theme.HexColor("muted", " · "))
 end
 
 -- head: answers of this item, the time left
@@ -580,11 +867,11 @@ function CouncilWindow.UpdateStats()
     frame.reannounce:SetShown(Council.AmML(s) and not s.ended and Council.AnswerCount(s, state.item) < total)
     frame.chipHidden:ClearAllPoints()
     -- (more time stands left of Re-announce, or in its place)
-    frame.moreTime:SetShown(Council.AmML(s) and not s.ended)
+    frame.moreTime:SetShown(Council.AmML(s) and not s.ended and not frame.narrow)
     frame.moreTime:ClearAllPoints()
     frame.moreTime:SetPoint("RIGHT", frame.reannounce:IsShown() and frame.reannounce or frame.chipAnswered, "LEFT", -8, 0)
     frame.chipHidden:SetPoint("RIGHT", (frame.moreTime:IsShown() and frame.moreTime) or (frame.reannounce:IsShown() and frame.reannounce) or frame.chipAnswered, "LEFT", -8, 0)
-    frame.chipHidden:SetShown(s.hideVotes and not s.ended or false)
+    frame.chipHidden:SetShown(s.hideVotes and not s.ended and not frame.narrow or false)
     -- the line in the head ends before the first of them
     frame.sub:SetWordWrap(false)
     frame.sub:SetPoint("RIGHT", (frame.chipHidden:IsShown() and frame.chipHidden) or (frame.moreTime:IsShown() and frame.moreTime)
@@ -631,14 +918,39 @@ end
 ---------------------------------------------------------------------------
 -- Player tooltip: rank, answer, note, won in 30 days, council notes, voters
 ---------------------------------------------------------------------------
+-- who voted, one name per line
+function CouncilWindow.VoterLines(voters)
+    local names = {}
+    for v in pairs(voters) do names[#names + 1] = { n = Names.Display(v), t = display(v), me = Names.Same(v, Names.Me()) } end
+    table.sort(names, function(a, b) return a.n < b.n end)
+    GameTooltip:AddLine(L.LCX_VOTED_BY_N:format(#names), 0.55, 0.75, 0.95)
+    for _, x in ipairs(names) do
+        GameTooltip:AddLine(UI.Glyph("check", "good", 10) .. " " .. x.t .. (x.me and Theme.HexColor("muted", " (" .. L.LCX_YOU .. ")") or ""), 1, 1, 1)
+    end
+end
+-- over the number of votes
+local function votesTip(owner, row)
+    local s = Council.session
+    if not s then return end
+    ns.TipOwner(owner, "ANCHOR_RIGHT")
+    GameTooltip:SetText(display(row.key, row.c))
+    local voters = s.votes[state.item] and s.votes[state.item][row.key]
+    if Council.VotesHidden(s, state.item) then GameTooltip:AddLine(L.LCX_VOTES_HIDDEN, 0.7, 0.7, 0.7, true)
+    elseif voters and next(voters) then CouncilWindow.VoterLines(voters)
+    else GameTooltip:AddLine(L.BIS_SUGG_NO_VOTES, 0.7, 0.7, 0.7) end
+    GameTooltip:Show()
+end
+
 local function playerTip(line, row)
     local s = Council.session
-    if not s or row.head or row.fold then return end
+    if not s or row.fold then return end
     ns.TipOwner(line, "ANCHOR_RIGHT")
     local key = row.key
     GameTooltip:SetText(display(key, row.c))
     local rank = Council.RankName(key) or (s.test and L.LCX_RANK_TEST) or nil
     local class = row.c.c and (LOCALIZED_CLASS_NAMES_MALE or {})[row.c.c]
+    if row.ev and row.ev.spec then class = ns.Bis.SpecName(row.ev.spec, true) end
+    if row.c.il then class = (class and (class .. " · ") or "") .. L.LCX_ILVL:format(math.floor(row.c.il + 0.5)) end
     if rank or class then GameTooltip:AddLine(table.concat({ rank, class }, " · "), 0.7, 0.7, 0.7) end
     if not row.waiting then
         GameTooltip:AddLine(Council.Dot(row.info.c, 9) .. " " .. ns.Hex(row.info.c[1], row.info.c[2], row.info.c[3], row.info.t))
@@ -647,10 +959,12 @@ local function playerTip(line, row)
     local n, won = Council.WonRecent(key, 30)
     GameTooltip:AddLine(" ")
     GameTooltip:AddLine(L.LCX_WON_30:format(n), 0.91, 0.76, 0.48)
-    for k = 1, math.min(3, #won) do
+    -- which item when, and for what answer
+    for k = 1, math.min(10, #won) do
         local r = won[k]
-        GameTooltip:AddLine(date("%d %b", r.t or 0) .. "  " .. (Items.Link(r.i) or ""), 0.7, 0.7, 0.7)
+        GameTooltip:AddDoubleLine(date("%d %b", r.t or 0) .. "  " .. (Items.Link(r.i) or Items.NameText(r.i) or ""), r.r or "", 0.7, 0.7, 0.7, 0.6, 0.6, 0.6)
     end
+    if #won > 10 then GameTooltip:AddLine(L.LCX_WON_MORE:format(#won - 10), 0.55, 0.55, 0.55) end
     local N = ns.CouncilNotes
     if N and N.Allowed() then
         local notes = N.For(key)
@@ -663,30 +977,31 @@ local function playerTip(line, row)
     end
     local voters = s.votes[state.item] and s.votes[state.item][key]
     if voters and next(voters) and not Council.VotesHidden(s, state.item) then
-        local names = {}
-        for v in pairs(voters) do names[#names + 1] = Names.Same(v, Names.Me()) and L.LCX_YOU or Names.Display(v) end
-        table.sort(names)
         GameTooltip:AddLine(" ")
-        GameTooltip:AddLine(L.LC_VOTED_BY:format(table.concat(names, ", ")), 0.55, 0.75, 0.95, true)
+        CouncilWindow.VoterLines(voters)
     end
     GameTooltip:AddLine(L.LCX_RIGHT_CLICK, 0.55, 0.55, 0.55, true)
     GameTooltip:Show()
 end
 
-local function cell(fn)
-    return function(row)
-        if row.head or row.fold then return "" end
-        return fn(row)
-    end
+-- the collapsed state: the small loot bar in place of the window
+function CouncilWindow.Collapse()
+    if ns.CouncilBar then ns.CouncilBar.Collapse() end
+    if frame then frame:Hide() end
+end
+-- everything from the bags into the queue; then the queue, to add it to the session
+function CouncilWindow.AddAll()
+    ns.CouncilQueue.AddAll()
+    if #Council.pending > 0 then CouncilWindow.ShowQueue() end
 end
 
 local function create()
     frame = UI.Panel(UIParent, "bg", "border")
     if frame.SetClipsChildren then frame:SetClipsChildren(true) end
-    -- compact by default; narrow, the list drops its optional columns
-    frame:SetSize(860, 520)
-    frame.defaultSize = { 860, 520 }
-    if not previewing then UI.Resizable(frame, "council", 600, 340, 1800, 1200, function() if frame:IsShown() then refresh() end end) end
+    -- compact by default; narrow, the items on the left shrink to icons
+    frame:SetSize(960, 560)
+    frame.defaultSize = { 960, 560 }
+    if not previewing then UI.Resizable(frame, "council", MIN_W, MIN_H, 1800, 1200, function() if frame:IsShown() then refresh() end end) end
     frame.lgTitleH = HEAD_H
     UI.Float(frame)
     frame:SetMovable(true)
@@ -712,8 +1027,14 @@ local function create()
     frame.sub:SetPoint("LEFT", frame.titleText, "RIGHT", 10, -1)
     local close = UI.CloseX(frame, nil, 18, -10, -11)
     if frame.moreX then frame.moreX:Hide() end
+    -- "–": folds the window into the small loot bar
+    frame.min = UI.IconButton(frame, "minus", 18, function() CouncilWindow.Collapse() end)
+    frame.min:SetPoint("RIGHT", close, "LEFT", -4, 0)
+    frame.min:SetFrameLevel(close:GetFrameLevel())
+    UI.SquareLook(frame.min, 18)
+    frame.min.tip = L.LCX_COLLAPSE
     frame.timer = UI.Text(frame, 17, "warn", "RIGHT", nil, true)
-    frame.timer:SetPoint("RIGHT", close, "LEFT", -14, 0)
+    frame.timer:SetPoint("RIGHT", frame.min, "LEFT", -12, 0)
     local function chip(icon, role)
         local c = CreateFrame("Frame", nil, frame, "BackdropTemplate")
         UI.Round(c, 3, true)
@@ -756,28 +1077,29 @@ local function create()
     frame.nav:SetWidth(NAV_W)
     frame.nav.edge = UI.Fill(frame.nav, "borderDim", "ARTWORK")
     frame.nav.edge:SetWidth(1); frame.nav.edge:SetPoint("TOPRIGHT"); frame.nav.edge:SetPoint("BOTTOMRIGHT")
-    frame.nav.cap = UI.Text(frame.nav, 10, "textDim", "LEFT", nil, true)
-    frame.nav.cap:SetPoint("TOPLEFT", 14, -12)
-    frame.nav.cap:SetText(ns.Upper(L.LCX_ITEMS_CAP))
-    frame.nav.hintRule = UI.Fill(frame.nav, "borderDim", "ARTWORK")
-    ns.UI.Hair(frame.nav.hintRule)
-    frame.nav.hintRule:SetPoint("BOTTOMLEFT", 0, 50); frame.nav.hintRule:SetPoint("BOTTOMRIGHT", -1, 50)
-    frame.nav.hint = UI.Text(frame.nav, 10, "textDim")
-    frame.nav.hint:SetPoint("TOPLEFT", frame.nav, "BOTTOMLEFT", 14, 42)
-    frame.nav.hint:SetPoint("RIGHT", -12, 0)
-    frame.nav.hint:SetWordWrap(true); frame.nav.hint:SetJustifyH("LEFT")
-    frame.nav.hint:SetWidth(NAV_W - 26); frame.nav.hint:SetHeight(30); frame.nav.hint:SetJustifyV("TOP")
-    frame.nav.hint:SetText(L.LCX_NAV_HINT)
-    -- the items scroll (wheel or the slim bar) above the hint
+    -- the loot master's two most used buttons under the items
+    frame.navFoot = CreateFrame("Frame", nil, frame.nav)
+    frame.navFoot:SetPoint("BOTTOMLEFT"); frame.navFoot:SetPoint("BOTTOMRIGHT", -1, 0)
+    frame.navFoot:SetHeight(44)
+    local footRule = UI.Fill(frame.navFoot, "borderDim", "ARTWORK")
+    ns.UI.Hair(footRule)
+    footRule:SetPoint("TOPLEFT"); footRule:SetPoint("TOPRIGHT")
+    frame.navFoot.add = UI.Button(frame.navFoot, L.LCB_ADD_ALL, 90, 26, function() CouncilWindow.AddAll() end)
+    frame.navFoot.add:SetPoint("LEFT", 10, 0)
+    frame.navFoot.add.tip = { L.LCB_TIP_ADD_ALL }
+    frame.navFoot.stop = UI.Button(frame.navFoot, L.LCB_END, 112, 26, function() Council.End() end)
+    frame.navFoot.stop:SetPoint("LEFT", frame.navFoot.add, "RIGHT", 6, 0)
+    frame.navFoot.stop.tip = { L.LCB_TIP_END }
+    -- the items scroll (wheel or the slim bar)
     frame.navScroll, frame.navBody = UI.ScrollArea(frame.nav)
-    frame.navScroll:SetPoint("TOPLEFT", 0, -32)
-    frame.navScroll:SetPoint("BOTTOMRIGHT", frame.nav, "BOTTOMRIGHT", -1, 51)
+    frame.navScroll:SetPoint("TOPLEFT", 0, 0)
+    frame.navScroll:SetPoint("BOTTOMRIGHT", frame.nav, "BOTTOMRIGHT", -1, 1)
     if frame.navScroll.SetClipsChildren then frame.navScroll:SetClipsChildren(true) end
     local track = frame.navScroll.bar.track
     track:ClearAllPoints()
     track:SetPoint("TOPRIGHT", frame.navScroll, "TOPRIGHT", -2, 0)
     track:SetPoint("BOTTOMRIGHT", frame.navScroll, "BOTTOMRIGHT", -2, 0)
-    frame.navRows = {}
+    frame.navRows, frame.navHeads = {}, {}
 
     -- the item: icon, name, kind · item level · trade time; award later, re-announce, more
     frame.itemIcon = UI.ItemIcon(frame, 40)
@@ -796,23 +1118,31 @@ local function create()
     frame.itemInfo:SetPoint("RIGHT", frame.later, "LEFT", -12, 0)
     frame.itemInfo:SetHeight(14); frame.itemInfo:SetWordWrap(false)
 
-    -- the prio of the item from the guild's lists (only with lists)
-    frame.strip = CreateFrame("Frame", nil, frame, "BackdropTemplate")
-    UI.Round(frame.strip, 3, true)
-    UI.Skin(frame.strip, "row", "row")
-    frame.strip:SetHeight(26)
-    frame.strip:SetPoint("TOPLEFT", NAV_W + 14, -HEAD_H - 60)
-    frame.strip:SetPoint("TOPRIGHT", -14, -HEAD_H - 60)
-    frame.strip.right = UI.Text(frame.strip, 10, "textDim", "RIGHT")
-    frame.strip.right:SetPoint("RIGHT", -10, 0)
-    frame.strip.right:SetWordWrap(false)
-    frame.strip.text = UI.Text(frame.strip, 11, "text", "LEFT")
-    frame.strip.text:SetPoint("LEFT", 10, 0)
-    frame.strip.text:SetPoint("RIGHT", frame.strip.right, "LEFT", -12, 0)
-    frame.strip.text:SetWordWrap(false)
-    frame.strip:Hide()
+    -- over the line: the whole prio of the item, from when the list is
+    frame.prioTip = CreateFrame("Frame", nil, frame)
+    frame.prioTip:SetPoint("TOPLEFT", frame.itemInfo, "TOPLEFT"); frame.prioTip:SetPoint("BOTTOMRIGHT", frame.itemInfo, "BOTTOMRIGHT")
+    frame.prioTip:EnableMouse(true)
+    frame.prioTip:SetScript("OnEnter", function(self) if self.lines then UI.Tooltip(self, self.title, self.lines) end end)
+    frame.prioTip:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
-    -- bottom band: where the window jumps after the award, and the award
+    -- for whom it is BiS without having pressed BiS (all names in the tooltip)
+    frame.missed = CreateFrame("Frame", nil, frame, "BackdropTemplate")
+    UI.Round(frame.missed, 3, true)
+    UI.Skin(frame.missed, "row", "row")
+    frame.missed:SetHeight(26)
+    frame.missed:SetPoint("TOPRIGHT", -14, -HEAD_H - 60)
+    frame.missed.bar = UI.Fill(frame.missed, "warn", "ARTWORK")
+    frame.missed.bar:SetWidth(2)
+    frame.missed.bar:SetPoint("TOPLEFT"); frame.missed.bar:SetPoint("BOTTOMLEFT")
+    frame.missed.text = UI.Text(frame.missed, 11, "text", "LEFT")
+    frame.missed.text:SetPoint("LEFT", 10, 0); frame.missed.text:SetPoint("RIGHT", -10, 0)
+    frame.missed.text:SetWordWrap(false)
+    frame.missed:EnableMouse(true)
+    frame.missed:SetScript("OnEnter", function(self) if self.i then missedTip(self, self.i) end end)
+    frame.missed:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    frame.missed:Hide()
+
+    -- bottom band: the votes against the suggestion, where the window jumps, and the award
     frame.band = CreateFrame("Frame", nil, frame, "BackdropTemplate")
     UI.Round(frame.band, 3, true)
     UI.Skin(frame.band, "panel", "borderDim")
@@ -828,7 +1158,7 @@ local function create()
     frame.band.text = UI.Text(frame.band, 11, "textDim")
     frame.band.text:SetPoint("LEFT", 14, 0)
     frame.band.text:SetPoint("RIGHT", frame.award, "LEFT", -12, 0)
-    -- (two lines: the prio, then where it jumps – one line cut the names off)
+    -- (two lines: the votes, then where it jumps – one line cut the names off)
     frame.band.text:SetWordWrap(true); frame.band.text:SetHeight(30); frame.band.text:SetJustifyH("LEFT")
     if frame.band.text.SetMaxLines then frame.band.text:SetMaxLines(2) end
 
@@ -917,138 +1247,27 @@ local function create()
     -- the wheel anywhere over the window (item head, band, foot) scrolls the players
     frame:EnableMouseWheel(true)
     frame:SetScript("OnMouseWheel", function(_, delta)
-        local body = list and list.body
-        local fn = body and body:GetScript("OnMouseWheel")
-        if fn then fn(body, delta) end
+        local sc = list and list.scroll
+        local fn = sc and list:IsShown() and sc:GetScript("OnMouseWheel")
+        if fn then fn(sc, delta) end
     end)
     -- the players
-    list = UI.List(frame, {
-        rowHeight = 28, noSort = true,
-        columns = {
-            { key = "name", title = L.LCX_COL_PLAYER, width = 140,
-              text = function(r)
-                  if r.head then return Theme.HexColor(r.role or "muted", ns.Upper(r.head)) end
-                  if r.fold then
-                      local f = filter()
-                      return UI.Glyph(f.pass and "chevron-down" or "chevron-right", "textDim", 10) .. "  " ..
-                          Theme.HexColor("textDim", L.LCX_PASSED:format(r.nPass, r.nAuto) .. " – " .. (f.pass and L.LCX_HIDE or L.LCX_SHOW))
-                  end
-                  local name
-                  if r.c.removed then name = Theme.HexColor("muted", Names.Display(r.c.name or r.key) .. " " .. L.LC_REMOVED_TAG)
-                  else name = display(r.key, r.c) end
-                  local notes = ns.CouncilNotes and ns.CouncilNotes.Count(r.key) or 0
-                  return name .. (notes > 0 and (" " .. UI.Glyph("pencil", "warn", 11)) or "")
-                      .. (r.c.whisper and Theme.HexColor("muted", " (w)") or "") .. (r.c.changed and Theme.HexColor("muted", " *") or "")
-              end },
-            { key = "rank", title = L.LCX_COL_RANK, width = 62, optional = 2,
-              text = cell(function(r)
-                  local s = Council.session
-                  local rank = Council.RankName(r.key)
-                  if not rank and s and s.test then
-                      rank = L.LCX_RANK_TEST
-                      for _, k in ipairs(s.council or {}) do if Names.Same(k, r.key) then rank = L.LCX_RANK_OFFICER end end
-                  end
-                  return Theme.HexColor("textDim", rank or "–")
-              end) },
-            { key = "resp", title = L.LCX_COL_ANSWER, width = 96, pillMin = 70,
-              text = cell(function(r) return Council.Dot(r.info.c, 7) .. " " .. (r.waiting and L.LCX_WAITING or r.info.t) end),
-              pill = function(r)
-                  if r.head or r.fold then return nil end
-                  if r.waiting then return Theme.Color("warn") end
-                  return r.info.c[1], r.info.c[2], r.info.c[3]
-              end },
-            { key = "prio", title = L.BIS_COL_PRIO, width = 150, optional = 1,
-              shown = function() return ns.Bis and ns.Bis.HasData() or false end,
-              text = cell(function(r) return CouncilWindow.PrioCell(r) end) },
-            { key = "il", title = L.COL_ILVL, width = 42, align = "CENTER", optional = 3,
-              text = cell(function(r) return r.c.il and ("%.1f"):format(r.c.il) or Theme.HexColor("muted", "–") end) },
-            { key = "diff", title = L.LCX_COL_DIFF, width = 42, align = "CENTER", optional = 4,
-              text = cell(function(r)
-                  local s = Council.session
-                  local item = s and s.items[state.item]
-                  local level = item and Items.Level(item.s)
-                  local worst
-                  for _, g in ipairs(r.c.g or {}) do
-                      local l = Items.Level(g)
-                      if l and (not worst or l < worst) then worst = l end
-                  end
-                  if not level or not worst then return Theme.HexColor("muted", "–") end
-                  local d = level - worst
-                  return Theme.HexColor(d > 0 and "good" or (d < 0 and "bad" or "muted"), (d > 0 and "+" or "") .. math.floor(d))
-              end) },
-            { key = "gear", title = L.LCX_COL_WEARS, width = 54, optional = 1,
-              text = cell(function(r) return (#(r.c.g or {}) == 0) and Theme.HexColor("muted", "–") or "" end),
-              iconRow = function(r)
-                  if r.head or r.fold or #(r.c.g or {}) == 0 then return nil end
-                  local out = {}
-                  for k, g in ipairs(r.c.g) do if k <= 2 then out[k] = { texture = Items.Icon(g), item = g } end end
-                  return out
-              end, iconRowSize = 20, iconRowGap = 3 },
-            { key = "roll", title = L.LC_ROLL, width = 40, align = "CENTER", optional = 5,
-              text = cell(function(r) return r.c.roll and tostring(r.c.roll) or Theme.HexColor("muted", "–") end) },
-            { key = "won", title = L.LCX_COL_WON, width = 58, align = "CENTER",
-              text = cell(function(r)
-                  local n = Council.WonRecent(r.key, 30)
-                  return Theme.HexColor(n >= 3 and "warn" or "text", tostring(n))
-              end) },
-            { key = "note", title = L.LC_NOTE, flex = true, minWidth = 90,
-              text = cell(function(r) return r.c.n and Theme.HexColor("text", r.c.n) or "" end) },
-            { key = "votes", title = L.LC_VOTES, width = 44, align = "CENTER",
-              text = cell(function(r)
-                  if r.waiting then return "" end
-                  local s = Council.session
-                  if s and Council.VotesHidden(s, state.item) then return Theme.HexColor("muted", "?") end
-                  local mine = s and myVote(s, state.item, r.key)
-                  if r.votes == 0 then return Theme.HexColor("textDim", "0") end
-                  return Theme.HexColor(mine and "warn" or "text", tostring(r.votes))
-              end) },
-            { key = "vbtn", title = "", width = 76, text = function() return "" end },
-        },
-        -- the Vote button on every answered row
-        decorate = function(line, r)
+    list = ns.CouncilPlayers.Create(frame, {
+        onFold = Fold.Toggle,
+        onEnter = playerTip,
+        onVotes = votesTip,
+        onWarn = warnTip,
+        onVote = function(row)
             local s = Council.session
-            local show = s and r and not r.head and not r.fold and not r.waiting and Council.AmCouncil(s)
-                and not s.ended and not s.items[state.item].awarded
-            if not line.voteBtn then
-                if not show then return end
-                line.voteBtn = UI.Button(line, L.LC_VOTE, 66, 22, function(self)
-                    local cur = Council.session
-                    local row = self.row
-                    if not cur or not row then return end
-                    Council.Vote(state.item, row.key, not myVote(cur, state.item, row.key))
-                end)
-                line.voteBtn:SetPoint("RIGHT", -8, 0)
-                line.voteBtn:SetFrameLevel(line:GetFrameLevel() + 5)
-            end
-            line.voteBtn:SetShown(show or false)
-            if not show then return end
-            line.voteBtn.row = r
-            local mine = myVote(s, state.item, r.key)
-            line.voteBtn:SetText(mine and (UI.Glyph("check", "accent", 11) .. " " .. L.LCX_VOTED) or L.LC_VOTE)
-            if line.voteBtn.SetBackdropBorderColor then line.voteBtn:SetBackdropBorderColor(Theme.Color(mine and "accent" or "border")) end
-            line.voteBtn:SetEnabled(s.selfVote or not Names.Same(r.key, Names.Me()))
-        end,
-        rowMark = function(r)
-            if r.key == state.selected and not r.head and not r.fold then return "accent", 0.1 end
+            if s then Council.Vote(state.item, row.key, not myVote(s, state.item, row.key)) end
         end,
         onClick = function(row, button)
-            if row.fold then
-                local f = filter()
-                f.pass = not f.pass
-                refresh()
-                return
-            end
-            if row.head then return end
-            state.selected = row.key
-            refresh()
+            if row.kind == "cand" then state.selected = row.key; refresh() end
             if button == "RightButton" then candidateMenu(row) end
         end,
-        isSelected = function(row) return row.key == state.selected and not row.head end,
-        onEnter = playerTip,
     })
-    list:SetPoint("TOPLEFT", NAV_W + 14, -HEAD_H - 66)
-    list:SetPoint("BOTTOMRIGHT", -14, BAND_H + 24)
-    list:SetEmptyText(L.LC_NO_ANSWERS)
+    list:SetPoint("TOPLEFT", NAV_W + 14, -HEAD_H - 62)
+    list:SetPoint("BOTTOMRIGHT", -14, BAND_H + 20)
 
     frame.outsider = UI.Text(frame, 13, "textDim", "CENTER")
     frame.outsider:SetPoint("CENTER", NAV_W / 2, 0)
@@ -1061,10 +1280,26 @@ local function create()
     frame.outsider:HookScript("OnHide", function() answerAgain:Hide() end)
     answerAgain:Hide()
     frame:HookScript("OnShow", refresh)
+    if not previewing then
+        -- the loot bar steps aside while the window is open; the answer window docks to it
+        local function others()
+            ns.Debounce("lc-bar-now", 0.05, function() if ns.CouncilBar then ns.CouncilBar.Layout() end; if ns.TradeTimers then ns.TradeTimers.Layout() end end)
+            if ns.CouncilPopup then ns.CouncilPopup.Dock() end
+        end
+        -- (moved aside for the answer window: its own place first, then away)
+        frame:HookScript("OnHide", function() if ns.CouncilPopup then ns.CouncilPopup.GiveBack() end end)
+        frame:HookScript("OnShow", others)
+        frame:HookScript("OnHide", others)
+        local function moved() if ns.CouncilPopup then ns.CouncilPopup.HostMoved() end end
+        frame:HookScript("OnDragStop", moved)
+        frame.grip:HookScript("OnMouseUp", moved)
+        frame.grip:HookScript("OnDoubleClick", moved)
+    end
 end
 
 function CouncilWindow.Show()
-    if not frame then create() end
+    if ns.CouncilBar then ns.CouncilBar.collapsed = nil end
+    if not frame then create(); frame:Hide() end      -- (a new frame counts as shown)
     frame:Show()
     refresh()
 end
@@ -1086,6 +1321,7 @@ function CouncilWindow.ShowItem(i)
 end
 
 function CouncilWindow.Frame() return frame end
+function CouncilWindow.MinWidth() return MIN_W end
 
 -- the real window as a preview (settings): its own instance, drawn with a sample session
 function CouncilWindow.Preview(parent, w, h)

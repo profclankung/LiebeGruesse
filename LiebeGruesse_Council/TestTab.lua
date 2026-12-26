@@ -157,8 +157,7 @@ function ns.CouncilTabs.Test(holder)
         s:SetPoint("RIGHT", -16, 0)
         controls[#controls + 1] = s
     end
-    seg(L.LCT_SIZE, 120, { { value = 10, text = "10" }, { value = 20, text = "20" }, { value = 40, text = "40" } }, "size")
-    seg(L.LCT_ITEMS, 98, { { value = 1, text = "1" }, { value = 4, text = "4" }, { value = 8, text = "8" } }, "items")
+    seg(L.LCT_ITEMS, 98, { { value = 4, text = "4" }, { value = 12, text = "12" }, { value = 20, text = "20" } }, "items")
     seg(L.LCT_SPEED, 222, { { value = "now", text = L.LCT_SPEED_NOW }, { value = "raid", text = L.LCT_SPEED_RAID }, { value = "slow", text = L.LCT_SPEED_SLOW } }, "speed")
     local function toggle(label, sub, key)
         local r = row(label, sub)
@@ -203,6 +202,7 @@ function ns.CouncilTabs.Test(holder)
         { L.LCT_W_POPUP, L.LCT_W_POPUP_SUB, asView("raider", function() if ns.CouncilPopup then ns.CouncilPopup.Show(true) end end) },
         { L.LCT_W_WINDOW, L.LCT_W_WINDOW_SUB, asView("council", function() ns.CouncilWindow.Show() end), hot = true },
         { L.LCT_W_BAR, L.LCT_W_BAR_SUB, function()
+            if ns.CouncilBar.WindowOpen() then ns.CouncilWindow.Frame():Hide() end
             if ns.CouncilBar then ns.CouncilBar.testUntil = GetTime() + 300; ns.CouncilBar.Layout(); ns.After(301, ns.CouncilBar.Layout) end
         end },
         { L.LCT_W_TRADE, L.LCT_W_TRADE_SUB, function() if ns.CouncilTrade then ns.CouncilTrade.Test() end end },
@@ -649,9 +649,9 @@ if ns.Shoot then
               target = function() return ns.CouncilWindow.Frame() end, cleanup = closeAll },
             { name = "lc-window-council", wait = 4, setup = function() closeAll(); session("council"); ns.CouncilWindow.Show() end,
               target = function() return ns.CouncilWindow.Frame() end, cleanup = closeAll },
-            -- the suggestions beside the council window, the answer window docked to them
-            { name = "lc-suggestions", wait = 4, setup = function() closeAll(); session("ml"); ns.CouncilWindow.Show() end,
-              target = function() return ns.BisPanel and ns.BisPanel.Frame() end, cleanup = closeAll },
+            -- folded up into the loot bar; the answer window docked to the council window
+            { name = "lc-collapsed", wait = 4, setup = function() closeAll(); session("council"); ns.After(1, ns.CouncilWindow.Collapse) end,
+              target = function() return ns.CouncilBar.Frame() end, cleanup = closeAll },
             { name = "lc-popup-docked", wait = 4, setup = function() closeAll(); session("ml"); ns.CouncilWindow.Show(); ns.CouncilPopup.Show(true) end,
               target = function() return ns.CouncilPopup.Frame() end, cleanup = closeAll },
             { name = "lc-queue-window", setup = function() closeAll(); Council.StopTest(); ns.CouncilWindow.ShowQueue() end,
@@ -678,6 +678,13 @@ if ns.Shoot then
                 closeAll(); ns.CouncilBar.testUntil = GetTime() + 30; ns.CouncilBar.Layout()
             end, target = function() return ns.CouncilBar.Frame() end,
               cleanup = function() ns.CouncilBar.testUntil = nil; ns.CouncilBar.Layout() end }
+            local was
+            list[#list + 1] = { name = "lc-bar-compact", wait = 4, setup = function()
+                closeAll(); was = ns.CouncilBar.Settings().compact or false
+                ns.CouncilBar.Settings().compact = true
+                session("ml"); ns.After(1, ns.CouncilWindow.Collapse)
+            end, target = function() return ns.CouncilBar.Frame() end,
+              cleanup = function() ns.CouncilBar.Settings().compact = was; ns.CouncilBar.testUntil = nil; closeAll(); ns.CouncilBar.Layout() end }
         end
         list.done = function() closeAll(); Council.StopTest() end
         return list
