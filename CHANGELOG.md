@@ -2,6 +2,10 @@
 
 All notable changes to Liebe Grüße – Guild Tools. Newest first.
 
+## [1.5.18] – 2026-12-27
+
+- fix(cooldowns): Active buffs – no error any more when you cast Power Infusion, Innervate or a blessing on somebody whose class the game does not say
+
 ## [1.5.17] – 2026-12-27
 
 - feat(loot council): Correct an entry – the pencil in the History changes winner and answer later, for the whole guild; for council, officers and the loot master

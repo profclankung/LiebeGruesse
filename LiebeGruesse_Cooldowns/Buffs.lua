@@ -961,9 +961,9 @@ local function onCast(_, unit, castGUID, spellID)
     local cName, cClass = who(unit)
     if not cName then return end
     local now = GetTime()
-    local seen = cName .. ":" .. id
-    if lastCast[seen] and now - lastCast[seen] < 1 then return end
-    lastCast[seen] = now
+    local castKey = cName .. ":" .. id
+    if lastCast[castKey] and now - lastCast[castKey] < 1 then return end
+    lastCast[castKey] = now
     local b = byId[id]
     local target, tClass
     if b.onSelf then
