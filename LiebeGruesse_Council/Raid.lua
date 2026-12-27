@@ -20,7 +20,7 @@ local function store()
 end
 
 function Notes.Allowed()
-    return Council.IsCouncilMember(Names.Me()) == true or ns.Guild.IsOfficer(Names.Me()) == true
+    return Council.IsStaff(Names.Me()) == true
 end
 
 local function canonical(key)
@@ -48,7 +48,7 @@ end
 local function councilOnline()
     local out = {}
     for key, m in pairs(ns.Guild.members or {}) do
-        if m.online and not Names.Same(key, Names.Me()) and (Council.IsCouncilMember(key) or ns.Guild.IsOfficer(key)) then
+        if m.online and not Names.Same(key, Names.Me()) and Council.IsStaff(key) then
             out[#out + 1] = m.name or key
         end
     end
@@ -136,7 +136,7 @@ function Notes.Delete(key, id)
 end
 
 local function fromCouncil(sender, channel)
-    return channel == "WHISPER" and ns.Guild.IsMember(sender) and (Council.IsCouncilMember(sender) or ns.Guild.IsOfficer(sender))
+    return channel == "WHISPER" and ns.Guild.IsMember(sender) and (Council.IsStaff(sender) or ns.Guild.IsOfficer(sender))
 end
 local function cleanNote(n)
     if type(n) ~= "table" or type(n.id) ~= "string" or #n.id > 80 or type(n.x) ~= "string" or type(n.by) ~= "string" then return nil end

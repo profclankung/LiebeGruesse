@@ -48,10 +48,12 @@ function Admin.CanEditRanks() return IsInGuild() and ns.Guild.IsGuildMaster(me()
 function Admin.CanEditPrefix() return IsInGuild() and ns.Guild.IsOfficer(me()) == true end
 function Admin.CanEditLC()
     local key = me()
-    return ns.Guild.IsOfficer(key) == true or (ns.Council and ns.Council.IsCouncilMember(key) == true) or false
+    -- (the setup is the council's as soon as the guild has a council rank)
+    if ns.Council then return ns.Council.IsStaff(key) == true end
+    return ns.Guild.IsOfficer(key) == true
 end
 -- the admin page: guild master, officers, loot council
-function Admin.IsStaff() return IsInGuild() and Admin.CanEditLC() end
+function Admin.IsStaff() return IsInGuild() and (ns.Guild.IsOfficer(me()) == true or Admin.CanEditLC()) end
 
 -- roles of a player, strongest first: "gm", "officer", "council"
 function Admin.Roles(key)
@@ -267,7 +269,8 @@ end
 
 local function councilText()
     local cfg = ns.Council and ns.Council.Config() or {}
-    local base = (cfg.minRank or 1) < 0 and L.LC_ONLY_NAMES
+    local base = (cfg.minRank or 1) < 0 and not (ns.Council and ns.Council.RankMode(cfg) == "lc") and L.LC_ONLY_NAMES
+        or (ns.Council and ns.Council.RankMode(cfg) == "lc" and L.LC_RANK_AND_GM:format(ns.Council.CouncilRank()))
         or L.LC_RANK_AND_ABOVE:format(Admin.RankName(cfg.minRank or 1) or L.ADM_RANK_N:format(cfg.minRank or 1))
     local n = #(cfg.names or {})
     if n > 0 then base = base .. Theme.HexColor("muted", "  +  " .. L.ADM_N_NAMES:format(n)) end
@@ -309,13 +312,20 @@ end
 ---------------------------------------------------------------------------
 -- Permissions overview: what each role may do
 ---------------------------------------------------------------------------
--- values: true, false or a short text ("own awards")
+-- values: true, false, a short text ("own awards") or a function that says so
+-- (officers: the council's page and setup only without a council rank)
+local function officerLC() return not (ns.Council and ns.Council.RankMode() == "lc") end
+local function right(def, role)
+    local v = def[role]
+    if type(v) == "function" then return v() end
+    return v
+end
 Admin.RIGHTS = {
     { key = "ranks", text = "ADM_R_RANKS", gm = true, officer = false, council = false },
     { key = "prefix", text = "ADM_R_PREFIX", gm = true, officer = true, council = false },
-    { key = "lc", text = "ADM_R_LC", gm = true, officer = true, council = true },
-    { key = "lcpage", text = "ADM_R_LCPAGE", gm = true, officer = true, council = true },
-    { key = "lchist", text = "ADM_R_LCHIST", gm = true, officer = true, council = "ADM_R_OWN" },
+    { key = "lc", text = "ADM_R_LC", gm = true, officer = officerLC, council = true },
+    { key = "lcpage", text = "ADM_R_LCPAGE", gm = true, officer = officerLC, council = true },
+    { key = "lchist", text = "ADM_R_LCHIST", gm = true, officer = true, council = true },
     { key = "announce", text = "ADM_R_ANNOUNCE", gm = true, officer = true, council = false },
     { key = "feed", text = "ADM_R_FEED", gm = true, officer = true, council = false },
     { key = "bugs", text = "ADM_R_BUGS", gm = true, officer = true, council = false },
@@ -344,7 +354,7 @@ local function rightsMatrix(parent)
         row.line = UI.Fill(f, "borderDim", "ARTWORK")
         ns.UI.Hair(row.line)
         for c, role in ipairs(COLUMNS) do
-            local v = def[role]
+            local v = right(def, role)
             local cell = UI.Text(f, 11, "textDim", "CENTER")
             cell:SetWidth(COL)
             if v == true then cell:SetText(UI.Glyph("badge-check", "good", 14))
@@ -716,7 +726,7 @@ function Admin.Test()
     local can = {}
     for _, def in ipairs(Admin.RIGHTS) do
         local any = false
-        for _, role in ipairs(Admin.Roles(me())) do if def[role] then any = true end end
+        for _, role in ipairs(Admin.Roles(me())) do if right(def, role) then any = true end end
         if any then can[#can + 1] = L[def.text] end
     end
     ns.Print("  " .. L.ADM_YOU_CAN .. ": " .. (#can > 0 and table.concat(can, ", ") or L.ADM_NOTHING))

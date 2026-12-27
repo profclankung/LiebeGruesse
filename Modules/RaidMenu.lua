@@ -74,7 +74,7 @@ function RM.Sections()
     end
     sec("bless", L.RM_SEC_BLESS, bless)
     local tools = {}
-    if e.council and moduleOn("council") then tools[#tools + 1] = { kind = "item", icon = "gem", text = L.KEY_COUNCIL, run = function() ns.CouncilWindow.Toggle() end } end
+    if e.council and moduleOn("council") and ns.Council and (ns.Council.PageAllowed() or ns.Council.MayStart()) then tools[#tools + 1] = { kind = "item", icon = "gem", text = L.KEY_COUNCIL, run = function() ns.CouncilWindow.Toggle() end } end
     if e.cooldowns and moduleOn("cooldowns") then tools[#tools + 1] = { kind = "item", icon = "timer", text = L.RM_COOLDOWNS, run = function() ns.Window.Show("cooldowns") end } end
     sec("tools", L.RM_SEC_TOOLS, tools)
     return out

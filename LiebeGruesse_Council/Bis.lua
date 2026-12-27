@@ -431,9 +431,40 @@ function Bis.TokenPiece(item, spec)
     end
     return idx.pieces[key] or nil
 end
--- the item that counts for a spec: the piece of a token, else the item itself
-local function countsAs(item, spec)
+
+---------------------------------------------------------------------------
+-- Quest drops handed in for gear: the lists only know the rewards, so the drop counts as
+-- the best reward on the spec's list (every class may take any of them). Only drops whose
+-- rewards are known for WoW: Forever.
+---------------------------------------------------------------------------
+local ONYXIA = { from = "Onyxia", 18403, 18404, 18406 }   -- Dragonslayer's Signet, Onyxia Tooth Pendant, Onyxia Blood Talisman
+local REWARDS = { [18422] = ONYXIA, [18423] = ONYXIA }     -- Head of Onyxia (Horde, Alliance)
+-- the item ids a quest drop is handed in for, nil for everything else
+function Bis.Rewards(item)
+    local id = itemId(item)
+    return id and REWARDS[id] or nil
+end
+-- the reward a spec takes (item id), nil when none is on its list
+function Bis.RewardPiece(item, spec)
+    local pick, order, score
+    for _, id in ipairs(spec and Bis.Rewards(item) or {}) do
+        local o = TIER_ORDER[plainTier(id, spec)] or 9
+        local e = Bis.Best(spec, id)
+        local sc = e and scoreOf(e) or 0
+        if plainTier(id, spec) ~= "none" and (not pick or o < order or (o == order and sc > score)) then pick, order, score = id, o, sc end
+    end
+    return pick
+end
+-- what a token or quest drop becomes for a spec (item id), nil: nothing on its list
+function Bis.Piece(item, spec)
     if Bis.Token(item) then return Bis.TokenPiece(item, spec) end
+    if Bis.Rewards(item) then return Bis.RewardPiece(item, spec) end
+end
+-- a drop that is not worn itself but becomes something the lists know
+function Bis.Becomes(item) return Bis.Token(item) ~= nil or Bis.Rewards(item) ~= nil end
+-- the item that counts for a spec: what a token or quest drop becomes, else the item itself
+local function countsAs(item, spec)
+    if Bis.Becomes(item) then return Bis.Piece(item, spec) end
     return itemId(item)
 end
 
@@ -447,9 +478,9 @@ end
 function Bis.ItemTiers(item)
     local d = Bis.Data()
     local id = itemId(item)
-    local tok = d and Bis.Token(id)
+    local tok = d and Bis.Becomes(id)
     if not tok then return d and id and d.items and d.items[id] or nil end
-    -- a token: every spec of its classes with the piece it would take
+    -- a token or quest drop: every spec with the piece it would take
     local idx = index()
     idx.tokenTiers = idx.tokenTiers or {}
     if not idx.tokenTiers[id] then
@@ -489,6 +520,16 @@ function Bis.ForBoss(boss)
             local tier = Bis.TierFor(id, spec)
             local have = (GetItemCount and (GetItemCount(id, true) or 0) > 0) or (IsEquippedItem and IsEquippedItem(id))
             if tier ~= "none" and not have then out[#out + 1] = { id = tonumber(id) or id, tier = tier } end
+        end
+    end
+    -- (her quest drops: the reward for my spec)
+    local rewards = {}
+    for id, r in pairs(REWARDS) do
+        local piece = r.from:lower() == want and Bis.RewardPiece(id, spec)
+        local have = piece and ((GetItemCount and (GetItemCount(piece, true) or 0) > 0) or (IsEquippedItem and IsEquippedItem(piece)))
+        if piece and not have and not rewards[piece] then
+            rewards[piece] = true
+            out[#out + 1] = { id = piece, tier = Bis.TierFor(piece, spec) }
         end
     end
     table.sort(out, function(a, b)
@@ -601,7 +642,7 @@ function Bis.Evaluate(item, spec, worn)
     local drop = Bis.Best(spec, id)
     local dropScore = drop and scoreOf(drop) or NEG
     local out = { tier = tier, entry = drop, score = drop and scoreOf(drop) or 0, spec = spec,
-        piece = Bis.Token(item) and id ~= itemId(item) and id or nil }
+        piece = Bis.Becomes(item) and id ~= itemId(item) and id or nil }
     if not worn then out.status = "nogear"; return out end
     for _, g in ipairs(worn) do
         if itemId(g) == id then out.status, out.worn = "has", g; return out end
@@ -623,7 +664,7 @@ end
 function Bis.WornFor(item, spec, gear)
     if not gear then return nil end
     local tok = Bis.Token(item)
-    local e = not tok and Bis.Best(spec, itemId(item))
+    local e = not tok and Bis.Best(spec, countsAs(item, spec))
     local slots = tok and Bis.INV[tok.slot] or e and Bis.INV[e.slot] or (Council.CompareSlots and Council.CompareSlots(type(item) == "string" and item or ("item:" .. tostring(item))))
     local out = {}
     for _, s in ipairs(slots or {}) do
@@ -666,6 +707,8 @@ function Bis.Candidate(s, i, key, c)
     local spec = Bis.SpecOf(key, class)
     local worn
     if c and type(c.g) == "table" and #c.g > 0 then worn = c.g else worn = Bis.WornFor(item.s, spec, Bis.GearOf(key)) end
+    -- (a quest drop: the slot depends on the reward, his answer may name another one)
+    if Bis.Rewards(item.s) then worn = Bis.WornFor(item.s, spec, Bis.GearOf(key)) or worn end
     local ev = spec and Bis.Evaluate(item.s, spec, worn) or { tier = "none", status = "nogear", score = 0 }
     ev.key, ev.name, ev.class, ev.spec = key, c and c.name or key, class, spec
     ev.hasList = Bis.HasList(spec)
@@ -673,10 +716,13 @@ function Bis.Candidate(s, i, key, c)
     ev.won30 = Council.WonRecent(key, 30)
     ev.out = ev.status == "has" or ev.status == "better"
     ev.answer = c and c.r
+    ev.reward = Bis.Rewards(item.s) and ev.piece or nil
+    ev.order = c and select(2, Council.ResponseInfo(c.r, s)) or 99
     return ev
 end
 
--- the ranking for item i (the suggestion panel): everybody who answered (not Pass), best first; has it / has better last
+-- the ranking for item i (the suggestion panel): everybody who answered (not Pass), best first; has it / has better last.
+-- The answer comes first (BiS, Upgrade, Offspec: the order of the buttons), the lists sort within it
 function Bis.Ranking(s, i)
     local out = {}
     if not s or not s.items[i] then return out end
@@ -687,6 +733,7 @@ function Bis.Ranking(s, i)
     end
     table.sort(out, function(a, b)
         if a.out ~= b.out then return not a.out end
+        if a.order ~= b.order then return a.order < b.order end
         local ta, tb = TIER_ORDER[a.tier] or 3, TIER_ORDER[b.tier] or 3
         if ta ~= tb then return ta < tb end
         local sa, sb = STATUS_ORDER[a.status] or 0, STATUS_ORDER[b.status] or 0

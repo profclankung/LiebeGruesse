@@ -6,7 +6,7 @@
 -- when the loot master asked – a roll. Answered items fold into one line;
 -- the popup closes by itself when everything is answered.
 local _, ns = ...
-local UI, Theme, L, Items, Council = ns.UI, ns.Theme, ns.L, ns.Items, ns.Council
+local UI, Theme, L, Items, Names, Council = ns.UI, ns.Theme, ns.L, ns.Items, ns.Names, ns.Council
 
 -- Own look of a council text, picked in its "⋮" (settings page): size (0 = the
 -- window's own), outline (default "SHADOW" = the window's usual drop shadow)
@@ -67,17 +67,18 @@ end
 -- "Two-hand sword · not on your list", "Tier token · Warrior, Rogue"; an upgrade of
 -- your list (P1, P2) comes back as second and third value: tier, "P1 · BiS for you"
 local function kindLine(item, info)
-    local tok = ns.Bis and ns.Bis.Token(item.s)
+    local tok = ns.Bis and ns.Bis.Becomes(item.s)
+    local word = ns.Bis and ns.Bis.Rewards(item.s) and L.LCX_QUEST or L.LCX_TOKEN
     if item.ty == "token" and not (tok and ns.Bis.HasData()) then
         local cls = Council.ClassNames(item.s)
-        return L.LCX_TOKEN .. (cls and (" · " .. cls) or "")
+        return word .. (cls and (" · " .. cls) or "")
     end
     local slot = info and info.equipLoc and _G[info.equipLoc] or ""
     local instant = (C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant
     local _, _, subType, _, _, classID = ns.Call(instant, item.s)
     if classID == 2 and type(subType) == "string" and subType ~= "" and slot ~= subType then slot = slot .. " " .. subType:lower() end
     local parts, tier, tag = {}, nil, nil
-    if tok then slot = L.LCX_TOKEN end
+    if tok then slot = word end
     if slot ~= "" then parts[#parts + 1] = slot end
     -- (no item level: room for the prio hint)
     -- the guild's list: "P1 BiS for you", "P2 close to BiS (−0.6)", "– not on your list"
@@ -87,7 +88,7 @@ local function kindLine(item, info)
         if spec and Bis.HasList(spec) then
             local gear = ns.Profile and ns.Profile.ReadGear("player") or {}
             local ev = Bis.Evaluate(item.s, spec, Bis.WornFor(item.s, spec, gear))
-            -- a token: the set piece it becomes for your spec
+            -- a token or quest drop: what it becomes for your spec
             if ev.piece then parts = { L.BIS_POP_PIECE:format(Items.NameText("item:" .. ev.piece)) } end
             local hint
             if ev.status == "has" then hint = L.BIS_POP_HAS
@@ -478,6 +479,10 @@ function refresh()
     local shown = {}
     for _, i in ipairs(open) do shown[#shown + 1] = i end
     if frame.showAnswered then for _, i in ipairs(answeredList) do shown[#shown + 1] = i end end
+    -- (what is not shown any more goes first: no old card may lie under the new ones)
+    local keep = {}
+    for _, i in ipairs(shown) do keep[i] = true end
+    for i, c in pairs(frame.cards) do if not keep[i] then c:Hide() end end
     local cy = 0
     frame:SetWidth(W)
     local width = W - 2 * PAD - 12
@@ -496,6 +501,12 @@ function refresh()
         local s0 = Council.session
         local ownSet = item.ty == "token" and s0 and type(s0.sets) == "table" and type(s0.sets.token) == "table"
         local tok = ns.Bis and ns.Bis.Token(item.s)
+        -- (a quest drop: the slot of the reward on your list)
+        if not tok and ns.Bis and ns.Bis.Rewards(item.s) and ns.Bis.HasData() then
+            local piece = ns.Bis.Piece(item.s, ns.Bis.SpecOf(Names.Me()))
+            local loc = piece and select(4, ns.Call((C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant, piece))
+            if loc then tok = { loc = loc } end
+        end
         if item.ty == "token" and not ownSet and not tok then
             -- (a token: nothing worn to show, the normal buttons)
             c.worn.s = nil
@@ -579,11 +590,6 @@ function refresh()
         c:SetAlpha(awarded and 0.7 or 1)
         c:Show()
         cy = cy + h + 6
-    end
-    for i, c in pairs(frame.cards) do
-        local keep = false
-        for _, k in ipairs(shown) do if k == i then keep = true end end
-        if not keep then c:Hide() end
     end
     frame.body:SetWidth(width)
     frame.body:SetHeight(math.max(1, cy))

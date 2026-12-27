@@ -12,7 +12,7 @@ local DEFAULTS = {
         -- font: Expressway (Barlow when the client has no copy); only the addon's own texts use it
         theme = { preset = "tide", colors = {}, font = "Expressway", weight = "strong", fontScale = 0.95, windowScale = 1, windowAlpha = 1, tone = "warm" },
         modules = { feed = true, community = true, council = true, cooldowns = true, professions = true,
-            stats = true, features = true, councilOnlyMembers = false },
+            stats = true, features = true, councilOnlyMembers = true },
         craft = { answer = true, prefix = "!lg" },
         community = {},
         lcAutoPass = true,
@@ -71,6 +71,8 @@ function Database.Init()
     if not st.lcPageStaffOn then st.lcPageStaffOn = true; st.modules.councilOnlyMembers = true end
     -- 1.0.84 (Ben): everyone sees the loot council page again – history and the shared setup read-only
     if not st.lcPageAllOn then st.lcPageAllOn = true; st.modules.councilOnlyMembers = false end
+    -- after 1.5.16 (Ben): only the council (LC rank) and the guild master see it, once for everyone
+    if not st.lcPageCouncilOn then st.lcPageCouncilOn = true; st.modules.councilOnlyMembers = true end
     -- 1.0.84 (Ben): the fail-pull vote after a wipe is off by default (once for everyone)
     if not st.failVoteOff then st.failVoteOff = true; st.community = st.community or {}; st.community.failVote = false end
     if not st.cd.clickMigrated then

@@ -38,7 +38,7 @@ local strings = {
     BIS_NAV_P1 = "BiS (P1) for %d here", BIS_NAV_NO_P1 = "BiS for nobody here", BIS_NAV_MISSED = "%d of them didn't press BiS",
     -- suggestions in the council window
     BIS_SUGG = "Suggestion",
-    BIS_SUGG_ORDER = "prio → needs it → fewer items tonight → spec weight",
+    BIS_SUGG_ORDER = "answer → prio → needs it → fewer items tonight → spec weight",
     BIS_SUGG_NEEDS = "Needs it", BIS_SUGG_NEEDS_WEARS = "Needs it – wears a %s item", BIS_SUGG_NEEDS_EMPTY = "Needs it – the slot is empty",
     BIS_SUGG_NEEDS_NOGEAR = "Needs it – no gear known, answer says %s",
     BIS_SUGG_WEARS_IT = "Already wears it", BIS_SUGG_BETTER = "Wears something better (%s)",
@@ -49,7 +49,7 @@ local strings = {
     BIS_WHY_P1 = "BiS", BIS_WHY_P2 = "close to BiS", BIS_WHY_P3 = "far behind BiS", BIS_WHY_NO_LIST = "no list for the spec",
     BIS_MISSED = "Didn't press BiS", BIS_MISSED_PRESSED = "pressed %s", BIS_MISSED_WHY = "The guild's list says BiS (P1) for %s.",
     BIS_MISSED_ANSWER = "Pressed %s instead.", BIS_MISSED_NONE = "Did not answer in time.",
-    BIS_SUGG_OPT = "Suggested order in the council window", BIS_SUGG_OPT_TIP = "Players in the order of the guild's BiS lists: prio, needs it, fewer items tonight, spec weight. Off: by answer and votes. Personal setting.",
+    BIS_SUGG_OPT = "Suggested order in the council window", BIS_SUGG_OPT_TIP = "Players by their answer (BiS, Upgrade, Offspec), within it in the order of the guild's BiS lists: prio, needs it, fewer items tonight, spec weight. Off: by answer and votes. Personal setting.",
     -- answer popup
     BIS_POP_SPEC = "your loot spec: %s", BIS_POP_P1 = "BiS for you", BIS_POP_P2 = "close to BiS (%s)", BIS_POP_P3 = "far behind BiS (%s)",
     BIS_POP_NONE = "not on your list", BIS_POP_HAS = "you wear it already", BIS_POP_BETTER = "you wear something better",

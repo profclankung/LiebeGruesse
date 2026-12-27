@@ -2,6 +2,19 @@
 
 All notable changes to Liebe Grüße – Guild Tools. Newest first.
 
+## [1.5.17] – 2026-12-27
+
+- feat(loot council): Correct an entry – the pencil in the History changes winner and answer later, for the whole guild; for council, officers and the loot master
+- change(loot council): Council by rank – a guild with an LC rank has it and the guild master as council, and only they see the loot council page and notes
+- fix(loot council): Every drop once – items open in the session or awarded and not handed over yet are not queued again; real double drops and "Award later" still are
+- change(loot council): Answers first – the suggested order goes BiS, Upgrade, Offspec, and the BiS lists sort within each answer
+- feat(bis & prio): Head of Onyxia counts as its reward – ring, necklace or trinket, whichever is on your spec's list
+- fix(loot council): Answer window – no overlapping cards and no error any more once an answered item is awarded
+- fix(loot council): Weapons of Forever – druids no longer pass on polearms by themselves, rogues no longer on one-handed axes
+- fix(quality of life): Righteous Fury – no false warning in combat while the game hides your own buffs
+- fix(professions): Shopping list – emptied or deleted at the Auction House, it is empty in the addon too, and the other way round
+- change(professions): Room for the recipe names – the names of the crafters left the row; hover "2 Online" for who that is, a click whispers with the recipe; the shopping list has it too
+
 ## [1.5.16] – 2026-12-26
 
 - change(loot council): One window instead of overlapping ones – suggestions with spec icon, P1/P2/P3 badge and reason sit in the council window, beside answer, worn items, won in 30 days, roll and votes

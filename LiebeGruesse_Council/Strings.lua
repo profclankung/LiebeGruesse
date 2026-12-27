@@ -26,7 +26,7 @@ local strings = {
     LC_AWARD_CHANGED_CHAT = "Change: %s goes to %s now (was %s)",
     -- council window
     LCX_TITLE = "Council", LCX_FROM = "from %s", LCX_ILVL = "ilvl %d", LCX_TRADE_LEFT = "%s trade time left",
-    LCX_TOKEN = "Tier token",
+    LCX_TOKEN = "Tier token", LCX_QUEST = "Quest item",
     LCX_PART_OPEN = "Open", LCX_PART_TRADE = "To trade", LCX_PART_DONE = "Done",
     LCX_COLLAPSE = "Fold up into the small loot bar",
     LCX_VOTES_HIDDEN = "Votes show after your own vote", LCX_N_OF_ANSWERED = "%d of %d answered",
@@ -63,6 +63,9 @@ local strings = {
     LCP_SOUND_ON = "Sound when it opens: on", LCP_SOUND_OFF = "Sound when it opens: off",
     -- loot / history tabs
     LCH_UNDO = "Undo", LCH_DELETED_N = "%d entries deleted", LCH_FOR_GUILD = "for the whole guild",
+    LCH_EDIT = "Correct entry", LCH_EDIT_TIP = "Who really got it and with which answer – any age, for the whole guild. Nothing is announced or traded.",
+    LCH_EDITED_BY = "Corrected by %s, %s", LCH_EDIT_WHO = "Who got it", LCH_EDIT_ANSWER = "Answer", LCH_EDIT_SEARCH = "Search or type a name…",
+    LCH_EDIT_SAVE = "Save", LCH_EDIT_DONE = "Entry corrected: %s – %s (%s).", LCH_EDIT_OTHER = "\"%s\" (not in the guild)",
     LCH_CHANGE_WINNER = "Change winner", LCH_CHANGED_N = "%d entries go to %s now.", LCH_NOBODY = "Nobody in the group",
     LCH_EVERY_ANSWER = "Every answer", LCH_EVERY_CLASS = "Every class", LCH_N_SELECTED = "%d selected", LCH_ALL_FROM = "all from %s",
     LCH_CLICK_AGAIN = "Click again to delete %d", LCH_DELETE_N = "Delete %d", LCH_COL_DATE = "Date", LCH_CARD_ONLY = "Click: only this raid evening", LCH_CARD_ALL = "Click: every raid evening again",
@@ -70,7 +73,7 @@ local strings = {
     LCH_PLAYER = "Player", LCH_30_DAYS = "30 days", LCH_BIS = "BiS", LCH_OFFSPEC = "Offspec", LCH_LATEST = "Latest",
     LCH_NO_NOTES = "No notes yet – click to add one.", LCH_NO_NOTES_SHORT = "No notes on this player yet.", LCH_PICK_PLAYER = "Click an entry to see the player.",
     LCH_CLEAN_UP = "Clean up", LCH_CLEAN_EVENING = "Delete one raid evening…", LCH_CLEAN_GONE = "Players no longer in the guild",
-    LCH_CLEAN_OLD = "Older than 90 days", LCH_CLEAN_HINT = "Only the loot master and officers can delete. Test sessions never land here.",
+    LCH_CLEAN_OLD = "Older than 90 days", LCH_CLEAN_HINT = "Council, officers and loot master can delete. Test sessions never land here.",
     LCH_TAB = "History", LCH_TEST_TAB = "Test",
     LCL_HINT = "Delete an entry with the bin on its row, or tick several – Shift-click ticks a whole range. Deleted entries stay restorable for 10 seconds.",
     LCL_MARK_TRADED = "Mark traded", LCL_SWAP_TIP = "Change the winner – announced, the trade follows",

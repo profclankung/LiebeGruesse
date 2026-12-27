@@ -16,6 +16,7 @@ end)
                  pill=fn(row) -> r, g, b (text on a rounded tag), pillMin = min width,
                  meter=fn(row) -> 0..1 (short bar before the text), meterWidth,
                  tip=fn(row) -> title, lines   (tooltip for clickable cells)
+                 onEnter=fn(row, cell)   (clickable cells: an own hover instead of the tooltip)
   rowHeight, onClick(row, button, frame), onEnter(frame, row), isSelected(row), noHeader,
   onDragRow(fromRow, toRow) (rows can be dragged onto each other)
   rowMark(row) -> role [, alpha, noBar]
@@ -274,7 +275,8 @@ function UI.List(parent, opts)
                 end)
                 cell:SetScript("OnEnter", function(f)
                     if not line.row then return end
-                    if col.tip then
+                    if col.onEnter then ns.Safe(col.onEnter, line.row, f)
+                    elseif col.tip then
                         local title, lines = col.tip(line.row)
                         if title then UI.Tooltip(f, title, lines) end
                     elseif opts.onEnter then ns.Safe(opts.onEnter, line, line.row) end

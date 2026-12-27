@@ -94,7 +94,7 @@ local function kindText(s)
     local item = Council.session and Council.session.items[state.item]
     if item and item.ty == "token" then
         local cls = Council.ClassNames(s)
-        return L.LCX_TOKEN .. (cls and (" · " .. cls) or "")
+        return (ns.Bis and ns.Bis.Rewards(s) and L.LCX_QUEST or L.LCX_TOKEN) .. (cls and (" · " .. cls) or "")
     end
     local slot = info and info.equipLoc and _G[info.equipLoc] or ""
     local instant = (C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant
@@ -448,7 +448,7 @@ end
 local counted = setmetatable({}, { __mode = "k" })
 local function bisCounts(s, i)
     local item = s.items[i]
-    if not ns.Bis or not ns.Bis.HasData() or item.awarded or (item.ty == "token" and not ns.Bis.Token(item.s)) then return 0, nil end
+    if not ns.Bis or not ns.Bis.HasData() or item.awarded or (item.ty == "token" and not ns.Bis.Becomes(item.s)) then return 0, nil end
     local n, sum = 0, 0
     for _, c in pairs(s.cand[i] or {}) do
         local _, order = Council.ResponseInfo(c.r, s)
@@ -1200,8 +1200,11 @@ local function create()
         columns = {
             { key = "add", width = 30, align = "CENTER",
               text = function(r) return r.queued and UI.Glyph("badge-check", "good", 13) or UI.Glyph("chevron-right", "accent", 13) end,
-              onClick = function(r) if not r.queued then ns.CouncilQueue.Add(r.s) end end,
-              tip = function(r) return r.queued and L.LC_ALREADY_QUEUED or L.LC_ADD_ITEM end },
+              onClick = function(r) if not r.queued or (r.done and IsShiftKeyDown()) then ns.CouncilQueue.Add(r.s) end end,
+              tip = function(r)
+                  if r.done then return r.done == "open" and L.LC_ALREADY_OPEN or L.LC_ALREADY_GIVEN, { L.LC_ADD_AGAIN } end
+                  return r.queued and L.LC_ALREADY_QUEUED or L.LC_ADD_ITEM
+              end },
             { key = "name", flex = true, icon = function(r) return Items.Icon(r.s) end, text = itemName },
             { key = "why", width = 110, align = "RIGHT",
               text = function(r)
@@ -1211,7 +1214,7 @@ local function create()
               end },
         },
         onEnter = function(line, r) Items.ShowTooltip(line, r.s) end,
-        onClick = function(r) if not r.queued then ns.CouncilQueue.Add(r.s) end end,
+        onClick = function(r) if not r.queued or (r.done and IsShiftKeyDown()) then ns.CouncilQueue.Add(r.s) end end,
     })
     prep.bags:SetPoint("TOPLEFT", prep, "TOP", 8, -62)
     prep.bags:SetPoint("BOTTOMRIGHT")

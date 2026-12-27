@@ -731,7 +731,7 @@ UI.AddPage("council", L.PAGE_COUNCIL, 40, function(content, page)
             local q = info and info.quality and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[info.quality]
             it.text:SetText(info and ((q and ns.QHex(q) or "") .. info.name .. "|r") or L.LOADING)
             local ty = Council.ItemType(pending[i])
-            it.sub:SetText(ty == "token" and L.LCX_TOKEN or (ty == "set" and (Council.ClassNames(pending[i]) or "") or (info and info.level and L.LCX_ILVL:format(info.level) or "")))
+            it.sub:SetText(ty == "token" and (ns.Bis and ns.Bis.Rewards(pending[i]) and L.LCX_QUEST or L.LCX_TOKEN) or (ty == "set" and (Council.ClassNames(pending[i]) or "") or (info and info.level and L.LCX_ILVL:format(info.level) or "")))
             it:ClearAllPoints()
             it:SetPoint("TOPLEFT", 12, y); it:SetPoint("TOPRIGHT", -12, y)
             it:Show()
@@ -819,6 +819,8 @@ UI.AddPage("council", L.PAGE_COUNCIL, 40, function(content, page)
                 func = function() ns.CouncilTrade.SetTraded({ r }, not r.tr) end }
         end
         local can = Council.CanDeleteRecord(r)
+        entries[#entries + 1] = { text = L.LCH_EDIT .. "…", disabled = not can,
+            tip = can and L.LCH_EDIT_TIP or L.LC_DELETE_NOT_ALLOWED, func = function() ns.CouncilAlerts.EditAward(r) end }
         entries[#entries + 1] = { text = L.LC_DELETE_ENTRY, disabled = not can,
             tip = can and L.LC_DELETE_TIP or L.LC_DELETE_NOT_ALLOWED, func = function() run({ r }) end }
         local ek, sk = eveningKey(r.t), sessionKey(r)
@@ -871,6 +873,8 @@ UI.AddPage("council", L.PAGE_COUNCIL, 40, function(content, page)
     local function lootRowsSet(r) lootRows = r end
     local lootSel
     lootSel = K.Selection(function() if lists.history then lists.history:Draw() end; if history.UpdateSel then history.UpdateSel() end end)
+    -- not handed over yet: a new winner gets it by trade; later only the entry is corrected
+    local function maySwap(r) return not r.tr and ns.Now() - (r.t or 0) <= 7 * 86400 end
     lists.history = UI.List(history, {
         sortKey = "t", sortDesc = true, rowHeight = 40,
         columns = {
@@ -900,14 +904,19 @@ UI.AddPage("council", L.PAGE_COUNCIL, 40, function(content, page)
               sort = function(row) return row.r.tr and 2 or 1 end },
             { key = "swap", title = "", width = 26, align = "CENTER", noSort = true,
               text = function(row)
-                  if row.r.tr or not Council.CanDeleteRecord(row.r) or ns.Now() - (row.r.t or 0) > 7 * 86400 then return "" end
-                  return UI.Glyph("arrow-left-right", "textDim", 12)
+                  if not Council.CanDeleteRecord(row.r) then return "" end
+                  return UI.Glyph(maySwap(row.r) and "arrow-left-right" or "pencil", "textDim", 12)
               end,
               onClick = function(row)
-                  if row.r.tr or not Council.CanDeleteRecord(row.r) then return end
+                  if not Council.CanDeleteRecord(row.r) then return end
+                  if not maySwap(row.r) then ns.CouncilAlerts.EditAward(row.r) return end
                   K.WinnerMenu({ row.r }, function() history.Refresh() end)
               end,
-              tip = function() return L.LCH_CHANGE_WINNER, { L.LCL_SWAP_TIP } end },
+              tip = function(row)
+                  if not Council.CanDeleteRecord(row.r) then return end
+                  if not maySwap(row.r) then return L.LCH_EDIT, { L.LCH_EDIT_TIP } end
+                  return L.LCH_CHANGE_WINNER, { L.LCL_SWAP_TIP }
+              end },
             { key = "bin", title = "", width = 28, align = "CENTER", noSort = true,
               text = function(row)
                   if not Council.CanDeleteRecord(row.r) then return "" end
@@ -1305,13 +1314,17 @@ UI.AddPage("council", L.PAGE_COUNCIL, 40, function(content, page)
     local who = form:Section(L.LCS2_COUNCIL, { locked = readOnly, lockTip = L.ADM_LC_ONLY, open = true })
     who:Dropdown(L.LC_COUNCIL_RANK, function()
         local items = {}
+        if Council.CouncilRank() then items[1] = { value = "lc", text = L.LC_RANK_AND_GM:format(Council.CouncilRank()) } end
         for i = 0, 9 do
             local name = ns.Guild.ranks[i]
             if name then items[#items + 1] = { value = i, text = L.LC_RANK_AND_ABOVE:format(name) } end
         end
         items[#items + 1] = { value = -1, text = L.LC_ONLY_NAMES }
         return items
-    end, function() return cfg().minRank end, function(v) cfg().minRank = v; changed() end)
+    end, function() return Council.RankMode(cfg()) == "lc" and "lc" or cfg().minRank end, function(v)
+        if v == "lc" then cfg().council = nil else cfg().council, cfg().minRank = "rank", v end
+        changed()
+    end)
     who:Edit(L.LC_EXTRA_NAMES_SHORT, function() return namesText(cfg()) end,
         function(v) cfg().names = parseNames(v); changed() end, { placeholder = L.LC_NAMES_PLACEHOLDER, tip = L.LC_EXTRA_NAMES })
     who:Edit(L.LC_LOOT_MASTER_SHORT, function() return cfg().lootMaster end,
@@ -1699,19 +1712,21 @@ UI.AddPage("council", L.PAGE_COUNCIL, 40, function(content, page)
         toolbar:Fit()
         tabs[bar.current == "queue" and "history" or bar.current].Refresh()
     end
-end, { section = "raid", icon = "gem", module = "council", visible = function() return Council.PageAllowed() end })
+end, { section = "raid", icon = "gem", module = "council", visible = function() return Council.NavAllowed() end })
 
--- Who sees the page: everyone by default (1.0.84) – members get the history and
--- the shared setup read-only. Modules › Loot council can hide it for anyone but
--- the guild master, officers and the council (auto pass moves to Modules then).
+-- Who sees the page: the council and the guild master (auto pass is in Modules for
+-- everyone else). Modules › Loot council can show it to every member, read-only.
 function Council.PageAllowed()
     if ns.Database.Settings().modules.councilOnlyMembers == false then return true end
-    local me = Names.Me()
-    return ns.Guild.IsOfficer(me) == true or Council.IsCouncilMember(me) == true
+    return Council.IsStaff(Names.Me()) == true
 end
 
 -- the roster or the council setup can change who sees it: rebuild the sidebar only then
 local lastAllowed
+function Council.NavAllowed()
+    lastAllowed = Council.PageAllowed()
+    return lastAllowed
+end
 local function recheck()
     local now = Council.PageAllowed()
     if lastAllowed ~= nil and now ~= lastAllowed and ns.Window.BuildNav then ns.Window.BuildNav() end

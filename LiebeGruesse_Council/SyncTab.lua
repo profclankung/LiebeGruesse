@@ -33,7 +33,7 @@ function Council.RequestHistory()
     if not IsInGuild() then ns.Print(L.LCY_NO_GUILD); return false end
     local _, newest = historyState()
     ns.Comm.Expect("lc-history-sync", 180, { since = newest })
-    ns.Comm.Send("HQ", { since = newest }, "GUILD", { priority = "normal" })
+    ns.Comm.Send("HQ", { since = newest, et = Council.LastEdit() }, "GUILD", { priority = "normal" })
     ns.Print(L.LCY_HISTORY_ASKED)
     return true
 end

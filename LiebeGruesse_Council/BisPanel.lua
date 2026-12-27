@@ -44,6 +44,8 @@ function Players.Reason(ev, c, s)
     if not ev.hasList then why = L.BIS_WHY_NO_LIST
     elseif WHY[ev.tier] then why = L[WHY[ev.tier]]
     else why = L.BIS_NOT_ON_LIST end
+    -- (a quest drop: which reward this is about)
+    if ev.reward then why = L.BIS_POP_PIECE:format(ns.Items.NameText("item:" .. ev.reward)) .. " · " .. why end
     return text .. Theme.HexColor("muted", " · ") .. Theme.HexColor("textDim", why)
 end
 

@@ -356,6 +356,130 @@ function A.Notes(key, name, test)
 end
 
 ---------------------------------------------------------------------------
+-- Correct an entry of the loot history: who got it, with which answer
+---------------------------------------------------------------------------
+local EDIT_W, EDIT_ROWS = 340, 8
+-- who it can be: the group, whoever won something that evening, then the guild
+local function editChoices(r, query)
+    local out, seen = {}, {}
+    query = (query or ""):gsub("^%s+", ""):gsub("%s+$", "")
+    local q = query:lower()
+    local function add(key, name)
+        local g = key and ns.Guild.Find(key)
+        key = g and g.key or key
+        if not key or seen[key] or #out >= EDIT_ROWS then return end
+        name = g and g.name or name or Names.Display(key)
+        if q ~= "" and not name:lower():find(q, 1, true) then return end
+        seen[key] = true
+        out[#out + 1] = { key = key, name = name }
+    end
+    if q == "" then add(r.to) end
+    for _, key, name in ns.GroupUnits() do add(key, name) end
+    for _, x in ipairs(Council.AllRecords and Council.AllRecords() or {}) do
+        if x.to and Council.EveningKey(x.t) == Council.EveningKey(r.t) then add(x.to) end
+    end
+    local rest = {}
+    for key, m in pairs(ns.Guild.members or {}) do rest[#rest + 1] = { key = key, name = m.name or key, on = m.online and 1 or 0 } end
+    table.sort(rest, function(a, b) if a.on ~= b.on then return a.on > b.on end return a.name < b.name end)
+    for _, m in ipairs(rest) do add(m.key, m.name) end
+    -- a player from outside: the name as typed
+    if #out == 0 and #query >= 2 then
+        local key = Names.Key(query)
+        if key then out[1] = { key = key, name = query, other = true } end
+    end
+    return out
+end
+A.EditChoices = editChoices
+-- the answers: the buttons of every item type, then the reasons (Disenchant …)
+local function editAnswers(r)
+    local cfg, out, seen = Council.Config(), {}, {}
+    local function add(k, t)
+        if k and k ~= "" and t and not seen[k] and k ~= "pass" then seen[k] = true; out[#out + 1] = { value = k, text = t } end
+    end
+    for _, x in ipairs(cfg.responses or {}) do add(x.k, x.t) end
+    for _, ty in ipairs(Council.ITEM_TYPES) do
+        for _, x in ipairs(type(cfg.sets[ty]) == "table" and cfg.sets[ty] or {}) do add(x.k, x.t) end
+    end
+    for _, text in ipairs(cfg.reasons or {}) do add("reason:" .. text, text) end
+    add(r.rk, r.r)
+    return out
+end
+
+function A.EditAward(r)
+    if not r or not Council.CanDeleteRecord(r) then return end
+    local f = windows.edit or window("edit", EDIT_W, L.LCH_EDIT, "pencil", "accent")
+    if not f.rows then
+        f.rows = {}
+        f.item = UI.Text(f, 12.5, "text", nil, nil, true)
+        f.item:SetPoint("TOPLEFT", PAD, -HEAD_H - 12); f.item:SetPoint("TOPRIGHT", -PAD, -HEAD_H - 12)
+        f.item:SetWordWrap(false)
+        f.when = UI.Text(f, 11, "textDim")
+        f.when:SetPoint("TOPLEFT", PAD, -HEAD_H - 30)
+        f.whoCap = UI.Text(f, 10, "textDim", nil, nil, true)
+        f.whoCap:SetPoint("TOPLEFT", PAD, -HEAD_H - 54)
+        f.whoCap:SetText(ns.Upper(L.LCH_EDIT_WHO))
+        f.search = UI.EditBox(f, EDIT_W - 2 * PAD, 26, L.LCH_EDIT_SEARCH)
+        f.search:SetPoint("TOPLEFT", PAD, -HEAD_H - 70)
+        f.search.onChange = function() f.Fill() end
+        for k = 1, EDIT_ROWS do
+            local b = CreateFrame("Button", nil, f)
+            b:SetSize(EDIT_W - 2 * PAD, 22)
+            b:SetPoint("TOPLEFT", PAD, -HEAD_H - 102 - (k - 1) * 22)
+            b.sel = UI.Fill(b, "accent", "BACKGROUND"); b.sel:SetAllPoints(); b.sel:SetAlpha(0.18)
+            b.hl = UI.Fill(b, "hover", "HIGHLIGHT"); b.hl:SetAllPoints()
+            b.text = UI.Text(b, 12, "text")
+            b.text:SetPoint("LEFT", 8, 0); b.text:SetPoint("RIGHT", -8, 0)
+            b.text:SetWordWrap(false)
+            b:SetScript("OnClick", function(self) f.to = self.key; f.Fill() end)
+            f.rows[k] = b
+        end
+        local y = -HEAD_H - 102 - EDIT_ROWS * 22 - 12
+        f.ansCap = UI.Text(f, 10, "textDim", nil, nil, true)
+        f.ansCap:SetPoint("TOPLEFT", PAD, y)
+        f.ansCap:SetText(ns.Upper(L.LCH_EDIT_ANSWER))
+        f.answer = UI.Dropdown(f, EDIT_W - 2 * PAD, function() return f.r and editAnswers(f.r) or {} end,
+            function() return f.rk end, function(v) f.rk = v; f.Fill() end)
+        f.answer:SetPoint("TOPLEFT", PAD, y - 16)
+        f.hint = UI.Text(f, 10.5, "textDim")
+        f.hint:SetPoint("TOPLEFT", PAD, y - 54)
+        f.hint:SetWidth(EDIT_W - 2 * PAD - 90)
+        f.hint:SetWordWrap(true); f.hint:SetJustifyH("LEFT")
+        f.hint:SetText(L.LCH_EDIT_TIP)
+        f.save = UI.Button(f, L.LCH_EDIT_SAVE, 76, 26, function()
+            local rec = f.r
+            if rec and Council.EditRecord(rec, f.to, f.rk) then
+                ns.Print(L.LCH_EDIT_DONE:format(Items.Link(rec.i) or "?", who(rec.to), rec.r or "–"))
+            end
+            f:Hide()
+        end)
+        UI.AccentButton(f.save)
+        f.save:SetPoint("TOPRIGHT", -PAD, y - 54)
+        f:SetHeight(-(y - 54) + 48 + PAD)
+        function f.Fill()
+            local list = editChoices(f.r, f.search:GetText())
+            for k, b in ipairs(f.rows) do
+                local x = list[k]
+                b:SetShown(x ~= nil)
+                b.key = x and x.key
+                if x then
+                    b.text:SetText(x.other and L.LCH_EDIT_OTHER:format(x.name) or who(x.key, x.name))
+                    b.sel:SetShown(Names.Same(x.key, f.to or ""))
+                end
+            end
+            f.sub:SetText(f.to and Theme.HexColor("muted", "→ ") .. who(f.to) or "")
+            f.save:SetEnabled(not Names.Same(f.to or "", f.r.to or "") or f.rk ~= f.r.rk)
+        end
+    end
+    f.r, f.to, f.rk = r, r.to, r.rk
+    f.item:SetText(itemName(r.i))
+    f.when:SetText(date("%a %d %b %H:%M", r.t or 0) .. (r.b and (" · " .. tostring(r.b)) or ""))
+    f.search:SetText("")
+    f.answer:Refresh()
+    f.Fill()
+    f:Show()
+end
+
+---------------------------------------------------------------------------
 -- Addon versions in the raid
 ---------------------------------------------------------------------------
 function A.Versions(test)

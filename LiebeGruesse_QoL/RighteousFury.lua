@@ -17,6 +17,7 @@ function RF.Settings() return Q.Settings("rf", DEFAULTS) end
 
 local plain, hidden = Q.Plain, Q.Hidden
 local learned, seen, known = {}, {}, {}   -- spell ids found by name | name -> aura id | name -> true/false
+local answered = {}                       -- name -> the aura id that answered in this fight
 local missingSince, warned = {}, {}
 local names
 
@@ -46,7 +47,7 @@ function RF.Paladins()
     local me = unitName("player")
     for unit in ns.GroupUnits() do
         local n = unitName(unit)
-        -- yourself: always "player" (your own buffs are never hidden, a raid token's may be)
+        -- yourself: always "player" (a raid token's buffs are hidden more often)
         if n and n == me then unit = "player" end
         local listed = set and n and set[n:lower()]
         if listed then
@@ -59,9 +60,9 @@ function RF.Paladins()
     return out
 end
 
--- in combat a short or empty buff list proves nothing about other players
+-- in combat a short or empty buff list proves nothing, about yourself neither: the game
+-- refuses to read your own buffs too, and the question by spell id just says "nothing"
 local function restricted(unit)
-    if plain(ns.Call(UnitIsUnit, unit, "player")) then return false end
     if InCombatLockdown() then return true end
     -- a boss fight (already at the pull, before combat): the game hides other players' buffs
     if ns.EncounterInProgress and ns.EncounterInProgress() then return true end
@@ -86,9 +87,12 @@ function RF.HasRF(unit)
     if limited and n and seen[n] and C_UnitAuras and C_UnitAuras.GetAuraDataByAuraInstanceID then
         local ok, a = pcall(C_UnitAuras.GetAuraDataByAuraInstanceID, unit, seen[n])
         if ok then
-            if hidden(a) or a ~= nil then return true, "aura id still there" end
-            seen[n] = nil
-            return false, "aura id gone"
+            if hidden(a) or a ~= nil then answered[n] = seen[n]; return true, "aura id still there" end
+            -- (nothing: it only counts when the same id did answer in this fight)
+            if answered[n] == seen[n] then
+                seen[n], answered[n] = nil, nil
+                return false, "aura id gone"
+            end
         end
     end
     local how = "buff list"
@@ -98,13 +102,12 @@ function RF.HasRF(unit)
         return true, how
     end
     local getBuff = C_UnitAuras and C_UnitAuras.GetBuffDataByIndex
+    local complete = true
     if getBuff then
         -- one hidden buff must not end the search: Righteous Fury may come after it
-        local complete, count = true, 0
         for i = 1, 40 do
             local ok, a = pcall(getBuff, unit, i)
             if ok and a == nil then break end
-            count = count + 1
             if not ok or hidden(a) then
                 complete = false
             else
@@ -124,7 +127,6 @@ function RF.HasRF(unit)
         -- (no buff at all on another player: the game did not send them yet)
         if complete and not limited then return false, "buff list without it" end
     elseif UnitBuff then
-        local complete = true
         for i = 1, 40 do
             local ok, name, _, _, _, _, _, _, _, _, id = pcall(UnitBuff, unit, i)
             if not ok or hidden(name) then complete = false; break end
@@ -153,6 +155,7 @@ function RF.HasRF(unit)
     end
     if unknown then return nil, "hidden by the game" end
     if limited then return nil, "in combat, not sure" end
+    if not complete then return nil, "buff list not whole" end
     return false, "spell id says no"
 end
 
@@ -171,10 +174,14 @@ local function auraChange(unit, info)
         end
     end
     local added = info.addedAuras
+    -- (refreshed: the old one goes and a new one comes, which the game may hide)
+    if result == false and hidden(added) then result = nil end
     if type(added) == "table" and not hidden(added) then
         local set = buffNames()
         for _, a in ipairs(added) do
-            if not hidden(a) then
+            if hidden(a) then
+                if result == false then result = nil end
+            else
                 local ok, isHelp, id, name, inst = pcall(function()
                     return plain(a.isHelpful), plain(a.spellId), plain(a.name), plain(a.auraInstanceID)
                 end)
@@ -322,6 +329,21 @@ ns.On("UNIT_AURA", function(_, unit, info)
     if change ~= nil and n then known[n] = change end
     soon()
 end)
+-- your own cast is told in a fight too: it is on, whatever the buff list hides
+ns.On("UNIT_SPELLCAST_SUCCEEDED", function(_, unit, _, spellId)
+    if hidden(unit) or unit ~= "player" or not RF.Settings().enabled then return end
+    local id = plain(spellId)
+    if not id then return end
+    local match = learned[id]
+    for _, x in ipairs(RF_IDS) do if x == id then match = true end end
+    if not match then
+        local spell = Q.SpellName(id)
+        match = type(spell) == "string" and buffNames()[spell:lower()]
+    end
+    local n = match and unitName("player")
+    if n then known[n] = true; goneSince[n] = nil; soon() end
+end)
+ns.On("PLAYER_REGEN_ENABLED", function() wipe(answered) end)
 for _, e in ipairs({ "GROUP_ROSTER_UPDATE", "PLAYER_REGEN_ENABLED", "PLAYER_REGEN_DISABLED", "PLAYER_ROLES_ASSIGNED", "LG_MOVERS" }) do
     ns.On(e, soon)
 end

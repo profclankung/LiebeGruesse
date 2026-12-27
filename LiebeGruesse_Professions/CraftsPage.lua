@@ -99,15 +99,6 @@ end
 ---------------------------------------------------------------------------
 -- Rows
 ---------------------------------------------------------------------------
-local function crafterSummary(list)
-    if #list == 0 then return Theme.HexColor("muted", "–") end
-    local parts = {}
-    for i = 1, math.min(2, #list) do parts[i] = Crafts.ColoredMember(list[i], true) end
-    local text = table.concat(parts, Theme.HexColor("muted", ", "))
-    if #list > 2 then text = text .. Theme.HexColor("muted", "  " .. L.CRAFT_MORE:format(#list - 2)) end
-    return text
-end
-
 local function memberSkill(prof, key)
     local idx = Crafts.Index()
     local p = idx.profs[prof]
@@ -285,6 +276,100 @@ local function whisperMenu(row, anchor)
     UI.OpenMenu(anchor, items, function(key) Crafts.Whisper(key, row.id) end, 220)
 end
 
+---------------------------------------------------------------------------
+-- Hover "2 Online": who that is, a click on a name (or its bubble) whispers.
+-- It stands beside the cell, so moving down the column goes on to the next recipe.
+---------------------------------------------------------------------------
+local HOVER_W, HOVER_ROW, HOVER_MAX = 230, 22, 14
+local hover
+local function hoverFrame()
+    if hover then return hover end
+    local h = CreateFrame("Frame", nil, UIParent, "BackdropTemplate")
+    UI.Round(h, 3)
+    UI.Skin(h, "panel", "border")
+    h:SetFrameStrata("TOOLTIP")
+    h:SetClampedToScreen(true)
+    h:EnableMouse(true)
+    h:SetWidth(HOVER_W)
+    h.title = UI.Text(h, 11, "textDim", "LEFT", nil, true)
+    h.title:SetPoint("TOPLEFT", 10, -9)
+    h.more = UI.Text(h, 11, "muted")
+    h.rows = {}
+    -- it stays while the mouse is on the cell or on the list
+    ns.OnUpdate(h, "CraftsPage.lua:hover", function(self, elapsed)
+        local on = self:IsMouseOver() or (self.cell and self.cell:IsVisible() and self.cell:IsMouseOver())
+        self.out = on and 0 or (self.out or 0) + elapsed
+        if self.out > 0.2 or not (self.cell and self.cell:IsVisible()) then self:Hide() end
+    end)
+    h:Hide()
+    hover = h
+    return h
+end
+local function hoverRow(h, i)
+    local b = h.rows[i]
+    if b then return b end
+    b = CreateFrame("Button", nil, h)
+    b:SetHeight(HOVER_ROW)
+    b:SetPoint("TOPLEFT", 1, -28 - (i - 1) * HOVER_ROW); b:SetPoint("TOPRIGHT", -1, -28 - (i - 1) * HOVER_ROW)
+    b.hl = UI.Fill(b, "hover", "HIGHLIGHT"); b.hl:SetAllPoints()
+    b.icon = UI.Icon(b, "message-circle", 13, "accent")
+    b.icon:SetPoint("RIGHT", -10, 0)
+    b.skill = UI.Text(b, 11, "muted", "RIGHT")
+    b.skill:SetPoint("RIGHT", b.icon, "LEFT", -8, 0)
+    b.name = UI.Text(b, 12, "text", "LEFT")
+    b.name:SetPoint("LEFT", 9, 0); b.name:SetPoint("RIGHT", b.skill, "LEFT", -6, 0)
+    b.name:SetWordWrap(false)
+    b:SetScript("OnClick", function(self) h:Hide(); Crafts.Whisper(self.member, h.id) end)
+    h.rows[i] = b
+    return b
+end
+function Page.HoverCrafters(cell, id, onlineOnly)
+    local h = hoverFrame()
+    local list = {}
+    for _, key in ipairs(Crafts.Crafters(id)) do if not onlineOnly or Crafts.Online(key) then list[#list + 1] = key end end
+    h.cell, h.id, h.out = cell, id, 0
+    h.title:SetText(onlineOnly and (#list > 0 and L.CRAFT_ONLINE_NOW or L.CRAFT_NOBODY_ONLINE) or L.CRAFT_ALL_CRAFTERS)
+    local prof, n = Crafts.RecipeProf(id), math.min(#list, HOVER_MAX)
+    for i = 1, n do
+        local b = hoverRow(h, i)
+        b.member = list[i]
+        b.name:SetText(Crafts.ColoredMember(list[i], true))
+        b.skill:SetText(prof and memberSkill(prof, list[i]):match("^[%d/]+") or "")
+        b:Show()
+    end
+    for i = n + 1, #h.rows do h.rows[i]:Hide() end
+    h.more:SetShown(#list > n)
+    if #list > n then
+        h.more:ClearAllPoints(); h.more:SetPoint("TOPLEFT", 10, -30 - n * HOVER_ROW)
+        h.more:SetText(L.CRAFT_MORE:format(#list - n))
+    end
+    h:SetHeight(28 + n * HOVER_ROW + (#list > n and 20 or 0) + (n > 0 and 6 or 0))
+    -- beside the cell: right, or left where the screen ends
+    h:ClearAllPoints()
+    local _, r = UI.ScreenBox(cell)
+    if r and r + HOVER_W > UIParent:GetWidth() then h:SetPoint("TOPRIGHT", cell, "TOPLEFT", 0, 4)
+    else h:SetPoint("TOPLEFT", cell, "TOPRIGHT", 0, 4) end
+    h:Show()
+    return h
+end
+-- the column "2 Online" for any list of recipes: idOf(row) = the recipe (nil: an empty cell)
+function Page.OnlineColumn(idOf, title, optional)
+    local function count(row)
+        local id, n = idOf(row), 0
+        if not id then return nil end
+        for _, key in ipairs(Crafts.Crafters(id)) do if Crafts.Online(key) then n = n + 1 end end
+        return n
+    end
+    return { key = "online", title = title, width = 74, align = "RIGHT", optional = optional,
+        text = function(row)
+            local n = count(row)
+            return n and Theme.HexColor(n > 0 and "good" or "muted", L.CRAFT_N_ONLINE:format(n)) or ""
+        end,
+        sort = function(row) return count(row) or -1 end,
+        onEnter = function(row, cell) local id = idOf(row); if id then Page.HoverCrafters(cell, id, true) end end,
+        onClick = function(row, _, cell) local id = idOf(row); if id then whisperMenu({ id = id, crafters = Crafts.Crafters(id) }, cell) end end }
+end
+
 local function treeColumns(refresh, compact)
     return {
         { key = "fav", width = 26, align = "CENTER",
@@ -319,38 +404,16 @@ local function treeColumns(refresh, compact)
               if row.kind == "note" then return "     " .. Theme.HexColor("muted", row.text) end
               return ""
           end },
-        { key = "crafters", width = compact and 110 or 200, align = compact and "RIGHT" or "LEFT",
-          text = function(row)
-              if row.kind ~= "recipe" then return "" end
-              if compact then return Theme.HexColor("muted", L.CRAFT_N_CRAFTERS:format(#row.crafters)) end
-              return crafterSummary(row.crafters)
-          end,
-          -- hover: every crafter right here; click: whisper (one crafter) or pick from the list below the cell
-          tip = function(row)
-              if row.kind ~= "recipe" or #row.crafters == 0 then return end
-              local lines = {}
-              local prof = Crafts.RecipeProf(row.id)
-              for _, key in ipairs(row.crafters) do
-                  lines[#lines + 1] = Crafts.ColoredMember(key, true) .. "   " .. Theme.HexColor("muted", prof and memberSkill(prof, key) or "")
-              end
-              lines[#lines + 1] = " "
-              lines[#lines + 1] = Theme.HexColor("muted", #row.crafters == 1 and L.CRAFT_CLICK_WHISPER or L.CRAFT_CLICK_PICK)
-              return L.CRAFT_CRAFTERS_TIP:format(#row.crafters), lines
-          end,
-          onClick = function(row, _, cell) if row.kind == "recipe" then whisperMenu(row, cell) end end },
-        { key = "online", width = 70, align = "RIGHT", optional = 1,
-          text = function(row)
-              if row.kind ~= "recipe" or compact then return "" end
-              local n = 0
-              for _, key in ipairs(row.crafters) do if Crafts.Online(key) then n = n + 1 end end
-              return Theme.HexColor(n > 0 and "good" or "muted", L.CRAFT_N_ONLINE:format(n))
-          end },
+        -- how many can make it: hover shows them with a whisper button each
+        Page.OnlineColumn(function(row) return row.kind == "recipe" and row.id or nil end),
         { key = "chars", width = 92, align = "RIGHT", optional = 2,
           text = function(row)
               if row.kind ~= "recipe" or compact then return "" end
               local n = #row.crafters
               return Theme.HexColor("textDim", (n == 1 and L.CRAFT_N_CHAR or L.CRAFT_N_CHARS):format(n))
-          end },
+          end,
+          onEnter = function(row, cell) if row.kind == "recipe" and not compact then Page.HoverCrafters(cell, row.id, false) end end,
+          onClick = function(row, _, cell) if row.kind == "recipe" then whisperMenu(row, cell) end end },
         { key = "cost", width = 96, align = "RIGHT",
           text = function(row)
               if not view().cost then return "" end
@@ -438,7 +501,7 @@ local function treeClick(refresh)
         if row.kind == "recipe" then
             if IsShiftKeyDown and IsShiftKeyDown() then Crafts.InsertLink(row.id); return end
             if button == "RightButton" then
-                -- the list opens right below the crafters, not at the row's left edge
+                -- the list opens right below "Online", not at the row's left edge
                 local anchor = frame and frame.cells and frame.cells[3] or frame
                 whisperMenu(row, anchor)
                 return

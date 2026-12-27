@@ -387,6 +387,19 @@ function ns.CouncilTabs.History(holder, ctx)
                   if not r.v and not r.vn then return Theme.HexColor("muted", "–") end
                   return (r.vn and ("%d / %d"):format(r.v or 0, r.vn) or tostring(r.v or 0))
               end, sort = function(row) return row.r.v or 0 end },
+            { key = "edit", title = "", width = 28, align = "CENTER", noSort = true,
+              text = function(row)
+                  local may = Council.CanDeleteRecord(row.r)
+                  if not may and not row.r.eb then return "" end
+                  return UI.Glyph("pencil", row.r.eb and "accent" or "textDim", 12)
+              end,
+              onClick = function(row) if Council.CanDeleteRecord(row.r) then ns.CouncilAlerts.EditAward(row.r) end end,
+              tip = function(row)
+                  local lines = {}
+                  if row.r.eb then lines[1] = L.LCH_EDITED_BY:format(Names.Display(row.r.eb), date("%d %b %H:%M", tonumber(row.r.et) or 0)) end
+                  if Council.CanDeleteRecord(row.r) then lines[#lines + 1] = L.LCH_EDIT_TIP end
+                  if #lines > 0 then return L.LCH_EDIT, lines end
+              end },
             { key = "bin", title = "", width = 30, align = "CENTER", noSort = true,
               text = function(row)
                   if not Council.CanDeleteRecord(row.r) then return "" end

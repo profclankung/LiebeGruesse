@@ -7,7 +7,7 @@
 --     link – only as master looter; Alt stays free for other loot tools
 --   * drag an item onto the council window
 local _, ns = ...
-local L, Items, Council = ns.L, ns.Items, ns.Council
+local L, Items, Names, Council = ns.L, ns.Items, ns.Names, ns.Council
 local Queue = {}
 ns.CouncilQueue = Queue
 
@@ -49,12 +49,6 @@ end
 function Queue.Clear()
     wipe(Council.pending)
     changed()
-end
-
-local function countIn(list, s)
-    local n = 0
-    for _, v in ipairs(list) do if v == s then n = n + 1 end end
-    return n
 end
 
 ---------------------------------------------------------------------------
@@ -160,7 +154,39 @@ Queue.RenderedLines, Queue.DataLines = renderedLines, dataLines
 Queue.TooltipLines = tooltipLines
 Queue.TradePattern = getTradePattern
 
--- { { s = itemString, link, bag, slot, why = "trade"|"recent"|"boe", left = seconds or nil } }
+-- Copies in the bags that already had their turn: open in the running session, or given to
+-- somebody and not handed over yet (6 h). "Award later" is not a turn: it comes up again.
+-- { [loot key] = { open = n, given = n, last = time of the newest award } }
+local GIVEN_WINDOW = 6 * 3600
+local function handled()
+    local out = {}
+    local function of(s)
+        local key = Council.LootKey(s)
+        out[key] = out[key] or { open = 0, given = 0, last = 0 }
+        return out[key]
+    end
+    local s = Council.session
+    if s and not s.ended and not s.test and Council.AmML(s) then
+        for _, it in ipairs(s.items) do
+            if not it.awarded then local h = of(it.s); h.open = h.open + 1 end
+        end
+    end
+    local hist, now, me = ns.Database.Guild().lootHistory, ns.Now(), Names.Me()
+    local gone = Council.softDeleted or {}
+    for i = #hist, 1, -1 do
+        local r = hist[i]
+        if (r.t or 0) < now - GIVEN_WINDOW then break end
+        if type(r.i) == "string" and not r.tr and not r.test and not gone[r.id] and Names.Same(r.by or "", me)
+            and r.rk ~= "reason:" .. L.LC_AWARD_LATER then
+            local h = of(r.i)
+            h.given, h.last = h.given + 1, math.max(h.last, r.t or 0)
+        end
+    end
+    return out
+end
+
+-- { { s = itemString, link, bag, slot, why = "trade"|"recent"|"boe", left = seconds or nil,
+--     queued = true: not added by "Add all"; done = "open"|"given": why (else it is in the queue) } }
 Queue.ContainerAPI = function() return containerAPI() end
 
 function Queue.BagItems()
@@ -173,7 +199,7 @@ function Queue.BagItems()
     for _, r in ipairs(Council.recent or {}) do
         if ns.Now() - r.t < 7200 then recent[r.s] = math.max(recent[r.s] or 0, r.t) end
     end
-    local found, seen = {}, {}
+    local found, copies = {}, {}
     for bag = 0, (NUM_BAG_SLOTS or 4) do
         for slot = 1, (ns.Call(numSlots, bag) or 0) do
             local link = ns.Call(itemLink, bag, slot)
@@ -192,12 +218,31 @@ function Queue.BagItems()
                 end
                 if why == "trade" or why == "recent" or why == "boe" then
                     if recent[s] then left = 7200 - (ns.Now() - recent[s]) end
-                    seen[s] = (seen[s] or 0) + 1
+                    local key = Council.LootKey(s)
+                    copies[key] = (copies[key] or 0) + 1
                     found[#found + 1] = { s = s, link = info.link or link, bag = bag, slot = slot, why = why, left = left,
-                        queued = seen[s] <= countIn(Council.pending, s) }
+                        key = key, nth = copies[key] }
                 end
             end
         end
+    end
+    -- which copies are in the queue, in the session or given away already
+    local waiting, had = {}, #found > 0 and handled() or {}
+    for _, s in ipairs(Council.pending) do local key = Council.LootKey(s); waiting[key] = (waiting[key] or 0) + 1 end
+    for _, f in ipairs(found) do
+        local h = had[f.key]
+        local inQueue = waiting[f.key] or 0
+        local known = inQueue + (h and h.open + h.given or 0)
+        if h and h.given > 0 then
+            -- looted after the last award: another drop, whatever is still to be handed over
+            local newer = 0
+            for _, r in ipairs(Council.recent or {}) do
+                if r.t > h.last and Council.LootKey(r.s) == f.key then newer = newer + 1 end
+            end
+            known = math.min(known, copies[f.key] - math.max(0, newer - inQueue - h.open))
+        end
+        f.queued = f.nth <= known
+        if f.queued and f.nth > inQueue then f.done = h and f.nth <= inQueue + h.open and "open" or "given" end
     end
     return found
 end
@@ -285,12 +330,21 @@ end)
 ---------------------------------------------------------------------------
 -- Automatic queueing of own loot as loot master
 ---------------------------------------------------------------------------
+-- "… receives loot: ": the fixed text between the name and the item
+local function othersLoot(text)
+    local mid = type(LOOT_ITEM) == "string" and LOOT_ITEM:match("^%%%d?%$?s(.-)%%%d?%$?s")
+    return mid and #mid > 3 and text:find(mid, 1, true) ~= nil
+end
 ns.On("CHAT_MSG_LOOT", function(_, text)
-    if ns.IsSecret(text) or type(text) ~= "string" or not opts().autoAdd then return end
+    if ns.IsSecret(text) or type(text) ~= "string" then return end
     if not IsInRaid() or not Council.IsMasterLooter() or ns.FromMail() then return end
     local link = text:match("|H(item:[^|]+)|h")
     local self = LOOT_ITEM_SELF and LOOT_ITEM_SELF:match("^(.-)%%s")
-    if not link or not self or not text:find(self, 1, true) then return end
+    if not link or not self then return end
+    local mine = text:find(self, 1, true)
+    if not mine and not othersLoot(text) then return end
+    -- already in the queue from its corpse: this is the same item, not a second one
+    if Council.TakeExpected(link) or not mine or not opts().autoAdd then return end
     local info = Items.Info(link)
     if info and (info.quality or 0) >= (Council.Config().quality or 4) and not Council.IsIgnored(link, info) then
         Queue.Add(link)

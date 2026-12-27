@@ -105,6 +105,22 @@ function Shop.CartCount()
     return n
 end
 
+-- Auctionator's shopping lists (its public API can only make and read them)
+local writing = false
+local function listManager()
+    local lists = Auctionator and Auctionator.Shopping and Auctionator.Shopping.ListManager
+    return type(lists) == "table" and type(lists.GetIndexForName) == "function" and lists or nil
+end
+-- entries of our list there; nil: there is none (deleted or renamed)
+local function listCount()
+    local lists = listManager()
+    local ok, index = pcall(lists.GetIndexForName, lists, Shop.LIST_NAME)
+    if not ok or not index then return nil end
+    local ok2, list = pcall(lists.GetByIndex, lists, index)
+    local ok3, n = pcall(function() return list:GetItemCount() end)
+    return ok2 and ok3 and n or 1   -- (not readable: never taken for empty)
+end
+
 -- Auctionator: one list "Liebe Grüße", replaced with the whole cart
 local function toAuctionator(rows)
     local api = Auctionator.API.v1
@@ -116,12 +132,67 @@ local function toAuctionator(rows)
             if ok and type(str) == "string" then terms[#terms + 1] = str end
         end
     end
-    if api.DeleteShoppingList then pcall(api.DeleteShoppingList, "LiebeGruesse", Shop.LIST_NAME) end
-    if #terms == 0 then return 0 end
-    local ok, err = pcall(api.CreateShoppingList, "LiebeGruesse", Shop.LIST_NAME, terms)
+    -- (our own change: the list goes and comes back, that is nobody emptying it)
+    writing = true
+    if api.DeleteShoppingList then pcall(api.DeleteShoppingList, "LiebeGruesse", Shop.LIST_NAME)
+    elseif #terms == 0 then
+        -- the public API has no way to delete a list: its list manager
+        local lists = listManager()
+        if lists and listCount() then pcall(lists.Delete, lists, Shop.LIST_NAME) end
+    end
+    local ok, err = true, nil
+    if #terms > 0 then ok, err = pcall(api.CreateShoppingList, "LiebeGruesse", Shop.LIST_NAME, terms) end
+    writing = false
     if not ok then ns.Print(L.SHOP_FAILED, tostring(err)); return nil end
+    -- whose cart the list holds: it is one for the whole account, the cart is per character
+    ns.db.shopListOf = #terms > 0 and ns.Names.Me() or nil
     return #terms
 end
+
+-- Emptied or deleted at the Auction House (Auctionator's own window): the cart follows.
+-- Single materials taken out leave the cart alone – they belong to no recipe alone.
+local function followList()
+    if writing or Shop.Target() ~= "auctionator" or not listManager() then return end
+    if not ns.db.shopListOf or ns.db.shopListOf ~= ns.Names.Me() then return end
+    if (listCount() or 0) > 0 then return end
+    ns.db.shopListOf = nil
+    if Shop.CartCount() == 0 then return end
+    wipe(Shop.Cart())
+    ns.Fire("LG_SHOPPING")
+    ns.Print(L.SHOP_CLEARED_AH)
+end
+Shop.FollowList = followList
+local listening
+function Shop.Listen()
+    if listening then return end
+    local bus = Auctionator and Auctionator.EventBus
+    local ev = Auctionator and Auctionator.Shopping and Auctionator.Shopping.Events
+    if not bus or type(bus.Register) ~= "function" or not ev or not ev.ListItemChange or not ev.ListMetaChange then return end
+    listening = true
+    local listener = { ReceiveEvent = function(_, _, name)
+        if writing or not ns.db.shopListOf then return end
+        if name == Shop.LIST_NAME then
+            -- a moment later: moving an entry takes it out and puts it back
+            ns.Debounce("shop-follow", 0.2, followList)
+        elseif type(name) == "string" and listManager() and not listCount() then
+            ns.db.shopListOf = nil   -- renamed, not deleted: it is the player's own list now
+        end
+    end }
+    if not pcall(bus.Register, bus, listener, { ev.ListItemChange, ev.ListMetaChange }) then listening = false end
+end
+-- (the module may load long after both addons: what happened to the list until now counts too)
+ns.On("LG_READY", function()
+    ns.After(3, function()
+        Shop.Listen()
+        -- (a list from before the addon noted whose it is: as many entries as this cart needs)
+        if ns.db.shopListOf == nil and Shop.CartCount() > 0 and listManager() then
+            local n = listCount()
+            if n and n > 0 and n == #Shop.Needs(Shop.Cart()) then ns.db.shopListOf = ns.Names.Me() end
+        end
+        followList()
+    end)
+end)
+ns.On("AUCTION_HOUSE_SHOW", Shop.Listen)
 
 -- TSM shopping search: "Name/exact;Name/exact"
 function Shop.TSMString(rows)
@@ -336,6 +407,7 @@ function Shop.Build(parent)
             { key = "name", title = L.RECIPE, flex = true, minWidth = 120,
               icon = function(r) return ns.Crafts.Icon(r.id) end,
               text = function(r) return ns.Crafts.ColoredName(r.id) end, sort = function(r) return r.name end },
+            ns.CraftsPage.OnlineColumn(function(r) return r.id end, L.CRAFT_ONLINE_COL, 2),
             { key = "less", width = 26, align = "CENTER", noHighlight = true,
               text = function() return Theme.HexColor("textDim", "–") end,
               onClick = function(r) Shop.Remove(r.id, 1) end, tip = function() return L.SHOP_ONE_LESS end },

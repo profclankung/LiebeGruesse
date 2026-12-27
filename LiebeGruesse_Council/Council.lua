@@ -163,6 +163,40 @@ function Council.ConfigChanged()
     end
 end
 
+-- Is this the guild's loot council rank ("LC", "Loot Council", "Plünderrat")?
+local function isCouncilRank(name)
+    if type(name) ~= "string" then return false end
+    local n = name:lower()
+    return n:find("%f[%w]lc%f[%W]") ~= nil or n:find("council", 1, true) ~= nil
+        or n:find("lootrat", 1, true) ~= nil or n:find("plünderrat", 1, true) ~= nil
+end
+-- the council rank of the guild: name (nil: there is none)
+local councilRank   -- { name = } while known
+ns.On("LG_ROSTER", function() councilRank = nil end)
+function Council.CouncilRank()
+    if councilRank then return councilRank.name or nil end
+    local found, any
+    for _, name in pairs(ns.Guild.ranks or {}) do any = true; if isCouncilRank(name) then found = name end end
+    if not any then
+        for _, m in pairs(ns.Guild.members or {}) do any = true; if isCouncilRank(m.rank) then found = m.rank; break end end
+    end
+    if any then councilRank = { name = found or false } end
+    return found
+end
+-- who is council by rank: "lc" = the council rank and the guild master (the default as
+-- soon as the guild has such a rank), "rank" = cfg.minRank and above
+function Council.RankMode(cfg)
+    cfg = cfg or Council.Config()
+    return cfg.council ~= "rank" and Council.CouncilRank() and "lc" or "rank"
+end
+-- who sees the council's pages, notes and settings: the council and the guild master
+-- (officers too, as long as the council goes by "rank and above")
+function Council.IsStaff(key, cfg)
+    if not key then return false end
+    return Council.IsCouncilMember(key, cfg) or ns.Guild.IsGuildMaster(key)
+        or (Council.RankMode(cfg) == "rank" and ns.Guild.IsOfficer(key) == true)
+end
+
 -- Is `key` a council member under `cfg`?
 function Council.IsCouncilMember(key, cfg)
     cfg = cfg or Council.Config()
@@ -172,6 +206,9 @@ function Council.IsCouncilMember(key, cfg)
     end
     if cfg.lootMaster and cfg.lootMaster ~= "" and Names.Same(Names.Key(cfg.lootMaster), key) then return true end
     local g = ns.Guild.Find(key)
+    if Council.RankMode(cfg) == "lc" then
+        return ns.Guild.IsGuildMaster(key) or (g ~= nil and isCouncilRank(g.rank))
+    end
     return g ~= nil and g.rankIndex ~= nil and g.rankIndex <= (cfg.minRank or 1)
 end
 
@@ -479,7 +516,10 @@ function Council.AddItems(itemList)
         end
     end
     if #items == 0 then return 0 end
-    send("LI", { id = s.id, items = items, b = Council.LastBoss() }, s)
+    -- o: how many items were there before – who already has the new ones does not add them twice
+    local before = math.max(#s.items, s.sentItems or 0)
+    if send("LI", { id = s.id, items = items, o = before, b = Council.LastBoss() }, s) == false then return 0 end
+    s.sentItems = before + #items
     return #items
 end
 
@@ -517,6 +557,12 @@ function Council.CompareSlots(itemString)
     local tok = ns.Bis and ns.Bis.Token(itemString)
     if tok then return Items.EQUIP_SLOTS[tok.loc] end
     local instant = (C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant
+    -- a quest drop: the slot of the reward your spec would take
+    if ns.Bis and ns.Bis.Rewards(itemString) then
+        local piece = ns.Bis.HasData() and ns.Bis.Piece(itemString, ns.Bis.SpecOf(Names.Me()))
+        local loc = piece and select(4, ns.Call(instant, piece))
+        return loc and Items.EQUIP_SLOTS[loc] or nil
+    end
     local _, _, _, equipLoc = ns.Call(instant, itemString)
     if type(equipLoc) ~= "string" or equipLoc == "" then
         local info = Items.Info(itemString)
@@ -740,11 +786,12 @@ local ARMOR = { -- highest armor subclass per class: 1 cloth, 2 leather, 3 mail,
     WARRIOR = 4, PALADIN = 4, HUNTER = 3, SHAMAN = 3, ROGUE = 2, DRUID = 2, PRIEST = 1, MAGE = 1, WARLOCK = 1 }
 local SHIELD = { WARRIOR = true, PALADIN = true, SHAMAN = true }
 local RELIC = { [7] = "PALADIN", [8] = "DRUID", [9] = "SHAMAN" }
+-- (WoW: Forever's own tables, client 1.60.1: druids may learn polearms, rogues one-handed axes)
 local WEAPONS = {
     WARRIOR = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 13, 15, 16, 18 }, PALADIN = { 0, 1, 4, 5, 6, 7, 8 },
-    HUNTER = { 0, 1, 2, 3, 6, 7, 8, 10, 13, 15, 16, 18 }, ROGUE = { 2, 3, 4, 7, 13, 15, 16, 18 },
+    HUNTER = { 0, 1, 2, 3, 6, 7, 8, 10, 13, 15, 16, 18 }, ROGUE = { 0, 2, 3, 4, 7, 13, 15, 16, 18 },
     PRIEST = { 4, 10, 15, 19 }, SHAMAN = { 0, 1, 4, 5, 10, 13, 15 }, MAGE = { 7, 10, 15, 19 },
-    WARLOCK = { 7, 10, 15, 19 }, DRUID = { 4, 5, 10, 13, 15 },
+    WARLOCK = { 7, 10, 15, 19 }, DRUID = { 4, 5, 6, 10, 13, 15 },
 }
 local weaponSet = {}
 for class, list in pairs(WEAPONS) do
@@ -1144,10 +1191,13 @@ Comm.Register("LI", function(data, sender)
     local s = current(data.id)
     if not s or s.ended or not Names.Same(s.ml, sender) or type(data.items) ~= "table" then return end
     local added = 0
-    for _, item in ipairs(data.items) do
-        if type(item) == "table" and type(item.s) == "string" and #s.items < 80 then
+    local before = tonumber(data.o)
+    for k, item in ipairs(data.items) do
+        local i = #s.items + 1
+        -- (there already: it came with the loot master's state; a gap: the next beat asks for it)
+        local fits = not before or before + k == i
+        if fits and type(item) == "table" and type(item.s) == "string" and i <= 80 then
             local left = tonumber(item.x)
-            local i = #s.items + 1
             s.items[i] = { s = item.s, ty = item.ty, tradeUntil = left and (GetTime() + left) or nil }
             s.cand[i] = {}
             s.votes[i] = {}
@@ -1230,7 +1280,7 @@ function Council.LastBoss()
 end
 
 -- Deleted history entries: [record id] = { t = when, by = who deleted it }.
--- Valid when an officer deleted it, or the loot master who gave the item out.
+-- Valid when an officer or the council deleted it, or the loot master who gave the item out.
 local REMOVED_KEEP = 180 * 86400
 local function removedStore()
     local g = ns.Database.Guild()
@@ -1239,7 +1289,7 @@ local function removedStore()
 end
 local function deleteValid(by, record)
     if type(by) ~= "string" then return false end
-    if ns.Guild.IsOfficer(by) then return true end
+    if ns.Guild.IsOfficer(by) or Council.IsCouncilMember(by) then return true end
     return record ~= nil and type(record.by) == "string" and Names.Same(record.by, by)
 end
 
@@ -1282,11 +1332,26 @@ function Council.FindRecord(id)
 end
 
 -- the winner (and answer) of a record changed: the old trade is off, the new one planned
-function Council.ReplaceRecord(old, new)
+-- (corrected: the entry was wrong – new.tr counts, nothing is traded anew)
+function Council.ReplaceRecord(old, new, corrected)
     old.to, old.r, old.rk = new.to, new.r or old.r, new.rk or old.rk
     old.v, old.vo, old.vn = new.v or old.v, new.vo or old.vo, new.vn or old.vn
-    old.tr = nil
+    old.tr = corrected and new.tr or nil
     old.ch = (tonumber(old.ch) or 0) + 1
+    if corrected then
+        old.eb, old.et = new.eb, new.et
+        -- the session it came from, while it is still open
+        local s, sid, i = Council.session, tostring(old.id):match("^(.*):(%d+)$")
+        local item = s and s.id == sid and s.items[tonumber(i)]
+        if item and item.awarded then item.awarded, item.ar = old.to, old.rk end
+    end
+    -- the guild feed names the new winner too
+    for _, e in ipairs(ns.Database.Guild().feed or {}) do
+        if e.id == "lc:" .. tostring(old.id) then
+            e.a = old.to
+            if type(e.d) == "table" then e.d.r = old.r end
+        end
+    end
     if Council.ForgetEvenings then Council.ForgetEvenings() end
     ns.Debounce("lc-history-redraw", 0.2, function() ns.Window.Refresh("council") end)
     ns.Fire("LG_COUNCIL")
@@ -1307,6 +1372,26 @@ function Council.ChangeRecord(r, newKey, newName)
     local chatType = Council.Config().announce and Council.AnnounceChannel()
     if chatType then
         ns.SendChat(L.LC_AWARD_CHANGED_CHAT:format(Items.Link(r.i) or "?", Names.Display(newName or newKey), Names.Display(before or "?")), chatType)
+    end
+    return true
+end
+
+-- Correct an entry later, whatever its age: who really got the item and with which
+-- answer. Only the entry changes (for the whole guild) – no announcement, no trade.
+function Council.EditRecord(r, newKey, rk)
+    if not r or not Council.CanDeleteRecord(r) then return false end
+    newKey, rk = newKey or r.to, rk or r.rk
+    local moved = not Names.Same(r.to or "", newKey)
+    if not moved and rk == r.rk then return false end
+    local new = {}
+    for k, v in pairs(r) do new[k] = v end
+    new.to, new.rk = newKey, rk
+    if rk ~= r.rk then new.r = Council.ResponseInfo(rk).t end
+    if moved then new.tr = r.tr or ns.Now() end
+    new.eb, new.et = Names.Me(), ns.Now()
+    Council.ReplaceRecord(r, new, true)
+    if not r.testOnly and not r.test and IsInGuild() then
+        Comm.Send("LH", { h = r, ch = true, ed = true }, "GUILD", { priority = "normal" })
     end
     return true
 end
@@ -1344,7 +1429,7 @@ function Council.CanDeleteRecord(r)
     if not r then return false end
     if r.testOnly then return true end
     if not IsInGuild() then return false end
-    return ns.Guild.IsOfficer(Names.Me()) or (type(r.by) == "string" and Names.Same(r.by, Names.Me()))
+    return deleteValid(Names.Me(), r)
 end
 
 -- deletes records here: ids, by = who deleted them; returns how many went
@@ -1665,7 +1750,14 @@ Comm.Register("LH", function(data, sender, channel)
     -- a changed award: the record is replaced (by its loot master or an officer, within a week)
     if data.ch then
         local old = Council.FindRecord(r.id)
-        if old and (Names.Same(old.by or "", sender) or ns.Guild.IsOfficer(sender)) and (old.t or 0) >= ns.Now() - 7 * 86400 then
+        if data.ed then
+            -- corrected in the history: any age
+            if not deleteValid(sender, old or r) then return end
+            r.eb, r.et = sender, math.min(tonumber(r.et) or ns.Now(), ns.Now())
+            if old then Council.ReplaceRecord(old, r, true) else historyAdd(r) end
+            return
+        end
+        if old and deleteValid(sender, old) and (old.t or 0) >= ns.Now() - 7 * 86400 then
             Council.ReplaceRecord(old, r)
             return
         end
@@ -1752,7 +1844,7 @@ local function flag(v, default) if v == nil then return default end return v == 
 function Council.CleanConfig(cfg)
     if type(cfg) ~= "table" or type(cfg.responses) ~= "table" then return nil end
     local out = {
-        minRank = num(cfg.minRank, -1, 9, 1), quality = num(cfg.quality, 0, 5, 4), timeout = num(cfg.timeout, 30, 600, 300), defaults158 = cfg.defaults158 == true or nil, warn158 = cfg.warn158 == true or nil,
+        council = cfg.council == "rank" and "rank" or nil, minRank = num(cfg.minRank, -1, 9, 1), quality = num(cfg.quality, 0, 5, 4), timeout = num(cfg.timeout, 30, 600, 300), defaults158 = cfg.defaults158 == true or nil, warn158 = cfg.warn158 == true or nil,
         lootMaster = str(cfg.lootMaster, 60) or "", announce = flag(cfg.announce, true), multiVote = flag(cfg.multiVote, false),
         selfVote = flag(cfg.selfVote, true), rolls = flag(cfg.rolls, true), whispers = flag(cfg.whispers, true),
         announceChannel = CHANNELS[cfg.announceChannel] and cfg.announceChannel or nil,
@@ -1913,14 +2005,54 @@ end
 local function forCouncil(s, info)
     return (info.quality or 0) >= (Council.Config().quality or 4) and not Council.IsIgnored(s, info)
 end
--- puts an item into the queue once per corpse and slot
+-- an item, whatever level and spec its link was made with: id and random suffix
+function Council.LootKey(item)
+    local s = Items.String(item) or tostring(item)
+    local id, rest = s:match("^item:(%-?%d+)(.*)$")
+    if not id then return s end
+    local n, suffix = 0, ""
+    for field in rest:gmatch(":([^:]*)") do
+        n = n + 1
+        if n == 6 then suffix = field; break end
+    end
+    if suffix == "0" then suffix = "" end
+    return id .. ":" .. suffix
+end
+
+-- Items put into the queue from a corpse whose loot message is still to come: that message
+-- must not add them a second time (ItemQueue.lua)
+local EXPECT = 2 * 3600
+local expected = {}   -- [key] = { time, … }
+local function expect(s)
+    local key = Council.LootKey(s)
+    expected[key] = expected[key] or {}
+    table.insert(expected[key], ns.Now())
+end
+function Council.TakeExpected(item)
+    local list = expected[Council.LootKey(item)]
+    while list and list[1] do
+        if ns.Now() - table.remove(list, 1) < EXPECT then return true end
+    end
+    return false
+end
+
+-- puts an item into the queue once per corpse. Counted, not by slot: a corpse opened again
+-- has its slots moved up. Two of the same item in one loot are two. state: this opening
+local openLoot
 local function queueOnce(slot, s)
     Council.lootSeen = Council.lootSeen or {}
-    local src = GetLootSourceInfo and ns.Call(GetLootSourceInfo, slot) or ns.Call(UnitGUID, "target") or "?"
-    local key = tostring(src) .. ":" .. slot .. ":" .. s
-    if Council.lootSeen[key] then return false end
-    Council.lootSeen[key] = true
+    local state = openLoot or {}
+    state.slots, state.count = state.slots or {}, state.count or {}
+    if state.slots[slot] == s then return false end
+    state.slots[slot] = s
+    local src = GetLootSourceInfo and ns.Call(GetLootSourceInfo, slot) or ns.Call(UnitGUID, "target")
+        or ("?" .. math.floor(GetTime() / 600))
+    local key = tostring(src) .. ":" .. Council.LootKey(s)
+    state.count[key] = (state.count[key] or 0) + 1
+    if state.count[key] <= (Council.lootSeen[key] or 0) then return false end
+    Council.lootSeen[key] = state.count[key]
     table.insert(Council.pending, s)
+    expect(s)
     return true
 end
 
@@ -1972,7 +2104,6 @@ Council.LootItems = lootItems
 
 -- the loot is open: hand out, and again a moment later for what was not ready yet;
 -- what still can't be given to the loot master goes into the queue all the same
-local openLoot
 local function assignPass(state, try)
     if openLoot ~= state then return end
     local before = #Council.pending
@@ -2024,8 +2155,10 @@ ns.On("LOOT_OPENED", function()
     end
     if not lootButton then
         lootButton = ns.UI.Button(UIParent, "", 220, 26, function()
-            local list = lootItems()
-            for _, s in ipairs(list) do table.insert(Council.pending, s) end
+            for slot = 1, (ns.Call(GetNumLootItems) or 0) do
+                local s, info = slotItem(slot)
+                if s and forCouncil(s, info) and not assignTarget(info.quality or 0) then queueOnce(slot, s) end
+            end
             lootButton:Hide()
             ns.Fire("LG_COUNCIL")
             ns.CouncilWindow.ShowQueue()
@@ -3062,10 +3195,23 @@ Comm.Register("HB", function(data, sender, channel)
             ok = r.t > (req.since or 0) and (req.count or 0) < 400
             if ok then req.count = (req.count or 0) + 1 end
         end
+        -- an entry we have, corrected since
+        local old = r and type(r.et) == "number" and (req or ok) and Council.FindRecord(r.id)
+        if old and r.et > (tonumber(old.et) or 0) and r.et <= ns.Now() + FUTURE and deleteValid(r.eb, old) then
+            Council.ReplaceRecord(old, r, true)
+            ok = false
+        end
         if ok and historyAdd(r) then added = added + 1 end
     end
     if added > 0 then ns.Debounce("lc-history-redraw", 0.5, function() if Council.ForgetEvenings then Council.ForgetEvenings() end; ns.Window.Refresh("council") end) end
 end)
+
+-- when the newest correction we know was made
+function Council.LastEdit()
+    local t = 0
+    for _, r in ipairs(ns.Database.Guild().lootHistory) do t = math.max(t, tonumber(r.et) or 0) end
+    return t
+end
 
 -- Automatic: after login ask for entries newer than ours; one member answers
 Comm.Register("HQ", function(data, sender, channel, raw)
@@ -3073,6 +3219,11 @@ Comm.Register("HQ", function(data, sender, channel, raw)
     local since = tonumber(data.since) or 0
     local newer = {}
     for _, r in ipairs(ns.Database.Guild().lootHistory) do if (r.t or 0) > since then newer[#newer + 1] = r end end
+    -- older entries corrected since the newest correction they know (addons that ask for it)
+    local known, fixed = tonumber(data.et), 0
+    for _, r in ipairs(known and ns.Database.Guild().lootHistory or {}) do
+        if (r.t or 0) <= since and (tonumber(r.et) or 0) > known and fixed < 60 then fixed = fixed + 1; newer[#newer + 1] = r end
+    end
     if #newer == 0 then return end
     Comm.ReplyOnce("lchist:" .. sender, 4, 14, function()
         Comm.Send("HA", { to = sender }, "GUILD", { priority = "alert" })
@@ -3108,7 +3259,7 @@ ns.On("LG_READY", function()
         local newest = 0
         for _, r in ipairs(list) do newest = math.max(newest, r.t or 0) end
         Comm.Expect("lc-history-sync", 180, { since = newest })
-        Comm.Send("HQ", { since = newest }, "GUILD", { priority = "bulk" })
+        Comm.Send("HQ", { since = newest, et = Council.LastEdit() }, "GUILD", { priority = "bulk" })
     end)
 end)
 
