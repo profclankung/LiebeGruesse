@@ -1,5 +1,5 @@
 -- Role presets: Tank, Healer, DPS and Raid lead switch on what helps the role –
--- cooldown displays (with a bar of their own), active buffs, healer mana,
+-- cooldown displays (with a bar of their own), healer mana,
 -- texts, raid debuffs, time to kill, raid menu – and set where they show.
 --
 -- A preset is a start, not a mode: everything can be changed afterwards.
@@ -172,7 +172,7 @@ local ALL = { true, true, true, "any" }
 local DEFS = {
     tank = {
         modules = { "cooldowns", "qol" },
-        cd = { raid = { true, RAID }, kick = { true, GR, mySubgroup = true }, party = true, buffs = { true, GR } },
+        cd = { raid = { true, RAID }, kick = { true, GR, mySubgroup = true }, party = true },
         bar = "tank", cc = false,
         qol = { mana = { true, GR }, debuffs = { true, { false, true, true, "combat" } }, rf = "paladin",
             texts = { taunt = true, resist = true, aggro = false, dura = true, shield = false } },
@@ -180,14 +180,14 @@ local DEFS = {
     },
     healer = {
         modules = { "cooldowns", "qol" },
-        cd = { raid = { false }, kick = { false }, party = true, buffs = { true, GR } },
+        cd = { raid = { false }, kick = { false }, party = true },
         bar = "healer", cc = false,
         qol = { mana = { true, GR }, texts = { aggro = true, thorns = true, resist = false, dura = true } },
         raidmenu = false,
     },
     dps = {
         modules = { "cooldowns", "qol" },
-        cd = { raid = { false }, kick = { false }, party = true, buffs = { true, GR } },
+        cd = { raid = { false }, kick = { false }, party = true },
         bar = "dps", barVis = ALL, cc = false,
         qol = { mana = { false }, debuffs = "melee", ttk = { true, { true, true, true, "combat" } },
             texts = { aggro = true, dura = true, shield = true, resist = false, taunt = false } },
@@ -195,7 +195,7 @@ local DEFS = {
     },
     lead = {
         modules = { "cooldowns", "qol", "blessings", "readycheck" },
-        cd = { raid = { true, RAID }, kick = { true, GR, mySubgroup = false }, party = true, buffs = { true, GR } },
+        cd = { raid = { true, RAID }, kick = { true, GR, mySubgroup = false }, party = true },
         bar = "lead", cc = true,
         qol = { mana = { true, GR }, debuffs = { true, { false, true, true, "combat" } }, ttk = { true, { true, true, true, "combat" } },
             rf = true, texts = { taunt = true, dura = true } },
@@ -207,19 +207,19 @@ Pre.DEFS = DEFS
 -- the rows "What … sets" on the page and in the preview: { label, state, note }
 -- state: "on" | "off" | "new"
 Pre.ROWS = {
-    tank = { { "PRE_R_RAIDCD", "on", "PRE_N_RAIDONLY" }, { "PRE_R_KICK", "on", "PRE_N_MYGROUP" }, { "PRE_R_BUFFS", "on", "PRE_N_GROUPRAID" },
+    tank = { { "PRE_R_RAIDCD", "on", "PRE_N_RAIDONLY" }, { "PRE_R_KICK", "on", "PRE_N_MYGROUP" },
         { "PRE_R_MANA", "on", "PRE_N_GROUPRAID" }, { "PRE_R_BAR_TANK", "new", "PRE_N_BAR_TANK" }, { "PRE_R_PARTY", "on", "PRE_N_5MAN" },
         { "PRE_R_RF", "on", "PRE_N_PALADINS" }, { "PRE_R_TX_TAUNT", "on" }, { "PRE_R_TX_AGGRO", "off" },
         { "PRE_R_DEBUFFS", "on", "PRE_N_DEBUFFS" }, { "PRE_R_TX_DURA", "on" }, { "PRE_R_RAIDMENU", "off" } },
-    healer = { { "PRE_R_RAIDCD", "off", "PRE_N_HEALERBAR" }, { "PRE_R_KICK", "off" }, { "PRE_R_BUFFS", "on", "PRE_N_GROUPRAID" },
+    healer = { { "PRE_R_RAIDCD", "off", "PRE_N_HEALERBAR" }, { "PRE_R_KICK", "off" },
         { "PRE_R_MANA", "on", "PRE_N_GROUPRAID" }, { "PRE_R_BAR_HEALER", "new", "PRE_N_BAR_HEALER" }, { "PRE_R_PARTY", "on", "PRE_N_5MAN" },
         { "PRE_R_OWNMANA", "on", "PRE_N_OWNMANA" }, { "PRE_R_TX_AGGRO", "on" }, { "PRE_R_TX_THORNS", "on", "PRE_N_DRUIDS" },
         { "PRE_R_TX_DURA", "on" }, { "PRE_R_RAIDMENU", "off" } },
-    dps = { { "PRE_R_RAIDCD", "off" }, { "PRE_R_KICK", "off" }, { "PRE_R_BUFFS", "on", "PRE_N_GROUPRAID" }, { "PRE_R_MANA", "off" },
+    dps = { { "PRE_R_RAIDCD", "off" }, { "PRE_R_KICK", "off" }, { "PRE_R_MANA", "off" },
         { "PRE_R_BAR_MINE", "new", "PRE_N_SOLO" }, { "PRE_R_PARTY", "on", "PRE_N_5MAN" }, { "PRE_R_TX_AGGRO", "on" },
         { "PRE_R_DEBUFFS", "on", "PRE_N_MELEE" }, { "PRE_R_TTK", "on", "PRE_N_COMBAT" }, { "PRE_R_TX_SHIELD", "on", "PRE_N_SHIELD" },
         { "PRE_R_TX_DURA", "on" }, { "PRE_R_RAIDMENU", "off" } },
-    lead = { { "PRE_R_RAIDCD", "on", "PRE_N_RAIDONLY" }, { "PRE_R_KICK", "on", "PRE_N_WHOLERAID" }, { "PRE_R_BUFFS", "on", "PRE_N_GROUPRAID" },
+    lead = { { "PRE_R_RAIDCD", "on", "PRE_N_RAIDONLY" }, { "PRE_R_KICK", "on", "PRE_N_WHOLERAID" },
         { "PRE_R_MANA", "on", "PRE_N_GROUPRAID" }, { "PRE_R_BAR_LEAD", "new" }, { "PRE_R_CC", "new", "PRE_N_CC" },
         { "PRE_R_RAIDMENU", "on", "PRE_N_EDGE" }, { "PRE_R_READY", "on" }, { "PRE_R_OVERVIEW", "on" }, { "PRE_R_TX_TAUNT", "on" },
         { "PRE_R_DEBUFFS", "on" }, { "PRE_R_TTK", "on", "PRE_N_COMBAT" }, { "PRE_R_TX_DURA", "on" } },
@@ -256,14 +256,7 @@ local function applyCooldowns(key, def)
     if not (B and B.Display) then return false end
     local s = Pre.Settings()
     for dk, want in pairs(def.cd) do
-        if dk == "buffs" then
-            local cd = cdSettings()
-            if cd then
-                cd.buffs = cd.buffs or {}
-                cd.buffs.enabled = want[1]
-                if want[1] and s.groupSize then setVis("cdBuffs", want[2]) end
-            end
-        elseif dk == "party" then
+        if dk == "party" then
             if s.groupSize then local d = B.Display("party"); if d then d.enabled = true end end
         else
             local d = B.Display(dk)
@@ -283,7 +276,6 @@ local function applyCooldowns(key, def)
         dropDisplay("presetCC")
     end
     if B.Layout then ns.Safe(B.Layout) end
-    if ns.CooldownBuffs and ns.CooldownBuffs.SettingsChanged then ns.Safe(ns.CooldownBuffs.SettingsChanged) end
     return true
 end
 

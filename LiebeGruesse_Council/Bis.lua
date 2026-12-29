@@ -913,6 +913,8 @@ function Bis.Parse(text)
     for id, st in pairs(type(j.suggestionStatus) == "table" and j.suggestionStatus or {}) do
         if type(id) == "string" and (st == "done" or st == "dismissed") then d.sst[id] = st end
     end
+    -- enchants (optional: older codes have none, then d.ench stays nil)
+    d.ench, d.enInfo = ns.Enchants.Read(j.enchants, j.enchantInfo)
     if rows == 0 and nItems == 0 then return nil, L.BIS_ERR_EMPTY_LISTS end
     d.nRows, d.nItems, d.nOv = rows, nItems, nOv
     local nSpecs = 0
@@ -938,6 +940,7 @@ function Bis.Compare(d)
         if sig(list) ~= sig(cur.lists[spec]) then out.changedSpecs[#out.changedSpecs + 1] = spec end
     end
     table.sort(out.changedSpecs)
+    out.changedEnch = ns.Enchants.CountChanges(d, cur)
     local function tiers(it)
         if not it then return "" end
         return table.concat(it.p1, ",") .. "/" .. table.concat(it.p2, ",") .. "/" .. table.concat(it.p3, ",") .. (it.ov and "!" or "")
@@ -960,6 +963,7 @@ function Bis.Store(d, by)
         end
         cur.items = d.items
         for id, s in pairs(d.src) do cur.src[id] = s end
+        ns.Enchants.TakeSpecs(cur, d)
         cur.rev, cur.ex, cur.phase, cur.phaseName = d.rev, d.ex, d.phase or cur.phase, d.phaseName or cur.phaseName
         cur.t, cur.by = ns.Now(), by or Names.Me()
         if d.raids and #d.raids > 0 then cur.raids = d.raids end
@@ -968,8 +972,10 @@ function Bis.Store(d, by)
         local was, now = Bis.PhaseNumber(cur), Bis.PhaseNumber(d)
         if cur and not cur.partial and was and now and was ~= now then Bis.Phases()[was] = cur end
         g.bis = { rev = d.rev, ex = d.ex, phase = d.phase, phaseName = d.phaseName, specs = d.specs, order = d.order, lists = d.lists,
-            items = d.items, src = d.src, sst = d.sst, t = ns.Now(), by = by or Names.Me(), partial = d.partial, raids = d.raids }
+            items = d.items, src = d.src, sst = d.sst, t = ns.Now(), by = by or Names.Me(), partial = d.partial, raids = d.raids,
+            ench = d.ench, enInfo = d.enInfo }
     end
+    ns.Enchants.Prune()
     Bis.NoteSeen(Names.Me(), d.rev)
     -- the website handled suggestions
     local sugg = Bis.Suggestions()
@@ -1001,9 +1007,11 @@ end
 
 ---------------------------------------------------------------------------
 -- Guild: compact codes, version check at login, whispered catch up
---   LBA announce { rev, ex }        GUILD: "I have this version"
---   LBQ ask      { rev, ex }        GUILD: login, newer versions answer with LBA
---   LBR request  { specs }          WHISPER to an LBA sender (nil = all)
+--   LBA announce { rev, ex, en }    GUILD: "I have this version" (en: with enchants)
+--   LBQ ask      { rev, ex, nen, et }  GUILD: login, newer versions answer with LBA
+--                (nen: my lists came without enchants, et: my newest own enchant change)
+--   LBR request  { specs, en }      WHISPER to an LBA sender (nil = all; en: only the enchants)
+--   LBE enchants { eo } GUILD: own changes; { rev, ex, en, ei, eo } WHISPER: answer to LBR
 --   LBG suggestion { x } / { id, st }   GUILD, or WHISPER to an officer who missed it
 --   LBK receipt  { id }             WHISPER: the officer has the suggestion
 --   LBD data     { ... }            GUILD (after import) or WHISPER (catch up)
@@ -1059,8 +1067,10 @@ function Bis.Pack(specs)
         local x = d.specs[s]
         specsOut[#specsOut + 1] = { s, x.n, x.c, x.h and 1 or 0, x.w or 1 }
     end
+    -- (enchants are small: always those of every spec; older versions skip the fields)
+    local en, ei = ns.Enchants.Pack(d)
     return { rev = d.rev, ex = d.ex, ph = d.phase, pn = d.phaseName, by = d.by, sp = specsOut, l = lists, it = items, src = src,
-        sst = d.sst, part = want and true or nil, ra = d.raids }
+        sst = d.sst, part = want and true or nil, ra = d.raids, en = en, ei = ei, eo = ns.Enchants.OwnList() }
 end
 
 function Bis.Unpack(m)
@@ -1095,6 +1105,7 @@ function Bis.Unpack(m)
     for id, st in pairs(type(m.sst) == "table" and m.sst or {}) do
         if type(id) == "string" and (st == "done" or st == "dismissed") then d.sst[id] = st end
     end
+    d.ench, d.enInfo = ns.Enchants.Unpack(m.en, m.ei)
     return d
 end
 
@@ -1107,10 +1118,12 @@ end
 Bis.Wanted = wanted
 
 -- do I have what I need of this version?
-local function complete(rev, ex)
+-- (en: the other side has them with enchants)
+local function complete(rev, ex, en)
     local d = Bis.LiveData()
     if not d then return false end
     if (d.rev or 0) < rev or ((d.rev or 0) == rev and (d.ex or 0) < ex) then return false end
+    if en and not d.ench and d.rev == rev and d.ex == ex then return false end
     if d.partial then
         local want = wanted()
         if not want then return false end
@@ -1142,7 +1155,7 @@ local function takeSpecs(list)
     end
 end
 
-local askedFrom
+local askedFrom, askedEnch
 Comm.Register("LBD", function(data, sender, channel)
     if channel ~= "GUILD" and channel ~= "WHISPER" then return end
     if not ns.Guild.IsMember(sender) and not Names.Same(sender, Names.Me()) then return end
@@ -1155,6 +1168,7 @@ Comm.Register("LBD", function(data, sender, channel)
     local d = Bis.Unpack(data)
     if not d then return end
     takeSpecs(data.ls)
+    ns.Enchants.TakeOwn(data.eo)
     local cur = Bis.LiveData()
     local newer = not cur or d.rev > (cur.rev or 0) or (d.rev == (cur.rev or 0) and d.ex > (cur.ex or 0))
     local fills = cur and d.rev == cur.rev and d.ex == cur.ex and cur.partial
@@ -1165,11 +1179,15 @@ Comm.Register("LBD", function(data, sender, channel)
         for spec, list in pairs(d.lists) do cur.lists[spec] = list end
         for id, s in pairs(d.src) do cur.src[id] = s end
         if not d.partial then cur.partial = nil end
+        if d.ench and not cur.ench then cur.ench, cur.enInfo = d.ench, d.enInfo; ns.Enchants.Prune() end
         changed()
     else
         changed()
     end
     askedFrom = nil
+    -- an older version sent them without enchants: ask once whether somebody has these
+    local now = Bis.LiveData()
+    if channel == "WHISPER" and now and not now.ench and not askedEnch then askedEnch = true; ns.After(20, Bis.Ask) end
 end)
 
 Comm.Register("LBA", function(data, sender, channel)
@@ -1178,12 +1196,14 @@ Comm.Register("LBA", function(data, sender, channel)
     local rev, ex = tonumber(data.rev) or 0, tonumber(data.ex) or 0
     local d = Bis.LiveData()
     -- someone else already answered with this (or a newer) version
-    if d and rev >= (d.rev or 0) then Comm.Answered("lb") end
-    if complete(rev, ex) or askedFrom then return end
+    if d and (rev > (d.rev or 0) or (rev == (d.rev or 0) and ex >= (d.ex or 0) and (data.en or not d.ench))) then Comm.Answered("lb") end
+    if complete(rev, ex, data.en) or askedFrom then return end
     askedFrom = sender
     Comm.Expect("lb-data", 600)
     Comm.Expected("lb-data", sender)   -- (locks the sender in)
-    Comm.Send("LBR", { specs = wanted() }, "WHISPER", { target = sender, priority = "normal" })
+    -- the same lists, only the enchants are missing here: just these
+    local onlyEnch = data.en and complete(rev, ex) or nil
+    Comm.Send("LBR", { specs = wanted(), en = onlyEnch }, "WHISPER", { target = sender, priority = "normal" })
     ns.After(600, function() askedFrom = nil end)
 end)
 
@@ -1191,11 +1211,13 @@ Comm.Register("LBQ", function(data, sender, channel)
     if channel ~= "GUILD" or Names.Same(sender, Names.Me()) then return end
     Bis.NoteSeen(sender, data.rev)
     takeSpecs(data.ls)
+    ns.Enchants.Answer(data.et)
     local d = Bis.LiveData()
     if not d or d.partial then return end
     local rev, ex = tonumber(data.rev) or 0, tonumber(data.ex) or 0
-    if (d.rev or 0) > rev or ((d.rev or 0) == rev and (d.ex or 0) > ex) or (data.part and (d.rev or 0) == rev) then
-        Comm.ReplyOnce("lb", 2, 9, function() Comm.Send("LBA", { rev = d.rev, ex = d.ex }, "GUILD", { priority = "normal" }) end)
+    if (d.rev or 0) > rev or ((d.rev or 0) == rev and (d.ex or 0) > ex) or (data.part and (d.rev or 0) == rev)
+        or (data.nen and d.ench and d.rev == rev and d.ex == ex) then
+        Comm.ReplyOnce("lb", 2, 9, function() Comm.Send("LBA", { rev = d.rev, ex = d.ex, en = d.ench and true or nil }, "GUILD", { priority = "normal" }) end)
     end
 end)
 
@@ -1203,6 +1225,11 @@ Comm.Register("LBR", function(data, sender, channel)
     if channel ~= "WHISPER" or not ns.Guild.IsMember(sender) then return end
     local d = Bis.LiveData()
     if not d or d.partial then return end
+    if data.en then
+        local en, ei = ns.Enchants.Pack(d)
+        if en then Comm.Send("LBE", { rev = d.rev, ex = d.ex, en = en, ei = ei, eo = ns.Enchants.OwnList() }, "WHISPER", { target = sender, priority = "bulk" }) end
+        return
+    end
     local specs
     if type(data.specs) == "table" then
         specs = {}
@@ -1210,6 +1237,26 @@ Comm.Register("LBR", function(data, sender, channel)
         if #specs == 0 then specs = nil end
     end
     Bis.SendAll("WHISPER", sender, specs)
+end)
+
+Comm.Register("LBE", function(data, sender, channel)
+    if Names.Same(sender, Names.Me()) then return end
+    if channel == "GUILD" then
+        -- own changes: only from the council, like the lists
+        if not ns.Guild.IsOfficer(sender) and not Council.IsCouncilMember(sender) then return end
+        if data.all then Comm.Answered("lbe") end   -- (a single new change answers nobody)
+        if ns.Enchants.TakeOwn(data.eo) then changed() end
+        return
+    end
+    if channel ~= "WHISPER" or not ns.Guild.IsMember(sender) or not Comm.Expected("lb-data", sender) then return end
+    askedFrom = nil
+    ns.Enchants.TakeOwn(data.eo)
+    local d = Bis.LiveData()
+    if d and not d.ench and d.rev == tonumber(data.rev) and d.ex == tonumber(data.ex) then
+        d.ench, d.enInfo = ns.Enchants.Unpack(data.en, data.ei)
+        ns.Enchants.Prune()
+    end
+    changed()
 end)
 
 -- my version to the guild (login, after a loot spec change)
@@ -1220,7 +1267,8 @@ function Bis.Ask()
     local me = Names.Me()
     local mine = me and Bis.Specs()[Names.Key(me)]
     if mine then own[Names.Key(me)] = { mine.s, mine.t or 0, mine.by } end
-    Comm.Send("LBQ", { rev = d and d.rev or 0, ex = d and d.ex or 0, part = d and d.partial or nil, ls = own }, "GUILD", { priority = "normal" })
+    Comm.Send("LBQ", { rev = d and d.rev or 0, ex = d and d.ex or 0, part = d and d.partial or nil, ls = own,
+        nen = d and not d.ench or nil, et = ns.Enchants.Newest() }, "GUILD", { priority = "normal" })
     return true
 end
 

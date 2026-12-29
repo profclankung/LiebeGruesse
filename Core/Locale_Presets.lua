@@ -41,7 +41,7 @@ local strings = {
     PP_X_GROUPSIZE = "Group size", PP_X_GROUPSIZE_TEXT = "Group icons in 5-man, raid bars only in raids",
     PP_TAG_ON = "on", PP_TAG_OFF = "off", PP_TAG_NEW = "new bar",
 
-    PRE_R_RAIDCD = "Raid cooldowns", PRE_R_KICK = "Interrupts", PRE_R_BUFFS = "Active buffs", PRE_R_MANA = "Healer mana",
+    PRE_R_RAIDCD = "Raid cooldowns", PRE_R_KICK = "Interrupts", PRE_R_MANA = "Healer mana",
     PRE_R_BAR_TANK = "Tank bar", PRE_R_BAR_HEALER = "Healer bar", PRE_R_BAR_MINE = "My cooldowns bar",
     PRE_R_BAR_LEAD = "Battle rez + raid saves bar", PRE_R_CC = "CC bar", PRE_R_PARTY = "Group icons",
     PRE_R_RF = "Righteous Fury warning", PRE_R_OWNMANA = "Own mana cooldowns on top", PRE_R_TX_TAUNT = "Texts › Taunt resisted · Taunt",

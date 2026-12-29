@@ -320,7 +320,7 @@ local enUS6 = {
     HELP_CARD_BUG = "Report a bug", HELP_CARD_BUG_SUB = "Goes to the officers' inbox",
     HELP_CARD_IDEA = "Suggest a feature", HELP_CARD_IDEA_SUB = "Others can vote on it",
     MOD_GROUP_GUILD = "Guild", MOD_GROUP_RAID = "Raid tools", MOD_GROUP_EXTRAS = "You & world",
-    MOD_COOLDOWNS_SUB = "Raid cooldowns and active buffs", MOD_COUNCIL_SUB = "Votes on each drop in guild raids",
+    MOD_COOLDOWNS_SUB = "Raid cooldowns and requests", MOD_COUNCIL_SUB = "Votes on each drop in guild raids",
     MOD_BLESSINGS_SUB = "Assignment window and blessing bar", MOD_READYCHECK_SUB = "Who is ready and what is missing",
     MOD_MACROS_SUB = "Smart macros from your bags", 
     MOD_COMMUNITY_SUB = "Leaderboards, quote of the week, pin board", MOD_PROFESSIONS_SUB = "Crafters, recipes, shopping list",

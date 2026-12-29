@@ -23,7 +23,6 @@ ns.Visibility = V
 V.SKIP = { testPopup = true, lcPopup = true, bugButton = true, toasts = true }
 -- the heading an element is listed under (Profiles & Presets › Visibility)
 local GROUP_OF = {
-    cdBuffs = "cooldowns",
     qolMana = "qol", qolTexts = "qol", qolDebuffs = "qol", qolTTK = "qol", qolRF = "qol", qolItems = "qol",
     qolItemsCD = "qol", qolLava = "qol",
     blessingsBar = "raid", blessOverview = "raid", raidMenu = "raid", lcBar = "raid", tradeTimers = "raid",

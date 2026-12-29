@@ -167,7 +167,6 @@ end
 
 -- everything lays itself out with the new values
 function P.Refresh()
-    if ns.CooldownBuffs and ns.CooldownBuffs.SettingsChanged then ns.CooldownBuffs.SettingsChanged() end
     if ns.CooldownSpells and ns.CooldownSpells.Rebuild then ns.Safe(ns.CooldownSpells.Rebuild) end
     if ns.CooldownBars and ns.CooldownBars.Replace then ns.Safe(ns.CooldownBars.Replace) end
     ns.Safe(Theme.Apply)

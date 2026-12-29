@@ -163,7 +163,7 @@ function MyBis.SlotState(spec, gear, id, mode)
     if not target and mode and (id == 16 or id == 17) then target = entries[1] end
     local owned = target and (Bis.ItemId(worn) == target.i or Bis.ItemId(otherWorn) == target.i) or false
     local name = slotName(id)
-    local st = { id = id, worn = worn, entry = e, tier = tier, entries = entries, owned = owned, blocked = blocked,
+    local st = { id = id, spec = spec, worn = worn, entry = e, tier = tier, entries = entries, owned = owned, blocked = blocked,
         bis = target and ("item:" .. target.i) or nil, bisEntry = target }
     if not target then
         st.kind, st.text = "none", L.BIS_MY_SLOT_EMPTY:format(name)
@@ -228,17 +228,33 @@ local function makeSlot(parent, mirrored, opts)
     b.name:SetWordWrap(false)
     b.state = UI.Text(b, 11, "muted", side)
     b.state:SetWordWrap(false)
+    -- the enchant in a line of its own where there is room, else beside the slot's name
+    b.ench = UI.Text(b, 11, "good", side)
+    b.ench:SetWordWrap(false)
+    b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    function b:Lines()
+        local e = self.enchText
+        self.ench:SetShown(self.tall and e ~= nil)
+        self.ench:SetText(e or "")
+        self.state:SetText((self.slotText or "") .. " · " .. ((not self.tall and e) or self.stateText or ""))
+        local up = self.tall and e and 8 or 1
+        self.name:SetPoint("BOTTOM" .. side, self, side, self.textX, up)
+        self.name:SetPoint("BOTTOM" .. other, self, other, mirrored and 4 or -4, up)
+        self.state:SetPoint("TOP" .. side, self, side, self.textX, up - 4)
+        self.state:SetPoint("TOP" .. other, self, other, mirrored and 4 or -4, up - 4)
+        self.ench:SetPoint("TOP" .. side, self, side, self.textX, up - 18)
+        self.ench:SetPoint("TOP" .. other, self, other, mirrored and 4 or -4, up - 18)
+    end
     function b:Size(h)
         local sz = math.floor(math.max(34, math.min(54, h - 6)))
         self:SetHeight(sz + 6)
+        self.tall = sz + 6 >= 46
         self.icon:SetSize(sz, sz)
         local d = mirrored and -(sz + 14) or (sz + 14)
-        self.icon:ClearAllPoints(); self.name:ClearAllPoints(); self.state:ClearAllPoints()
+        self.icon:ClearAllPoints(); self.name:ClearAllPoints(); self.state:ClearAllPoints(); self.ench:ClearAllPoints()
         self.icon:SetPoint(side, mirrored and -3 or 3, 0)
-        self.name:SetPoint("BOTTOM" .. side, self, side, d, 1)
-        self.name:SetPoint("BOTTOM" .. other, self, other, mirrored and 4 or -4, 1)
-        self.state:SetPoint("TOP" .. side, self, side, d, -3)
-        self.state:SetPoint("TOP" .. other, self, other, mirrored and 4 or -4, -3)
+        self.textX = d
+        self:Lines()
     end
     b:Size(46)
     -- the tooltip beside the slot, towards the model (never over the other slots),
@@ -254,10 +270,12 @@ local function makeSlot(parent, mirrored, opts)
         local link = Items.Link(self.worn) or self.worn
         pcall(GameTooltip.SetHyperlink, GameTooltip, link:match("|H(item:[^|]+)|h") or link)
         GameTooltip:Show()
+        ns.Enchants.AddTip(self.spec, self.entry)
         for _, t in ipairs({ _G.ShoppingTooltip1, _G.ShoppingTooltip2 }) do t:Hide() end
     end)
     b:SetScript("OnLeave", function(self) self.hl:Hide(); GameTooltip:Hide() end)
-    b:SetScript("OnClick", function(self)
+    b:SetScript("OnClick", function(self, button)
+        if button == "RightButton" then ns.Enchants.Menu(self.spec, self.entry); return end
         if opts and opts.onClick and not (IsModifiedClick and IsModifiedClick("CHATLINK")) then opts.onClick(self); return end
         if IsModifiedClick and IsModifiedClick("CHATLINK") and self.worn then
             local link = Items.Link(self.worn)
@@ -270,6 +288,7 @@ local function makeSlot(parent, mirrored, opts)
     function b:Set(st)
         -- the BiS of the slot; in colour with a green frame when it is worn
         self.id, self.worn = st.id, st.bis
+        self.spec, self.entry = st.spec, st.bisEntry
         self.icon:SetItem(st.bis)
         if not st.bis and self.icon.SetEmpty then self.icon:SetEmpty() end
         local missing = st.bis and not st.owned and not st.plain
@@ -293,7 +312,9 @@ local function makeSlot(parent, mirrored, opts)
         elseif st.kind == "drop" then text = Theme.HexColor("warn", L.BIS_MY_ST_DROP)
         elseif st.kind == "alt" then text = Theme.HexColor("muted", L.BIS_MY_ST_ALT:format(st.tier:upper()))
         else text = Theme.HexColor("muted", L.BIS_MY_ST_MISSING) end
-        self.state:SetText(slotName(st.id) .. " · " .. text)
+        self.slotText, self.stateText = slotName(st.id), text
+        self.enchText = ns.Enchants.Line(st.spec, st.bisEntry)
+        self:Lines()
         if opts and opts.selected then self.sel:SetShown(opts.selected(st.id)) else self.sel:SetShown(state.slot == st.id) end
     end
     return b

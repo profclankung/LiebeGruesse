@@ -1109,7 +1109,7 @@ STEPS = {
       show = function() return modOn("cooldowns") end,
       build = function(p)
           -- the real displays (sample names, running), one under the other
-          local Bars, Buffs = ns.CooldownBars, ns.CooldownBuffs
+          local Bars = ns.CooldownBars
           local names = { raid = L.CD_GROUP_RAID, kick = L.CD_GROUP_KICK, party = L.CD_GROUP_PARTY }
           p.lives = {}
           for _, key in ipairs({ "raid", "kick", "party" }) do
@@ -1119,12 +1119,6 @@ STEPS = {
                   live.key = key
                   p.lives[#p.lives + 1] = live
               end
-          end
-          if Buffs and Buffs.PaintPreview then
-              local live = UI.LivePreview(Buffs.PaintPreview, { title = L.CD_BUFFS, smooth = true, fixed = true })
-              live:SetParent(p.preview)
-              live.key = "buffs"
-              p.lives[#p.lives + 1] = live
           end
           p.off = UI.Text(p.preview, 12, "muted")
           p.off:SetPoint("TOPLEFT", 16, -44)
@@ -1137,24 +1131,15 @@ STEPS = {
                   refreshCurrent()
               end, { tip = L["SETUP_CD_" .. key:upper() .. "_TIP"] })
           end
-          if Buffs then
-              local b = p.form:Section(L.CD_BUFFS)
-              b:Toggle(L.CD_BUFFS, function() return Buffs.Settings().enabled end,
-                  function(v) Buffs.Settings().enabled = v and true or false; ns.Safe(Buffs.Layout); refreshCurrent() end, { tip = L.CD_BUFFS_TIP })
-              b:Toggle(L.CD_BUFFS_SOLO, function() return Buffs.Settings().solo end,
-                  function(v) Buffs.Settings().solo = v and true or false; ns.Safe(Buffs.Layout) end,
-                  { tip = L.CD_BUFFS_SOLO_TIP, show = function() return Buffs.Settings().enabled end })
-          end
           p.form:Section(L.SETUP_SEC_PLACE):Buttons({ placeButton(L.SETUP_PLACE_ALL) })
       end,
       refresh = function(p)
-          local Bars, Buffs = ns.CooldownBars, ns.CooldownBuffs
+          local Bars = ns.CooldownBars
           local y, any, last = -36, false, nil
           for _, live in ipairs(p.lives) do
               -- every display shows; the ones that are off are dimmed
-              local on
-              if live.key == "buffs" then on = Buffs and Buffs.Settings().enabled
-              else local d = Bars.Display(live.key); on = d and d.enabled end
+              local d = Bars.Display(live.key)
+              local on = d and d.enabled
               live:Show()
               live:SetAlpha(on and 1 or 0.4)
               live:ClearAllPoints()

@@ -4,7 +4,7 @@
 ## Group: LiebeGruesse
 ## Notes: Loot council: votes, item queue, trade timers, handover.
 ## Author: Liebe Grüße
-## Version: 1.5.18
+## Version: 1.5.19
 ## Dependencies: LiebeGruesse
 ## LoadOnDemand: 1
 ## SavedVariables: LiebeGruesse_CouncilDB
@@ -18,6 +18,8 @@ ItemNames.lua
 Council.lua
 Bis.lua
 BisDefault.lua
+EnchantData.lua
+Enchants.lua
 BisWeights.lua
 Raid.lua
 ItemQueue.lua
@@ -26,6 +28,7 @@ Alerts.lua
 CouncilWindow.lua
 BisPanel.lua
 BisDialogs.lua
+EnchantDialog.lua
 MyBis.lua
 BisManager.lua
 BisTab.lua

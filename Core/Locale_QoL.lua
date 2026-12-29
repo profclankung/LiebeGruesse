@@ -241,7 +241,7 @@ local strings = {
 
     -- time to kill
     QOL_TAB_TTK = "Time to kill", QOL_TTK = "Time to kill", QOL_TTK_MOVER = "Time to kill",
-    QOL_TTK_NOTE = "How long until your target dies, as one number on screen – from the average damage since the fight began. The first seconds and the first 6 % of health show \"-:--\"; between hits it counts down, after 3 s without damage it climbs again.",
+    QOL_TTK_NOTE = "How long until your target dies, as one number on screen – from the average damage since the fight began. The first number comes after 2 s; between hits it counts down, after 1.5 s without damage it climbs again.",
     QOL_TTK_CLIENT = "This client", QOL_TTK_UNSUPPORTED = "no curve API – only the sample works",
     QOL_TTK_BROKEN = "Time to kill: the game did not answer as expected – the number is off until /reload.",
     QOL_TTK_WHERE = "Show in", QOL_TTK_NOWHERE = "nowhere",
@@ -249,6 +249,9 @@ local strings = {
     QOL_TTK_GROUP = "Only in a group",
     QOL_TTK_ELITE = "Only elite, rare and boss targets", QOL_TTK_ELITE_TIP = "Normal mobs get no number.",
     QOL_TTK_MAXSHOW = "Show from", QOL_TTK_MAXSHOW_TIP = "The number shows once no more than this is left (longer fights show \"-:--\" until then).",
+    QOL_TTK_DELAY = "First number after", QOL_TTK_DELAY_TIP = "Seconds of fighting before a target gets its first number. A target you come back to keeps its clock.",
+    QOL_TTK_SKIP = "Hide uncertain estimates", QOL_TTK_SKIP_TIP = "No number for a target you pick in a running fight when its health at the start is not known. Off: it gets a ~ in front.",
+    QOL_TTK_PREFIX = "\"TTK\" in front of the number", QOL_TTK_SHORT = "TTK",
     QOL_TTK_FONT = "Font", QOL_TTK_FONT_ADDON = "Addon font",
     QOL_TTK_TEXT = "Text", QOL_TTK_LABEL_SIZE = "Alert text size", QOL_TTK_MARK_SIZE = "Phase timer size",
     QOL_TTK_FORMAT = "Format",
@@ -267,7 +270,7 @@ local strings = {
     QOL_TTK_MORE = "More",
     QOL_TTK_TEST = "Sample fight length", QOL_TTK_TEST_TIP = "The preview and the sample on screen count down from here.",
     QOL_TTK_PRESET = "Warrior: Execute + \"No DW\"", QOL_TTK_PRESET_TIP = "Execute timer at 20 % and a pulsing \"No DW\" at 30 s – replaces the alerts.",
-    QOL_TTK_HOW = "On Forever the target's health may be shown but not calculated with, so the addon hands the game a curve from health to seconds and the game draws the result. The estimate assumes steady damage: after a burst or when more players join it takes a while to catch up. In a group the first 3 s of a pull you saw start are left out. Up to 6 recent targets keep their estimate when you switch back.",
+    QOL_TTK_HOW = "On Forever the target's health may mostly be shown but not calculated with, so the addon hands the game a curve from health to seconds and the game draws the result. The estimate assumes steady damage: after a burst or when more players join it takes a while to catch up. A target you pick in a running fight counts from 100 % health and gets a ~ in front, because its start is not known. Up to 32 targets keep their estimate until you leave combat.",
     -- Texts
     QOL_TAB_TX = "Texts", QOL_SUB_TX = "Durability, taunts, aggro …",
     QOL_TX_NOTE = "Short lines on the screen when something needs your attention – durability, riding gear, taunts, aggro, low health. Each text can be switched, reworded and given its own colour, sound, speech (text to speech) and chat line.",

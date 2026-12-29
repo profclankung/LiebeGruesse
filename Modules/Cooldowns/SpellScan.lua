@@ -1,10 +1,9 @@
 -- /lg test spellids: walks the game's spell data (id 1 … MAX_ID, a slice per
 -- frame, so the game keeps running) and finds every spell id whose name is
--- one of the tracked cooldowns and active buffs. On WoW: Forever a buff or a
+-- one of the tracked cooldowns and reminders. On WoW: Forever a buff or a
 -- talent often has its own id besides the classic one; the game's aura lists
--- in combat only find a buff by its exact id. Found ids go straight into
--- the active buffs (learned buff ids) and into a window to copy – sent to the
--- addon author they become built-in defaults. Nothing is sent by itself.
+-- in combat only find a buff by its exact id. Found ids go into a
+-- window to copy – sent to the addon author they become built-in defaults. Nothing is sent by itself.
 local _, ns = ...
 local L = ns.L
 
@@ -26,20 +25,13 @@ local function nameOf(id)
     end
 end
 
--- name -> { id = tracked id, buff = true when it is an active buff, kind }
+-- name -> { id = tracked id, kind }
 function Scan.Targets()
     local t = {}
-    local Spells, Buffs = ns.CooldownSpells, ns.CooldownBuffs
+    local Spells = ns.CooldownSpells
     for _, spell in ipairs(Spells and Spells.list or {}) do
         local n = Spells.Name(spell)
         if n then t[n] = t[n] or { id = spell.id, kind = "cooldown" } end
-    end
-    for _, b in ipairs(Buffs and Buffs.List() or {}) do
-        local n = Buffs.Name(b.id)
-        if n and n:sub(1, 1) ~= "#" then
-            t[n] = t[n] or { id = b.id, kind = "buff" }
-            t[n].buff = b.id
-        end
     end
     -- reminders: class buffs (by name, they have many ranks)
     if ns.Reminders and ns.Reminders.ScanNames then
@@ -63,7 +55,7 @@ function Scan.Step()
             local t = targets[n]
             if t then
                 local f = found[n]
-                if not f then f = { id = t.id, buff = t.buff, kind = t.kind, ids = {} }; found[n] = f end
+                if not f then f = { id = t.id, kind = t.kind, ids = {} }; found[n] = f end
                 f.ids[#f.ids + 1] = i
             end
         end
@@ -90,22 +82,9 @@ function Scan.Start(maxId, done)
     return true
 end
 
--- learned buff ids for the active buffs, and the report window
+-- the report window
 function Scan.Finish(found)
-    local Buffs = ns.CooldownBuffs
-    local learned = 0
-    if Buffs and ns.db then
-        local al = Buffs.Settings().aliases
-        for _, f in pairs(found) do
-            if f.buff then
-                for _, i in ipairs(f.ids) do
-                    if i ~= f.buff and al[i] ~= f.buff and not (Buffs.builtinAlias and Buffs.builtinAlias[i]) then al[i] = f.buff; learned = learned + 1 end
-                end
-            end
-        end
-        if learned > 0 and Buffs.Native and Buffs.Native.FilterChanged then Buffs.Native.FilterChanged(); Buffs.Refresh() end
-    end
-    ns.Print(L.SPELLSCAN_DONE:format(learned))
+    ns.Print(L.SPELLSCAN_DONE)
     local names = {}
     for n in pairs(found) do names[#names + 1] = n end
     table.sort(names)

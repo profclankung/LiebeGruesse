@@ -669,7 +669,7 @@ local function paintTTK(stage, now)
     local v = length - (now % length)
     local st = TTK.SampleState(v, length)
     TTK.StyleText(stage.measure)
-    stage.measure:SetText(s.format == "sec" and "888" or "88:88")
+    stage.measure:SetText((s.prefix and L.QOL_TTK_SHORT .. "  " or "") .. (s.format == "sec" and "888" or "88:88"))
     local w = (stage.measure:GetStringWidth() or s.size * 3) + s.size * 0.6
     local h = (stage.measure:GetStringHeight() or s.size) + s.size * 0.35
     local labelH, markH = TTK.LabelSize() + 4, TTK.MarkSize() + 4
@@ -1334,7 +1334,10 @@ UI.AddPage("qol", L.PAGE_QOL, 55, function(content, page)
             function(v, on) TTK.Settings()[v] = on and true or false; up() end, { none = L.QOL_TTK_NOWHERE })
         basics:Toggle(L.QOL_TTK_GROUP, get(TTK.Settings, "groupOnly"), set(TTK.Settings, "groupOnly", up))
         basics:Toggle(L.QOL_TTK_ELITE, get(TTK.Settings, "eliteOnly"), set(TTK.Settings, "eliteOnly", up), { tip = L.QOL_TTK_ELITE_TIP })
-        basics:Slider(L.QOL_TTK_MAXSHOW, 10, 900, 10, get(TTK.Settings, "maxShow"), set(TTK.Settings, "maxShow", up),
+        basics:Toggle(L.QOL_TTK_SKIP, get(TTK.Settings, "skipLate"), set(TTK.Settings, "skipLate", up), { tip = L.QOL_TTK_SKIP_TIP })
+        basics:Slider(L.QOL_TTK_DELAY, 1, 10, 0.5, get(TTK.Settings, "delay"), set(TTK.Settings, "delay", up),
+            { fmt = function(v) return ("%.1f s"):format(v) end, tip = L.QOL_TTK_DELAY_TIP })
+        basics:Slider(L.QOL_TTK_MAXSHOW, 10, 1200, 10, get(TTK.Settings, "maxShow"), set(TTK.Settings, "maxShow", up),
             { fmt = mss, tip = L.QOL_TTK_MAXSHOW_TIP })
         UI.WhereSection(form, "qolTTK")
 
@@ -1354,6 +1357,7 @@ UI.AddPage("qol", L.PAGE_QOL, 55, function(content, page)
               end, moreTitle = L.QOL_TTK_TEXT })
         look:Segment(L.QOL_TTK_FORMAT, { { value = "mss", text = "1:23" }, { value = "sec", text = "83" } },
             get(TTK.Settings, "format"), set(TTK.Settings, "format", up), { width = 160 })
+        look:Toggle(L.QOL_TTK_PREFIX, get(TTK.Settings, "prefix"), set(TTK.Settings, "prefix", up))
         look:Toggle(L.QOL_TTK_BG, get(TTK.Settings, "background"), set(TTK.Settings, "background", up), {
             more = function(pop)
                 pop:Slider(L.QOL_TTK_BG_ALPHA, 0.1, 1, 0.05, get(TTK.Settings, "bgAlpha"), set(TTK.Settings, "bgAlpha", up), pct)
@@ -1425,7 +1429,7 @@ UI.AddPage("qol", L.PAGE_QOL, 55, function(content, page)
             { fmt = mss, tip = L.QOL_TTK_TEST_TIP })
         more:Buttons({ { L.QOL_TTK_PRESET, function() TTK.WarriorPreset(); form:Refresh() end, width = 230, icon = "swords",
             tip = L.QOL_TTK_PRESET_TIP } })
-        more:Note(L.QOL_TTK_HOW, { height = 88 })
+        more:Note(L.QOL_TTK_HOW, { height = 104 })
     end)
 
     -- auto need

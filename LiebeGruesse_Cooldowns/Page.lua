@@ -16,8 +16,6 @@ ns.CooldownsPage = {
     end,
 }
 
-local BUFFS_KEY = "_buffs"   -- the active buffs in the display list
-local function isBuffs() return state.display == BUFFS_KEY end
 local REQ_KEY = "_requests"   -- the cooldown requests tab (Requests.lua)
 local function isReq() return state.display == REQ_KEY end
 
@@ -27,7 +25,6 @@ local function displayItems()
         local d = Bars().Display(key)
         items[#items + 1] = { value = key, text = d.name }
     end
-    items[#items + 1] = { value = BUFFS_KEY, text = L.CD_BUFFS }
     return items
 end
 
@@ -295,7 +292,7 @@ local function buildDisplayForm(parent, page)
     form.scroll:SetPoint("TOPLEFT")
     form.scroll:SetPoint("BOTTOMRIGHT", -8, 0)
 
-    -- (the active buffs shown: the form still answers the search, for the raid display)
+    -- (the requests shown: the form still answers the search, for the raid display)
     local function sel() return Bars().Display(state.display) or Bars().Display("raid") or Bars().Display(Bars().Keys()[1]) end
     local function def(field) return function() return Bars().DefaultOf and Bars().DefaultOf(state.display, field) end end
     local function get(field) return UI.WithDefault(function() return sel()[field] end, def(field)) end
@@ -520,7 +517,7 @@ local function buildRequestsPane(parent)
     basics:Slider(L.CD_REQ_DURATION, 3, 30, 1, get("duration"), set("duration"), { fmt = function(v) return ("%d s"):format(v) end })
     basics:Slider(L.CD_REQ_ICON_SIZE, 0, 96, 1, get("iconSize"), set("iconSize"), { tip = L.CD_REQ_ICON_SIZE_TIP,
         fmt = function(v) return v == 0 and L.CD_REQ_SIZE_BUFFS:format(Req.IconSize()) or tostring(v) end })
-    basics:Segment(L.CD_REQ_GROW, opts({ { "LEFT", L.CD_BUFFS_GROW_LEFT }, { "RIGHT", L.CD_BUFFS_GROW_RIGHT } }), get("grow"), set("grow"),
+    basics:Segment(L.CD_REQ_GROW, opts({ { "LEFT", L.CD_REQ_GROW_LEFT }, { "RIGHT", L.CD_REQ_GROW_RIGHT } }), get("grow"), set("grow"),
         { width = 160, tip = L.CD_REQ_GROW_TIP })
     basics:Toggle(L.CD_REQ_SOUND, get("sound"), set("sound"))
     basics:Toggle(L.CD_REQ_WHISPER, get("whisper"), set("whisper"), { tip = L.CD_REQ_WHISPER_TIP })
@@ -549,337 +546,6 @@ local function buildRequestsPane(parent)
 
     function pane.Refresh() form:Refresh() end
     pane.form = form
-    return pane
-end
-
----------------------------------------------------------------------------
--- Active buffs (right panel): on/off, size, and which buffs
----------------------------------------------------------------------------
-local BUFF_GROUPS = {
-    { "tank", "CD_BUFFS_TANK" }, { "immune", "CD_BUFFS_IMMUNE" }, { "external", "CD_BUFFS_EXTERNAL" },
-    { "defensive", "CD_BUFFS_PERSONAL" }, { "offensive", "CD_BUFFS_OFFENSIVE" }, { "util", "CD_BUFFS_OTHER" }, { "own", "CD_BUFFS_OWN" },
-}
-local function buildBuffsPane(parent)
-    local B = ns.CooldownBuffs
-    local pane = CreateFrame("Frame", nil, parent)
-    pane:SetAllPoints()
-    local form = UI.Form(pane)
-    form.scroll:SetPoint("TOPLEFT")
-    form.scroll:SetPoint("BOTTOMRIGHT", -8, 0)
-    local function s() return B.Settings() end
-    local function get(k) return function() return s()[k] end end
-    local function set(k) return function(v) s()[k] = v; B.Layout() end end
-
-    local pct = function(v) return ("%d%%"):format(v * 100 + 0.5) end
-
-    local basics = form:Section(L.CD_BUFFS)
-    basics:Note(L.CD_BUFFS_INFO, { col = 0, height = 54 })
-    basics:Toggle(L.CD_BUFFS_ENABLED, get("enabled"), set("enabled"))
-    basics:Toggle(L.CD_BUFFS_SOLO, get("solo"), set("solo"), { tip = L.CD_BUFFS_SOLO_TIP })
-    basics:Segment(L.CD_BUFFS_SORT, opts({ { "time", L.CD_BUFFS_SORT_TIME }, { "longest", L.CD_BUFFS_SORT_LONGEST }, { "list", L.CD_BUFFS_SORT_LIST } }),
-        get("sort"), set("sort"), { tip = L.CD_BUFFS_SORT_TIP })
-    basics:Toggle(L.CD_BUFFS_SOURCE_GAME, function() return s().source ~= "mixed" end,
-        function(v) s().source = v and "game" or "mixed"; B.Layout() end, { tip = L.CD_BUFFS_SOURCE_GAME_TIP })
-
-    local size = form:Section(L.CD_SECTION_SIZE)
-    UI.ClickThroughRow(size, "cdBuffs")
-    size:Segment(L.CD_ORIENT, opts({ { "H", L.CD_ORIENT_H }, { "V", L.CD_ORIENT_V } }), get("orient"), set("orient"), { width = 160, tip = L.CD_BUFFS_ORIENT_TIP })
-    size:Segment(L.CD_BUFFS_GROW, opts({ { "LEFT", L.CD_BUFFS_GROW_LEFT }, { "RIGHT", L.CD_BUFFS_GROW_RIGHT } }), get("grow"), set("grow"),
-        { width = 160, tip = L.CD_BUFFS_GROW_TIP, show = function() return s().orient ~= "V" end })
-    size:Slider(L.CD_BUFFS_SIZE, 16, 96, 1, get("size"), set("size"))
-    size:Slider(L.CD_BUFFS_GAP, 0, 40, 1, get("gap"), set("gap"))
-    size:Slider(L.CD_BUFFS_PER_LINE, 1, 12, 1, get("perLine"), set("perLine"), { tip = L.CD_BUFFS_PER_LINE_TIP })
-    size:Slider(L.CD_BUFFS_MAX, 1, 20, 1, get("max"), set("max"))
-    size:Buttons({ { L.CD_RESET_POSITION, function() if ns.Movers.Reset then ns.Movers.Reset("cdBuffs") end end, width = 160, icon = "move" } })
-
-    -- the texts: what, where, how big; outline, colour and offset in the "⋮"
-    local relayout = function() B.Layout() end
-    local nameText = ns.QoLKit.TextOptions(s, "name", nil, relayout, true, { offsets = true })
-    local names = form:Section(L.CD_BUFFS_NAMES_SECTION)
-    names:Toggle(L.CD_BUFFS_NAMES, get("names"), set("names"), { tip = L.CD_BUFFS_NAMES_TIP,
-        more = function(pop)
-            pop:Dropdown(L.CD_BUFFS_NAME_FORMAT, function() return opts({ { "both", L.CD_BUFFS_NAME_BOTH }, { "target", L.CD_BUFFS_NAME_TARGET }, { "caster", L.CD_BUFFS_NAME_CASTER } }) end,
-                get("nameFormat"), set("nameFormat"))
-            pop:Toggle(L.CD_BUFFS_CLASS_COLORS, get("classColors"), set("classColors"))
-            nameText(pop)
-        end, moreTitle = L.CD_BUFFS_NAMES })
-    names:Segment(L.CD_BUFFS_NAME_SIDE, opts({ { "SPLIT", L.CD_BUFFS_SIDE_SPLIT }, { "BELOW", L.CD_BUFFS_SIDE_BELOW }, { "ABOVE", L.CD_BUFFS_SIDE_ABOVE }, { "RIGHT", L.CD_BUFFS_SIDE_RIGHT } }),
-        get("nameSide"), set("nameSide"), { width = 320, tip = L.CD_BUFFS_NAME_SIDE_TIP })
-    names:Dropdown(L.CD_BUFFS_NAME_SEP, function() return opts({ { "gt", L.CD_BUFFS_SEP_GT }, { "arrow", L.CD_BUFFS_SEP_ARROW }, { "dash", L.CD_BUFFS_SEP_DASH },
-        { "slash", L.CD_BUFFS_SEP_SLASH }, { "line", L.CD_BUFFS_SEP_LINE } }) end, get("nameSep"), set("nameSep"),
-        { tip = L.CD_BUFFS_NAME_SEP_TIP })
-    names:Toggle(L.CD_BUFFS_SEP_DIM, get("nameSepDim"), set("nameSepDim"))
-    names:Toggle(L.CD_BUFFS_NAME_SHORT, get("nameShort"), set("nameShort"), { tip = L.CD_BUFFS_NAME_SHORT_TIP })
-    names:Slider(L.FONT_SIZE, 7, 30, 1, get("nameSize"), set("nameSize"))
-    names:Slider(L.CD_BUFFS_NAME_LINES, 1, 3, 1, get("nameLines"), set("nameLines"), { tip = L.CD_BUFFS_NAME_LINES_TIP })
-    names:Slider(L.CD_BUFFS_NAME_WIDTH, 40, 260, 1, get("nameWidth"), set("nameWidth"), { tip = L.CD_BUFFS_NAME_WIDTH_TIP })
-    local mr, mg, mb = Theme.Color("muted")
-    names:Toggle(L.CD_BUFFS_SPELL_NAME, get("spellName"), set("spellName"), { tip = L.CD_BUFFS_SPELL_NAME_TIP,
-        more = ns.QoLKit.TextOptions(s, "spell", nil, relayout, false, { color = { mr, mg, mb } }), moreTitle = L.CD_BUFFS_SPELL_TEXT })
-
-    local look = form:Section(L.CD_STYLE_LOOK)
-    look:Toggle(L.CD_BUFFS_SHOW_TIME, get("showTime"), set("showTime"),
-        { more = ns.QoLKit.TextOptions(s, "time", ns.QoLKit.POS_ICON, function() B.Layout() end), moreTitle = L.CD_BUFFS_SHOW_TIME })
-    look:Toggle(L.CD_BUFFS_SWIPE, get("swipe"), set("swipe"), { tip = L.CD_BUFFS_SWIPE_TIP })
-    look:Toggle(L.CD_BUFFS_BORDER, get("border"), set("border"))
-    look:Slider(L.CD_BUFFS_ALPHA, 0.2, 1, 0.05, get("alpha"), set("alpha"), { fmt = pct })
-
-    function pane.Refresh() form:Refresh() end
-    pane.form = form
-    return pane
-end
-
--- Left side for the active buffs: every buff as a card, grouped; a click
--- switches it on or off (off: greyed out)
-local function buildBuffsBoard(parent, page)
-    local B = ns.CooldownBuffs
-    local board = CreateFrame("Frame", nil, parent)
-    board:SetAllPoints()
-    local info = UI.Text(board, 11, "muted")
-    UI.FullTextOnHover(info)
-    info:SetPoint("TOPLEFT", 2, -4)
-    info:SetPoint("RIGHT", -150, 0)
-    info:SetWordWrap(false)
-    info:SetText(L.CD_BUFFS_BOARD_INFO)
-    -- like the other displays: the spells to add open on the right
-    local addBtn = UI.Button(board, L.CD_ADD_SPELLS, 140, 24, function() page.ShowPanel("buffadd") end, "sparkles")
-    addBtn:SetPoint("TOPRIGHT", -8, 0)
-    addBtn.tip = { L.CD_BUFFS_ADD_TIP }
-    board.addBtn = addBtn
-    local area = CreateFrame("Frame", nil, board)
-    area:SetPoint("TOPLEFT", 0, -32)
-    area:SetPoint("BOTTOMRIGHT")
-    local scroll, body = UI.ScrollArea(area)
-    scroll:SetPoint("TOPLEFT")
-    scroll:SetPoint("BOTTOMRIGHT", -8, 0)
-    board.cards, board.heads = {}, {}
-
-    local function newCard()
-        local c = CreateFrame("Button", nil, body, "BackdropTemplate")
-        c:SetHeight(30)
-        c:SetBackdrop({ bgFile = Theme.WHITE, edgeFile = Theme.WHITE, edgeSize = 1 })
-        c:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-        c.icon = c:CreateTexture(nil, "ARTWORK"); c.icon:SetSize(22, 22); c.icon:SetPoint("LEFT", 6, 0)
-        ns.Theme.Crop(c.icon)
-        c.name = UI.Text(c, 12, "text")
-        c.name:SetPoint("LEFT", c.icon, "RIGHT", 8, 0)
-        c.name:SetPoint("RIGHT", -70, 0)
-        c.name:SetWordWrap(false)
-        -- who the buff is watched on: tanks only or everybody (a click switches)
-        local role = CreateFrame("Button", nil, c)
-        role:SetSize(58, 20)
-        role:SetPoint("RIGHT", -6, 0)
-        UI.Round(role, 3)
-        role.icon = UI.Icon(role, "shield", 11)
-        role.icon:SetPoint("LEFT", 6, 0)
-        role.text = UI.Text(role, 10, "muted", "LEFT", nil, true)
-        role.text:SetPoint("LEFT", role.icon, "RIGHT", 4, 0)
-        role:SetScript("OnClick", function()
-            local id = c.buff.id
-            B.SetTankOnly(id, not B.TankOnly(id))
-            board.Refresh()
-        end)
-        role:SetScript("OnEnter", function(self)
-            UI.Tooltip(self, B.TankOnly(c.buff.id) and L.CD_BUFFS_ROLE_TANK or L.CD_BUFFS_ROLE_ALL, { L.CD_BUFFS_ROLE_TIP })
-        end)
-        role:SetScript("OnLeave", function() GameTooltip:Hide() end)
-        c.role = role
-        c:SetScript("OnClick", function(self, button)
-            if button == "RightButton" then
-                if self.buff.custom then GameTooltip:Hide(); B.RemoveCustom(self.buff.id); board.Refresh() end
-                return
-            end
-            B.SetWanted(self.buff.id, not B.Wanted(self.buff.id))
-            board.Refresh()
-        end)
-        c:SetScript("OnEnter", function(self)
-            self:SetBackdropBorderColor(Theme.Color("accent"))
-            local b = self.buff
-            local lines = { b.enemy and L.CD_BUFFS_ENEMY_TIP or b.custom and L.CD_BUFFS_OWN_TIP
-                or b.onSelf and L.CD_BUFFS_SELF_TIP or L.CD_BUFFS_TARGET_TIP, L.CD_BUFFS_CLICK }
-            if b.custom then lines[#lines + 1] = L.CD_BUFFS_REMOVE_TIP end
-            UI.Tooltip(self, B.Name(b.id) .. "  " .. Theme.HexColor("muted", "#" .. b.id), lines)
-        end)
-        c:SetScript("OnLeave", function(self) self:SetBackdropBorderColor(Theme.Color("borderDim")); GameTooltip:Hide() end)
-        return c
-    end
-
-    function board.Refresh()
-        local byCat = {}
-        for _, b in ipairs(B.List()) do
-            local cat = b.custom and "own" or b.cat or Spells.byId[b.id].cat
-            byCat[cat] = byCat[cat] or {}
-            table.insert(byCat[cat], b)
-        end
-        local width = math.max(200, (body:GetWidth() or 0) > 0 and body:GetWidth() or (area:GetWidth() or 600))
-        local perRow = math.max(1, math.floor((width + 12) / (190 + 12)))
-        local colW = (width - (perRow - 1) * 12) / perRow
-        local n, h, y, col, bandH = 0, 0, 0, 0, 0
-        for _, g in ipairs(BUFF_GROUPS) do
-            local list = byCat[g[1]]
-            if not list and g[1] == "own" then list = {} end
-            if list then
-                if col >= perRow then col = 0; y = y + bandH + 14; bandH = 0 end
-                h = h + 1
-                local head = board.heads[h] or UI.Text(body, 11, "gold")
-                board.heads[h] = head
-                head:ClearAllPoints()
-                head:SetPoint("TOPLEFT", col * (colW + 12), -y)
-                head:SetText(L[g[2]]:upper())
-                head:Show()
-                local cy = 20
-                for _, b in ipairs(list) do
-                    n = n + 1
-                    local c = board.cards[n] or newCard()
-                    board.cards[n] = c
-                    c.buff = b
-                    local spell = Spells.byId[b.id]
-                    local on = B.Wanted(b.id)
-                    c:ClearAllPoints()
-                    c:SetPoint("TOPLEFT", col * (colW + 12), -(y + cy))
-                    c:SetWidth(colW)
-                    c.icon:SetTexture(B.Icon(b.id))
-                    c.icon:SetDesaturated(not on)
-                    c.icon:SetAlpha(on and 1 or 0.5)
-                    local extra = ""
-                    if spell and not b.custom and spell.class then extra = ("|c%s%s|r"):format(ns.ClassHex(spell.class), className(spell.class)) end
-                    c.name:SetText(on and (B.Name(b.id) .. "  " .. extra)
-                        or Theme.HexColor("muted", B.Name(b.id) .. "  (" .. L.CD_HIDDEN .. ")"))
-                    c:SetBackdropColor(Theme.SkinColor(nil, "panel"))
-                    c:SetBackdropBorderColor(Theme.Color("borderDim"))
-                    -- tanks only / everybody (AoE taunts sit on the enemies: no choice)
-                    -- (a group aura is shown on its caster: no choice either)
-                    c.role:SetShown(not b.enemy and not (B.GROUP_AURA and B.GROUP_AURA[b.id]))
-                    local tankOnly = B.TankOnly(b.id)
-                    local rr, rg, rb = Theme.Color(tankOnly and "accent" or "muted")
-                    c.role:SetBackdropColor(rr, rg, rb, tankOnly and 0.16 or 0.06)
-                    c.role:SetBackdropBorderColor(rr, rg, rb, tankOnly and 0.55 or 0.25)
-                    c.role.text:SetText(tankOnly and L.CD_BUFFS_ROLE_TANK_SHORT or L.CD_BUFFS_ROLE_ALL_SHORT)
-                    c.role.text:SetTextColor(rr, rg, rb)
-                    c.role.icon:SetVertexColor(rr, rg, rb)
-                    c.name:SetPoint("RIGHT", b.enemy and -8 or -70, 0)
-                    c:Show()
-                    cy = cy + 34
-                end
-                if g[1] == "own" and #list == 0 then
-                    board.ownEmpty = board.ownEmpty or UI.Text(body, 11, "muted")
-                    board.ownEmpty:ClearAllPoints()
-                    board.ownEmpty:SetPoint("TOPLEFT", col * (colW + 12), -(y + cy))
-                    board.ownEmpty:SetWidth(colW)
-                    board.ownEmpty:SetText(L.CD_BUFFS_OWN_EMPTY)
-                    board.ownEmpty:Show()
-                    cy = cy + 34
-                elseif board.ownEmpty and g[1] == "own" then
-                    board.ownEmpty:Hide()
-                end
-                bandH = math.max(bandH, cy)
-                col = col + 1
-            end
-        end
-        for k = n + 1, #board.cards do board.cards[k]:Hide() end
-        for k = h + 1, #board.heads do board.heads[k]:Hide() end
-        body:SetHeight(y + bandH + 10)
-        if scroll.UpdateBar then scroll.UpdateBar() end
-    end
-    body:SetScript("OnSizeChanged", function() if board:IsShown() then board.Refresh() end end)
-    board:Hide()
-    return board
-end
-
-
--- Right panel for the active buffs: add spells – type to search, Enter adds
--- a spell ID or name; a click on a listed spell adds it
-local function buildBuffAddPane(parent, page)
-    local B = ns.CooldownBuffs
-    local pane = CreateFrame("Frame", nil, parent)
-    pane:SetAllPoints()
-    local search = UI.EditBox(pane, 200, 26, L.CD_BUFFS_ADD)
-    search:SetPoint("TOPLEFT", 0, 0)
-    search:SetPoint("TOPRIGHT", -8, 0)
-    local hint = UI.Text(pane, 11, "muted")
-    hint:SetPoint("TOPLEFT", search, "BOTTOMLEFT", 2, -6)
-    hint:SetPoint("RIGHT", -8, 0)
-    hint:SetText(L.CD_BUFFS_ADD_HINT)
-    local area = CreateFrame("Frame", nil, pane)
-    area:SetPoint("TOPLEFT", 0, -56)
-    area:SetPoint("BOTTOMRIGHT")
-    local scroll, body = UI.ScrollArea(area)
-    scroll:SetPoint("TOPLEFT")
-    scroll:SetPoint("BOTTOMRIGHT", -8, 0)
-    pane.rows = {}
-
-    local function added(id)
-        search:SetText("")
-        ns.Print(L.CD_BUFFS_ADDED:format(B.Name(id)))
-        if page.buffsBoard then page.buffsBoard.Refresh() end
-        pane.Refresh()
-    end
-    search.onEnter = function(self)
-        local text = self:GetText() or ""
-        local id, why = B.AddCustom(text)
-        if not id and why == "unknown" and pane.first then id, why = B.AddCustom(tostring(pane.first)) end
-        if not id then ns.Print(why == "exists" and L.CD_BUFFS_EXISTS or L.CD_BUFFS_UNKNOWN); return end
-        added(id)
-    end
-    search.onChange = function() pane.Refresh() end
-
-    local function newRow()
-        local r = CreateFrame("Button", nil, body, "BackdropTemplate")
-        r:SetHeight(28)
-        r:SetBackdrop({ bgFile = Theme.WHITE, edgeFile = Theme.WHITE, edgeSize = 1 })
-        r.icon = r:CreateTexture(nil, "ARTWORK"); r.icon:SetSize(20, 20); r.icon:SetPoint("LEFT", 6, 0)
-        ns.Theme.Crop(r.icon)
-        r.name = UI.Text(r, 12, "text")
-        r.name:SetPoint("LEFT", r.icon, "RIGHT", 8, 0)
-        r.name:SetPoint("RIGHT", -26, 0)
-        r.name:SetWordWrap(false)
-        r.plus = UI.Text(r, 16, "accent", "CENTER")
-        r.plus:SetPoint("RIGHT", -8, 0)
-        r.plus:SetText("+")
-        r:SetScript("OnClick", function(self)
-            local id = B.AddCustom(tostring(self.spellId))
-            if id then added(id) end
-        end)
-        r:SetScript("OnEnter", function(self) self:SetBackdropBorderColor(Theme.Color("accent")) end)
-        r:SetScript("OnLeave", function(self) self:SetBackdropBorderColor(Theme.Color("borderDim")) end)
-        return r
-    end
-
-    function pane.Refresh()
-        local q = (search:GetText() or ""):lower():gsub("^%s+", ""):gsub("%s+$", "")
-        local list = {}
-        for _, spell in ipairs(Spells.list) do
-            if not B.byId[spell.id] then
-                local name = Spells.Name(spell) or ""
-                if q == "" or name:lower():find(q, 1, true) or tostring(spell.id) == q
-                    or className(spell.class):lower():find(q, 1, true) then
-                    list[#list + 1] = spell
-                end
-            end
-        end
-        table.sort(list, function(a, b)
-            if a.class ~= b.class then return className(a.class) < className(b.class) end
-            return (Spells.Name(a) or "") < (Spells.Name(b) or "")
-        end)
-        pane.first = list[1] and list[1].id
-        local width = math.max(200, (body:GetWidth() or 0) > 0 and body:GetWidth() or PANEL_W - 8)
-        for i, spell in ipairs(list) do
-            local r = pane.rows[i] or newRow()
-            pane.rows[i] = r
-            r.spellId = spell.id
-            r:ClearAllPoints()
-            r:SetPoint("TOPLEFT", 0, -(i - 1) * 31)
-            r:SetWidth(width)
-            r.icon:SetTexture(Spells.Icon(spell))
-            r.name:SetText(Spells.Name(spell) .. "  " .. ("|c%s%s|r"):format(ns.ClassHex(spell.class), className(spell.class)))
-            r:SetBackdropColor(Theme.SkinColor(nil, "panel"))
-            r:SetBackdropBorderColor(Theme.Color("borderDim"))
-            r:Show()
-        end
-        for i = #list + 1, #pane.rows do pane.rows[i]:Hide() end
-        body:SetHeight(#list * 31 + 8)
-        if scroll.UpdateBar then scroll.UpdateBar() end
-    end
     return pane
 end
 
@@ -1548,7 +1214,7 @@ end
 -- The page
 ---------------------------------------------------------------------------
 UI.AddPage("cooldowns", L.PAGE_COOLDOWNS, 50, function(content, page)
-    -- as on the Quality of life page: one tab per display (plus the active buffs
+    -- as on the Quality of life page: one tab per display (plus the requests
     -- and the tracker settings), the display as a live preview below the tabs,
     -- then its board and its settings
     local GENERAL_KEY, NEW_KEY = "_general", "_new"
@@ -1558,7 +1224,6 @@ UI.AddPage("cooldowns", L.PAGE_COOLDOWNS, 50, function(content, page)
         local t = {}
         for _, key in ipairs(Bars().Keys()) do t[#t + 1] = { key = key, title = Bars().Display(key).name or key } end
         -- (icons: a narrow window shows these tabs as their icon only)
-        t[#t + 1] = { key = BUFFS_KEY, title = L.CD_BUFFS, icon = "shield" }
         t[#t + 1] = { key = REQ_KEY, title = L.CD_REQ_TAB, icon = "zap" }
         t[#t + 1] = { key = GENERAL_KEY, title = L.CD_TRACKER_SETTINGS, icon = "settings" }
         t[#t + 1] = { key = NEW_KEY, title = L.CD_ADD_DISPLAY, icon = "plus" }
@@ -1579,7 +1244,7 @@ UI.AddPage("cooldowns", L.PAGE_COOLDOWNS, 50, function(content, page)
         lastTab = key
         if key == GENERAL_KEY then page.ShowPanel("general"); return end
         if state.display ~= key then state.display = key; state.spell = nil; page.board.Deselect() end
-        page.ShowPanel(key == BUFFS_KEY and "buffs" or key == REQ_KEY and "requests" or "display")
+        page.ShowPanel(key == REQ_KEY and "requests" or "display")
     end
     function page.BuildTabs()
         local sig = signature()
@@ -1612,11 +1277,11 @@ UI.AddPage("cooldowns", L.PAGE_COOLDOWNS, 50, function(content, page)
         if tabBar and tabBar.Fit then tabBar:Fit(math.max(200, (content:GetWidth() or 900) - ns.Window.SearchReserve())) end
     end)
 
-    -- the live preview: the shown display (or the active buffs) with its real look
+    -- the live preview: the shown display (or a request) with its real look
     local live = UI.LivePreview(function(stage, now)
-        -- another display (or the buffs) shown: measured anew – a fixed box keeps its
+        -- another display shown: measured anew – a fixed box keeps its
         -- biggest size, and a bigger earlier one left the bars tiny in its top corner
-        local shown = isBuffs() and "buffs" or tostring(state.display)
+        local shown = tostring(state.display)
         -- requests: measured anew per look too (the three differ in size)
         if isReq() then shown = "requests:" .. tostring(ns.CooldownRequests.Settings().style) .. ":" .. tostring(ns.CooldownRequests.Settings().scale) end
         local box = stage:GetParent()
@@ -1624,15 +1289,8 @@ UI.AddPage("cooldowns", L.PAGE_COOLDOWNS, 50, function(content, page)
         if stage.reqPreview then stage.reqPreview:SetShown(isReq()) end
         if isReq() then
             if stage.cdPreview then for _, f in pairs(stage.cdPreview) do f:Hide() end end
-            for _, b in ipairs(stage.buffIcons or {}) do b:Hide() end
             return ns.CooldownRequests.PaintPreview(stage, now)
         end
-        if isBuffs() then
-            if stage.cdPreview then for _, f in pairs(stage.cdPreview) do f:Hide() end end
-            for _, b in ipairs(stage.buffIcons or {}) do b:SetShown(true) end
-            return ns.CooldownBuffs.PaintPreview(stage, now)
-        end
-        for _, b in ipairs(stage.buffIcons or {}) do b:Hide() end
         return Bars().PaintPreview(stage, state.display, now)
     end, { fixed = true })
     live:SetParent(content)
@@ -1643,7 +1301,6 @@ UI.AddPage("cooldowns", L.PAGE_COOLDOWNS, 50, function(content, page)
     live.title:SetPoint("TOPLEFT", 10, -7)
     -- on / off of the shown display, next to the preview's title
     local onOff = UI.Toggle(live, function()
-        if isBuffs() then return ns.CooldownBuffs.Settings().enabled end
         if isReq() then return ns.CooldownRequests.Settings().enabled end
         local d = Bars().Display(state.display); return d and d.enabled
     end, function(v)
@@ -1652,12 +1309,6 @@ UI.AddPage("cooldowns", L.PAGE_COOLDOWNS, 50, function(content, page)
             if not v then ns.CooldownRequests.HideRequests(); ns.CooldownRequests.HideMarkers() end
             page.RefreshTop()
             if page.panes and page.panes.requests then page.panes.requests.Refresh() end
-            return
-        end
-        if isBuffs() then
-            ns.CooldownBuffs.Settings().enabled = v
-            ns.CooldownBuffs.Layout()
-            page.RefreshTop()
             return
         end
         Bars().Display(state.display).enabled = v
@@ -1754,19 +1405,16 @@ UI.AddPage("cooldowns", L.PAGE_COOLDOWNS, 50, function(content, page)
     divider:SetPoint("BOTTOMLEFT", panel, "BOTTOMLEFT", -8, 0)
 
     page.board = buildBoard(left, page)
-    page.buffsBoard = buildBuffsBoard(left, page)
     local panes = {
         display = buildDisplayForm(panelBody, page),
         spell = buildSpellPane(panelBody, page),
         general = buildGeneralForm(panelBody),
-        buffs = buildBuffsPane(panelBody),
-        buffadd = buildBuffAddPane(panelBody, page),
         requests = buildRequestsPane(panelBody),
         add = page.board.pool,
     }
     page.panes = panes
 
-    -- a dot next to every display tab and Active buffs (green: on)
+    -- a dot next to every display tab and Requests (green: on)
     function page.RefreshDots()
         if not tabBar then return end
         local all = cd().enabled ~= false
@@ -1775,7 +1423,6 @@ UI.AddPage("cooldowns", L.PAGE_COOLDOWNS, 50, function(content, page)
             local d = Bars().Display(key)
             tabBar:SetNote(key, dot(d and d.enabled))
         end
-        tabBar:SetNote(BUFFS_KEY, dot(ns.CooldownBuffs.Settings().enabled))
         tabBar:SetNote(REQ_KEY, UI.Glyph("dot", ns.CooldownRequests.Settings().enabled and "good" or "muted", 10))
     end
     function page.RefreshTop()
@@ -1785,12 +1432,11 @@ UI.AddPage("cooldowns", L.PAGE_COOLDOWNS, 50, function(content, page)
         onOff:Refresh()
         local d = Bars().Display(state.display)
         local on = d and d.enabled
-        if isBuffs() then on = ns.CooldownBuffs.Settings().enabled end
         if isReq() then on = ns.CooldownRequests.Settings().enabled end
         onText:SetText(on and L.CD_ON or Theme.HexColor("muted", L.CD_GROUP_OFF))
-        delBtn:SetShown(not isBuffs() and not isReq() and not Bars().IsBuiltin(state.display))
-        copyLookBtn:SetShown(not isBuffs() and not isReq())
-        live.title:SetText(ns.Upper(L.QOL_LIVE .. "  ·  " .. (isBuffs() and L.CD_BUFFS or isReq() and L.CD_REQ_TAB or (d and d.name or ""))))
+        delBtn:SetShown(not isReq() and not Bars().IsBuiltin(state.display))
+        copyLookBtn:SetShown(not isReq())
+        live.title:SetText(ns.Upper(L.QOL_LIVE .. "  ·  " .. (isReq() and L.CD_REQ_TAB or (d and d.name or ""))))
         previewBtn:SetText((not isReq() and Cooldowns.IsPreview()) and L.CD_PREVIEW_OFF or L.CD_PREVIEW_SHORT)
         -- the tracker settings: the whole width, no preview, no board;
         -- requests: the preview, then their settings over the whole width
@@ -1816,21 +1462,15 @@ UI.AddPage("cooldowns", L.PAGE_COOLDOWNS, 50, function(content, page)
 
     page.panelMode = "display"
     function page.ShowPanel(mode)
-        -- the active buffs have their own settings and their own left side
-        if isBuffs() and mode == "add" then mode = "buffadd" end
-        if isBuffs() and (mode == "display" or mode == "spell") then mode = "buffs" end
-        if not isBuffs() and (mode == "buffs" or mode == "buffadd") then mode = "display" end
         -- requests: their own settings, no board
         if isReq() and mode ~= "general" then mode = "requests" end
         if not isReq() and mode == "requests" then mode = "display" end
-        page.board:SetShown(not isBuffs() and not isReq())
-        page.buffsBoard:SetShown(isBuffs())
-        if isReq() then page.buffsBoard:Hide() end
+        page.board:SetShown(not isReq())
         if mode == "spell" and not (state.spell and Spells.byId[state.spell]) then mode = "display" end
         if mode ~= "spell" then page.board.Deselect() end
         page.panelMode = mode
         for k, p in pairs(panes) do p:SetShown(k == mode) end
-        local home = mode == "display" or mode == "buffs" or mode == "general" or mode == "requests"
+        local home = mode == "display" or mode == "general" or mode == "requests"
         back:SetShown(not home)
         panelTitle:ClearAllPoints()
         panelTitle:SetPoint("LEFT", not home and back or panelHead, not home and "RIGHT" or "LEFT", not home and 10 or 2, 0)
@@ -1840,12 +1480,10 @@ UI.AddPage("cooldowns", L.PAGE_COOLDOWNS, 50, function(content, page)
         if mode == "display" then panelTitle:SetText(L.CD_PANEL_DISPLAY:format(name))
         elseif mode == "spell" then panelTitle:SetText(L.CD_PANEL_SPELL)
         elseif mode == "add" then panelTitle:SetText(L.CD_PANEL_ADD:format(name))
-        elseif mode == "buffs" then panelTitle:SetText(L.CD_BUFFS)
-        elseif mode == "buffadd" then panelTitle:SetText(L.CD_BUFFS_ADD_TITLE)
         elseif mode == "requests" then panelTitle:SetText(L.CD_REQ_TAB)
         else panelTitle:SetText(L.CD_TRACKER_SETTINGS) end
         page.RefreshTop()
-        if isBuffs() then page.buffsBoard.Refresh() elseif not isReq() then page.board.Refresh() end
+        if not isReq() then page.board.Refresh() end
         if panes[mode].Refresh then panes[mode].Refresh() end
         if mode == "add" then page.board.RefreshPool() end
     end
@@ -1853,17 +1491,11 @@ UI.AddPage("cooldowns", L.PAGE_COOLDOWNS, 50, function(content, page)
     page.ShowSettings = function() page.ShowPanel("display") end
     panes.display.form.reveal = function() page.ShowPanel("display") end
     panes.general.form.reveal = function() page.ShowPanel("general") end
-    panes.buffs.form.reveal = function() page.ShowPanel("buffs") end
     panes.requests.form.reveal = function() state.display = REQ_KEY; page.ShowPanel("requests") end
     ns.CooldownsPage.OpenRequests = function()
         state.display = REQ_KEY
         ns.Window.Show("cooldowns")
         page.ShowPanel("requests")
-    end
-    ns.CooldownsPage.OpenBuffs = function()
-        state.display = BUFFS_KEY
-        ns.Window.Show("cooldowns")
-        page.ShowPanel("buffs")
     end
     ns.CooldownsPage.selectTab = function(key)
         page.ShowPanel(({ displays = "display", spells = "spell", general = "general", board = "display" })[key] or "display")
@@ -1874,16 +1506,12 @@ UI.AddPage("cooldowns", L.PAGE_COOLDOWNS, 50, function(content, page)
         local q = (text or ""):find("%S") and text or ""
         local hits = panes.display.form:Filter(q) or 0
         local hitsGeneral = panes.general.form:Filter(q) or 0
-        local hitsBuffs = panes.buffs.form:Filter(q) or 0
         local hitsReq = panes.requests.form:Filter(q) or 0
         if q == "" then return 0 end
         if hits > 0 then
             if page.panelMode ~= "display" then page.ShowPanel("display") end
         elseif hitsGeneral > 0 then
             if page.panelMode ~= "general" then page.ShowPanel("general") end
-        elseif hitsBuffs > 0 then
-            if not isBuffs() then state.display = BUFFS_KEY end
-            if page.panelMode ~= "buffs" then page.ShowPanel("buffs") end
         elseif hitsReq > 0 then
             state.display = REQ_KEY
             if page.panelMode ~= "requests" then page.ShowPanel("requests") end
@@ -1891,10 +1519,10 @@ UI.AddPage("cooldowns", L.PAGE_COOLDOWNS, 50, function(content, page)
             page.board.SetSearch(q)
             if page.panelMode ~= "add" then page.ShowPanel("add") end
         end
-        return hits + hitsGeneral + hitsBuffs + hitsReq
+        return hits + hitsGeneral + hitsReq
     end
     page.OnShow = function()
-        if not isBuffs() and not isReq() and not Bars().Display(state.display) then state.display = "raid" end
+        if not isReq() and not Bars().Display(state.display) then state.display = "raid" end
         page.ShowPanel(page.panelMode or "display")
     end
     page.ShowPanel("display")

@@ -2,6 +2,15 @@
 
 All notable changes to Liebe Grüße – Guild Tools. Newest first.
 
+## [1.5.19] – 2026-12-29
+
+- feat(bis): Enchants in the BiS lists – the effect in green under every item, the full name in the tooltip; they come with the website's code, and every spec has defaults for the rest
+- feat(bis): Change an enchant – officers and the loot council right-click a slot, search and pick; the change is marked with a dot, goes to the whole guild and stays through imports (Reset brings the website's enchant back)
+- feat(bis): The BiS lists that come with the addon are up to date (Fury, Protection Paladin and Shockadin changed) and bring their enchants
+- feat(qol): Time to kill – works from the pull on: first number after 2 s, one step a second, a ~ when the target's start is not known, 32 targets remembered, up to 20 minutes; new settings for the first number, uncertain estimates and "TTK" in front
+- change(cooldowns): Active buffs removed – the tab, its icons, its tests and its part of the presets are gone; cooldown requests keep their size
+- fix(bis): A newer export of the same list version reaches everybody at login
+
 ## [1.5.18] – 2026-12-27
 
 - fix(cooldowns): Active buffs – no error any more when you cast Power Infusion, Innervate or a blessing on somebody whose class the game does not say

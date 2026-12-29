@@ -1259,7 +1259,7 @@ end
 -- camera turns through healer mana, debuffs, timers …); a bar of buttons
 -- (items, blessings, quick actions, raid menu …) keeps the mouse
 local CT_KEYS = { qolMana = true, qolDebuffs = true, qolTTK = true, qolTexts = true, qolLava = true, qolRF = true,
-    cdBuffs = true, tradeTimers = true }
+    tradeTimers = true }
 -- (or an element that asks for it: Movers.Anchor(..., { clickThrough = true }))
 local function ctAllowed(key)
     local a = key and anchors[key]

@@ -166,6 +166,14 @@ local strings = {
     BISM_S_CENTER = "Also show it in the middle of my screen", BISM_S_CENTER_TIP = "Like a raid warning – only you see it.",
     BISM_S_SOUND = "Alert sound", BISM_S_OPEN = "Open", BISM_S_KEY = "Key to open the BiS Manager", BISM_S_KEY_TIP = "Set it under General settings › Keys.",
     BISM_S_NO_KEY = "not set (General › Keys)",
+    -- enchants of the lists
+    ENCH_CHANGE = "Change enchant …", ENCH_TITLE = "Change enchant", ENCH_COL = "Enchant", ENCH_SEARCH = "Search name or effect",
+    ENCH_NONE = "No enchant", ENCH_NONE_TIP = "This slot gets no enchant on purpose.",
+    ENCH_RESET = "Reset", ENCH_RESET_TIP = "Drop the change: back to the website's enchant, or the default.",
+    ENCH_DEFAULT = "Default", ENCH_OWN = "Changed in the addon", ENCH_OWN_BY = "Changed in the addon by %s",
+    ENCH_RIGHT_CLICK = "Right-click: change the enchant", ENCH_UNKNOWN = "Enchant #%d",
+    ENCH_NO_HIT = "No enchant with these words.", ENCH_NO_CHOICE = "No enchant fits this item.",
+    BIS_X_CHANGED_ENCH = " · %d enchants",
     BISM_ALERT_KICKER = "BiS drop", BISM_ALERT = "%s drops – BiS for you!",
 }
 for k, v in pairs(strings) do L[k] = v end

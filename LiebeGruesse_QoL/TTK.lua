@@ -1,45 +1,40 @@
 -- Time to kill: how long until your target dies, as one number on screen.
 --
--- On Forever the target's health is a "secret value": an addon may show it but
--- may not compare it or calculate with it. So this never reads the health. It
--- hands the game a curve (health share -> seconds left), the game evaluates it
--- and returns a value that can only be displayed. The model is the usual
--- "average damage since the fight began":
+-- The clock starts when you enter combat with the target, or when you pick it in
+-- combat. The model is the average damage since then:
 --   seconds left = T * h / (start - h)
--- T = seconds since the first health change seen, h = health share now,
--- start = health share at that first change. `start` cannot be read either, so
--- the health scale is cut into narrow bands; at the first change the game marks
--- (as an invisible / visible frame) which band the target was in, and every band
--- keeps its own number. Only the marked band's is seen.
--- Alerts work the same way: "30 s or less left" is a health share for each band,
--- so the game switches the alert's layers on; the addon never learns when an
--- alert fires. Phase timers ("Execute 12s") are health marks, exact.
+-- T = seconds since the clock started, h = health share now, start = health share
+-- at the start: what could be read, else 100 %. For a target picked in a running
+-- fight that is a guess, so its number gets a "~" in front (or is hidden).
 --
--- The frames (about a thousand: bands × remembered targets) are made only once
--- the element is switched on or shown as a sample. Movable ("Move elements").
+-- On Forever the target's health is mostly a "secret value": an addon may show it
+-- but may not compare it or calculate with it. Then the addon hands the game a
+-- curve (health share -> seconds left), the game evaluates it and returns a value
+-- that can only be displayed. Alerts work the same way: "30 s or less left" is a
+-- health share, so the game switches the alert's layers on; the addon never learns
+-- when an alert fires. Phase timers ("Execute 12s") are health marks, exact.
+-- Where the health can be read, the damage of the last seconds counts too.
+--
+-- The frames are made only once the element is switched on or shown as a sample.
+-- Movable ("Move elements").
 local _, ns = ...
 local UI, Theme, L = ns.UI, ns.Theme, ns.L
 local Q = ns.QoLKit
 local TTK = {}
 ns.QoLTTK = TTK
 
-local TICK = 0.25       -- seconds between checks of the target (cheap: a handful of calls)
-local PASS = 0.5        -- seconds one pass over all bands is spread over; at most two passes a second
-local FIRST_PASS = 0.25 -- ... and the first pass on a new or re-picked target, so it shows sooner
+local TICK = 0.2        -- seconds between checks of the target (cheap: a handful of calls)
 local MARK_HIDE = 2     -- a phase timer's time is hidden in its last seconds (see MarkTime)
-local STEP = 0.015      -- width of a health band (1.5 %)
-local LOWEST = 0.10     -- a target first seen below 10 % gets no number (it dies anyway)
-local MIN_TIME = 2      -- seconds of fighting before a number shows
-local MIN_LOSS = 0.06   -- health share that must be lost before a number shows
-local EVADE = 4         -- target out of combat with no health change this long: start over
-local SLOTS = 6         -- targets remembered at once (switching back keeps the estimate)
+local SLOTS = 32        -- targets remembered at once (switching back keeps the estimate)
 local EPS = 1e-5        -- width of the step at each minute mark (health share)
 local PULSE = 0.8       -- seconds for the glow to rise (and as long to fade) when an alert pulses
 local MAX_ALERTS = 6
 local MARKS = 3         -- health marks (execute, boss phases)
-local OPENER = 3        -- in a group, the first seconds of a fight are not counted (the tank alone)
-local HOLD = 3          -- seconds after a health change that the number counts down from it (see Anchor)
-local MAX_BANDS = 12    -- bands worked out in one frame at most
+local HOLD = 1.5        -- seconds after a health change that the number counts down from it (see Anchor)
+local WINDOW = 8        -- readable health: the last seconds that count as "recent damage"
+local RECENT = 0.55     -- ... and their weight against the whole fight
+local SMOOTH = 2.5      -- ... and the seconds a change of the damage takes to come through
+local SAMPLES = 48      -- ... and the readings kept at most
 TTK.MAX_ALERTS, TTK.MARKS = MAX_ALERTS, MARKS
 
 local DEFAULTS = {
@@ -51,7 +46,10 @@ local DEFAULTS = {
     font = "", size = 24, outline = "OUTLINE", color = { 1, 1, 1 },
     background = false, bgAlpha = 0.55,
     format = "mss",     -- "mss" (1:23) or "sec" (83)
-    maxShow = 600,      -- seconds: hidden while more than this is left
+    maxShow = 1200,     -- seconds: hidden while more than this is left
+    delay = 2,          -- seconds of fighting before the first number
+    skipLate = false,   -- no number for a target picked in a running fight (start unknown)
+    prefix = false,     -- "TTK" in front of the number
     labelScale = 0.6,   -- alert text, share of the number's size
     markScale = 0.55,   -- phase timer line, share of the number's size
     testSeconds = 45,   -- the sample countdown starts here
@@ -113,7 +111,13 @@ local function sanitize(s)
     end
     for i = #s.marks, MARKS + 1, -1 do s.marks[i] = nil end
     s.size = math.max(8, math.min(120, math.floor((tonumber(s.size) or 24) + 0.5)))
-    s.maxShow = math.max(10, math.min(900, math.floor((tonumber(s.maxShow) or 600) + 0.5)))
+    -- settings from before the 20 minute limit: the old default goes up with it
+    if s.model ~= 2 then
+        s.model = 2
+        if s.maxShow == 600 then s.maxShow = 1200 end
+    end
+    s.maxShow = math.max(10, math.min(1200, math.floor((tonumber(s.maxShow) or 1200) + 0.5)))
+    s.delay = math.max(1, math.min(10, tonumber(s.delay) or 2))
     s.testSeconds = math.max(5, math.min(300, math.floor((tonumber(s.testSeconds) or 45) + 0.5)))
     if s.format ~= "mss" and s.format ~= "sec" then s.format = "mss" end
     return s
@@ -179,22 +183,9 @@ function TTK.WarriorPreset()
 end
 
 ------------------------------------------------------------------------
--- bands of the health scale
-------------------------------------------------------------------------
-local BANDS = {}
-do
-    local hi = 1
-    while hi - STEP >= LOWEST - 1e-9 do
-        local lo = hi - STEP
-        BANDS[#BANDS + 1] = { lo = lo, hi = (hi >= 1) and 1.01 or hi, start = (lo + hi) / 2 }
-        hi = lo
-    end
-end
-
-------------------------------------------------------------------------
 -- curves the game evaluates against the target's health share
 ------------------------------------------------------------------------
-local gateCurve, readyCurve, waitCurve, winCurve, secCurve, minCurve, ttdCurve, markCurve
+local readyCurve, waitCurve, winCurve, secCurve, minCurve, ttdCurve, markCurve
 local ON, OFF
 
 local function NewCurve(colour, step)
@@ -209,11 +200,11 @@ local function NewCurve(colour, step)
 end
 
 local function InitCurves()
-    gateCurve, readyCurve, winCurve = NewCurve(true, true), NewCurve(true, true), NewCurve(true, true)
+    readyCurve, winCurve = NewCurve(true, true), NewCurve(true, true)
     waitCurve = NewCurve(true, true)
     secCurve, ttdCurve, markCurve = NewCurve(false, false), NewCurve(false, false), NewCurve(false, false)
     minCurve = NewCurve(false, true)
-    if not (gateCurve and readyCurve and waitCurve and winCurve and secCurve and ttdCurve and markCurve and minCurve
+    if not (readyCurve and waitCurve and winCurve and secCurve and ttdCurve and markCurve and minCurve
         and CreateColor and type(UnitHealthPercent) == "function") then
         return false
     end
@@ -223,7 +214,7 @@ end
 
 -- the game's answer for the target as the opacity of a frame; false when that failed
 local function GameAlpha(frame, curve)
-    local ok, colour = pcall(UnitHealthPercent, "target", false, curve)
+    local ok, colour = pcall(UnitHealthPercent, "target", true, curve)
     if not ok or type(colour) ~= "table" then return false end
     local okA, _, _, _, a = pcall(colour.GetRGBA, colour)
     if not okA then return false end
@@ -232,7 +223,7 @@ end
 
 -- the game's answer as a number that can only be shown (ok, value)
 local function GameNumber(curve)
-    return pcall(UnitHealthPercent, "target", false, curve)
+    return pcall(UnitHealthPercent, "target", true, curve)
 end
 
 -- seconds -> health share for start s after T seconds (the inverse of the model)
@@ -242,29 +233,19 @@ local function ShareAt(D, T, s) return s * D / (T + D) end
 -- still while the time runs, so "now" would make the estimate climb until the next
 -- hit knocks it down: 34, 35, 36, 34 … Instead the estimate is made as of the last
 -- health change and counted down in real time from there. After HOLD seconds
--- without a change it climbs again. est.T + est.shift is the real time since the
--- first change.
+-- without a change it climbs again. est.T + est.shift is the time fought.
 local est = { T = 0, shift = 0 }
 local function Anchor(t, now)
-    local T = now - t.t0
-    local hit = t.hit
-    if not hit or hit - t.t0 < MIN_TIME then
-        est.T, est.shift = T, 0
-        return T
-    end
-    local gap = math.max(0, math.floor(now - hit))
-    if gap <= HOLD then
-        est.T, est.shift = hit - t.t0, gap
-    else
-        est.T, est.shift = hit - t.t0 + gap - HOLD, HOLD
-    end
-    return T
+    local e = now - t.t0
+    local gap = t.hit and math.min(HOLD, math.max(0, now - t.hit), e * 0.5) or 0
+    if gap < 0.001 then gap = 0 end
+    est.T, est.shift = e - gap, gap
+    return e
 end
--- what the bands depend on besides the health: a pass runs only when this changed
-local function PassKey(t, now)
-    local hit = t.hit
-    if not hit or hit - t.t0 < MIN_TIME then return -1, math.floor((now - t.t0) * 2) end
-    return hit, math.floor(now - hit)
+-- the number moves once a second, in step with the first one (e: seconds fought)
+local function NextSecond(e)
+    local d = S().delay
+    return math.max(e + 0.78, d + math.floor(e - d + 0.04) + 0.96)
 end
 
 -- the health share where the number shows D seconds, for start s, as of the last change
@@ -274,11 +255,12 @@ local function At(D, s) return ShareAt(D + est.shift, est.T, s) end
 local KNOTS = {}
 local function BuildKnots()
     for i = #KNOTS, 1, -1 do KNOTS[i] = nil end
-    local D = 5
-    while D <= S().maxShow do
+    local D, top = 1, S().maxShow
+    while D < top do
         KNOTS[#KNOTS + 1] = D
-        D = D + (D < 60 and 5 or D < 180 and 10 or 30)
+        D = D + (D < 60 and 1 or D < 180 and 5 or D < 600 and 10 or 30)
     end
+    KNOTS[#KNOTS + 1] = top
 end
 
 ------------------------------------------------------------------------
@@ -425,23 +407,25 @@ TTK.LabelSize, TTK.MarkSize = LabelSize, MarkSize
 -- `length` seconds long that loses health evenly – the page's preview and the
 -- sample on screen share it
 ------------------------------------------------------------------------
-function TTK.SampleState(v, length)
+local function Prefix() return S().prefix and L.QOL_TTK_SHORT .. "  " or "" end
+-- h, rate: the health share and the share lost a second (left out: an even fight)
+function TTK.SampleState(v, length, h, rate)
     local s = S()
     local secs = math.floor(math.max(0, v))
     local text = s.format == "sec" and ("%d"):format(secs) or ("%d:%02d"):format(math.floor(secs / 60), secs % 60)
-    local st = { text = text }
+    local st = { text = Prefix() .. text }
     st.r, st.g, st.b = rgb(s.color)
     local Ly = PlainLayer(v, length)
     if Ly then
         st.r, st.g, st.b, st.pulse = Ly.r, Ly.g, Ly.b, Ly.pulse
         if Ly.text ~= "" then st.label, st.lr, st.lg, st.lb = Ly.text, Ly.tr, Ly.tg, Ly.tb end
     end
-    local h = v / math.max(1, length)
+    h, rate = h or v / math.max(1, length), rate or 1 / math.max(1, length)
     local m = PlainMark(h)
     if m then
         local mk = s.marks[m.i]
         st.mark, st.mr, st.mg, st.mb = mk.name, rgb(mk.color)
-        st.markTime = ("%ds"):format(math.floor((h - m.p) * length))
+        st.markTime = ("%ds"):format(math.floor((h - m.p) / rate))
     end
     return st
 end
@@ -450,20 +434,19 @@ function TTK.Plan() return plan end
 ------------------------------------------------------------------------
 -- the frame on screen
 ------------------------------------------------------------------------
--- tracks[n].gates[k]: one frame per band and remembered target; the game makes
--- the band the target was in at its first change visible. bands[k]: what is shown
--- for band k (number, alert layers), one set for all targets, moved into the
--- current target's gates
+-- band: what is shown for a target whose health only the game knows (number,
+-- alert layers). The sample's lines also show the number where the health can be read
 local anchor, holder, content, measure, marksFrame
 local sample, sampleBg, sampleLabel, samplePulse, sampleGlow, sampleMarkName, sampleMarkTime
 local pending
 local markNames = {}
-local tracks, bands = {}, {}
-local cur          -- the current target's track
+local band
+local cur          -- the current target: guid, t0 (clock started), start (health share then),
+                   -- uncertain (that share is a guess), hit (last health change)
+local due = 0      -- seconds fought at which the number is worked out next
 local broken       -- the game did not answer as expected: shown once
 local noCurves     -- the client lacks the curve API
 local previewUntil, previewFrom
-local sweep = { on = false, next = 1, track = nil, t0 = nil, left = 0, keyA = nil, keyB = nil, spread = PASS }
 local events       -- the frame with the target's events (registered while on)
 
 local function Broken()
@@ -512,7 +495,7 @@ local function NewMarkTime(parent)
     return fs
 end
 
--- a band: the number (ready) and, exactly where it is hidden, the placeholder (wait)
+-- the number (ready) and, exactly where it is hidden, the placeholder (wait)
 local function NewBand()
     local c = { layers = {} }
     local h = CreateFrame("Frame", nil, content)
@@ -600,39 +583,13 @@ local function StyleMarks()
     end
 end
 
-local function NewTrack()
-    local t = { gates = {}, used = 0 }
-    for k = 1, #BANDS do
-        local g = CreateFrame("Frame", nil, content)
-        g:SetAllPoints(content)
-        g:SetAlpha(0)
-        t.gates[k] = g
-    end
-    return t
-end
-
-local function Reset(t)
-    t.t0, t.last, t.first, t.midFight, t.hit = nil, nil, nil, nil, nil
-    for k = 1, #BANDS do t.gates[k]:SetAlpha(0) end
-end
-
--- move what is shown into this target's gates, hidden until the next update fills it
-local function Attach(t)
-    for k, c in ipairs(bands) do
-        c.ready:SetAlpha(0)
-        c.wait:SetAlpha(1)
-        c.holder:SetParent(t.gates[k])
-        Levels(c)
-    end
-end
-
-local function SampleText() return S().format == "sec" and "817" or "13:37" end
+local function SampleText() return Prefix() .. (S().format == "sec" and "817" or "13:37") end
 
 -- size of the frame: the widest text it can show, plus a margin
 local function SizeAnchor()
     local s = S()
     StyleText(measure)
-    measure:SetText(s.format == "sec" and "888" or "88:88")
+    measure:SetText(Prefix() .. (s.format == "sec" and "888" or "88:88"))
     local w = measure:GetStringWidth() or (s.size * 3)
     local h = measure:GetStringHeight() or s.size
     w, h = math.floor(w + s.size * 0.6 + 0.5), math.floor(h + s.size * 0.35 + 0.5)
@@ -671,67 +628,111 @@ end
 ------------------------------------------------------------------------
 -- following the target
 ------------------------------------------------------------------------
-local useCount = 0
-local function TargetChanged()
-    local had = cur
-    cur = nil
-    sweep.on = false
-    if not anchor then return end
-    if had then
-        for _, c in ipairs(bands) do
-            c.ready:SetAlpha(0)
-            c.wait:SetAlpha(1)
-        end
-    end
-    if #tracks == 0 or not Hostile() then return end
+local active = false   -- you are in combat
+local before, held     -- health share and id of the target you picked before the fight
+local seen, ring, ringAt = {}, {}, 0 -- remembered targets by id; the oldest makes room
+
+local function InCombat() return Bool(UnitAffectingCombat, "player") == true or Bool(InCombatLockdown) == true end
+local function TargetId()
     local guid = Plain(UnitGUID, "target")
-    if type(guid) ~= "string" then guid = nil end
-    local oldest
-    for _, t in ipairs(tracks) do
-        if guid and t.guid == guid then cur = t; break end
-        if not oldest or t.used < oldest.used then oldest = t end
-    end
-    if not cur then
-        cur = oldest
-        Reset(cur)
-        cur.guid = guid
-        -- already fighting when you picked it: its opener (the tank alone) is over
-        cur.midFight = Bool(UnitAffectingCombat, "target") == true
-    end
-    useCount = useCount + 1
-    cur.used = useCount
-    Attach(cur)
+    if type(guid) == "string" and guid ~= "" then return guid end
+end
+-- the target's health share where the client lets an addon read it, else nil
+local function Readable()
+    local h = Plain(UnitHealthPercent, "target", true)
+    if type(h) ~= "number" or h <= 0 then return nil end
+    if h > 1 then h = h / 100 end
+    return h <= 1 and h or nil
+end
+local function Forget(guid) if guid then seen[guid] = nil end end
+local function ForgetAll()
+    for k in pairs(seen) do seen[k] = nil end
+    for k in pairs(ring) do ring[k] = nil end
+    ringAt, cur, before, held = 0, nil, nil, nil
 end
 
--- the target's health changed: the first change starts the count
--- health: true for UNIT_HEALTH, false for UNIT_COMBAT (also misses and dodges)
-local wanted = false -- set by Refresh: the number may show here, for this target
-local function HealthChanged(health)
-    if broken or noCurves or not cur then return end
-    local now = GetTime()
-    if cur.t0 then -- counting already: only the times (the cheap, common case in a long fight)
-        cur.last = now
-        if health then cur.hit = now end
+-- readable health: its changes in the last WINDOW seconds, and the damage from them
+local smp = { t = {}, h = {}, rate = nil, at = nil, updated = nil }
+local plain -- what the readable number shows until it is due again
+local function ClearSamples()
+    for i = #smp.t, 1, -1 do smp.t[i], smp.h[i] = nil, nil end
+    smp.rate, smp.at, smp.updated, plain = nil, nil, nil, nil
+end
+local function AddSample(e, h)
+    local t, hs = smp.t, smp.h
+    local n = #t
+    if hs[n] == h then return end
+    n = n + 1
+    t[n], hs[n], smp.at = e, h, e
+    while n > SAMPLES or (n > 2 and t[2] < e - WINDOW) do
+        table.remove(t, 1); table.remove(hs, 1)
+        n = n - 1
+    end
+    if e <= 0 then return end
+    local whole = (cur.start - h) / e -- share lost a second since the start
+    if n < 4 or e - t[1] < 1.5 then
+        if e >= S().delay then smp.rate, smp.updated = whole, e end
         return
     end
-    if not wanted or not Hostile() then return end
-    cur.last = now
-    if health then cur.hit = now end
-    cur.first = cur.first or now
-    -- in a group, a pull you saw start: leave out its opener (often the tank alone)
-    if not cur.midFight and Bool(IsInGroup) == true and now - cur.first < OPENER then return end
-    for k, b in ipairs(BANDS) do
-        gateCurve:ClearPoints()
-        gateCurve:AddPoint(0, OFF)
-        gateCurve:AddPoint(b.lo, ON)
-        if b.hi <= 1 then gateCurve:AddPoint(b.hi, OFF) end
-        if not GameAlpha(cur.gates[k], gateCurve) then
-            Reset(cur)
-            Broken()
-            return
-        end
+    -- the straight line that fits the recent changes best
+    local mt, mh = 0, 0
+    for i = 1, n do mt, mh = mt + t[i] / n, mh + hs[i] / n end
+    local up, down = 0, 0
+    for i = 1, n do
+        up = up + (t[i] - mt) * (hs[i] - mh)
+        down = down + (t[i] - mt) ^ 2
     end
-    cur.t0 = now
+    if down <= 0 then return end
+    local want = RECENT * math.max(0, -up / down) + (1 - RECENT) * whole
+    if smp.rate then
+        smp.rate = smp.rate + (1 - math.exp((smp.updated - e) / SMOOTH)) * (want - smp.rate)
+    else
+        smp.rate = whole
+    end
+    smp.updated = e
+end
+-- seconds left and the share lost a second; nil without damage
+local function ReadableLeft(e, h)
+    local at = smp.at or e
+    local hold = math.min(HOLD, e - at)
+    local rate = smp.rate or (cur.start - h) / math.max(0.001, at)
+    if e - at > hold then rate = rate * at / (e - hold) end -- no damage for a while: it climbs
+    if rate <= 0 then return nil end
+    return math.max(0, h / rate - hold), rate
+end
+
+-- starts the clock for the target, or takes up the one it had (pull: the fight begins now)
+local function Start(pull)
+    if cur or not active or not Hostile() then return end
+    local now, guid, h = GetTime(), TargetId(), Readable()
+    if pull and not h and (not held or not guid or held == guid) then h = before end
+    before, held = nil, nil
+    ClearSamples()
+    due = 0
+    local old = guid and seen[guid]
+    if old and not (h and (old.uncertain or h >= old.start)) then
+        cur = old
+        cur.hit = nil
+        return
+    end
+    cur = { guid = guid, t0 = now, start = h or 1, uncertain = not h and not pull }
+    if h then AddSample(0, h) end
+    if guid then
+        ringAt = ringAt % SLOTS + 1
+        local gone = ring[ringAt]
+        if gone and seen[gone.guid] == gone then seen[gone.guid] = nil end
+        ring[ringAt], seen[guid] = cur, cur
+    end
+end
+
+local function TargetChanged()
+    cur, before, held = nil, nil, nil
+    ClearSamples()
+    if active then
+        Start(false)
+    elseif Hostile() then
+        before, held = Readable(), TargetId()
+    end
 end
 
 ------------------------------------------------------------------------
@@ -843,17 +844,13 @@ local function Windows(frame, wins, n, T, s)
     return GameAlpha(frame, winCurve)
 end
 
-local function UpdateBand(k, T)
-    local c = bands[k]
-    local s = BANDS[k].start
+-- T: seconds fought
+local function UpdateBand(T)
+    local c = band
+    local s = cur.start
     local st = S()
-    -- shown once enough health is gone, and while no more than maxShow seconds are left
-    local top = math.min(s - MIN_LOSS, At(st.maxShow, s))
-    if top <= 0 then
-        c.ready:SetAlpha(0)
-        c.wait:SetAlpha(1)
-        return true
-    end
+    local lead = Prefix() .. (cur.uncertain and "~" or "")
+    local top = At(st.maxShow, s) -- shown while no more than maxShow seconds are left
     local nMarks = 0
     local text
     if st.format == "sec" then
@@ -867,7 +864,7 @@ local function UpdateBand(k, T)
         end
         local okV, v = GameNumber(ttdCurve)
         if not okV then return false end
-        local ok, txt = pcall(string.format, "%d", v)
+        local ok, txt = pcall(string.format, "%s%d", lead, v)
         if not ok then return false end
         text = txt
     else
@@ -901,7 +898,7 @@ local function UpdateBand(k, T)
         local okM, m = GameNumber(minCurve)
         local okS, sec = GameNumber(secCurve)
         if not (okM and okS) then return false end
-        local ok, txt = pcall(string.format, "%d:%02d", m, sec)
+        local ok, txt = pcall(string.format, "%s%d:%02d", lead, m, sec)
         if not ok then return false end
         text = txt
     end
@@ -943,7 +940,7 @@ local function UpdateBand(k, T)
             if P.t > 1 then hi = math.min(hi, K[P.t - 1].at - T) end
             if hi > lo + MIN_WIN and hi > MIN_WIN then
                 layer.text:SetText(text)
-                if P.pulse then layer.glow:SetText(text) end
+                if P.pulse then layer.glow:SetText(text); Pulse(layer.anim, true) end
                 if not Window(layer.frame, lo, hi, T, s) then return false end
             else
                 layer.frame:SetAlpha(0)
@@ -956,10 +953,11 @@ local function UpdateBand(k, T)
     return true
 end
 
--- the sample countdown: plain numbers, the addon picks colour, text and pulse itself
-local function ShowSample(now)
-    local v = math.max(previewUntil - now, 0)
-    local st = TTK.SampleState(v, previewFrom)
+-- plain numbers (the sample, readable health): the addon picks colour, text and pulse itself
+local function ShowPlain(st)
+    sample:Show()
+    sampleBg:SetColorTexture(0, 0, 0, S().bgAlpha)
+    sampleBg:SetShown(S().background)
     sample:SetText(st.text)
     sample:SetTextColor(st.r, st.g, st.b, 1)
     if st.label then
@@ -996,9 +994,6 @@ function TTK.Refresh()
     elseif not sampling then
         previewUntil = nil
     end
-    if not previewUntil then Pulse(samplePulse, false) end
-    local sweeping = sweep.on
-    sweep.on = false -- back on below, only when the number is to be worked out
     sampleLabel:Hide()
     sampleMarkName:Hide()
     sampleMarkTime:Hide()
@@ -1006,46 +1001,47 @@ function TTK.Refresh()
         content:Hide()
         marksFrame:Hide()
         pending:Hide()
-        sample:Show()
-        sampleBg:SetColorTexture(0, 0, 0, s.bgAlpha)
-        sampleBg:SetShown(s.background)
-        ShowSample(now)
+        ShowPlain(TTK.SampleState(math.max(previewUntil - now, 0), previewFrom))
         anchor:Show()
         return
     end
     sample:Hide()
     sampleBg:Hide()
     pending:Hide()
-    wanted = false
-    if broken or noCurves or not TTK.AllowedHere() or not cur or not Hostile() or not WantedTarget() then
+    -- a target that became attackable in the fight
+    if not cur then Start(false) end
+    local hostile = Hostile()
+    if cur and not hostile then
+        if Bool(UnitIsDeadOrGhost, "target") == true then Forget(TargetId() or cur.guid) end
+        cur = nil
+    end
+    if broken or noCurves or not cur or not band or not TTK.AllowedHere() or not WantedTarget()
+        or (cur.uncertain and s.skipLate) then
+        Pulse(samplePulse, false)
         anchor:Hide()
         return
     end
-    wanted = true
-    -- out of combat and quiet for a while (evaded, reset): start over at the next change
-    local fighting = Bool(UnitAffectingCombat, "target")
-    if fighting == false and now - (cur.last or 0) > EVADE then
-        if cur.t0 or cur.first or cur.last then Reset(cur) end
-        anchor:Hide()
-        return
-    end
-    if not cur.t0 then
-        -- being fought, no estimate yet: the placeholder, and the phase timer names (exact from the start)
+    local e = now - cur.t0
+    local h = Readable()
+    if h and h < cur.start then AddSample(e, h) else ClearSamples() end
+    if h and e >= s.delay then
+        -- the health can be read: plain numbers
         content:Hide()
-        if fighting ~= true then
-            anchor:Hide()
-            return
+        marksFrame:Hide()
+        if not plain or e >= due then
+            plain = nil
+            local v, rate
+            if h < cur.start then v, rate = ReadableLeft(e, h) end
+            if v and v < s.maxShow then
+                plain = TTK.SampleState(v, e + v, h, rate)
+                due = v > 10 and NextSecond(e) or 0
+            end
         end
-        if not UpdateMarks() then
-            Broken()
-            anchor:Hide()
-            return
-        end
-        marksFrame:Show()
-        pending:Show()
+        if plain then ShowPlain(plain) else Pulse(samplePulse, false); pending:Show() end
         anchor:Show()
         return
     end
+    Pulse(samplePulse, false)
     if not UpdateMarks() then
         Broken()
         anchor:Hide()
@@ -1053,60 +1049,28 @@ function TTK.Refresh()
     end
     marksFrame:Show()
     anchor:Show()
-    local T = now - cur.t0
-    if T < MIN_TIME then
+    if e < s.delay then -- too early: the placeholder, and the phase timer names (exact from the start)
         content:Hide()
         pending:Show()
         return
     end
-    if not (sweeping and sweep.track == cur and sweep.t0 == cur.t0) then
-        -- a new fight or target: each band shows once it has been worked out for it
-        for _, c in ipairs(bands) do
-            c.ready:SetAlpha(0)
-            c.wait:SetAlpha(1)
+    if e >= due then
+        due = cur.hit and NextSecond(e) or e + math.min(0.9, math.max(0.5, e / 60))
+        if not UpdateBand(Anchor(cur, now)) then
+            Broken()
+            anchor:Hide()
+            return
         end
-        sweep.track, sweep.t0, sweep.next = cur, cur.t0, 1
-        sweep.left, sweep.spread = #BANDS, FIRST_PASS
-        sweep.keyA, sweep.keyB = PassKey(cur, now)
     end
-    sweep.on = true
     content:Show()
-end
-
--- this frame's share of the current pass; a new pass only when something changed.
--- false when the game did not answer
-local function Sweep(dt)
-    if not (cur and cur == sweep.track and cur.t0 == sweep.t0) then return true end
-    local now = GetTime()
-    if sweep.left <= 0 then
-        local a, b = PassKey(cur, now)
-        if a == sweep.keyA and b == sweep.keyB then return true end
-        sweep.keyA, sweep.keyB, sweep.left, sweep.spread = a, b, #BANDS, PASS
-    end
-    local T = Anchor(cur, now)
-    sweep.budget = (sweep.budget or 0) + #BANDS * dt / sweep.spread
-    local n = math.min(sweep.left, math.floor(sweep.budget), MAX_BANDS)
-    sweep.budget = sweep.budget - n
-    if sweep.left - n <= 0 then sweep.budget = 0 end
-    sweep.left = sweep.left - n
-    for _ = 1, n do
-        local k = sweep.next
-        if not UpdateBand(k, T) then return false end
-        local layers = bands[k].layers
-        for p, P in ipairs(plan.pairs) do
-            if P.pulse then Pulse(layers[p].anim, true) end
-        end
-        sweep.next = k % #BANDS + 1
-    end
-    return true
 end
 
 function TTK.ApplyStyle()
     BuildPlan() -- (also without the display: the page's preview reads it)
     if not anchor then return end
     local s = S()
-    sweep.left, sweep.keyA = 0, nil -- settings changed: every band again, at once
-    for _, c in ipairs(bands) do StyleBand(c) end
+    due, plain = 0, nil -- settings changed: the number again, at once
+    if band then StyleBand(band) end
     StyleMarks()
     StyleText(sample)
     StyleText(pending)
@@ -1164,23 +1128,11 @@ local function CreateDisplay()
         elapsed = elapsed + dt
         if elapsed >= TICK then
             elapsed = 0
+            if active and not InCombat() then active = false; ForgetAll() end
             TTK.Refresh()
-        end
-        if sweep.on and not Sweep(dt) then
-            sweep.on = false
-            Broken()
-            anchor:Hide()
         end
     end)
     TTK.ticker = ticker
-end
-
--- the bands and remembered targets (most of the frames): only once it is switched on
-local function BuildBands()
-    if #tracks > 0 then return end
-    for i = 1, SLOTS do tracks[i] = NewTrack() end
-    for k = 1, #BANDS do bands[k] = NewBand() end
-    Attach(tracks[1])
 end
 
 -- the target's events only while it is on (UNIT_HEALTH fires often)
@@ -1188,22 +1140,29 @@ local function Listen(on)
     if not events then
         events = CreateFrame("Frame")
         events:SetScript("OnEvent", ns.Timed("event", "TTK.lua: target", function(_, event, unit)
-            if event == "PLAYER_TARGET_CHANGED" or event == "PLAYER_ENTERING_WORLD" then
+            if event == "UNIT_HEALTH" then
+                if cur and unit == "target" then cur.hit = GetTime() end
+                return
+            elseif event == "PLAYER_REGEN_DISABLED" then
+                active = true
+                Start(true)
+            elseif event == "PLAYER_REGEN_ENABLED" or event == "PLAYER_LEAVING_WORLD" then
+                active = false
+                ForgetAll()
+            else
+                if event == "PLAYER_ENTERING_WORLD" then ForgetAll() end
+                if event == "PLAYER_ENTERING_WORLD" or not active then active = InCombat() end
                 TargetChanged()
-                TTK.Refresh()
-            elseif unit == "target" then
-                HealthChanged(event == "UNIT_HEALTH")
             end
+            TTK.Refresh()
         end))
     end
     if on == events.on then return end
     events.on = on
     if on then
-        events:RegisterEvent("PLAYER_TARGET_CHANGED")
-        events:RegisterEvent("PLAYER_ENTERING_WORLD")
-        for _, e in ipairs({ "UNIT_HEALTH", "UNIT_COMBAT" }) do
-            if not pcall(events.RegisterUnitEvent, events, e, "target") then pcall(events.RegisterEvent, events, e) end
-        end
+        for _, e in ipairs({ "PLAYER_TARGET_CHANGED", "PLAYER_ENTERING_WORLD", "PLAYER_LEAVING_WORLD",
+            "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED" }) do events:RegisterEvent(e) end
+        if not pcall(events.RegisterUnitEvent, events, "UNIT_HEALTH", "target") then pcall(events.RegisterEvent, events, "UNIT_HEALTH") end
     else
         events:UnregisterAllEvents()
     end
@@ -1214,14 +1173,15 @@ function TTK.Update()
     local s = S()
     local need = s.enabled or Q.Sample("ttk")
     if need and not anchor then CreateDisplay() end
-    if s.enabled and not noCurves and anchor then BuildBands() end
+    if s.enabled and not noCurves and anchor and not band then band = NewBand() end
     Listen(s.enabled and not noCurves)
     if not anchor then return end
     TTK.ticker:SetShown(need and true or false)
     if not s.enabled then
-        cur = nil
-        sweep.on = false
-    elseif not cur then
+        active = false
+        ForgetAll()
+    elseif not active then
+        active = InCombat() -- switched on in a fight
         TargetChanged()
     end
     TTK.ApplyStyle()
@@ -1233,7 +1193,7 @@ function TTK.Unsupported() return noCurves == true end
 
 -- for the offline tests
 TTK.test = {
-    bands = bands, tracks = tracks, markNames = markNames, plan = plan,
+    markNames = markNames, plan = plan, Band = function() return band end, IsActive = function() return active end,
     Current = function() return cur end, Anchor = function() return anchor end,
     Events = function() return events end, Sample = function() return sample, sampleLabel end,
     IsBroken = function() return broken end,

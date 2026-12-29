@@ -35,6 +35,7 @@ local function dialog(name, w, h)
     d.rule:SetPoint("TOPLEFT", 0, -46); d.rule:SetPoint("TOPRIGHT", 0, -46)
     return d
 end
+D.Dialog = dialog
 
 local function cap(parent, text)
     local t = UI.Text(parent, 10, "textDim", "LEFT", nil, true)
@@ -539,8 +540,9 @@ function D.ExchangeParse()
         local names = {}
         for k, s in ipairs(cmp.changedSpecs) do if k <= 3 then names[#names + 1] = Bis.SpecName(s) end end
         if #cmp.changedSpecs > 3 then names[#names + 1] = "+" .. (#cmp.changedSpecs - 3) end
-        lines[#lines + 1] = Theme.HexColor("textDim", (#names > 0 or cmp.changedItems > 0)
-            and L.BIS_X_CHANGED:format(cmp.changedItems, table.concat(names, ", ")) or L.BIS_X_CHANGED_NONE)
+        lines[#lines + 1] = Theme.HexColor("textDim", (#names > 0 or cmp.changedItems > 0 or (cmp.changedEnch or 0) > 0)
+            and (L.BIS_X_CHANGED:format(cmp.changedItems, #names > 0 and table.concat(names, ", ") or "–")
+                .. ((cmp.changedEnch or 0) > 0 and L.BIS_X_CHANGED_ENCH:format(cmp.changedEnch) or "")) or L.BIS_X_CHANGED_NONE)
     end
     st:SetText(table.concat(lines, "\n"))
     ex.cmp = cmp

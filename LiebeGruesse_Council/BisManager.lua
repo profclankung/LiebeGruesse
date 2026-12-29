@@ -146,39 +146,54 @@ local function makeRow(parent, mirrored)
     b.name:SetWordWrap(false)
     b.sub = UI.Text(b, 10.5, "textDim", side)
     b.sub:SetWordWrap(false)
+    b.ench = UI.Text(b, 10.5, "good", side)
+    b.ench:SetWordWrap(false)
+    b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     b.right = UI.Text(b, 13, "good", other, nil, true)
     b.mark = UI.Icon(b, "check", 14, "good")
     b.sel = UI.Fill(b, "accent", "ARTWORK")
     b.sel:SetWidth(2)
     b.sel:Hide()
+    -- the texts: item, slot and raid, the enchant – in a low row the enchant takes the raid's place
+    function b:Lines()
+        local side, other = self.mirrored and "RIGHT" or "LEFT", self.mirrored and "LEFT" or "RIGHT"
+        local d, edge, e = self.textX, self.mirrored and 56 or -56, self.enchText
+        for _, fs in ipairs({ self.name, self.sub, self.ench }) do fs:ClearAllPoints() end
+        self.sub:SetShown(not self.low)
+        self.ench:SetShown(self.tall and e ~= nil)
+        self.ench:SetText(e or "")
+        self.sub:SetText((self.slotText or "") .. (e and not self.tall and (Theme.HexColor("muted", "  ·  ") .. e) or self.raidText or ""))
+        if self.low then
+            self.name:SetPoint(side, self, side, d, 0)
+            self.name:SetPoint(other, self, other, edge, 0)
+            return
+        end
+        local up = self.tall and e and 8 or 1
+        self.name:SetPoint("BOTTOM" .. side, self, side, d, up)
+        self.name:SetPoint("BOTTOM" .. other, self, other, edge, up)
+        self.sub:SetPoint("TOP" .. side, self, side, d, up - 4)
+        self.sub:SetPoint("TOP" .. other, self, other, edge, up - 4)
+        self.ench:SetPoint("TOP" .. side, self, side, d, up - 17)
+        self.ench:SetPoint("TOP" .. other, self, other, edge, up - 17)
+    end
     -- flat: icon left like the left column (the slot list beside a slot's list)
     function b:Size(h, compact, flat)
         local mirrored = self.mirror0 and not flat
         self.mirrored = mirrored
         local side, other = mirrored and "RIGHT" or "LEFT", mirrored and "LEFT" or "RIGHT"
-        self.name:SetJustifyH(side); self.sub:SetJustifyH(side)
+        self.name:SetJustifyH(side); self.sub:SetJustifyH(side); self.ench:SetJustifyH(side)
         self.right:SetJustifyH(other)
         self.sel:ClearAllPoints()
         self.sel:SetPoint("TOP" .. side, 1, -1); self.sel:SetPoint("BOTTOM" .. side, 1, 1)
         self:SetHeight(h)
         local sz = math.floor(math.max(18, math.min(38, h - 10)))
         self.icon:SetSize(sz, sz)
-        self.icon:ClearAllPoints(); self.name:ClearAllPoints(); self.sub:ClearAllPoints()
+        self.icon:ClearAllPoints()
         self.right:ClearAllPoints(); self.mark:ClearAllPoints()
         local d = mirrored and -(sz + 18) or (sz + 18)
         self.icon:SetPoint(side, mirrored and -8 or 8, 0)
-        local edge = mirrored and 56 or -56
-        if compact or h < 32 then
-            self.name:SetPoint(side, self, side, d, 0)
-            self.name:SetPoint(other, self, other, edge, 0)
-            self.sub:Hide()
-        else
-            self.name:SetPoint("BOTTOM" .. side, self, side, d, 1)
-            self.name:SetPoint("BOTTOM" .. other, self, other, edge, 1)
-            self.sub:SetPoint("TOP" .. side, self, side, d, -3)
-            self.sub:SetPoint("TOP" .. other, self, other, edge, -3)
-            self.sub:Show()
-        end
+        self.textX, self.low, self.tall = d, compact or h < 32, h >= 48
+        self:Lines()
         self.right:SetPoint(other, mirrored and 12 or -12, 0)
         self.mark:SetPoint(other, mirrored and 12 or -12, 0)
     end
@@ -198,10 +213,12 @@ local function makeRow(parent, mirrored)
             GameTooltip:AddLine(L.BISM_DROPS_FROM:format(self.from), 0.6, 0.8, 1)
         end
         GameTooltip:Show()
+        ns.Enchants.AddTip(self.spec, self.entry)
         for _, t in ipairs({ _G.ShoppingTooltip1, _G.ShoppingTooltip2 }) do if t then t:Hide() end end
     end)
     b:SetScript("OnLeave", function(self) UI.Skin(self, "row", "borderDim"); GameTooltip:Hide() end)
-    b:SetScript("OnClick", function(self)
+    b:SetScript("OnClick", function(self, button)
+        if button == "RightButton" then ns.Enchants.Menu(self.spec, self.entry); return end
         if IsModifiedClick and IsModifiedClick("CHATLINK") and self.item then
             local link = Items.Link(self.item)
             if link and ChatEdit_InsertLink then ChatEdit_InsertLink(link) end
@@ -215,12 +232,16 @@ local function makeRow(parent, mirrored)
     function b:Set(st, plain)
         local id = self.id
         self.sel:SetShown(state.detail and state.slot == id or false)
+        self.spec, self.entry = st and st.spec, st and st.bisEntry
+        self.enchText = ns.Enchants.Line(self.spec, self.entry)
         if not st or not st.bis then
             self.item = nil
             self.icon:SetItem(nil)
             if self.icon.SetEmpty then self.icon:SetEmpty() end
             self.name:SetText(Theme.HexColor(NOLIST[id] and "muted" or "textDim", slotName(id)))
-            self.sub:SetText(NOLIST[id] and "" or Theme.HexColor("muted", st and st.blocked and L.BISM_OFF_BLOCKED or L.BIS_MY_ST_NOLIST))
+            self.raidText = nil
+            self.slotText = (NOLIST[id] and "" or Theme.HexColor("muted", st and st.blocked and L.BISM_OFF_BLOCKED or L.BIS_MY_ST_NOLIST))
+            self:Lines()
             self.right:SetText(""); self.mark:Hide()
             self:SetAlpha((NOLIST[id] or st and st.blocked) and 0.55 or 1)
             return
@@ -244,7 +265,9 @@ local function makeRow(parent, mirrored)
         -- the grey icon, worn the tick, stored a word
         self.from = from
         local status = not plain and st.status == "stored" and Theme.HexColor("lapis", "  " .. L.BISM_ST_STORED) or ""
-        self.sub:SetText(Theme.HexColor("textDim", slotName(id)) .. status .. ((raid or boss) and Theme.HexColor("muted", "  ·  " .. (raid or boss)) or ""))
+        self.slotText = Theme.HexColor("textDim", slotName(id)) .. status
+        self.raidText = (raid or boss) and Theme.HexColor("muted", "  ·  " .. (raid or boss)) or ""
+        self:Lines()
         self.mark:SetShown(not plain and st.status == "worn")
         if plain or st.status == "worn" or not st.delta then
             self.right:SetText(plain and "" or (st.status == "worn" and "" or Theme.HexColor("muted", "?")))
@@ -620,6 +643,21 @@ function buildPlan(body)
     det.from = UI.Text(det, 11, "textDim", "LEFT")
     det.from:SetPoint("TOPLEFT", det.icon, "BOTTOMLEFT", 0, -10)
     det.from:SetWordWrap(true); det.from:SetJustifyV("TOP")
+    -- the enchant of the item looked at; whoever edits the lists changes it here too
+    det.ench = CreateFrame("Button", nil, det)
+    det.ench:SetHeight(15)
+    det.ench:SetPoint("TOPLEFT", det.from, "BOTTOMLEFT", 0, -5)
+    det.ench.text = UI.Text(det.ench, 11, "good", "LEFT")
+    det.ench.text:SetAllPoints()
+    det.ench.text:SetWordWrap(false)
+    det.ench:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    det.ench:SetScript("OnEnter", function(self)
+        ns.TipOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:SetText(L.ENCH_COL, 1, 1, 1)
+        ns.Enchants.AddTip(self.spec, self.entry)
+    end)
+    det.ench:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    det.ench:SetScript("OnClick", function(self) ns.Enchants.Open(self.spec, self.entry) end)
     det.cmpCap = UI.Text(det, 10, "accent", "LEFT", nil, true)
     det.cmpCap:SetText(ns.Upper(L.BISM_COMPARE))
     det.cmp = {}
@@ -635,7 +673,7 @@ function buildPlan(body)
     -- the search and the list right under the item and its comparison
     function det.placeList()
         local lines = math.max(4, det.nCmp or 0)
-        local listTop = math.max(72 + lines * 17, 50 + 40 + 10 + (det.from:GetStringHeight() or 14)) + 14
+        local listTop = math.max(72 + lines * 17, 50 + 40 + 10 + (det.from:GetStringHeight() or 14) + (det.ench:IsShown() and 20 or 0)) + 14
         det.search:ClearAllPoints(); det.search:SetPoint("TOPLEFT", 12, -listTop)
         -- (one short line beside the search: wrapped beside the buttons it ran into the list)
         det.hint:ClearAllPoints(); det.hint:SetPoint("TOPLEFT", 12 + 220 + 12, -(listTop + 7)); det.hint:SetPoint("TOPRIGHT", -12, -(listTop + 7))
@@ -678,7 +716,7 @@ function buildPlan(body)
         },
         isSelected = function(r) return state.pick == r.e.i end,
         rowMark = function(r) if r.worn then return "good", 0.08 end end,
-        onEnter = function(line, r) ns.Items.ShowTooltip(line, "item:" .. r.e.i) end,
+        onEnter = function(line, r) ns.Items.ShowTooltip(line, "item:" .. r.e.i); ns.Enchants.AddTip(specOf(), r.e) end,
         -- drag an item to another place: the new order as a suggestion
         onDragRow = function(from, to)
             if not isMe() or foreign() or not ns.BisDialogs then return end
@@ -696,16 +734,23 @@ function buildPlan(body)
                 return
             end
             -- right-click: small changes as a suggestion to the officers
-            if not isMe() or foreign() or not ns.BisDialogs then return end
+            -- (the enchant: whoever edits the lists, for every spec)
+            local ench = ns.Enchants.MenuEntry(specOf(), r.e)
+            if not isMe() or foreign() or not ns.BisDialogs then
+                if ench then UI.ContextMenu({ ench }) end
+                return
+            end
             local spec, slot, id = specOf(), state.slot, r.e.i
             local first, last = r.k == 1, r.k == r.n
-            UI.ContextMenu({
+            local menu = {
                 { text = L.BIS_ROW_AS_BIS, disabled = (r.tier == "p1" and not r.e.a) or nil, func = function() ns.BisDialogs.Suggest(spec, slot, id, "bis") end },
                 { text = L.BIS_ROW_AS_ALT, disabled = (r.e.a and true) or nil, func = function() ns.BisDialogs.Suggest(spec, slot, id, "alt") end },
                 { text = L.BIS_ROW_UP, disabled = first or nil, func = function() ns.BisDialogs.Order(spec, slot, id, -1) end },
                 { text = L.BIS_ROW_DOWN, disabled = last or nil, func = function() ns.BisDialogs.Order(spec, slot, id, 1) end },
                 { text = L.BIS_ROW_ORDER, func = function() ns.BisDialogs.Order(spec, slot, id) end },
-            })
+            }
+            if ench then menu[#menu + 1] = ench end
+            UI.ContextMenu(menu)
         end,
     })
     det.suggest = UI.Button(det, L.BIS_MY_SUGGEST, 210, 26, function()
@@ -756,7 +801,7 @@ function buildPlan(body)
             local half = math.floor((dw - 36) / 2)
             det.gain:ClearAllPoints(); det.gain:SetPoint("TOPRIGHT", det, "TOPLEFT", 14 + half, -52)
             det.name:SetPoint("RIGHT", det.gain, "LEFT", -10, 0)
-            det.from:SetWidth(half)
+            det.from:SetWidth(half); det.ench:SetWidth(half)
             det.cmpCap:ClearAllPoints(); det.cmpCap:SetPoint("TOPLEFT", 28 + half, -52)
             -- the compare lines end above the buttons and the hint (76 from the bottom)
             -- (and leave the search and two rows of the list: 14 + 32 + 2 × 40 above the 76)
@@ -954,6 +999,14 @@ local function drawDetail(plan, p, spec, gear, mine, plain)
     else
         det.name:SetText(Theme.HexColor("muted", st.blocked and L.BISM_OFF_BLOCKED or L.BIS_MY_EMPTY_SLOT)); det.status:SetText(""); det.from:SetText(""); det.gain:SetText("")
     end
+    -- (the item's own line in the slot's list, for its enchant)
+    local pickEntry
+    for _, e in ipairs(st.entries or {}) do if e.i == pickId then pickEntry = e end end
+    det.ench.spec, det.ench.entry = spec, pickEntry or st.bisEntry
+    local line = pickItem and ns.Enchants.Line(spec, det.ench.entry)
+    if pickItem and not line and ns.Enchants.MenuEntry(spec, det.ench.entry) then line = Theme.HexColor("muted", L.ENCH_NONE) end
+    det.ench:SetShown(line ~= nil)
+    det.ench.text:SetText(line or "")
     -- compared with what is worn: the stats either item has, weighted ones first
     local a = (worn and not plain) and W.ItemStats(worn) or {}
     local b = pickItem and W.ItemStats(pickItem) or {}
@@ -1604,6 +1657,16 @@ if ns.Shoot then
         if ns.Bis and ns.Bis.MayImport() then table.insert(list, 3, { name = "bis-raiders", page = "mybis", setup = tab("raiders") }) end
         list[#list + 1] = { name = "bis-window", setup = function() MyBis.Open(); view.bar:Select("plan") end,
             target = function() return win end, cleanup = function() if win then win:Hide() end end }
+        -- the window to pick an enchant (officers and the council)
+        if ns.Enchants.MayEdit() then
+            list[#list + 1] = { name = "bis-enchant", setup = function()
+                    local spec = specOf()
+                    local e = MyBis.SlotEntries(spec, 5)[1]
+                    if e then ns.Enchants.Open(spec, e) end
+                end,
+                target = function() return ns.Enchants.Window() end,
+                cleanup = function() local f = ns.Enchants.Window(); if f then f:Hide() end end }
+        end
         local R = ns.CommunityRaid
         if R and R.ShowRecap then
             list[#list + 1] = { name = "raid-recap", wait = 1.5, setup = function() if ns.Test and ns.Test.Awards then ns.Test.Awards() else R.ShowRecap(nil, true) end end,

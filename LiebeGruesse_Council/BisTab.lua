@@ -300,14 +300,17 @@ function ns.CouncilTabs.Bis(holder)
               text = function(r)
                   local boss, raid = Bis.Source(r.e.i)
                   local from = (raid and boss) and (boss .. " · " .. raid) or (boss or raid or "")
-                  return itemText(r.e.i) .. (from ~= "" and ("\n" .. Theme.HexColor("textDim", from)) or "")
+                  local ench = ns.Enchants.Line(state.spec, r.e)
+                  local sub = (ench or "") .. (from ~= "" and Theme.HexColor("textDim", (ench and " · " or "") .. from) or "")
+                  return itemText(r.e.i) .. (sub ~= "" and ("\n" .. sub) or "")
               end },
             { key = "d", title = L.BIS_MY_COL_VS, width = 52, align = "CENTER",
               text = function(r) return Theme.HexColor(r.e.a and "textDim" or "good", Bis.DeltaText(r.e)) end },
         },
         rowMark = function(r) if not r.e.a then return "good", 0.06 end end,
-        onEnter = function(line, r) Items.ShowTooltip(line, "item:" .. r.e.i) end,
-        onClick = function(r)
+        onEnter = function(line, r) Items.ShowTooltip(line, "item:" .. r.e.i); ns.Enchants.AddTip(state.spec, r.e) end,
+        onClick = function(r, button)
+            if button == "RightButton" then ns.Enchants.Menu(state.spec, r.e); return end
             if IsModifiedClick and IsModifiedClick("CHATLINK") then
                 local link = Items.Link("item:" .. r.e.i)
                 if link and ChatEdit_InsertLink then ChatEdit_InsertLink(link) end

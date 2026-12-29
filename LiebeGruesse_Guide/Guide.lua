@@ -644,9 +644,6 @@ PREVIEW.cooldowns = function()
         local d = Bars and Bars.Display and Bars.Display(key)
         if d then list[#list + 1] = { title = d.name or key, paint = function(stage, now) return Bars.PaintPreview(stage, key, now) end, smooth = true } end
     end
-    if ns.CooldownBuffs and ns.CooldownBuffs.PaintPreview then
-        list[#list + 1] = { title = L.CD_BUFFS or "Active buffs", paint = ns.CooldownBuffs.PaintPreview, smooth = true }
-    end
     return { kind = "paint", list = list }
 end
 PREVIEW.blessings = function()

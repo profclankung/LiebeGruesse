@@ -204,20 +204,19 @@ Req.shown = shown
 
 local function holder() return _G.LiebeGruesseAnchor_cdRequest or UIParent end
 
--- the icon of each look at its own size; with "Icon size" 0 as big as the active buffs' icons
+-- the icon of each look at its own size; "Icon size" 0 is the standard size
+local STANDARD_ICON = 41
 local STYLE_ICON = { line = 26, tag = 44, flash = 52 }
 function Req.IconSize()
     local own = tonumber(S().iconSize) or 0
     if own > 0 then return own end
-    local B = ns.CooldownBuffs
-    local size = B and B.Settings and tonumber(B.Settings().size)
-    return size or 41
+    return STANDARD_ICON
 end
 function Req.Scale(style)
     return math.max(0.3, math.min(3, Req.IconSize() / (STYLE_ICON[style or S().style] or 44)))
 end
 
--- side by side like the active buffs: the first at the anchor, each new one
+-- side by side: the first at the anchor, each new one
 -- further left (or right); the oldest goes when there are more than three
 local GAP = 4
 local function layout()
