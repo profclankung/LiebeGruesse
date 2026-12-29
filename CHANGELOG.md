@@ -2,6 +2,35 @@
 
 All notable changes to Liebe Grüße – Guild Tools. Newest first.
 
+## [1.5.20] – 2026-12-29
+
+- feat(guild auras): New module – officers share auras and groups of ForeverAuras with the guild; everyone sees icon, version and what is new, loads it with a click and decides in ForeverAuras' import window
+- feat(guild auras): Works offline – every addon keeps list and auras and hands them on; whoever comes online later gets them from anybody who has them, checked against the sharer's list
+- feat(guild auras): Loads fast – about 2 KB a second, and up to six players who have it send a share each at the same time; evenly, so the server never complains, and slower by itself if it does; in the background, so an import rarely needs a wait; never in a fight
+- feat(guild auras): Your version – next to the guild's, red when yours is older; while an aura is loading, its row shows how far it is
+- feat(guild auras): Who may share – officers pick players in the settings who can share as well
+- feat(guild auras): A newer version of a shared aura on your side – a message offers to replace the guild's version with yours
+- feat(guild auras): Import test (/lg test auraimport) – sends a small aura through the server back to you and imports it in ForeverAuras, then a second version
+- feat(raid analysis): Overview – every raid as a card with its picture: kills, minutes in fights, score and what was weakest; a click opens the raid
+- feat(raid analysis): Performance – damage, healing, damage taken, avoidable damage, interrupts and dispels of a pull or the whole raid, from the game's own damage meter; shown, not scored
+- feat(raid analysis): Timeline – when each pull was, how long the pauses between them were, and the same raid of the week before next to it
+- feat(raid analysis): Gear – who wears something without an enchant or with one for low levels, as worn at the last pull of the raid
+- feat(raid analysis): A click on a name opens the raider's card – score of the last raids, the sums of this raid and the whole gear
+- feat(raid analysis): Extras – scrolls, alcohol and camp buffs at the pull; shown, not scored
+- feat(raid analysis): Enchants can count in the score – off until you give them a weight in the settings
+- feat(loot council): The History shows a card with a picture per raid – two raids in one evening are two cards – and leads to the raid analysis of that raid and back
+- feat(raid analysis): Raid buffs – a new column shows which raid buffs and blessings a raider did not have at the pull; shown, not scored
+- feat(raid analysis): More cooldowns count – Inner Focus, Amplify Curse and Swift Judgement, and the racials Blood Fury and Berserking
+- feat(raid analysis): More potions and items known – Mender's and smaller Frenzy potions, mana gems, more bombs and protection potions, low-level elixirs, firestones, spellstones and mage scrolls
+- change(raid analysis): No window of its own any more – the key, /lg analysis and the message after a pull open the page in the main window
+- change(raid analysis): Pulls table tidied up – even icons, small marks instead of coloured blocks, and lines between before the pull, in the fight and result
+- change(raid analysis): Gear – enchants by their name, the weak ones as well; the effect is in the tooltip
+- change(raid analysis): Food, scrolls and drinks show the item instead of the picture of their buff; missing raid buffs are grey
+- change(raid analysis): Raid Night – the average stands next to the name; alcohol no longer counts as an elixir
+- change(raid analysis): Fairer score – defensive trinkets and those with 10 minutes or more show in grey and do not count, a low-level elixir counts half; older pulls are scored the same way
+- fix(raid analysis): Possible trinket uses – with two on-use trinkets the short lock they share could be taken for the cooldown, so far too many uses were expected
+- fix(cooldowns): Lightning Mastery has a cooldown of 2 minutes
+
 ## [1.5.19] – 2026-12-29
 
 - feat(bis): Enchants in the BiS lists – the effect in green under every item, the full name in the tooltip; they come with the website's code, and every spec has defaults for the rest

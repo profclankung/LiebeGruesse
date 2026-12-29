@@ -14,7 +14,8 @@ local strings = {
     MSG_buffThanks = "Thank-you whisper", MSG_DEF_BUFF_THANKS = "Thanks for {buff}, {first}!", MSG_VAR_buff = "The buff you got",
 
     -- smart macros
-    PAGE_MACROS = "Macros",
+    PAGE_MACROS = "Macros", PAGE_AURAS = "Guild Auras",
+    MOD_AURAS_TEXT = "Officers share auras of ForeverAuras with the guild; you see what is new and import it with a click. Nothing is installed by itself.",
     HEAD_MACROS = "Smart macros that keep themselves current from your bags and gear – drag one onto a bar once.",
     MOD_MACROS_TEXT = "Smart account macros (health, healthstone, potions, food, drink, bandage, trinkets, accept pop-ups and your own ones) that always use the best item you carry.",
     MAC_COUNTS = "Account macros %d/%d  ·  character macros %d/%d",

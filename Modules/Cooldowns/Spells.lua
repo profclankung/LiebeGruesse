@@ -64,7 +64,7 @@ local LIST = {
     { 14177, "ROGUE", 180, "offensive", "off", "Cold Blood" },
     { 401977, "PRIEST", 300, "offensive", "off", "Shadowfiend" },
     { 16188, "SHAMAN", 180, "offensive", "off", "Nature's Swiftness" },
-    { 16166, "SHAMAN", 180, "offensive", "off", "Elemental Mastery" },
+    { 16166, "SHAMAN", 120, "offensive", "off", "Lightning Mastery" },
     { 425336, "SHAMAN", 180, "offensive", "off", "Rage of the Farseer" },
     { 18288, "WARLOCK", 180, "offensive", "off", "Amplify Curse" },
     { 17877, "WARLOCK", 15, "offensive", "off", "Shadowburn" },

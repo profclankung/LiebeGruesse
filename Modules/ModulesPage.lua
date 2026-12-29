@@ -13,6 +13,7 @@ local MODULES = {
     { key = "blessings", settings = true, icon = "sparkles", page = "blessings", group = "raid" },
     { key = "readycheck", settings = true, icon = "check", page = "readycheck", group = "raid" },
     { key = "macros", settings = true, icon = "scroll-text", page = "macros", group = "raid" },
+    { key = "auras", settings = true, icon = "lg-auras", page = "auras", group = "raid" },
     { key = "community", icon = "crown", page = "community", group = "guild" },
     { key = "professions", settings = true, icon = "scroll-text", page = "professions", group = "guild" },
     { key = "feed", settings = true, icon = "newspaper", page = "feed", group = "guild" },
@@ -149,7 +150,7 @@ local STAND_INS = {
     { "feed", 20, "guild", "newspaper" }, { "community", 25, "guild", "crown" },
     { "blessings", 33, "raid", "sparkles" }, { "readycheck", 47, "raid", "check" },
     { "cooldowns", 50, "raid", "timer" }, { "qol", 55, "raid", "zap" },
-    { "macros", 57, "raid", "scroll-text" }, { "stats", 70, "me", "badge-check" }, { "achievements", 72, "me", "trophy" },
+    { "macros", 57, "raid", "scroll-text" }, { "auras", 49, "raid", "lg-auras" }, { "stats", 70, "me", "badge-check" }, { "achievements", 72, "me", "trophy" },
 }
 ns.On("PLAYER_LOGIN", function()
     for _, s in ipairs(STAND_INS) do

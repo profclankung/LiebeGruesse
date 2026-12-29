@@ -68,7 +68,7 @@ local strings = {
     LCH_EDIT_SAVE = "Save", LCH_EDIT_DONE = "Entry corrected: %s – %s (%s).", LCH_EDIT_OTHER = "\"%s\" (not in the guild)",
     LCH_CHANGE_WINNER = "Change winner", LCH_CHANGED_N = "%d entries go to %s now.", LCH_NOBODY = "Nobody in the group",
     LCH_EVERY_ANSWER = "Every answer", LCH_EVERY_CLASS = "Every class", LCH_N_SELECTED = "%d selected", LCH_ALL_FROM = "all from %s",
-    LCH_CLICK_AGAIN = "Click again to delete %d", LCH_DELETE_N = "Delete %d", LCH_COL_DATE = "Date", LCH_CARD_ONLY = "Click: only this raid evening", LCH_CARD_ALL = "Click: every raid evening again",
+    LCH_CLICK_AGAIN = "Click again to delete %d", LCH_DELETE_N = "Delete %d", LCH_COL_DATE = "Date", LCH_CARD_ONLY = "Click: only this raid", LCH_ALL_RAIDS = "All raids", LCH_TO_ANALYSIS = "Raid Analysis", LCH_CARD_ALL = "Click: every raid again", LCH_SHOW_ALL = "Show all raids",
     LCH_BIN_TIP = "Delete this entry – click twice", LCH_BIN_AGAIN = "Click again to delete – you can undo it for 10 seconds",
     LCH_PLAYER = "Player", LCH_30_DAYS = "30 days", LCH_BIS = "BiS", LCH_OFFSPEC = "Offspec", LCH_LATEST = "Latest",
     LCH_NO_NOTES = "No notes yet – click to add one.", LCH_NO_NOTES_SHORT = "No notes on this player yet.", LCH_PICK_PLAYER = "Click an entry to see the player.",

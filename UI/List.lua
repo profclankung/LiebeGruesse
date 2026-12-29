@@ -92,9 +92,12 @@ function UI.List(parent, opts)
         list:Draw()
     end)
 
+    -- divider = true: a faint line in front of the column (starts a group of columns);
+    -- opts.fairFlex: every flexible column gets its minWidth first, the rest by weight
     -- flex = true (weight 1) or a number (weight); minWidth keeps a flexible column readable.
     -- optional = n: when the list is too narrow, optional columns disappear (highest n first);
     -- shown = function: the column is left out while it returns false
+    local DIVIDER = 12
     local function visibleColumns(total)
         local hidden = {}
         for i, col in ipairs(opts.columns) do
@@ -103,7 +106,7 @@ function UI.List(parent, opts)
         local function need()
             local sum = pad + 2
             for i, col in ipairs(opts.columns) do
-                if not hidden[i] then sum = sum + (col.flex and (col.minWidth or 40) or (col.width or 80)) end
+                if not hidden[i] then sum = sum + (col.flex and (col.minWidth or 40) or (col.width or 80)) + (col.divider and DIVIDER or 0) end
             end
             return sum
         end
@@ -121,9 +124,11 @@ function UI.List(parent, opts)
         local total = parentFrame:GetWidth()
         if not total or total <= 0 then return end
         local hidden = visibleColumns(total)
-        local fixed, weights = 0, 0
+        local fixed, weights, mins = 0, 0, 0
         for i, col in ipairs(opts.columns) do
             if not hidden[i] then
+                if col.divider then fixed = fixed + DIVIDER end
+                if col.flex then mins = mins + (col.minWidth or 40) end
                 if col.flex then weights = weights + (col.flex == true and 1 or col.flex) else fixed = fixed + (col.width or 80) end
             end
         end
@@ -133,11 +138,25 @@ function UI.List(parent, opts)
             local cell = cells[i]
             if hidden[i] then
                 cell:Hide()
+                if cell.divider then cell.divider:Hide() end
             else
+                if col.divider then
+                    if not cell.divider then
+                        cell.divider = parentFrame:CreateTexture(nil, "BORDER")
+                        cell.divider:SetColorTexture(1, 1, 1, 0.07)
+                    end
+                    cell.divider:ClearAllPoints()
+                    cell.divider:SetPoint("TOPLEFT", parentFrame, "TOPLEFT", x + 1, 0)
+                    cell.divider:SetPoint("BOTTOMLEFT", parentFrame, "BOTTOMLEFT", x + 1, 0)
+                    cell.divider:SetWidth(1)
+                    cell.divider:Show()
+                    x = x + DIVIDER
+                end
                 local w = col.width or 80
                 if col.flex then
                     local weight = col.flex == true and 1 or col.flex
-                    w = math.max(col.minWidth or 40, weights > 0 and room * weight / weights or 0)
+                    if opts.fairFlex then w = (col.minWidth or 40) + math.max(0, room - mins) * weight / weights
+                    else w = math.max(col.minWidth or 40, weights > 0 and room * weight / weights or 0) end
                 end
                 cell:ClearAllPoints()
                 cell:SetPoint("LEFT", parentFrame, "LEFT", x, 0)
@@ -584,7 +603,9 @@ function UI.List(parent, opts)
                     end
                     if col.iconRow then
                         cell.row = cell.row or {}
+                        -- (col.iconRowStep: distance from icon to icon, room for e.text next to each)
                         local size, gap = col.iconRowSize or 18, col.iconRowGap or 1
+                        if col.iconRowStep then gap = col.iconRowStep - size end
                         -- more icons than fit: the first ones and "+n" for the rest
                         local cw = cell:GetWidth() or 0
                         if cw <= 0 then cw = col.width or 0 end
@@ -667,6 +688,26 @@ function UI.List(parent, opts)
                                 hit:ClearAllPoints(); hit:SetAllPoints(tx)
                                 hit:SetShown(e.item ~= nil)
                             end
+                        end
+                        if col.iconRowStep then
+                            cell.texts = cell.texts or {}
+                            for k = 1, math.max(#icons, #cell.texts) do
+                                local e, t = icons[k], cell.texts[k]
+                                if e and e.text and not t then
+                                    t = UI.Text(cell, 11, "text", "LEFT", nil, true)
+                                    t:SetPoint("LEFT", cell, "LEFT", (k - 1) * (size + gap) + size + 4, 0)
+                                    cell.texts[k] = t
+                                end
+                                if t then t:SetText(e and e.text or ""); t:SetShown(e ~= nil and e.text ~= nil) end
+                            end
+                        end
+                        -- opts.tintHug: the tint is a box round the content, not the whole cell
+                        if self.opts.tintHug and cell.tint then
+                            local w = #icons * (size + gap) - gap
+                            if cell.more:IsShown() then w = w + 4 + (cell.more:GetStringWidth() or 0) end
+                            cell.tint:ClearAllPoints()
+                            cell.tint:SetPoint("LEFT", -5, 0)
+                            cell.tint:SetSize(math.max(size, w) + 10, size + 8)
                         end
                         for k = #(icons or {}) + 1, #cell.row do
                             cell.row[k]:Hide()

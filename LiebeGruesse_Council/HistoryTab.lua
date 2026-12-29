@@ -225,7 +225,7 @@ end
 ---------------------------------------------------------------------------
 -- The History tab
 ---------------------------------------------------------------------------
-local hfilter = { query = "", evening = "all", answer = "all", class = "all" }
+local hfilter = { query = "", raid = "all", answer = "all", class = "all" }
 K.historyFilter = hfilter
 
 function ns.CouncilTabs.History(holder, ctx)
@@ -238,7 +238,7 @@ function ns.CouncilTabs.History(holder, ctx)
     local sel
     local list
 
-    -- filters: search, evening, answer, class – Export on the right
+    -- filters: search, raid, answer, class – Export on the right
     local search = UI.EditBox(tab, 200, 26, L.LCS_SEARCH)
     search:SetPoint("TOPLEFT", 0, 0)
     search.icon = UI.Icon(search, "search", 12, "muted")
@@ -250,13 +250,13 @@ function ns.CouncilTabs.History(holder, ctx)
         ns.Debounce("lc-hist-search", 0.15, function() tab.Refresh() end)
     end
     local evDD = UI.Dropdown(tab, 150, function()
-        local items = { { value = "all", text = L.LC_ALL_EVENINGS } }
-        for k, e in ipairs(ctx.evenings()) do
+        local items = { { value = "all", text = L.LCH_ALL_RAIDS } }
+        for k, e in ipairs((ctx.raids())) do
             if k > 40 then break end
-            items[#items + 1] = { value = e.key, text = date("%a %d %b", e.t) .. (e.zone and (" · " .. e.zone) or "") }
+            items[#items + 1] = { value = e.key, text = date("%a %d %b", e.t) .. (e.title and (" · " .. e.title) or "") }
         end
         return items
-    end, function() return hfilter.evening end, function(v) hfilter.evening = v; tab.Refresh() end)
+    end, function() return hfilter.raid end, function(v) hfilter.raid = v; tab.Refresh() end)
     evDD:SetPoint("LEFT", search, "RIGHT", 10, 0)
     local ansDD = UI.Dropdown(tab, 130, function()
         local items, seen = { { value = "all", text = L.LCH_EVERY_ANSWER } }, {}
@@ -284,7 +284,10 @@ function ns.CouncilTabs.History(holder, ctx)
         for _, f in ipairs(Council.testFakes or {}) do if Names.Same(f.key, r.to or "") then return f.class end end
     end
     local function match(r)
-        if hfilter.evening ~= "all" and ctx.eveningKey(r.t) ~= hfilter.evening then return false end
+        if hfilter.raid ~= "all" then
+            local _, of = ctx.raids()
+            if of[r.id] ~= hfilter.raid then return false end
+        end
         if hfilter.answer ~= "all" and r.r ~= hfilter.answer then return false end
         if hfilter.class ~= "all" and classOf(r) ~= hfilter.class then return false end
         return ctx.matches(r, hfilter.query)
@@ -368,7 +371,7 @@ function ns.CouncilTabs.History(holder, ctx)
               iconBorder = function(row) return ctx.qualityColor(row) end,
               text = function(row) local info = Items.Info(row.r.i); return info and info.link or (Items.NameText and Items.NameText(row.r.i)) or "" end,
               sort = function(row) return row.name end },
-            { key = "to", title = L.LCS_COL_CHARACTER, width = 140,
+            { key = "to", title = L.LCS_COL_CHARACTER, width = 122,
               text = function(row)
                   local notes = ns.CouncilNotes and ns.CouncilNotes.Count(row.r.to) or 0
                   return ctx.winnerText(row.r) .. (notes > 0 and (" " .. UI.Glyph("pencil", "warn", 11)) or "")
@@ -381,7 +384,7 @@ function ns.CouncilTabs.History(holder, ctx)
                   local c = ctx.responseColor(row.r.rk, row.r.r)
                   return c[1], c[2], c[3]
               end, sort = function(row) return row.r.r or "" end },
-            { key = "v", title = L.LC_VOTES, width = 60, align = "CENTER",
+            { key = "v", title = L.LC_VOTES, width = 60, align = "CENTER", optional = 1,
               text = function(row)
                   local r = row.r
                   if not r.v and not r.vn then return Theme.HexColor("muted", "–") end
@@ -614,66 +617,35 @@ function ns.CouncilTabs.History(holder, ctx)
     clean.hint:SetWidth(SIDE_W - 28)
     clean:SetHeight(186)
 
-    -- the raid evenings as cards (newest first): date, raid, items and the answers;
-    -- a click shows only that evening, a second click all again
-    local CARD_H, CARD_MIN, CARD_GAP = 62, 176, 8
+    -- the raids as cards with their picture (newest first): date, items and the answers;
+    -- a click shows only that raid, a second click all again
+    local CARD_H, CARD_MIN, CARD_GAP, LIFT = UI.RAID_CARD_H.loot, 176, 8, 5
     local strip = CreateFrame("Frame", nil, tab)
     strip:SetHeight(CARD_H)
     strip.cards = {}
-    local function evCard(i)
-        local c = strip.cards[i]
-        if c then return c end
-        c = CreateFrame("Button", nil, strip, "BackdropTemplate")
-        UI.Round(c, 3)
-        c.lgCustom = true
-        c:SetHeight(CARD_H)
-        c.bar = UI.Fill(c, "accent", "ARTWORK")
-        c.bar:SetPoint("TOPLEFT", 1, -1); c.bar:SetPoint("BOTTOMLEFT", 1, 1); c.bar:SetWidth(2)
-        c.title = UI.Text(c, 13, "text", "LEFT", nil, true)
-        c.title:SetPoint("TOPLEFT", 12, -9); c.title:SetPoint("TOPRIGHT", -10, -9)
-        c.title:SetWordWrap(false)
-        c.sub = UI.Text(c, 10.5, "textDim", "LEFT")
-        c.sub:SetPoint("TOPLEFT", 12, -27); c.sub:SetPoint("TOPRIGHT", -10, -27)
-        c.sub:SetWordWrap(false)
-        c.answers = UI.Text(c, 10.5, "textDim", "LEFT")
-        c.answers:SetPoint("TOPLEFT", 12, -43); c.answers:SetPoint("TOPRIGHT", -10, -43)
-        c.answers:SetWordWrap(false)
-        c:SetScript("OnClick", function(self)
-            hfilter.evening = (hfilter.evening == self.key) and "all" or self.key
-            tab.Refresh()
-        end)
-        c:SetScript("OnEnter", function(self)
-            if not self.on then self:SetBackdropBorderColor(Theme.Color("textDim")) end
-            UI.Tooltip(self, self.title:GetText(), { self.on and L.LCH_CARD_ALL or L.LCH_CARD_ONLY })
-        end)
-        c:SetScript("OnLeave", function(self) strip.Paint(self); GameTooltip:Hide() end)
-        strip.cards[i] = c
-        return c
-    end
-    function strip.Paint(c)
-        if c.on then
-            c:SetBackdropColor(Theme.Color("panel"))
-            c:SetBackdropBorderColor(Theme.Color("accent"))
-        else
-            c:SetBackdropColor(0.086, 0.078, 0.075, 0.85)
-            c:SetBackdropBorderColor(0.227, 0.212, 0.204, 1)
-        end
-        c.bar:SetShown(c.on == true)
+    local function pick(key)
+        hfilter.raid = key
+        tab.Refresh()
     end
     function strip.Fill()
-        local evs = ctx.evenings()
+        local list = ctx.raids()
         local w = strip:GetWidth() or 0
         if w <= 0 then w = 700 end
         local per = math.max(1, math.floor((w + CARD_GAP) / (CARD_MIN + CARD_GAP)))
-        local count = math.min(per, #evs)
-        -- (a few evenings keep their size and do not stretch over the whole row)
+        local count = math.min(per, #list)
+        -- (a few raids keep their size and do not stretch over the whole row)
         local slots = math.max(count, math.min(per, 4))
         local cw = (w - (slots - 1) * CARD_GAP) / slots
-        -- the answers of each evening shown (one pass over the records)
+        -- an older raid that is picked takes the last place: it can be seen what is shown
+        local show = {}
+        for i = 1, count do show[i] = list[i] end
+        for i = count + 1, #list do if count > 0 and list[i].key == hfilter.raid then show[count] = list[i] end end
+        -- the answers of each raid shown (one pass over the records)
         local tally = {}
-        for k = 1, count do tally[evs[k].key] = {} end
+        for k = 1, count do tally[show[k].key] = {} end
+        local _, of = ctx.raids()
         for _, r in ipairs(ctx.allRecords()) do
-            local t = tally[ctx.eveningKey(r.t)]
+            local t = tally[of[r.id] or ""]
             if t and r.r and r.r ~= "" then
                 local a = t[r.r]
                 if not a then a = { text = r.r, rk = r.rk, n = 0 }; t[r.r] = a; t[#t + 1] = a end
@@ -681,40 +653,67 @@ function ns.CouncilTabs.History(holder, ctx)
             end
         end
         for i = 1, math.max(count, #strip.cards) do
-            local e = evs[i]
-            if i <= count and e then
-                local c = evCard(i)
+            local e = show[i]
+            local c = strip.cards[i]
+            if e then
+                if not c then c = UI.RaidCard(strip, "loot"); strip.cards[i] = c end
                 c.key = e.key
-                c.on = hfilter.evening == e.key
                 c:ClearAllPoints()
                 c:SetPoint("TOPLEFT", (i - 1) * (cw + CARD_GAP), 0)
                 c:SetWidth(cw)
-                c.title:SetText(date("%a %d %b", e.t))
-                c.sub:SetText((e.zone and (e.zone .. "  ·  ") or "") .. L.LC_N_ITEMS:format(e.n))
-                local t = tally[e.key] or {}
-                table.sort(t, function(a, b) if a.n ~= b.n then return a.n > b.n end return a.text < b.text end)
+                local t = tally[e.key]
+                table.sort(t, function(x, y) if x.n ~= y.n then return x.n > y.n end return x.text < y.text end)
                 local parts = {}
                 for k = 1, math.min(3, #t) do
                     parts[#parts + 1] = Council.Dot(ctx.responseColor(t[k].rk, t[k].text), 7) .. " " .. t[k].text .. " " .. Theme.HexColor("text", tostring(t[k].n))
                 end
-                c.answers:SetText(table.concat(parts, "   "))
-                strip.Paint(c)
+                local on = hfilter.raid == e.key
+                c:Fill({ place = e.place, title = e.title or date("%a %d %b", e.t),
+                    sub = (e.title and (date("%a %d %b", e.t) .. "  ·  ") or "") .. L.LC_N_ITEMS:format(e.n),
+                    answers = table.concat(parts, "   "), on = on, tip = on and L.LCH_CARD_ALL or L.LCH_CARD_ONLY,
+                    onClick = function() pick(hfilter.raid == e.key and "all" or e.key) end })
                 c:Show()
-            elseif strip.cards[i] then
-                strip.cards[i]:Hide()
+            elseif c then
+                c:Hide()
             end
         end
         strip.count = count
     end
     strip:SetScript("OnSizeChanged", function() strip.Fill() end)
+    -- (the cards rise when the tab opens)
+    strip:SetScript("OnShow", function() for i = 1, strip.count or 0 do strip.cards[i]:Rise(i) end end)
+
+    -- the raid that is picked: what is shown, all again, its raid analysis
+    local one = CreateFrame("Frame", nil, tab)
+    one:SetHeight(26)
+    one.title = UI.Text(one, 13, "text", nil, nil, true); one.title:SetPoint("LEFT", 2, 0)
+    one.info = UI.Text(one, 11.5, "textDim"); one.info:SetPoint("LEFT", one.title, "RIGHT", 10, 0)
+    one.all = UI.Button(one, L.LCH_SHOW_ALL, 118, 24, function() pick("all") end)
+    one.all:SetPoint("RIGHT", 0, 0)
+    one.analysis = UI.Button(one, L.LCH_TO_ANALYSIS, 118, 24, function() ns.Analysis.ShowRaid(hfilter.raid) end, "chart-bar-big")
+    one.analysis:SetPoint("RIGHT", one.all, "LEFT", -8, 0)
+    one:Hide()
+    function one.Fill()
+        local e
+        for _, x in ipairs((ctx.raids())) do if x.key == hfilter.raid then e = x end end
+        one:SetShown(e ~= nil)
+        if not e then hfilter.raid = "all"; return end
+        one.title:SetText(e.title or date("%a %d %b", e.t))
+        one.info:SetText(date("%a %d %b", e.t) .. "  ·  " .. L.LC_N_ITEMS:format(e.n))
+        one.analysis:SetShown(ns.Analysis ~= nil and ns.Analysis.HasRaid ~= nil and ns.Analysis.HasRaid(e.key))
+    end
+    tab.strip, tab.one = strip, one
 
     local function layout()
-        local evTop = -38
-        local showStrip = (strip.count or #ctx.evenings()) > 0
+        local evTop = -38 - LIFT
+        local showStrip = (strip.count or #(ctx.raids())) > 0
         strip:ClearAllPoints()
         strip:SetPoint("TOPLEFT", 0, evTop); strip:SetPoint("TOPRIGHT", -(SIDE_W + 12), evTop)
         strip:SetShown(showStrip)
-        local below = showStrip and (evTop - CARD_H - 10) or evTop
+        local below = showStrip and (evTop - CARD_H - 10) or -38
+        one:ClearAllPoints()
+        one:SetPoint("TOPLEFT", 0, below); one:SetPoint("TOPRIGHT", -(SIDE_W + 12), below)
+        if one:IsShown() then below = below - 32 end
         bar:ClearAllPoints()
         bar:SetPoint("TOPLEFT", 0, below); bar:SetPoint("TOPRIGHT", -(SIDE_W + 12), below)
         local top = bar:IsShown() and (below - 48) or below
@@ -728,6 +727,7 @@ function ns.CouncilTabs.History(holder, ctx)
     tab:HookScript("OnSizeChanged", layout)
 
     function tab.Refresh()
+        one.Fill()
         rows = {}
         for _, r in ipairs(ctx.allRecords()) do
             if match(r) then

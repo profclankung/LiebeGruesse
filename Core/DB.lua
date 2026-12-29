@@ -151,7 +151,7 @@ Database.MODULE_REQUIRED = { council = true, professions = true, analysis = true
 function Database.ModuleRequired(key) return Database.MODULE_REQUIRED[key] == true end   -- greetings wait as quick action lines
 Database.MODULE_ADDON = {
     cooldowns = "LiebeGruesse_Cooldowns", council = "LiebeGruesse_Council", blessings = "LiebeGruesse_Blessings",
-    readycheck = "LiebeGruesse_ReadyCheck", macros = "LiebeGruesse_Macros",
+    readycheck = "LiebeGruesse_ReadyCheck", macros = "LiebeGruesse_Macros", auras = "LiebeGruesse_Auras",
     community = "LiebeGruesse_Community", professions = "LiebeGruesse_Professions", feed = "LiebeGruesse_Feed",
     stats = "LiebeGruesse_Stats", achievements = "LiebeGruesse_Achievements",
     quickbar = "LiebeGruesse_QuickBar", greet = "LiebeGruesse_QuickBar",

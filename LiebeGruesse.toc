@@ -4,9 +4,9 @@
 ## Notes-enUS: Guild tools for Liebe Grüße: roster, inspect, feed, loot council, cooldowns, achievements and version check.
 ## Author: Liebe Grüße
 ## X-Curse-Project-ID: 1828767
-## Version: 1.5.19
+## Version: 1.5.20
 ## SavedVariables: LiebeGruesseDB
-## X-LG-Modules: LiebeGruesse_Cooldowns, LiebeGruesse_Council, LiebeGruesse_Blessings, LiebeGruesse_ReadyCheck, LiebeGruesse_Macros, LiebeGruesse_Community, LiebeGruesse_Professions, LiebeGruesse_Feed, LiebeGruesse_Stats, LiebeGruesse_Achievements, LiebeGruesse_QuickBar, LiebeGruesse_Tooltips, LiebeGruesse_NotifyLog, LiebeGruesse_Features, LiebeGruesse_QoL, LiebeGruesse_Analysis, LiebeGruesse_Debug
+## X-LG-Modules: LiebeGruesse_Cooldowns, LiebeGruesse_Council, LiebeGruesse_Blessings, LiebeGruesse_ReadyCheck, LiebeGruesse_Macros, LiebeGruesse_Auras, LiebeGruesse_Community, LiebeGruesse_Professions, LiebeGruesse_Feed, LiebeGruesse_Stats, LiebeGruesse_Achievements, LiebeGruesse_QuickBar, LiebeGruesse_Tooltips, LiebeGruesse_NotifyLog, LiebeGruesse_Features, LiebeGruesse_QoL, LiebeGruesse_Analysis, LiebeGruesse_Debug
 ## X-LG-Parts: LiebeGruesse_Guide
 ## OptionalDeps: PriceGraphForever, Auctionator, TradeSkillMaster, LibSharedMedia-3.0, EllesmereUI
 ## IconTexture: Interface\AddOns\LiebeGruesse\Media\icon
@@ -43,6 +43,7 @@ UI\Theme.lua
 UI\Widgets.lua
 UI\Classic.lua
 UI\List.lua
+UI\RaidCards.lua
 UI\Window.lua
 UI\SettingsTab.lua
 UI\FoldList.lua
@@ -71,6 +72,8 @@ Modules\Cooldowns\Cooldowns.lua
 Modules\Cooldowns\TalentReport.lua
 Modules\Cooldowns\SpellScan.lua
 Modules\RaidAnalysis.lua
+Modules\RaidAnalysisData.lua
+Modules\MeterTest.lua
 Modules\Crafts.lua
 Modules\Setup.lua
 Modules\ModulesPage.lua

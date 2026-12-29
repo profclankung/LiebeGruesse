@@ -29,7 +29,7 @@ local CHEV = { 0.604, 0.588, 0.576 }   -- #9a9693
 
 -- an entry's area -> the page it opens on click (areas without a page: none)
 local PAGE_OF = { qol = "qol", cd = "cooldowns", cooldowns = "cooldowns", bless = "blessings",
-    blessings = "blessings", lc = "council", council = "council", macros = "macros",
+    blessings = "blessings", lc = "council", council = "council", macros = "macros", ["guild auras"] = "auras",
     notify = "notifications", toast = "notifications", crafts = "professions", prof = "professions", professions = "professions",
     roster = "roster", feed = "feed", stats = "stats", life = "stats", achievements = "achievements", community = "community",
     tooltip = "tooltips", tooltips = "tooltips", settings = "settings", greet = "greet", versions = "versions" }

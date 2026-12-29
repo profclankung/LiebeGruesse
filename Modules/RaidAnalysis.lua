@@ -4,13 +4,13 @@
 --
 -- Each raider's client notes only itself – nothing of other players is read:
 --   before the pull (out of combat, in a raid, at most every 2 s): own flask,
---     elixirs and food (own auras), weapon oil or stone, potions and other
+--     elixirs, food, raid buffs, scrolls, alcohol and camp buffs (own auras), weapon oil or stone, potions and other
 --     consumables in the bags, on-use trinkets
 --   in the boss fight: one counter per own cast (spell id) and the own death –
 --     no reads, no frames updated, no messages
 --   after the fight (out of combat): potions used = bags before − after, the
 --     uses of trinkets and own cooldowns against how often they were possible;
---     one message to the group (kind "RAP")
+--     the own gear with its enchants; one message to the group (kind "RAP")
 local _, ns = ...
 local RA = {}
 ns.RaidAnalysis = RA
@@ -28,7 +28,13 @@ RA.DPS_CDS = {
     [12042] = true, [11129] = true, [12043] = true,   -- Arcane Power, Combustion, Presence of Mind
     [3045] = true, [19574] = true,                    -- Rapid Fire, Bestial Wrath
     [425336] = true, [16166] = true,                  -- Rage of the Farseer, Lightning Mastery
-    [401977] = true,                                  -- Shadowfiend
+    [401977] = true, [14751] = true,                  -- Shadowfiend, Inner Focus
+    [18288] = true, [1310994] = true,                 -- Amplify Curse, Swift Judgement
+}
+-- racials with a damage bonus (not in the cooldown list): Blood Fury, Berserking
+RA.RACIALS = {
+    { ids = { 20572, 24571 }, cd = 120 },
+    { ids = { 20554, 26296, 26297 }, cd = 180 },
 }
 
 ---------------------------------------------------------------------------
@@ -55,17 +61,26 @@ local ELIXIR_IDS = {
     [1250925] = true, [1245249] = true,               -- cleric's elixir, elixir of minor force (Forever ids)
     [3223] = true, [27652] = true,                    -- troll's blood, elixir of resistance
     [10667] = true, [10671] = true, [10672] = true, [10690] = true,   -- rage of ages; second auras of boar, scorpok, infallible mind
+    -- low-level ones and the ranks between (RaidAnalysisData.lua says which count half)
+    [2367] = true, [2374] = true, [2378] = true, [3219] = true, [3222] = true, [3220] = true, [3160] = true,
+    [3164] = true, [673] = true, [8212] = true, [11328] = true, [11349] = true, [17537] = true, [27653] = true,
+    [1245244] = true, [1250922] = true, [1250924] = true, [1250942] = true, [1250971] = true, [1250974] = true,
+    [1250976] = true, [1250978] = true, [1250984] = true, [1250988] = true, [1250989] = true,
+    [22789] = true, [20875] = true, [25037] = true, [25722] = true,   -- gordok green grog, rumsey rums
     [22790] = true,                                   -- kreeg's stout beatdown (like rumsey rum)
 }
 -- named "elixir", but no raid elixir: Noggenfogger (its three forms)
 local NOT_ELIXIR = { [16591] = true, [16593] = true, [16595] = true }
+RA.NOT_ELIXIR = NOT_ELIXIR
 local NOT_ELIXIR_WORDS = { "noggenfogger" }
 local FOOD_IDS = { [19705] = true, [19706] = true, [19708] = true, [19709] = true, [19710] = true, [19711] = true,
     [24799] = true, [25661] = true, [18192] = true, [18193] = true, [18194] = true, [18222] = true, [22730] = true,
     [25694] = true, [25941] = true, [24870] = true,
     -- WoW: Forever "Well Fed" (forever.warcraftlogs, 12-19)
     [1248406] = true, [1248420] = true, [1248421] = true, [1248422] = true,
-    [1249519] = true, [1249520] = true, [1249926] = true, [1249927] = true }
+    [1249519] = true, [1249520] = true, [1249523] = true, [1249926] = true, [1249927] = true,
+    [15852] = true,                                   -- dragonbreath chili
+    [27720] = true, [27721] = true, [27722] = true, [27723] = true, [29332] = true, [29333] = true }  -- sweets, festival food
 -- WoW: Forever gives everybody "Well Fed XP Boost" (1243969) – that is no food
 local NOT_FOOD = { [1243969] = true }
 local NOT_FOOD_WORDS = { "xp", "erfahrung" }
@@ -137,6 +152,12 @@ RA.WEAPON_ITEMS = {
     [2623] = 20744, [2626] = 20746, [2627] = 20750, [2628] = 20749, [2685] = 23123, -- wizard oils: minor … blessed
     [2624] = 20745, [2625] = 20747, [2629] = 20748,                           -- mana oils: minor, lesser, brilliant
     [25] = 3824, [26] = 3829,                                                 -- shadow oil, frost oil
+    [1803] = 1254, [1823] = 13699, [1824] = 13700, [1825] = 13701,            -- firestones: lesser … major
+    [8059] = 5522, [8060] = 13602, [8061] = 13603,                            -- spellstones: normal, greater, major
+    -- mage scrolls: lesser flame, frost, baleflame, spark, accuracy, balefrost, flame,
+    -- manablade, greater flame, greater frost, precision
+    [8700] = 274947, [8709] = 277485, [8706] = 277487, [8707] = 277489, [8711] = 277494, [8714] = 277496,
+    [8713] = 277497, [8715] = 277498, [8716] = 277500, [8717] = 277501, [8718] = 277502,
 }
 -- shamans (weapon imbues) and rogues (poisons) have own weapon buffs – in WoW:
 -- Forever they take stones and oils on top, so these count for them as for
@@ -205,6 +226,20 @@ RA.USED_ITEMS = {
     -- beast slaying potion, potent anti-venom (item ids from warcraft.wiki.gg, 12-19)
     241650, 250943, 250953, 250954, 250955, 255715,
     260814, 9224,                             -- SAF-T clever dynamite, potion of demon slaying (Forever name; wowhead, 12-19)
+    -- game data 12-29 (the low-level ranks are left out)
+    250946, 250947, 250948, 250949,           -- mender's potions: normal, greater, superior, major
+    250940, 250941, 250942, 250936,           -- frenzy: normal, greater, superior; superior spellblasting
+    250951, 274935, 14894,                    -- caustic smog potion, tessa's tonic, lily root
+    17348, 17349, 17351, 17352, 18839, 18841, -- healing and mana draughts, combat healing and mana potion
+    282011, 282013,                           -- restored healing, restored mana potion
+    13460, 6048, 6050, 6051, 6052, 4623, 9144, -- holy protection (greater), shadow, frost, holy, nature; lesser stoneshield; wildvine
+    5513, 8007, 8008,                         -- mana gems: jade, citrine, ruby
+    5509, 19008, 19009,                       -- healthstones: normal
+    15723, 17747, 1322, 8956,                 -- tea with sugar, razorlash root, fishliver oil, oil of immolation
+    -- bombs: solid dynamite, mithril frag, hi-explosive, the big one, big iron, ez-thro II, M73 frag, SAF-T
+    -- and tru-trigger, ez-thro grenades, explosive runeshard, cryoblast scrolls, holy hand grenade, anthion's water
+    10507, 10514, 10562, 10586, 4394, 18588, 10830, 260798, 260805, 260809,
+    260803, 260816, 260817, 276145, 217495, 277499, 284868, 22151,
 }
 
 ---------------------------------------------------------------------------
@@ -237,6 +272,32 @@ local function weaponState()
     return w, wo
 end
 
+-- the first id of a racial this character knows
+local function racial(e)
+    for _, id in ipairs(e.ids) do
+        if (C_SpellBook and ns.Call(C_SpellBook.IsSpellKnown, id) == true) or ns.Call(IsPlayerSpell, id) == true
+            or ns.Call(IsSpellKnown, id) == true then return id end
+    end
+end
+-- racials: when a running cooldown ends (used before the pull)
+local function racials()
+    local out = {}
+    for _, e in ipairs(RA.RACIALS) do
+        local id = racial(e)
+        if id then
+            local t = { id = id, ids = e.ids, cd = e.cd }
+            local start, duration
+            if C_Spell and C_Spell.GetSpellCooldown then
+                local info = ns.Call(C_Spell.GetSpellCooldown, id)
+                if type(info) == "table" and not ns.IsSecret(info) then start, duration = info.startTime, info.duration end
+            else start, duration = ns.Call(GetSpellCooldown, id) end
+            if ns.Num(start) and ns.Num(duration) and duration > 20 and start > 0 then t.exp = start + duration end
+            out[#out + 1] = t
+        end
+    end
+    return out
+end
+
 local TRINKET_SLOTS = { 13, 14 }
 -- on-use trinkets with their cooldown: the item's own spell cooldown (the game
 -- knows it before the first use) and when a running cooldown ends (used before the pull)
@@ -249,11 +310,12 @@ local function trinkets()
             if ns.Num(spell) then
                 local t = { item = item, spell = spell, slot = slot }
                 local base = GetSpellBaseCooldown and ns.Call(GetSpellBaseCooldown, spell)
-                if ns.Num(base) and base > 20000 then t.cd = math.floor(base / 1000 + 0.5) end
+                if ns.Num(base) and base >= RA.MIN_CD * 1000 then t.cd = math.floor(base / 1000 + 0.5) end
                 local start, duration = ns.Call(GetInventoryItemCooldown, "player", slot)
                 if ns.Num(duration) and duration > 20 and ns.Num(start) and start > 0 then
                     t.exp = start + duration
-                    t.cd = t.cd or math.floor(duration + 0.5)
+                    -- (under a minute: only the lock the other trinket put on both)
+                    if duration >= RA.MIN_CD then t.cd = t.cd or math.floor(duration + 0.5) end
                 end
                 out[#out + 1] = t
             end
@@ -267,18 +329,25 @@ function RA.ReadSnapshot()
     if ns.InCombat() then return end
     local auras, whole = RA.Auras("player")
     if not whole and snap then return end   -- (hidden at the pull: the last good state stays)
-    local s = { at = GetTime(), fx = {}, bags = {} }
+    local s = { at = GetTime(), fx = {}, bags = {}, ex = {} }
+    local buffs = {}
     for _, a in ipairs(auras) do
+        local buff = a.id and RA.BUFF_KEY[a.id]
+        if buff then buffs[buff] = true end
         local kind = RA.AuraKind(a)
-        if kind == "flask" or kind == "elixir" then s.fx[#s.fx + 1] = a.id or a.name
+        if a.id and RA.EXTRA[a.id] then s.ex[#s.ex + 1] = a.id
+        elseif kind == "flask" or kind == "elixir" then s.fx[#s.fx + 1] = a.id or a.name
         elseif kind == "food" then s.food = a.id or a.name or 1 end
     end
+    s.b = ""
+    for _, b in ipairs(RA.RAID_BUFFS) do if buffs[b.key] then s.b = s.b .. b.key end end
     s.w, s.wo = weaponState()
     for _, id in ipairs(RA.USED_ITEMS) do
         local n = itemCount(id)
         if n > 0 then s.bags[id] = n end
     end
     s.trinkets = trinkets()
+    s.racials = racials()
     snap = s
     return s
 end
@@ -396,7 +465,7 @@ local function learnTrinkets(list)
     local known = trinketCooldowns()
     for i, t in ipairs(list) do
         local start, duration = ns.Call(GetInventoryItemCooldown, "player", t.slot or TRINKET_SLOTS[i])
-        if ns.Num(duration) and duration > 20 and ns.Num(start) and start > 0 then known[t.item] = math.floor(duration + 0.5) end
+        if ns.Num(duration) and duration >= RA.MIN_CD and ns.Num(start) and start > 0 then known[t.item] = math.floor(duration + 0.5) end
     end
 end
 
@@ -406,6 +475,7 @@ function RA.Build(f, len, kill)
     local r = { v = 1, e = f.e, n = f.n, at = f.at, l = math.floor(len + 0.5), ok = kill and 1 or 0,
         c = myClass(), r = RA.OwnRole(), fx = base.fx, fd = base.food, w = base.w, wo = base.wo,
         p = {}, t = {}, cd = {}, ci = {} }
+    if not base.unknown then r.b, r.ex = base.b, base.ex end   -- raid buffs at the pull (letters, see RAID_BUFFS), extras
     if f.dead then r.d = math.floor(f.dead + 0.5) end
     if base.unknown then r.x = 1 end
     for id, n in pairs(base.bags or {}) do
@@ -415,9 +485,12 @@ function RA.Build(f, len, kill)
     local known = trinketCooldowns()
     for _, t in ipairs(base.trinkets or {}) do
         local uses = f.casts[t.spell] or 0
-        -- cooldown: as read after an earlier fight, else the item's own, else 2 min;
+        -- cooldown: from the game data, else as read after an earlier fight (under a
+        -- minute was the lock both trinkets share), else the item's own, else 2 min;
         -- a trinket used before the pull is ready only later
-        local cd = known[t.item] or t.cd or 120
+        local learned = known[t.item]
+        if learned and learned < RA.MIN_CD then learned = nil end
+        local cd = RA.TRINKET_CD[t.item] or learned or t.cd or 120
         local readyIn = (t.exp and f.t0) and math.max(0, t.exp - f.t0) or 0
         r.t[#r.t + 1] = { t.item, uses, math.max(uses, RA.Possible(len, cd, readyIn)) }
     end
@@ -449,7 +522,25 @@ function RA.Build(f, len, kill)
             end
         end
     end
+    for _, t in ipairs(base.racials or {}) do
+        local uses = 0
+        for _, id in ipairs(t.ids) do uses = uses + (f.casts[id] or 0) end
+        local readyIn = (t.exp and f.t0) and math.max(0, t.exp - f.t0) or 0
+        r.cd[#r.cd + 1] = { t.id, uses, math.max(uses, RA.Possible(len, t.cd, readyIn)) }
+    end
     return r
+end
+
+-- the own gear as text "slot:item:enchant,…" (read after the fight, out of combat)
+function RA.GearText()
+    local out = {}
+    for _, slot in ipairs(ns.Items.SLOTS) do
+        local link = ns.Call(GetInventoryItemLink, "player", slot.id)
+        local id, enchant
+        if type(link) == "string" and not ns.IsSecret(link) then id, enchant = link:match("item:(%d+):?(%d*)") end
+        if id then out[#out + 1] = ("%d:%s:%s"):format(slot.id, id, enchant ~= "" and enchant or "0") end
+    end
+    return #out > 0 and table.concat(out, ",") or nil
 end
 
 -- the consumables in the bags right now; nil when the game does not tell all of them
@@ -463,11 +554,19 @@ local function bagsNow()
     return out
 end
 
+local GEAR_AGAIN = 900
+local sentGear, sentGearAt = nil, 0
 local function finish(f, len, kill)
     -- no later pull yet: the bags as they are now (else as they were at the end of this fight)
     if f.no == fights then f.bagsAfter = nil end
     learnTrinkets(f.base.trinkets or {})
     local r = RA.Build(f, len, kill)
+    -- the gear goes along when it changed, and again after a while (an officer may have
+    -- come later): most messages stay as small as they were
+    local g = RA.GearText()
+    if g and (g ~= sentGear or GetTime() - sentGearAt > GEAR_AGAIN) then
+        r.g, sentGear, sentGearAt = g, g, GetTime()
+    end
     RA.last = r
     -- spread over a few seconds: twenty raiders do not send in the same moment
     ns.After(0.5 + math.random() * 3, function()

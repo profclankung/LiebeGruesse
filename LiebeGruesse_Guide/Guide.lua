@@ -219,6 +219,22 @@ Guide.LIST = {
       shared = "Nothing – it all stays on your computer.",
       cmds = { "/lg test qol" } },
 
+    { key = "auras", section = "raid", icon = "lg-auras", name = "Guild auras", page = "auras", module = "auras",
+      who = { "Everyone", "Officers: share" }, test = "test guildauras",
+      sum = "Auras of ForeverAuras that the officers share with the guild – you take what you want.",
+      steps = {
+          { "Look", "The list shows every shared aura; new ones and new versions are marked, and you get a message." },
+          { "Get", "\"Get\" loads it from anybody in the guild who has it – slowly, and never during a fight. Nobody online has it? It comes by itself later." },
+          { "Import", "ForeverAuras opens its import window: there you see what is in it and decide." },
+          { "Officers", "\"Share an aura\" lists your packs and single auras (the search also finds parts of a pack); the round arrow shares a newer version, the bin removes one. In the settings you pick players who may share as well." },
+      },
+      where = { { "page", "Page", "Raid tools › Guild Auras" } },
+      tips = { "You need ForeverAuras for the import; the list also shows without it.",
+          "Offline when something was shared? Every addon hands the auras on, so you get them at your next login.",
+          "The import test sends a small aura to yourself and really imports it." },
+      shared = "What an officer shares: the aura, its name and note, version and who shared it – to guild members with this addon, over the guild's addon channel only. Nothing about your own auras.",
+      cmds = { "/lg auras", "/lg test guildauras", "/lg test auraimport" } },
+
     { key = "trade", section = "raid", icon = "timer", name = "Trade timers", page = "council",
       who = { "Loot master" }, test = "test trade",
       sum = "Items in your bags that can still be traded, with the time left as a draining bar.",

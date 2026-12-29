@@ -64,6 +64,61 @@ local function evenings()
     return list, byKey
 end
 Council.Evenings = evenings
+
+-- the raids, newest first: an evening and the instance (two raids in one evening are
+-- two cards). { key, evening, place, title, t, last, n }. The key is the one the raid
+-- analysis has for the same raid (evening | picture of the raid).
+-- A record without a raid of its own (handed out outside, only the continent known)
+-- goes to the raid of that evening: with the same boss, else the nearest in time.
+local OUTSIDE = { ["eastern kingdoms"] = true, kalimdor = true, ["östliche königreiche"] = true, azeroth = true }
+local raidCache
+local function raids()
+    local stamp = historyStamp()
+    if raidCache and raidCache.stamp == stamp then return raidCache.list, raidCache.of end
+    local list, byKey, of, loose, byEvening = {}, {}, {}, {}, {}
+    local function put(r, evening, place)
+        local key = evening .. "|" .. (place and UI.RaidArt(place).key or "?")
+        local e = byKey[key]
+        if not e then
+            e = { key = key, evening = evening, place = place, title = place, t = r.t or 0, last = r.t or 0, n = 0, bosses = {}, times = {} }
+            byKey[key] = e
+            list[#list + 1] = e
+            byEvening[evening] = byEvening[evening] or {}
+            table.insert(byEvening[evening], e)
+        end
+        e.n = e.n + 1
+        e.t, e.last = math.min(e.t, r.t or e.t), math.max(e.last, r.t or e.last)
+        if r.b then e.bosses[r.b] = true end
+        e.times[#e.times + 1] = r.t or 0
+        of[r.id] = key
+        return e
+    end
+    for _, r in ipairs(allRecords()) do
+        local z = type(r.z) == "string" and r.z ~= "" and r.z or nil
+        if z and not OUTSIDE[z:lower()] then put(r, eveningKey(r.t), z) else loose[#loose + 1] = r end
+    end
+    -- (first find the raid of each one: what is added must not change the choice)
+    local want = {}
+    for i, r in ipairs(loose) do
+        local best, bd
+        for _, e in ipairs(byEvening[eveningKey(r.t)] or {}) do
+            local d = r.b and e.bosses[r.b] and -1 or math.huge
+            if d > 0 then for _, t in ipairs(e.times) do d = math.min(d, math.abs(t - (r.t or 0))) end end
+            if not bd or d < bd then best, bd = e, d end
+        end
+        want[i] = best or false
+    end
+    for i, r in ipairs(loose) do put(r, eveningKey(r.t), want[i] and want[i].place or nil) end
+    table.sort(list, function(a, b) return a.t > b.t end)
+    raidCache = { stamp = stamp, list = list, of = of }
+    return list, of
+end
+Council.Raids = raids
+-- how many items the history has of a raid (the raid analysis asks)
+function Council.RaidLoot(key)
+    for _, e in ipairs((raids())) do if e.key == key then return e.n end end
+    return 0
+end
 -- after edits inside a record (zone, winner …) the next call builds anew
 function Council.ForgetEvenings() evCache = nil end
 
@@ -1260,7 +1315,7 @@ UI.AddPage("council", L.PAGE_COUNCIL, 40, function(content, page)
 
     -- History: every evening, filters, the player's card, clean up
     local archive = ns.CouncilTabs.History(holder, {
-        evenings = evenings, allRecords = allRecords, eveningKey = eveningKey, matches = matches,
+        evenings = evenings, raids = raids, allRecords = allRecords, eveningKey = eveningKey, matches = matches,
         qualityColor = qualityColor, winnerText = winnerText, responseColor = responseColor,
         recordMenu = deleteMenu, kind = kind, exportMenu = exportMenu,
     })
@@ -1688,7 +1743,14 @@ UI.AddPage("council", L.PAGE_COUNCIL, 40, function(content, page)
         toolbar:SetPoint("TOPRIGHT", content, "TOPRIGHT", -(ns.Window.SearchReserve() + 12), -9)
     end
     ns.CouncilPage = { ShowSetup = function() bar:Select("setup") end, ShowHistory = function() bar:Select("history") end, bar = bar,
-        ShowArchive = function() bar:Select("archive") end, ShowTest = function() bar:Select("test") end,
+        ShowArchive = function() bar:Select("archive") end,
+        archive = archive,
+        -- one raid in the history (key of Council.Raids)
+        ShowRaid = function(key)
+            ns.CouncilKit.historyFilter.raid = key
+            bar:Select("archive")
+            tabs.archive.Refresh()
+        end, ShowTest = function() bar:Select("test") end,
         ShowSync = function() bar:Select("sync") end,
         ShowBis = function() bar:Select("bis") end,
         -- one of the loot views: "session", "looted", "history"

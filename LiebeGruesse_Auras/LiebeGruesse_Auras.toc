@@ -1,0 +1,20 @@
+## Interface: 16001
+## Title: Liebe Grüße |cffe8c27aGuild auras|r
+## Category: Guild
+## Group: LiebeGruesse
+## Notes: Auras for ForeverAuras that the officers share with the guild.
+## Author: Liebe Grüße
+## Version: 1.5.20
+## Dependencies: LiebeGruesse
+## SavedVariables: LiebeGruesse_AurasDB
+## IconTexture: Interface\AddOns\LiebeGruesse\Media\icon
+## X-LG-Module: auras
+
+Init.lua
+Locale.lua
+Auras.lua
+Hash.lua
+Wire.lua
+TestAura.lua
+ImportTest.lua
+Page.lua

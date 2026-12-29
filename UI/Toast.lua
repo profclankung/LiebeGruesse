@@ -384,6 +384,7 @@ local function make()
     end)
     t:SetScript("OnMouseUp", function(self, button)
         -- Alt belongs to moving (UI/Movers.lua); a reaction runs only once
+        if self.asks and button == "LeftButton" then return end
         if self.sent or (ns.Movers and ns.Movers.FreeKey and ns.Movers.FreeKey()) then return end
         if button == "LeftButton" and self.action then
             local action = self.action
@@ -514,6 +515,8 @@ end
 --         iconColor = { r, g, b } (icon border, e.g. item quality), page = page key,
 --         kind = notification type (Notify.KINDS; otherwise found from the kicker),
 --         style = "compact"|"card"|"highlight", color = highlight colour, celebrate = effects,
+--         setIcon = fn(tex) (draws the icon itself, e.g. an atlas),
+--         buttons = { { text, fn, accent }, … } (a question: a click beside them does nothing),
 --         group = key (similar toasts are merged), milestone = true (max level, 300 …) }
 -- Notify.Prepare fills style, colour, sound, duration and group from the settings of the type.
 function UI.Toast(title, text, icon, opts)
@@ -623,6 +626,7 @@ function UI.ToastFill(t, title, text, icon, opts)
     else
         t.icon:SetTexture(icon or (ns.media .. "icon"))
         ns.Theme.Crop(t.icon)
+        if opts.setIcon then opts.setIcon(t.icon) end
         t.icon:SetVertexColor(1, 1, 1, 1)
         t.badge:Hide()
     end
@@ -766,6 +770,27 @@ function UI.ToastFill(t, title, text, icon, opts)
             h = h + 14
         end
     end
+    t.asks = opts.buttons ~= nil
+    for i = 1, math.max(#(opts.buttons or {}), #(t.btns or {})) do
+        local def = opts.buttons and opts.buttons[i]
+        t.btns = t.btns or {}
+        local b = t.btns[i]
+        if def and not b then
+            b = UI.Button(t, "", 100, 24, function(self) local fn = self.run; dismiss(t); if fn then ns.Safe(fn) end end)
+            if i == 1 then UI.AccentButton(b) end
+            t.btns[i] = b
+        end
+        if b then b:SetShown(def ~= nil) end
+        if def then
+            local room = w - left - 12
+            b.run = def[2]
+            b:SetText(def[1])
+            b:SetWidth(#opts.buttons == 1 and room or i == 1 and math.floor(room * 0.62) or math.floor(room * 0.38) - 8)
+            b:ClearAllPoints()
+            if i == 1 then b:SetPoint("BOTTOMLEFT", left, BAR_H + 9) else b:SetPoint("LEFT", t.btns[i - 1], "RIGHT", 8, 0) end
+        end
+    end
+    if opts.buttons then h = h + 32 end
     t:SetHeight(h)
     -- the logo as a faint watermark on the right (card and highlight)
     t.mark:SetShown(not compact)
