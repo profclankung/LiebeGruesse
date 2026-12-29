@@ -39,7 +39,7 @@ function Auras.Settings()
     s.auras = type(s.auras) == "table" and s.auras or {}
     if s.auras.toast == nil then s.auras.toast = true end
     if s.auras.offer == nil then s.auras.offer = true end
-    s.auras.got = type(s.auras.got) == "table" and s.auras.got or {}   -- [id] = { t, name in ForeverAuras, sum }
+    s.auras.got = type(s.auras.got) == "table" and s.auras.got or {}   -- [id] = { t, name in ForeverAuras, sum, version, number }
     s.auras.offered = type(s.auras.offered) == "table" and s.auras.offered or {}
     return s.auras
 end
@@ -171,9 +171,23 @@ local function localVersion(name)
         return m ~= nil, m and m.ver, m and m.vn
     end
     local WA = WeakAuras
-    local d = type(WA) == "table" and WA.GetData and ns.Call(WA.GetData, name)
-    if type(d) ~= "table" then return false end
-    return true, cleanVersion(d.semver), whole(d.version, 0, 1e9)
+    if type(WA) ~= "table" or not WA.GetData then return false end
+    -- (the version can be missing on the pack itself, e.g. updated without "Meta Data": then
+    -- the first part that has one counts, or the number at the end of its link)
+    local function look(id, depth)
+        local d = ns.Call(WA.GetData, id)
+        if type(d) ~= "table" then return false end
+        local ver, vn = cleanVersion(d.semver), whole(d.version, 0, 1e9)
+        if not vn and type(d.url) == "string" then vn = whole(tonumber(d.url:match("^https?://[^/]+/[^/]+/(%d+)")), 0, 1e9) end
+        if not (ver or vn) and depth < 6 and type(d.controlledChildren) == "table" then
+            for _, c in ipairs(d.controlledChildren) do
+                local _, v, n = look(c, depth + 1)
+                if v or n then return true, v, n end
+            end
+        end
+        return true, ver, vn
+    end
+    return look(name, 0)
 end
 function Auras.LocalName(e) local g = got()[e.id]; return g and g[2] or e.id end
 
@@ -244,7 +258,8 @@ function Auras.Status(e)
     if g and (g[3] == e.h or g[1] >= e.t) then return "got" end
     local d = Auras.CompareVersions(ver, vn, e.ver, e.vn)
     if d and (d > 0 or d == 0 and not g) then return "got" end
-    return (g or d) and "update" or "new"
+    -- (there, but nobody can say how old: better once more than never)
+    return "update"
 end
 -- does it come without a click? (asked for, or the copy everybody loads outside of instances)
 function Auras.Comes(e)
@@ -263,12 +278,18 @@ function Auras.State(e)
     end
     return Auras.Status(e)
 end
--- the version on this computer: text or nil, and how it compares (below 0 = older than the guild's)
+-- the version on this computer: text, false (there, but without a number) or nil, and how it compares (below 0 = older than the guild's)
 function Auras.OwnVersion(e)
     if not Auras.HasFA() then return nil end
     local found, ver, vn = localVersion(Auras.LocalName(e))
     if not found then return nil end
-    return ver or vn and tostring(vn) or "?", Auras.CompareVersions(ver, vn, e.ver, e.vn)
+    local g = got()[e.id]
+    -- (no number in ForeverAuras: what was imported from this list is known all the same)
+    if not (ver or vn) and g then
+        if g[3] == e.h then ver, vn = e.ver, e.vn else ver, vn = g[4], g[5] end
+    end
+    if not ver and vn and vn == e.vn then ver = e.ver end
+    return ver or vn and tostring(vn) or false, Auras.CompareVersions(ver, vn, e.ver, e.vn)
 end
 -- new ones and new versions (the number at the page's entry)
 function Auras.NewCount()
@@ -757,10 +778,10 @@ function Auras.Import(e)
     local a, x = api(), store().text[e.h]
     if not a then ns.Print(L.AU_NO_FA); return false end
     if not x then Auras.Get(e); return false end
-    local t, h = e.t, e.h
+    local t, h, ver, vn = e.t, e.h, e.ver, e.vn
     local ok, opened, why = pcall(a.ImportAura, a, x, function(accepted, id)
         if accepted then
-            Auras.Settings().got[e.id] = { t, type(id) == "string" and id or e.id, h }
+            Auras.Settings().got[e.id] = { t, type(id) == "string" and id or e.id, h, ver, vn }
             changed()
         end
     end)

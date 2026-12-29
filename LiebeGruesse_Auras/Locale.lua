@@ -11,7 +11,7 @@ local T = {
     AU_CODE_TIP = "This aura contains custom code. The import window shows it before you accept.",
     AU_ST_NEW = "New", AU_ST_UPDATE = "Update", AU_ST_GOT = "Imported", AU_ST_ASK = "Asking…", AU_ST_LOAD = "Loading %d%%", AU_ST_GONE = "Deleted by you", AU_ST_WAIT = "Waiting",
     AU_WAIT_TIP = "Nobody online can send it right now: whoever has it is offline or in a fight. It goes on by itself.",
-    AU_COL_VER = "Version", AU_COL_OWN = "Your version", AU_OWN_NONE = "You don't have it in ForeverAuras.", AU_OWN_OLD = "You have %s, the guild has %s.", AU_VER_NEWER = "You have %s – newer than the guild's.",
+    AU_COL_VER = "Version", AU_COL_OWN = "Your version", AU_OWN_NONE = "You don't have it in ForeverAuras.", AU_OWN_UNKNOWN = "unknown", AU_OWN_UNKNOWN_TIP = "You have this aura, but ForeverAuras has no version number for it. Import it once from here and it is known.", AU_OWN_OLD = "You have %s, the guild has %s.", AU_VER_NEWER = "You have %s – newer than the guild's.",
     AU_VIA = "not confirmed", AU_VIA_TIP = "Passed on by %s while nobody who may share was online. It is confirmed by itself as soon as one of them is.",
     AU_ICON_TIP = "The picture belongs to an addon you don't have (%s). The aura may need it too.",
     AU_OFFER = "Newer aura version", AU_OFFER_HAS = "The guild has version %s.", AU_OFFER_ASK = "Replace it and share yours with the guild?",

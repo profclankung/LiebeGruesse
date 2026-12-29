@@ -2,6 +2,10 @@
 
 All notable changes to Liebe Grüße – Guild Tools. Newest first.
 
+## [1.5.21] – 2026-12-29
+
+- fix(guild auras): Your version – also known when ForeverAuras has no version on the pack itself: from its parts, its link or your last import here; otherwise it says "unknown"
+
 ## [1.5.20] – 2026-12-29
 
 - feat(guild auras): New module – officers share auras and groups of ForeverAuras with the guild; everyone sees icon, version and what is new, loads it with a click and decides in ForeverAuras' import window

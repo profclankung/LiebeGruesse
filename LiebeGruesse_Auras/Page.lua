@@ -226,10 +226,10 @@ UI.AddPage("auras", L.PAGE_AURAS, 49, function(root, page)
           end },
         { key = "own", title = L.AU_COL_OWN, width = 92, text = function(e)
             local v, d = Auras.OwnVersion(e)
-            return Theme.HexColor(not v and "muted" or d and d < 0 and "bad" or d and d > 0 and "good" or "text", v or "–") end,
+            return Theme.HexColor(not v and "muted" or d and d < 0 and "bad" or d and d > 0 and "good" or "text", v or v == false and L.AU_OWN_UNKNOWN or "–") end,
           tip = function(e)
             local v, d = Auras.OwnVersion(e)
-            if not v then return L.AU_COL_OWN, { L.AU_OWN_NONE } end
+            if not v then return L.AU_COL_OWN, { v == false and L.AU_OWN_UNKNOWN_TIP or L.AU_OWN_NONE } end
             if d and d < 0 then return L.AU_COL_OWN, { L.AU_OWN_OLD:format(v, Auras.VersionText(e) or "?") } end
           end },
         { key = "who", title = L.AU_COL_FOR, width = 78, optional = 2, text = function(e) return className(e.who) end },
