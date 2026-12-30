@@ -23,7 +23,8 @@ local function short(s, max)
     end
     return s
 end
-local STATE = { new = { "AU_ST_NEW", "accent" }, update = { "AU_ST_UPDATE", "warn" }, got = { "AU_ST_GOT", "good" }, gone = { "AU_ST_GONE", "muted" },
+-- (never in the accent colour: that is what can be clicked)
+local STATE = { new = { "AU_ST_NEW", "text" }, update = { "AU_ST_UPDATE", "warn" }, got = { "AU_ST_GOT", "textDim" }, gone = { "AU_ST_GONE", "muted" },
     ask = { "AU_ST_ASK", "textDim" }, load = { "AU_ST_LOAD", "textDim" }, wait = { "AU_ST_WAIT", "warn" } }
 
 ---------------------------------------------------------------------------
@@ -203,7 +204,7 @@ UI.AddPage("auras", L.PAGE_AURAS, 49, function(root, page)
             if Auras.Comes(e) then return nil end
             return L.AU_ACT_GET, "get"
         end
-        return st == "got" and L.AU_ACT_AGAIN or L.AU_ACT_IMPORT, "import"
+        return st == "got" and L.AU_ACT_AGAIN or st == "update" and L.AU_ACT_UPDATE or L.AU_ACT_IMPORT, "import"
     end
     page.table = UI.List(main, { rowHeight = 40, noSort = true, cellTips = true, fairFlex = true, columns = {
         { key = "name", title = L.AU_COL_NAME, flex = 2, minWidth = 264, wrap = true, iconSize = 26, iconSet = function(tex, e) Auras.SetIcon(tex, e.icon); return true end,
@@ -233,17 +234,21 @@ UI.AddPage("auras", L.PAGE_AURAS, 49, function(root, page)
             if d and d < 0 then return L.AU_COL_OWN, { L.AU_OWN_OLD:format(v, Auras.VersionText(e) or "?") } end
           end },
         { key = "who", title = L.AU_COL_FOR, width = 78, optional = 2, text = function(e) return className(e.who) end },
-        { key = "by", title = L.AU_COL_BY, width = 136, optional = 1, wrap = true, text = function(e)
+        { key = "by", title = L.AU_COL_BY, width = 130, optional = 1, wrap = true, text = function(e)
             return Names.Display(e.by or "?") .. "\n" .. Theme.HexColor("muted", ns.Ago(e.t)) end },
         { key = "size", title = L.AU_COL_SIZE, width = 58, optional = 3, text = function(e) return Theme.HexColor("textDim", Auras.SizeText(e.size)) end },
-        { key = "state", title = L.AU_COL_STATE, width = 104, text = function(e)
+        { key = "state", title = L.AU_COL_STATE, width = 98, text = function(e)
             local st, pct = Auras.State(e)
             local d = STATE[st]
             return Theme.HexColor(d[2], st == "load" and L[d[1]]:format(pct) or L[d[1]] .. (st == "wait" and pct and "  " .. pct .. "%" or ""))
         end, tip = function(e) if Auras.State(e) == "wait" then return L.AU_ST_WAIT, { L.AU_WAIT_TIP } end end },
-        { key = "act", title = "", width = 92, text = function(e)
-            local t = act(e)
-            return t and Theme.HexColor(Auras.HasFA() and "accent" or "muted", t) or ""
+        { key = "act", title = "", width = 104, button = function(e)
+            -- filled: import or update it now; accent edge: load it first; grey: nothing to do here
+            local t, k = act(e)
+            if not t then return nil end
+            local st = Auras.State(e)
+            local idle = not Auras.HasFA() or st == "got" or st == "gone"
+            return t, not idle and (k == "import" and "filled" or "accent") or nil
         end, tip = function(e)
             local t, k = act(e)
             if t then return t, { k == "get" and L.AU_GET_TIP:format(Auras.TimeText(e.size)) or Auras.HasFA() and L.AU_IMPORT_TIP or L.AU_NO_FA } end

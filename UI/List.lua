@@ -15,6 +15,8 @@ end)
   column extras: onClick=fn(row, button, cell) makes the cell its own button,
                  pill=fn(row) -> r, g, b (text on a rounded tag), pillMin = min width,
                  meter=fn(row) -> 0..1 (short bar before the text), meterWidth,
+                 button=fn(row) -> text [, look] (a real button in the cell, nil = none;
+                 look "filled" or "accent", else grey; col.onClick(row) is its click),
                  tip=fn(row) -> title, lines   (tooltip for clickable cells)
                  onEnter=fn(row, cell)   (clickable cells: an own hover instead of the tooltip)
   rowHeight, onClick(row, button, frame), onEnter(frame, row), isSelected(row), noHeader,
@@ -285,9 +287,21 @@ function UI.List(parent, opts)
         line.flash:Hide()
         line.cells = {}
         for c, col in ipairs(opts.columns) do
-            local cell = CreateFrame(col.onClick and "Button" or "Frame", nil, line)
+            local cell = CreateFrame(col.onClick and not col.button and "Button" or "Frame", nil, line)
             cell:SetHeight(self.rowHeight)
-            if col.onClick then
+            if col.button then
+                local b = UI.Button(cell, "", (col.width or 80) - 10, 24, function(f, button)
+                    if line.row and col.onClick then col.onClick(line.row, button, f) end
+                end)
+                b.noFit = true
+                b:SetPoint("LEFT")
+                b:HookScript("OnEnter", function(f)
+                    if not line.row or not col.tip then return end
+                    local title, lines = col.tip(line.row)
+                    if title then UI.Tooltip(f, title, lines) end
+                end)
+                cell.button = b
+            elseif col.onClick then
                 cell:RegisterForClicks("LeftButtonUp", "RightButtonUp")
                 cell:SetScript("OnClick", function(f, button)
                     if line.row then ns.Safe(col.onClick, line.row, button, f) end
@@ -716,6 +730,16 @@ function UI.List(parent, opts)
                         end
                     end
                     if cell.toggle then cell.toggle:Refresh() end
+                    if cell.button then
+                        local b = cell.button
+                        local label, look = col.button(row)
+                        b:SetShown(label ~= nil)
+                        if label then
+                            b.lgFilled, b.lgAccent = look == "filled", look == "accent"
+                            b.label:SetText(label)
+                            UI.PaintButton(b, b:IsMouseOver())
+                        end
+                    end
                     if cell.icon then
                         local shown
                         if col.iconSet then

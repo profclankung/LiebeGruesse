@@ -1262,6 +1262,17 @@ function paintLook(b, hot)
     local on = b:IsEnabled()
     local h = hot and on
     if ns.Classic and ns.Classic.ButtonLook(b, h, on) then return end
+    if b.lgFilled then
+        -- filled: the one thing to click in a row (the picked look of the segments)
+        local r, g, bl = Theme.Color("accent")
+        local k = h and 1 or 0.86
+        b:SetBackdropColor(r * k, g * k, bl * k, on and 1 or 0.3)
+        b:SetBackdropBorderColor(r, g, bl, on and 1 or 0.3)
+        local tr, tg, tb = UI.OnAccent()
+        if b.label then b.label:SetTextColor(tr, tg, tb); b.label:SetAlpha(on and 1 or 0.4) end
+        if b.icon then b.icon:SetVertexColor(tr, tg, tb); b.icon:SetAlpha(on and 1 or 0.4) end
+        return
+    end
     if b.lgAccent then
         -- accent: a 6 % accent fill on the dark field, accent edge and text
         local r, g, bl = Theme.Color("accent")

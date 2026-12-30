@@ -2,6 +2,10 @@
 
 All notable changes to Liebe Grüße – Guild Tools. Newest first.
 
+## [1.5.22] – 2026-12-30
+
+- feat(guild auras): Import, Update and Get are real buttons – filled when there is something to import or update; the status next to them is plain text and says "Outdated" when the guild has a newer version
+
 ## [1.5.21] – 2026-12-29
 
 - fix(guild auras): Your version – also known when ForeverAuras has no version on the pack itself: from its parts, its link or your last import here; otherwise it says "unknown"
