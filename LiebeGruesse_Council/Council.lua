@@ -1281,7 +1281,10 @@ end
 
 -- Deleted history entries: [record id] = { t = when, by = who deleted it }.
 -- Valid when an officer or the council deleted it, or the loot master who gave the item out.
-local REMOVED_KEEP = 180 * 86400
+-- (longer than the days the clients compare with each other, HistorySync.lua: a deleted
+-- entry must never come back from somebody who was away)
+Council.HISTORY_DAYS, Council.HISTORY_MAX = 700, 1500
+local REMOVED_KEEP = 730 * 86400
 local function removedStore()
     local g = ns.Database.Guild()
     g.lootRemoved = g.lootRemoved or {}
@@ -1301,7 +1304,7 @@ local function historyAdd(record)
     for _, r in ipairs(list) do if r.id == record.id then return false end end
     list[#list + 1] = record
     table.sort(list, function(a, b) return (a.t or 0) < (b.t or 0) end)
-    while #list > 1500 do table.remove(list, 1) end
+    while #list > Council.HISTORY_MAX do table.remove(list, 1) end
     ns.Debounce("lc-history-redraw", 0.5, function() if Council.ForgetEvenings then Council.ForgetEvenings() end; ns.Window.Refresh("council") end)
     return true
 end
@@ -1742,6 +1745,40 @@ local function cleanRecord(raw)
     return r
 end
 Council.CleanRecord = cleanRecord
+
+-- One award from another client (HistorySync.lua): new here, or a newer state of the one we
+-- have. Returns whether something changed, and the deletion when it was deleted here.
+function Council.MergeRecord(raw, sender)
+    local r = cleanRecord(raw)
+    if not r then return false end
+    local tomb = removedStore()[r.id]
+    if type(tomb) == "table" and deleteValid(tomb.by, r) then return false, { k = r.id, by = tomb.by, t = tomb.t } end
+    local old
+    for _, x in ipairs(ns.Database.Guild().lootHistory) do if x.id == r.id then old = x; break end end
+    if not old then return historyAdd(r) end
+    local et, oet = tonumber(r.et) or 0, tonumber(old.et) or 0
+    local ch, och = tonumber(r.ch) or 0, tonumber(old.ch) or 0
+    if et > ns.Now() + FUTURE then return false end
+    if et > oet then
+        if not deleteValid(r.eb, old) then return false end
+    elseif et < oet or ch <= och or r.to == old.to or not deleteValid(sender, old) then return false end
+    Council.ReplaceRecord(old, r, true)
+    old.ch = r.ch
+    return true
+end
+-- a deletion another client knows of
+function Council.MergeRemoved(id, by, t)
+    if type(id) ~= "string" or type(by) ~= "string" then return false end
+    for _, x in ipairs(ns.Database.Guild().lootHistory) do
+        if x.id == id then
+            if not deleteValid(by, x) then return false end
+            -- (a mark of somebody without the right must not stand in the way)
+            removedStore()[id] = nil
+            return applyRemove({ id }, by, math.min(t or ns.Now(), ns.Now())) > 0
+        end
+    end
+    return false
+end
 
 Comm.Register("LH", function(data, sender, channel)
     if channel ~= "GUILD" then return end
@@ -3182,6 +3219,7 @@ Comm.Register("HB", function(data, sender, channel)
         if not ns.Guild.IsMember(sender) then return end
         req = Comm.Expected("lc-history-sync", sender)
         if not req then return end
+        Comm.StillExpect("lc-history-sync", 120)
     else
         return
     end
@@ -3213,9 +3251,10 @@ function Council.LastEdit()
     return t
 end
 
--- Automatic: after login ask for entries newer than ours; one member answers
+-- What versions before the comparison by days (HistorySync.lua) ask after login: entries newer
+-- than theirs; one member answers
 Comm.Register("HQ", function(data, sender, channel, raw)
-    if not IsInGuild() or channel ~= "GUILD" then return end
+    if not IsInGuild() or channel ~= "GUILD" or not ns.CouncilSync.Idle() then return end
     local since = tonumber(data.since) or 0
     local newer = {}
     for _, r in ipairs(ns.Database.Guild().lootHistory) do if (r.t or 0) > since then newer[#newer + 1] = r end end
@@ -3253,15 +3292,14 @@ ns.On("LG_READY", function()
     for k, x in pairs(store) do
         if type(x) ~= "table" or (x.t or 0) < now - REMOVED_KEEP then store[k] = nil end
     end
-    ns.After(55, function()
-        if not IsInGuild() then return end
-        local list = ns.Database.Guild().lootHistory
-        local newest = 0
-        for _, r in ipairs(list) do newest = math.max(newest, r.t or 0) end
-        Comm.Expect("lc-history-sync", 180, { since = newest })
-        Comm.Send("HQ", { since = newest, et = Council.LastEdit() }, "GUILD", { priority = "bulk" })
-    end)
 end)
+function Council.AskNewer()
+    if not IsInGuild() then return end
+    local newest = 0
+    for _, r in ipairs(ns.Database.Guild().lootHistory) do newest = math.max(newest, r.t or 0) end
+    Comm.Expect("lc-history-sync", 180, { since = newest })
+    Comm.Send("HQ", { since = newest, et = Council.LastEdit() }, "GUILD", { priority = "bulk" })
+end
 
 ---------------------------------------------------------------------------
 -- A session with sample answers for the previews in the settings (never sent,

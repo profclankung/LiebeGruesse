@@ -525,6 +525,11 @@ local function refreshNav(s)
                         if c.r ~= "pass" and c.r ~= "autopass" and c.r ~= "none" then want = want + 1 end
                     end
                     bits[#bits + 1] = (item.ty == "set" or item.ty == "token") and L.LCX_SET_CAN:format(want) or L.LCX_WANT:format(want)
+                    local notes = Council.AmCouncil(s) and ns.CouncilPlayers.NoteCount(s, i) or 0
+                    if notes > 0 then
+                        bits[#bits + 1] = ns.CouncilPlayers.NoteGlyph(11) .. " " .. ns.CouncilPlayers.NoteText(tostring(notes))
+                        tips[#tips + 1] = notes == 1 and L.LCX_NAV_NOTE or L.LCX_NAV_NOTES:format(notes)
+                    end
                     if not s.ended and group > answered then bits[#bits + 1] = L.LCX_WAITING_N:format(group - answered) end
                     local p1
                     missed, p1 = bisCounts(s, i)
@@ -741,7 +746,12 @@ local function refresh()
     if ml and nextName and Council.Config().jumpNext ~= false then second = L.LCX_JUMP:format(Theme.HexColor("text", nextName.name))
     elseif ml then second = L.LCX_LAST_ITEM
     else second = L.LCX_COUNCIL_BAND:format(Theme.HexColor("text", mlName)) end
-    frame.band.text:SetText(CouncilWindow.VoteLine(s, i, all) .. "\n" .. Theme.HexColor("muted", second))
+    second = Theme.HexColor("muted", second)
+    -- (a note of the one the award goes to comes before what happens next)
+    local c = target and s.cand[i][target]
+    local note = ns.CouncilPlayers.Note(c)
+    if note then second = ns.CouncilPlayers.NoteGlyph(11) .. " " .. display(target, c) .. ": " .. ns.CouncilPlayers.NoteText(note) end
+    frame.band.text:SetText(CouncilWindow.VoteLine(s, i, all) .. "\n" .. second)
 end
 CouncilWindow.Refresh = refresh
 

@@ -62,6 +62,12 @@ function Comm.Expected(topic, sender)
     return e.data
 end
 
+-- A long answer is still coming in: go on waiting for it.
+function Comm.StillExpect(topic, seconds)
+    local e = expecting[topic]
+    if e then e.untilT = math.max(e.untilT, GetTime() + seconds) end
+end
+
 local function dispatch(data, sender, channel)
     if type(data) ~= "table" or type(data.k) ~= "string" then return end
     local handler = handlers[data.k]

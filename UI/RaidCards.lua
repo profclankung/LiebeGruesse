@@ -14,7 +14,7 @@ local ASPECT, NAME_U = 2000 / 496, 0.665
 local ART = {
     hyjal = { key = "hyjal", pic = "hyjal", color = { 0.906, 0.604, 0.753 }, short = "Hyjal", cx = 0.40 },
     onyxia = { key = "onyxia", pic = "onyxia", color = { 0.949, 0.475, 0.227 }, short = "Onyxia", cx = 0.43 },
-    barrow = { key = "barrow", pic = "barrow", color = { 0.353, 0.663, 0.941 }, short = "Barrow Deeps", cx = 0.40 },
+    barrow = { key = "barrow", pic = "barrow", color = { 0.353, 0.663, 0.941 }, short = "Barrow Deeps", tiny = "Barrow", cx = 0.40 },
 }
 local NAMES = {
     ["hyjal summit"] = "hyjal", ["mount hyjal"] = "hyjal", ["hyjalgipfel"] = "hyjal", ["der hyjalgipfel"] = "hyjal",
@@ -33,7 +33,7 @@ end
 
 -- the part of the picture that fills w × h: "full" the whole width with the name
 -- (cut at the top), "band" a slim strip of its middle, else a part left of the name
-local function crop(tex, art, w, h, mode, zoom)
+local function cropOf(art, w, h, mode, zoom)
     if not art.pic or w <= 0 or h <= 0 then return end
     local ar = w / h
     local u0, u1, v0, v1
@@ -55,9 +55,59 @@ local function crop(tex, art, w, h, mode, zoom)
         local du, dv = (u1 - u0) * (1 - 1 / zoom) / 2, (v1 - v0) * (1 - 1 / zoom) / 2
         u0, u1, v0, v1 = u0 + du, u1 - du, v0 + dv, v1 - dv
     end
-    tex:SetTexCoord(u0, u1, v0, v1)
+    return u0, u1, v0, v1
+end
+local function crop(tex, art, w, h, mode, zoom)
+    local u0, u1, v0, v1 = cropOf(art, w, h, mode, zoom)
+    if u0 then tex:SetTexCoord(u0, u1, v0, v1) end
 end
 UI.RaidCrop = crop
+
+-- several raids in one evening: a slice of the card for each, cut at a slant. Every slice
+-- reaches under the next one; its own left edge leans (the corner of the picture moves,
+-- and with it the corner of what is shown, so nothing is distorted).
+local LEAN, SLICES = 0.05, 4
+local function slices(v, arts, w, h, zoom)
+    v.parts = v.parts or {}
+    local n = arts and math.min(#arts, SLICES) or 0
+    w, h = w - 2, h - 2
+    for i = 1, math.max(n, #v.parts) do
+        local t = v.parts[i]
+        if i <= n and not t then
+            t = v:CreateTexture(nil, "BACKGROUND", nil, -5 + i)   -- (over the fill of the card, under the shade)
+            v.parts[i] = t
+        end
+        t:SetShown(i <= n)
+        if i <= n and w > 0 and h > 0 then
+            local art = arts[i]
+            local lean = t.SetVertexOffset and w * LEAN or 0
+            local x0 = i > 1 and w * (i - 1) / n - lean or 0
+            local x1 = i < n and w * i / n + lean or w
+            local pw, cut = x1 - x0, i > 1 and 2 * lean or 0
+            t:ClearAllPoints()
+            t:SetPoint("TOPLEFT", 1 + x0, -1); t:SetSize(pw, h)
+            if t.SetVertexOffset then t:SetVertexOffset(UPPER_LEFT_VERTEX or 1, cut, 0) end
+            if art.pic then
+                t:SetTexture(PATH .. art.pic)
+                local u0, u1, v0, v1 = cropOf(art, pw, h, "part", zoom)
+                t:SetTexCoord(u0 + (u1 - u0) * cut / pw, v0, u0, v1, u1, v0, u1, v1)
+            else
+                local c = art.color
+                t:SetColorTexture(c[1] * 0.25, c[2] * 0.25, c[3] * 0.25, 1)
+            end
+        end
+    end
+end
+-- "Hyjal + Onyxia", each in its colour
+function UI.RaidNames(places)
+    local out, long = {}, #places > 2
+    for i, p in ipairs(places) do
+        local art = UI.RaidArt(p)
+        local c = art.color
+        out[i] = ns.Hex(c[1], c[2], c[3], long and art.tiny or art.short)
+    end
+    return table.concat(out, Theme.HexColor("muted", " + "))
+end
 
 -- edge, picture, shade and the coloured edge on the left; f.v holds all of it
 local function base(f, mode)
@@ -69,20 +119,29 @@ local function base(f, mode)
     v.pic = v:CreateTexture(nil, "BACKGROUND", nil, -4)
     v.pic:SetPoint("TOPLEFT", 1, -1); v.pic:SetPoint("BOTTOMRIGHT", -1, 1)
     v.shade = UI.VGradient(v, { 0, 0, 0, 0.18 }, { 0, 0, 0, 0.88 }, "BACKGROUND")
-    v.shade:SetDrawLayer("BACKGROUND", -3)
+    v.shade:SetDrawLayer("BACKGROUND", 0)
     v.shade:SetPoint("TOPLEFT", 1, -1); v.shade:SetPoint("BOTTOMRIGHT", -1, 1)
     v.edge = v:CreateTexture(nil, "ARTWORK", nil, 3)
     v.edge:SetPoint("TOPLEFT", 1, -1); v.edge:SetPoint("BOTTOMLEFT", 1, 1); v.edge:SetWidth(4)
     function f:Crop(zoom)
         self.zoom = zoom or self.zoom or 1
-        if self.art then crop(self.v.pic, self.art, self:GetWidth() or 0, self:GetHeight() or 0, self.mode, self.zoom) end
+        if self.arts then slices(self.v, self.arts, self:GetWidth() or 0, self:GetHeight() or 0, self.zoom)
+        elseif self.art then crop(self.v.pic, self.art, self:GetWidth() or 0, self:GetHeight() or 0, self.mode, self.zoom) end
     end
-    function f:SetArt(place)
-        local art = UI.RaidArt(place)
-        self.art = art
+    -- places: several raids share the card (the first one gives edge and glow their colour)
+    function f:SetArt(place, places)
+        local art = UI.RaidArt(places and places[1] or place)
+        self.art, self.arts = art, nil
+        if places and #places > 1 then
+            self.arts = {}
+            for i, p in ipairs(places) do self.arts[i] = UI.RaidArt(p) end
+        elseif self.v.parts then slices(self.v, nil, 0, 0) end
         local c = art.color
         self.v.edge:SetColorTexture(c[1], c[2], c[3], 1)
-        if art.pic then
+        if self.arts then
+            self.v.pic:Hide(); self.v.shade:Show()
+            self:Crop()
+        elseif art.pic then
             self.v.pic:SetTexture(PATH .. art.pic)
             self.v.pic:Show(); self.v.shade:Show()
             self:Crop()
@@ -122,7 +181,7 @@ local function hover(c, on)
     paint(c)
     local dur = Motion.Time("fade")
     Motion.Tween(c, "lift", c.up or 0, on and 1 or 0, dur and dur * 0.7, function(self, x) self.up = x; place(self) end)
-    if c.art and c.art.pic then
+    if c.arts or c.art and c.art.pic then
         Motion.Tween(c, "zoom", c.zoom or 1, on and ZOOM or 1, dur and dur * 1.4, function(self, x) self:Crop(x) end)
     end
     -- the light strip runs across once
@@ -145,7 +204,7 @@ local function stat(parent)
 end
 
 UI.RAID_CARD_H = { hero = 184, mini = 134, loot = 84 }
--- data: place, title, sub, stats = { { value, label } }, score, scoreRole, weak (text),
+-- data: place (or places: several raids of one evening), title, sub, stats = { { value, label } }, score, scoreRole, weak (text),
 --   answers (text), on (picked), onClick, tip
 function UI.RaidCard(parent, kind)
     local c = CreateFrame("Button", nil, parent)
@@ -230,7 +289,7 @@ function UI.RaidCard(parent, kind)
     end
     function c:Fill(d)
         self.data = d
-        local art = self:SetArt(d.place)
+        local art = self:SetArt(d.place, d.places)
         self.on = d.on == true
         for _, t in ipairs(self.glow.lines) do t:SetColorTexture(art.color[1], art.color[2], art.color[3], t.a) end
         self.title:SetText(d.title); self.title:SetTextColor(art.color[1], art.color[2], art.color[3])

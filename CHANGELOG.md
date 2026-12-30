@@ -2,6 +2,15 @@
 
 All notable changes to Liebe Grüße – Guild Tools. Newest first.
 
+## [1.5.23] – 2026-12-30
+
+- feat(loot council): Council window – a raider's note stands out: a light bar of its own under the player with the whole text, a speech bubble with the number of notes at every item on the left, and the note of whoever gets the item once more beside the award button
+- feat(loot council): History – kept the same in the whole guild by itself: the addons compare it raid day by raid day after login, after a raid and every few minutes, and send each other only what is missing; nothing is overwritten or doubled, never in a fight or a raid group
+- fix(loot council): History – gaps are filled: so far the addon only asked for awards newer than its newest one, so an award missed in between never arrived; long answers are no longer cut off after three minutes
+- feat(loot council): History – several raids in one evening share one card: the picture is split at a slant between them, with all their names; a click shows the whole evening, the raid list has each raid alone as well
+- fix(loot council): History – loot handed out on the way to the next raid counts for the raid it dropped in, not for the next one
+- fix(blessings): Bar – tooltips no longer lie over the bar and the players popped out of it: they stand beside both, also with the bar at the edge of the screen
+
 ## [1.5.22] – 2026-12-30
 
 - feat(guild auras): Import, Update and Get are real buttons – filled when there is something to import or update; the status next to them is plain text and says "Outdated" when the guild has a newer version

@@ -918,8 +918,60 @@ local function hookTooltip()
     end)
 end
 
+-- An element whose tooltips must not lie over it (the blessing bar with its pop-outs) has
+-- lgTipBeside(owner) -> list of frames to keep free, side to try first. Its tooltips stand
+-- beside all of them: on that side, else on the other, else above.
+local function besideOf(owner)
+    local f = owner
+    for _ = 1, 6 do
+        if type(f) ~= "table" then return end
+        if f.lgTipBeside then return f end
+        f = f.GetParent and f:GetParent() or nil
+    end
+end
+local TIP_GAP, besideOwner = 6, nil
+local function placeBeside(tip)
+    local owner = tip.GetOwner and tip:GetOwner()
+    if not owner or besideOwner ~= owner then return end
+    local host = besideOf(owner)
+    if not host then return end
+    local keep, first = host.lgTipBeside(owner)
+    local ts, us = tip:GetEffectiveScale() or 1, UIParent:GetEffectiveScale() or 1
+    -- everything in pixels of the screen: the bar has a scale of its own
+    local l, r, t
+    for _, f in ipairs(keep) do
+        local s, x0, x1, y1 = f:GetEffectiveScale() or 1, f:GetLeft(), f:GetRight(), f:GetTop()
+        if x0 and x1 and y1 then
+            l, r, t = math.min(l or x0 * s, x0 * s), math.max(r or x1 * s, x1 * s), math.max(t or y1 * s, y1 * s)
+        end
+    end
+    if not l then tip:ClearAllPoints(); tip:SetPoint("BOTTOMLEFT", owner, "TOPRIGHT", 0, 0); return end
+    local gap = TIP_GAP * us
+    local w, wide = (tip:GetWidth() or 0) * ts + gap, (UIParent:GetWidth() or 0) * us
+    local fits = { left = l - w >= 0, right = r + w <= wide }
+    local side = fits[first] and first or fits.left and "left" or fits.right and "right"
+    local y = owner.GetTop and owner:GetTop()
+    y = y and y * (owner:GetEffectiveScale() or 1) or t
+    tip:ClearAllPoints()
+    if side == "left" then tip:SetPoint("TOPRIGHT", UIParent, "BOTTOMLEFT", (l - gap) / ts, y / ts)
+    elseif side == "right" then tip:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", (r + gap) / ts, y / ts)
+    else tip:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", l / ts, (t + gap) / ts) end
+end
+local besideHooked = false
 function ns.TipOwner(owner, anchor, fixed)
     hookTooltip()
+    besideOwner = nil
+    if besideOf(owner) then
+        if not besideHooked and hooksecurefunc then
+            besideHooked = true
+            hooksecurefunc(GameTooltip, "Show", function(tip) ns.Safe(placeBeside, tip) end)
+        end
+        GameTooltip:SetOwner(owner, "ANCHOR_NONE")
+        besideOwner = owner
+        placeBeside(GameTooltip)
+        ns.Safe(skinTooltip, true)
+        return
+    end
     local tips = ns.Database.Settings().tooltips
     if not fixed and (not tips or tips.cursor ~= false) then
         if not pcall(GameTooltip.SetOwner, GameTooltip, owner, "ANCHOR_CURSOR_RIGHT", 18, -6) then

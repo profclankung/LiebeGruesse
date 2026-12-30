@@ -49,7 +49,30 @@ function Players.Reason(ev, c, s)
     return text .. Theme.HexColor("muted", " · ") .. Theme.HexColor("textDim", why)
 end
 
--- the second line: the reason · "+6 ilvl" · "1 item tonight" · “note”
+-- what the player wrote with the answer: a light bar of its own under the row, a speech
+-- bubble with the number in the item list, and once more beside the award button. Its
+-- yellow is its own: the theme's colours already mean answers, tiers and warnings here.
+local NOTE_R, NOTE_G, NOTE_B, NOTE_TEXT = 0.96, 0.81, 0.35, "|cfffff3c9"
+function Players.Note(c)
+    local n = c and type(c.n) == "string" and c.n:gsub("|", "||"):gsub("%s+", " "):gsub("^ ", ""):gsub(" $", "") or ""
+    return n ~= "" and n or nil
+end
+function Players.NoteText(text) return NOTE_TEXT .. text .. "|r" end
+function Players.NoteGlyph(size)
+    local path, dim = Theme.IconFile("message-circle", size)
+    return ("|T%s.tga:%d:%d:0:0:%d:%d:0:%d:0:%d:%d:%d:%d|t"):format(path, size, size, dim, dim, dim, dim,
+        math.floor(NOTE_R * 255), math.floor(NOTE_G * 255), math.floor(NOTE_B * 255))
+end
+-- how many who want the item wrote something
+function Players.NoteCount(s, i)
+    local n = 0
+    for _, c in pairs(s.cand[i] or {}) do
+        if c.r ~= "pass" and c.r ~= "autopass" and not c.removed and Players.Note(c) then n = n + 1 end
+    end
+    return n
+end
+
+-- the second line: the reason · "+6 ilvl" · "1 item tonight"
 function Players.Line(row, s, i, roll)
     local c = row.c
     local parts = { Players.Reason(row.ev, c, s) }
@@ -69,7 +92,6 @@ function Players.Line(row, s, i, roll)
     end
     if tonight > 0 then parts[#parts + 1] = Theme.HexColor("warn", (tonight == 1 and L.BIS_SUGG_COUNT1 or L.BIS_SUGG_COUNTS):format(tonight)) end
     if roll and c.roll then parts[#parts + 1] = L.LCX_ROLLED:format(tostring(c.roll)) end
-    if c.n and c.n ~= "" then parts[#parts + 1] = Theme.HexColor("text", "“" .. c.n .. "”") end
     return table.concat(parts, Theme.HexColor("muted", " · "))
 end
 
@@ -127,6 +149,21 @@ local function makeRow(list)
     r.tag.text:SetPoint("CENTER", 0, 0)
     r.why = UI.Text(r, 11, "text", "LEFT")
     r.why:SetWordWrap(false); r.why:SetHeight(14)
+    -- the note under it all (the row grows with it)
+    r.note = CreateFrame("Frame", nil, r)
+    r.note.bg = r.note:CreateTexture(nil, "BACKGROUND")
+    r.note.bg:SetTexture(Theme.WHITE); r.note.bg:SetVertexColor(NOTE_R, NOTE_G, NOTE_B, 0.15)
+    r.note.bg:SetAllPoints()
+    r.note.bar = r.note:CreateTexture(nil, "ARTWORK")
+    r.note.bar:SetTexture(Theme.WHITE); r.note.bar:SetVertexColor(NOTE_R, NOTE_G, NOTE_B, 1)
+    r.note.bar:SetPoint("TOPLEFT"); r.note.bar:SetPoint("BOTTOMLEFT"); r.note.bar:SetWidth(3)
+    r.note.icon = UI.Text(r.note, 12, "text", "LEFT")
+    r.note.icon:SetPoint("LEFT", 11, 0)
+    r.note.icon:SetText(Players.NoteGlyph(13))
+    r.note.text = UI.Text(r.note, 12.5, "text", "LEFT", nil, true)
+    r.note.text:SetPoint("LEFT", 31, 0)
+    r.note.text:SetWordWrap(true)
+    if r.note.text.SetMaxLines then r.note.text:SetMaxLines(4) end
     r.won = UI.Text(r, 12, "text", "LEFT", nil, true)
     r.roll = UI.Text(r, 12, "text", "LEFT")
     r.pill = UI.RoundFill(r, 3)
@@ -189,7 +226,21 @@ local function paint(list, r, row, w)
     local card = row.kind == "cand"
     local at = columns(w)
     r.row = row
-    r:SetHeight(card and ROW_H or SMALL_H)
+    -- the note first: with it the row is higher, and what stands in its middle (up) moves up
+    local note, up = card and Players.Note(row.c), 0
+    r.note:SetShown(note and true or false)
+    if note then
+        local nw = math.max(80, w - VOTE_W - 40)
+        r.note.text:SetWidth(nw - 41)
+        r.note.text:SetText(Players.NoteText(note))
+        local nh = math.max(24, math.ceil(r.note.text:GetStringHeight() or 14) + 10)
+        r.note:SetSize(nw, nh)
+        r.note:ClearAllPoints(); r.note:SetPoint("TOPLEFT", 36, -ROW_H)
+        up = (nh + 7) / 2
+    end
+    r:SetHeight((card and ROW_H or SMALL_H) + up * 2)
+    r.n:ClearAllPoints(); r.n:SetPoint("LEFT", 6, up)
+    r.vote:ClearAllPoints(); r.vote:SetPoint("RIGHT", -8, up)
     r.sel:SetShown(row.selected or false); r.bar:SetShown(row.selected or false)
     r.n:SetText(card and (row.n and tostring(row.n) or "–") or "")
     r.n:SetTextColor(Theme.Color(row.n == 1 and "accent" or "muted"))
@@ -200,22 +251,22 @@ local function paint(list, r, row, w)
         if r.vote.SetBackdropBorderColor then r.vote:SetBackdropBorderColor(Theme.Color(row.mine and "accent" or "border")) end
         r.vote:SetEnabled(row.voteOk)
     end
-    r.votes:ClearAllPoints(); r.votes:SetPoint("LEFT", at.votes - 2, 0)
+    r.votes:ClearAllPoints(); r.votes:SetPoint("LEFT", at.votes - 2, up)
     r.votesHit:SetShown(card)
     r.votes:SetText(not card and "" or row.hidden and Theme.HexColor("muted", "?")
         or Theme.HexColor(row.mine and "warn" or (row.votes > 0 and "text" or "muted"), tostring(row.votes)))
     r.won:SetShown(card); r.roll:SetShown(card and at.roll ~= nil)
     if card then
         local won = row.ev and row.ev.won30 or Council.WonRecent(row.key, 30) or 0
-        r.won:ClearAllPoints(); r.won:SetPoint("LEFT", at.won + 4, 0)
+        r.won:ClearAllPoints(); r.won:SetPoint("LEFT", at.won + 4, up)
         r.won:SetText(Theme.HexColor(won >= 3 and "warn" or (won > 0 and "text" or "muted"), tostring(won)))
         if at.roll then
-            r.roll:ClearAllPoints(); r.roll:SetPoint("LEFT", at.roll + 2, 0)
+            r.roll:ClearAllPoints(); r.roll:SetPoint("LEFT", at.roll + 2, up)
             r.roll:SetText(row.c.roll and tostring(row.c.roll) or Theme.HexColor("muted", "–"))
         end
     end
     local x = at.worn
-    r.bare:ClearAllPoints(); r.bare:SetPoint("LEFT", x + 6, 0)
+    r.bare:ClearAllPoints(); r.bare:SetPoint("LEFT", x + 6, up)
     r.bare:SetShown(not (row.c.g and row.c.g[1]))
     for k, b in ipairs(r.worn) do
         local g = row.c.g and row.c.g[k]
@@ -223,13 +274,13 @@ local function paint(list, r, row, w)
         b:SetShown(g and true or false)
         if g then
             b.icon:SetTexture(Items.Icon(g) or 134400)
-            b:ClearAllPoints(); b:SetPoint("LEFT", x + (k - 1) * 26, 0)
+            b:ClearAllPoints(); b:SetPoint("LEFT", x + (k - 1) * 26, up)
         end
     end
     x = at.answer
     local pr, pg, pb
     if row.kind == "wait" then pr, pg, pb = Theme.Color("warn") else pr, pg, pb = row.info.c[1], row.info.c[2], row.info.c[3] end
-    r.pill:ClearAllPoints(); r.pill:SetPoint("LEFT", x, 0)
+    r.pill:ClearAllPoints(); r.pill:SetPoint("LEFT", x, up)
     r.pill:SetBackdropColor(pr, pg, pb, 0.16)
     r.pill.text:SetText(row.kind == "wait" and L.LCX_WAITING or row.info.t)
     r.pill.text:SetTextColor(pr, pg, pb)

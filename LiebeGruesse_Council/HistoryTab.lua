@@ -251,9 +251,13 @@ function ns.CouncilTabs.History(holder, ctx)
     end
     local evDD = UI.Dropdown(tab, 150, function()
         local items = { { value = "all", text = L.LCH_ALL_RAIDS } }
-        for k, e in ipairs((ctx.raids())) do
+        for k, e in ipairs((ctx.nights())) do
             if k > 40 then break end
             items[#items + 1] = { value = e.key, text = date("%a %d %b", e.t) .. (e.title and (" · " .. e.title) or "") }
+            -- several raids that evening: each one alone as well
+            for _, x in ipairs(e.raids or {}) do
+                items[#items + 1] = { value = x.key, text = "      " .. (x.title or "?") .. Theme.HexColor("muted", "  " .. x.n) }
+            end
         end
         return items
     end, function() return hfilter.raid end, function(v) hfilter.raid = v; tab.Refresh() end)
@@ -286,7 +290,9 @@ function ns.CouncilTabs.History(holder, ctx)
     local function match(r)
         if hfilter.raid ~= "all" then
             local _, of = ctx.raids()
-            if of[r.id] ~= hfilter.raid then return false end
+            local key = of[r.id]
+            local _, night = ctx.nights()
+            if key ~= hfilter.raid and night[key or ""] ~= hfilter.raid then return false end
         end
         if hfilter.answer ~= "all" and r.r ~= hfilter.answer then return false end
         if hfilter.class ~= "all" and classOf(r) ~= hfilter.class then return false end
@@ -617,8 +623,8 @@ function ns.CouncilTabs.History(holder, ctx)
     clean.hint:SetWidth(SIDE_W - 28)
     clean:SetHeight(186)
 
-    -- the raids as cards with their picture (newest first): date, items and the answers;
-    -- a click shows only that raid, a second click all again
+    -- the evenings as cards with the picture of their raid (newest first; several raids share
+    -- the card): date, items and the answers; a click shows only them, a second one all again
     local CARD_H, CARD_MIN, CARD_GAP, LIFT = UI.RAID_CARD_H.loot, 176, 8, 5
     local strip = CreateFrame("Frame", nil, tab)
     strip:SetHeight(CARD_H)
@@ -628,7 +634,8 @@ function ns.CouncilTabs.History(holder, ctx)
         tab.Refresh()
     end
     function strip.Fill()
-        local list = ctx.raids()
+        local list, night = ctx.nights()
+        local picked = night[hfilter.raid] or hfilter.raid
         local w = strip:GetWidth() or 0
         if w <= 0 then w = 700 end
         local per = math.max(1, math.floor((w + CARD_GAP) / (CARD_MIN + CARD_GAP)))
@@ -639,13 +646,14 @@ function ns.CouncilTabs.History(holder, ctx)
         -- an older raid that is picked takes the last place: it can be seen what is shown
         local show = {}
         for i = 1, count do show[i] = list[i] end
-        for i = count + 1, #list do if count > 0 and list[i].key == hfilter.raid then show[count] = list[i] end end
+        for i = count + 1, #list do if count > 0 and list[i].key == picked then show[count] = list[i] end end
         -- the answers of each raid shown (one pass over the records)
         local tally = {}
         for k = 1, count do tally[show[k].key] = {} end
         local _, of = ctx.raids()
         for _, r in ipairs(ctx.allRecords()) do
-            local t = tally[of[r.id] or ""]
+            local key = of[r.id] or ""
+            local t = tally[night[key] or key]
             if t and r.r and r.r ~= "" then
                 local a = t[r.r]
                 if not a then a = { text = r.r, rk = r.rk, n = 0 }; t[r.r] = a; t[#t + 1] = a end
@@ -667,11 +675,11 @@ function ns.CouncilTabs.History(holder, ctx)
                 for k = 1, math.min(3, #t) do
                     parts[#parts + 1] = Council.Dot(ctx.responseColor(t[k].rk, t[k].text), 7) .. " " .. t[k].text .. " " .. Theme.HexColor("text", tostring(t[k].n))
                 end
-                local on = hfilter.raid == e.key
-                c:Fill({ place = e.place, title = e.title or date("%a %d %b", e.t),
+                local on = picked == e.key
+                c:Fill({ place = e.place, places = e.places, title = e.title or date("%a %d %b", e.t),
                     sub = (e.title and (date("%a %d %b", e.t) .. "  ·  ") or "") .. L.LC_N_ITEMS:format(e.n),
                     answers = table.concat(parts, "   "), on = on, tip = on and L.LCH_CARD_ALL or L.LCH_CARD_ONLY,
-                    onClick = function() pick(hfilter.raid == e.key and "all" or e.key) end })
+                    onClick = function() pick(on and "all" or e.key) end })
                 c:Show()
             elseif c then
                 c:Hide()
@@ -690,17 +698,23 @@ function ns.CouncilTabs.History(holder, ctx)
     one.info = UI.Text(one, 11.5, "textDim"); one.info:SetPoint("LEFT", one.title, "RIGHT", 10, 0)
     one.all = UI.Button(one, L.LCH_SHOW_ALL, 118, 24, function() pick("all") end)
     one.all:SetPoint("RIGHT", 0, 0)
-    one.analysis = UI.Button(one, L.LCH_TO_ANALYSIS, 118, 24, function() ns.Analysis.ShowRaid(hfilter.raid) end, "chart-bar-big")
+    one.analysis = UI.Button(one, L.LCH_TO_ANALYSIS, 118, 24, function() ns.Analysis.ShowRaid(tab.one.raid) end, "chart-bar-big")
     one.analysis:SetPoint("RIGHT", one.all, "LEFT", -8, 0)
     one:Hide()
     function one.Fill()
         local e
         for _, x in ipairs((ctx.raids())) do if x.key == hfilter.raid then e = x end end
+        for _, x in ipairs((ctx.nights())) do if x.key == hfilter.raid then e = x end end
         one:SetShown(e ~= nil)
         if not e then hfilter.raid = "all"; return end
         one.title:SetText(e.title or date("%a %d %b", e.t))
         one.info:SetText(date("%a %d %b", e.t) .. "  ·  " .. L.LC_N_ITEMS:format(e.n))
-        one.analysis:SetShown(ns.Analysis ~= nil and ns.Analysis.HasRaid ~= nil and ns.Analysis.HasRaid(e.key))
+        -- (several raids: the first one the raid analysis has)
+        one.raid = nil
+        for _, x in ipairs(e.raids or { e }) do
+            if not one.raid and ns.Analysis and ns.Analysis.HasRaid and ns.Analysis.HasRaid(x.key) then one.raid = x.key end
+        end
+        one.analysis:SetShown(one.raid ~= nil)
     end
     tab.strip, tab.one = strip, one
 

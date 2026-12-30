@@ -69,13 +69,15 @@ Council.Evenings = evenings
 -- two cards). { key, evening, place, title, t, last, n }. The key is the one the raid
 -- analysis has for the same raid (evening | picture of the raid).
 -- A record without a raid of its own (handed out outside, only the continent known)
--- goes to the raid of that evening: with the same boss, else the nearest in time.
+-- goes to the raid its boss belongs to (known from every other record of that boss), else to
+-- the raid of that evening that came last before it (loot is handed out after its raid).
 local OUTSIDE = { ["eastern kingdoms"] = true, kalimdor = true, ["östliche königreiche"] = true, azeroth = true }
 local raidCache
 local function raids()
     local stamp = historyStamp()
     if raidCache and raidCache.stamp == stamp then return raidCache.list, raidCache.of end
     local list, byKey, of, loose, byEvening = {}, {}, {}, {}, {}
+    local home = {}      -- boss -> its raid
     local function put(r, evening, place)
         local key = evening .. "|" .. (place and UI.RaidArt(place).key or "?")
         local e = byKey[key]
@@ -95,7 +97,10 @@ local function raids()
     end
     for _, r in ipairs(allRecords()) do
         local z = type(r.z) == "string" and r.z ~= "" and r.z or nil
-        if z and not OUTSIDE[z:lower()] then put(r, eveningKey(r.t), z) else loose[#loose + 1] = r end
+        if z and not OUTSIDE[z:lower()] then
+            put(r, eveningKey(r.t), z)
+            if r.b then home[r.b] = z end
+        else loose[#loose + 1] = r end
     end
     -- (first find the raid of each one: what is added must not change the choice)
     local want = {}
@@ -103,24 +108,60 @@ local function raids()
         local best, bd
         for _, e in ipairs(byEvening[eveningKey(r.t)] or {}) do
             local d = r.b and e.bosses[r.b] and -1 or math.huge
-            if d > 0 then for _, t in ipairs(e.times) do d = math.min(d, math.abs(t - (r.t or 0))) end end
+            -- (a raid that began only later: behind all others)
+            if d > 0 then
+                for _, t in ipairs(e.times) do
+                    local gap = (r.t or 0) - t
+                    d = math.min(d, gap >= 0 and gap or 86400 - gap)
+                end
+            end
             if not bd or d < bd then best, bd = e, d end
         end
-        want[i] = best or false
+        want[i] = r.b and home[r.b] or best and best.place or false
     end
-    for i, r in ipairs(loose) do put(r, eveningKey(r.t), want[i] and want[i].place or nil) end
+    for i, r in ipairs(loose) do put(r, eveningKey(r.t), want[i] or nil) end
     table.sort(list, function(a, b) return a.t > b.t end)
     raidCache = { stamp = stamp, list = list, of = of }
     return list, of
 end
 Council.Raids = raids
+-- the evenings of the History tab, newest first: one raid as it is, several of one evening
+-- together: { key = evening, raids = { … in their order }, places, title, t, last, n }
+local nightCache
+local function nights()
+    local list = raids()
+    if nightCache and nightCache.from == list then return nightCache.list, nightCache.of end
+    local out, byEvening, of = {}, {}, {}
+    for i = #list, 1, -1 do
+        local e = list[i]
+        local x = byEvening[e.evening]
+        if not x then x = { raids = {} }; byEvening[e.evening] = x; out[#out + 1] = x end
+        x.raids[#x.raids + 1] = e
+    end
+    for i, x in ipairs(out) do
+        if #x.raids == 1 then out[i] = x.raids[1]
+        else
+            x.key, x.t, x.last, x.n, x.places = x.raids[1].evening, x.raids[1].t, 0, 0, {}
+            for _, e in ipairs(x.raids) do
+                x.n, x.last = x.n + e.n, math.max(x.last, e.last)
+                if e.place then x.places[#x.places + 1] = e.place end
+                of[e.key] = x.key
+            end
+            x.title = #x.places > 0 and UI.RaidNames(x.places) or nil
+        end
+    end
+    table.sort(out, function(a, b) return a.t > b.t end)
+    nightCache = { from = list, list = out, of = of }
+    return out, of
+end
+Council.RaidNights = nights
 -- how many items the history has of a raid (the raid analysis asks)
 function Council.RaidLoot(key)
     for _, e in ipairs((raids())) do if e.key == key then return e.n end end
     return 0
 end
 -- after edits inside a record (zone, winner …) the next call builds anew
-function Council.ForgetEvenings() evCache = nil end
+function Council.ForgetEvenings() evCache, raidCache, nightCache = nil, nil, nil end
 
 -- the evening the filter stands on ("all" for every evening)
 local function shownEvening()
@@ -1315,7 +1356,7 @@ UI.AddPage("council", L.PAGE_COUNCIL, 40, function(content, page)
 
     -- History: every evening, filters, the player's card, clean up
     local archive = ns.CouncilTabs.History(holder, {
-        evenings = evenings, raids = raids, allRecords = allRecords, eveningKey = eveningKey, matches = matches,
+        evenings = evenings, raids = raids, nights = nights, allRecords = allRecords, eveningKey = eveningKey, matches = matches,
         qualityColor = qualityColor, winnerText = winnerText, responseColor = responseColor,
         recordMenu = deleteMenu, kind = kind, exportMenu = exportMenu,
     })

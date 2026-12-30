@@ -28,13 +28,10 @@ local function historyState()
     return n, newest
 end
 
--- the guild's history: ask for everything newer than ours (one member answers)
+-- the guild's history: compare it now (HistorySync.lua does it by itself now and then)
 function Council.RequestHistory()
     if not IsInGuild() then ns.Print(L.LCY_NO_GUILD); return false end
-    local _, newest = historyState()
-    ns.Comm.Expect("lc-history-sync", 180, { since = newest })
-    ns.Comm.Send("HQ", { since = newest, et = Council.LastEdit() }, "GUILD", { priority = "normal" })
-    ns.Print(L.LCY_HISTORY_ASKED)
+    ns.Print(ns.CouncilSync.Now() and L.LCY_HISTORY_ASKED or L.LCY_HISTORY_LATER)
     return true
 end
 

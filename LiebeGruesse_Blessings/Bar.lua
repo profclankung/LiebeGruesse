@@ -671,7 +671,7 @@ local function playerButton(fly, i)
     b:SetScript("OnEnter", function(self)
         local m = self.key and B.members[self.key]
         if not m then return end
-        ns.TipOwner(self, Bar.Side() == "right" and "ANCHOR_RIGHT" or "ANCHOR_LEFT")
+        ns.TipOwner(self)
         local cr, cg, cb = ns.ClassColor(m.class)
         GameTooltip:SetText(m.name, cr, cg, cb)
         if self.blessing then
@@ -731,7 +731,7 @@ local function makeRow(i)
         wrap(r, "OnClick", ROTATE)
         r:SetScript("OnEnter", function(self)
             if not self.cls then return end
-            ns.TipOwner(self, Bar.Side() == "right" and "ANCHOR_LEFT" or "ANCHOR_RIGHT")
+            ns.TipOwner(self)
             local cr, cg, cb = ns.ClassColor(self.cls)
             GameTooltip:SetText(ns.ClassName(self.cls), cr, cg, cb)
             local rs = Bar.RowState(self.cls)
@@ -873,6 +873,16 @@ local function create()
     frame:SetClampedToScreen(true)
     frame:SetWidth(WIDTH)
     frame:Hide()
+    -- tooltips never over the bar or the players popped out of it (at the edge of the
+    -- screen the players open right where a tooltip at the mouse would be)
+    frame.lgTipBeside = function(owner)
+        local keep = { frame }
+        for _, f in pairs(flies) do
+            -- (the pop-out of the row under the mouse opens only after its tooltip)
+            if f:IsShown() or (owner.fly == f and owner.hasFly) then keep[#keep + 1] = f end
+        end
+        return keep, Bar.Side() == "right" and "left" or "right"
+    end
 
     local head = CreateFrame("Frame", nil, frame)
     head:SetPoint("TOPLEFT", 4, -4)
